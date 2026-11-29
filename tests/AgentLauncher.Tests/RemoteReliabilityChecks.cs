@@ -29,22 +29,32 @@ internal static class RemoteReliabilityChecks
         {
             var fakeSsh = Path.Combine(AppContext.BaseDirectory, "ssh.exe");
             assert(File.Exists(fakeSsh), "fake SSH missing");
-            foreach (var mode in new[] { "disconnect", "running", "completed", "not-started" })
+            SshAgent.PreferGitSshTools();
+            var previousPath=Environment.GetEnvironmentVariable("PATH");
+            Environment.SetEnvironmentVariable("PATH",AppContext.BaseDirectory+Path.PathSeparator+previousPath);
+            try
             {
-                var spec = new RemoteExecutionSpec("fake.example.com", 22, "testuser", "agent", "omp", "/home/agent/work", mode == "disconnect" ? ["disconnect"] : [], null, null);
-                var sync = new TrackingSyncSession();
-                var backend = SshRunnerBackend.Create(spec);
-                backend.StartInfo.FileName = fakeSsh;
-                backend.SyncSession = sync;
-                try
+                foreach (var mode in new[] { "disconnect", "running", "completed-unconfirmed", "completed-confirmed", "completed-proof-missing", "not-started" })
                 {
-                    if (mode != "not-started") backend.Start();
-                    if (mode is "disconnect" or "completed") assert(backend.WaitForExit(10000), "fake SSH did not exit");
-                    backend.Dispose();
-                    assert(sync.Disposals == (mode is "completed" or "not-started" ? 1 : 0), "Incorrect sync cleanup for " + mode);
+                    var attempt=Guid.NewGuid();
+                    var spec = new RemoteExecutionSpec(mode=="completed-proof-missing"?"supervisor-failure.invalid":"fake.example.com", 22, "testuser", "agent", "omp", "/home/agent/work", mode == "disconnect" ? ["disconnect"] : [], null, null);
+                    var sync = new TrackingSyncSession();
+                    var backend = SshRunnerBackend.Create(spec,attempt);
+                    backend.StartInfo.FileName = fakeSsh;
+                    backend.SyncSession = sync;
+                    try
+                    {
+                        if (mode != "not-started") backend.Start();
+                        if (mode=="disconnect"||mode.StartsWith("completed",StringComparison.Ordinal)) assert(backend.WaitForExit(10000), "fake SSH did not exit");
+                        if(mode=="completed-confirmed")assert(backend.ConfirmCompletionAsync(attempt).GetAwaiter().GetResult() is null,"valid exact drain proof refused");
+                        if(mode=="completed-proof-missing")assert(backend.ConfirmCompletionAsync(attempt).GetAwaiter().GetResult() is not null,"missing drain proof accepted");
+                        backend.Dispose();
+                        assert(sync.Disposals == (mode is "completed-confirmed" or "not-started" ? 1 : 0), "Incorrect sync cleanup for " + mode);
+                    }
+                    finally { backend.Dispose(); }
                 }
-                finally { backend.Dispose(); }
             }
+            finally{Environment.SetEnvironmentVariable("PATH",previousPath);}
         });
 
         test("R33 reattach shell states that agent terminal and conversation are not restored", () =>

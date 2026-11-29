@@ -32,7 +32,7 @@ public partial class MainWindow
             Healthy([Entry("Pending",1),Entry("Started",2),Entry("Creating",3),Entry("Unknown",4),Entry("Started",0,"git"),Entry("Settled",5)]);Render();
             await commandCheckTask;await saveTask;
             UpdateMultipaneSummary();UpdateLaunch();
-            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(3))&&LaunchButton.Content as string==StartPageSurface.LaunchButtonText(CountReadySelected(),false)&&CountReadySelected()==3);
+            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(3))&&LaunchButton.Content as string==StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
             status=new(false,"offline",Memory:Sample());UpdateLaunch();
             check("ACC-S01 unavailable status never reports a launchable configuration",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("正在等待后台检查就绪"));
             Healthy([..Enumerable.Range(1,6).Select(i=>Entry("Started",i))]);UpdateLaunch();
@@ -64,35 +64,31 @@ public partial class MainWindow
             ApplyAgentToSlots(sourceId,true);check("ACC-L05 applying to all includes preceding slots and preserves identity",UnrelatedFieldsKept()&&config.Draft.Slots.All(s=>s.AgentId=="claude"&&s.Current.Arguments.SequenceEqual(new[]{"--source","argument with spaces"})));
 
             var resourceDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,false);
-            check("ACC-U03 practical values are read only until custom selected",resourceDialog.JobLimitGiB.IsReadOnly&&resourceDialog.PlanningMiB.IsReadOnly);
-            resourceDialog.ModeChoice.SelectedIndex=2;resourceDialog.JobLimitGiB.Text="NaN";
-            check("ACC-U03 invalid numeric input is rejected inside resource dialog",!resourceDialog.TryApplySettings()&&resourceDialog.Value is null&&resourceDialog.ValidationMessage.Text.Length>0);
-            resourceDialog.JobLimitGiB.Text="1";resourceDialog.PlanningMiB.Text="1536";
-            check("ACC-U03 planning above Job cap is rejected without clamping",!resourceDialog.TryApplySettings()&&resourceDialog.Value is null&&resourceDialog.PlanningMiB.Text=="1536");
-            resourceDialog.JobLimitGiB.Text="2";resourceDialog.PlanningMiB.Text="768";resourceDialog.PhysicalFloorGiB.Text="0";
-            check("ACC-U03 zero hard floor is rejected",!resourceDialog.TryApplySettings()&&resourceDialog.Value is null);
-            resourceDialog.PhysicalFloorGiB.Text=(1.5m).ToString(System.Globalization.CultureInfo.CurrentCulture);resourceDialog.CommitFloorGiB.Text="1";resourceDialog.CpuPercent.Text="35";
-            check("ACC-U03 valid custom values use 1024 based units",resourceDialog.TryApplySettings()&&resourceDialog.Value is {Mode:"custom",JobMemoryLimit:2*ResourcePolicy.GiB,PlanningBytes:768*ResourcePolicy.MiB,CpuRate:3500} settings&&settings.PhysicalFloorOverride==ResourcePolicy.MinCustomPhysicalFloor&&settings.CommitFloorOverride==ResourcePolicy.MinCustomCommitFloor);
-            resourceDialog.ApplyMultiToolPreset();resourceDialog.TryApplySettings();
-            check("ACC-U03 multi-tool preset provides larger independent budget only after apply",resourceDialog.Value is {Mode:"custom",JobMemoryLimit:4*ResourcePolicy.GiB,PlanningBytes:1536*ResourcePolicy.MiB,Pool:ResourcePolicy.PoolIndependent});
-            resourceDialog.ModeChoice.SelectedIndex=1;resourceDialog.TryApplySettings();
-            check("ACC-U03 leaving custom resets resource defaults",resourceDialog.Value is {Mode:"practical",JobMemoryLimit:ResourcePolicy.DefaultJobMemoryLimit,PlanningBytes:ResourcePolicy.DefaultPlanningBytes,CpuRate:ResourcePolicy.DefaultCpuRate,PhysicalFloorOverride:null,CommitFloorOverride:null});resourceDialog.Close();
-            var activeDialog=new ResourceSettingsWindow(this,new ResourceSettings{Mode="custom",JobMemoryLimit=3*ResourcePolicy.GiB},Sample(),true,false);
-            activeDialog.JobLimitGiB.Text="4";activeDialog.TryApplySettings();
-            check("ACC-U03 active batches allow future memory limits but lock shared CPU",activeDialog.ModeChoice.IsEnabled&&!activeDialog.JobLimitGiB.IsReadOnly&&activeDialog.CpuPercent.IsReadOnly&&activeDialog.Value?.JobMemoryLimit==4*ResourcePolicy.GiB);
+            check("ACC-U03 resource dialog shows memory observation with only a CPU input",resourceDialog.MemoryStatus.Text=="内存不限额"&&!resourceDialog.CpuPercent.IsReadOnly&&FindLogical(resourceDialog).OfType<TextBox>().Count()==1&&!FindLogical(resourceDialog).OfType<ComboBox>().Any());
+            foreach(var invalidCpu in new[]{"NaN","14","81","35.5"})
+            {
+                resourceDialog.CpuPercent.Text=invalidCpu;
+                check("ACC-U03 invalid CPU input is rejected: "+invalidCpu,!resourceDialog.TryApplySettings()&&resourceDialog.Value is null&&resourceDialog.ValidationMessage.Text.Length>0&&resourceDialog.CpuPercent.Text==invalidCpu);
+            }
+            resourceDialog.CpuPercent.Text="25";
+            check("ACC-U03 idle CPU edit preserves unlimited memory and independent ownership",resourceDialog.TryApplySettings()&&resourceDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:2500,Pool:ResourcePolicy.PoolIndependent,PoolMemoryLimit:null} settings&&ResourcePolicy.SnapshotFor(settings,Sample().Total,Sample().CommitLimit) is {JobMemoryLimit:0,PlanningBytes:0,PhysicalFloor:0,CommitFloor:0});
+            resourceDialog.Close();
+            var unknownMemoryDialog=new ResourceSettingsWindow(this,new ResourceSettings(),MissingResourceSample(),false,false);unknownMemoryDialog.CpuPercent.Text="40";
+            check("ACC-U03 missing telemetry does not prevent CPU settings with known idle authority",unknownMemoryDialog.TryApplySettings()&&unknownMemoryDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:4000}&&FindLogical(unknownMemoryDialog).OfType<TextBlock>().Any(text=>text.Text=="当前内存读数暂不可用"));unknownMemoryDialog.Close();
+            var legacySettings=new ResourceSettings{Mode="custom",JobMemoryLimit=3*ResourcePolicy.GiB,CpuRate=2500,Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=4*ResourcePolicy.GiB};
+            var activeDialog=new ResourceSettingsWindow(this,legacySettings,Sample(),true,false);
+            check("ACC-U03 active CPU stays locked while new settings remove memory limits",activeDialog.CpuPercent.IsReadOnly&&activeDialog.TryApplySettings()&&activeDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:2500,Pool:ResourcePolicy.PoolIndependent,PoolMemoryLimit:null}&&legacySettings is {Mode:"custom",JobMemoryLimit:3*ResourcePolicy.GiB,Pool:ResourcePolicy.PoolShared});
             activeDialog.CpuPercent.Text="40";
             check("ACC-U03 programmatic CPU edit cannot bypass active protection",!activeDialog.TryApplySettings()&&activeDialog.Value is null);activeDialog.Close();
-            var poolDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,false);
-            check("ACC-U03 pool mode defaults to independent with no pool limit",Equals(poolDialog.PoolChoice.SelectedValue,ResourcePolicy.PoolIndependent)&&string.IsNullOrEmpty(poolDialog.PoolLimitGiB.Text));
-            poolDialog.ModeChoice.SelectedIndex=2;poolDialog.PoolChoice.SelectedValue=ResourcePolicy.PoolShared;
-            check("ACC-U03 selecting shared fills a pool limit at least the item cap",poolDialog.Value is null&&ulong.TryParse(poolDialog.PoolLimitGiB.Text,System.Globalization.NumberStyles.AllowDecimalPoint,System.Globalization.CultureInfo.CurrentCulture,out var filled)&&filled>=2);
-            poolDialog.JobLimitGiB.Text="4";poolDialog.PoolLimitGiB.Text="2";
-            check("ACC-U03 pool limit below the item cap is rejected",!poolDialog.TryApplySettings()&&poolDialog.Value is null&&poolDialog.ValidationMessage.Text.Length>0);
-            poolDialog.PoolLimitGiB.Text="6";poolDialog.PhysicalFloorGiB.Text="";poolDialog.CommitFloorGiB.Text="";poolDialog.CpuPercent.Text="35";
-            check("ACC-U03 shared pool limit is written as 1024 based bytes",poolDialog.TryApplySettings()&&poolDialog.Value is {Pool:ResourcePolicy.PoolShared,PoolMemoryLimit:6UL*ResourcePolicy.GiB} sharedValue&&sharedValue.JobMemoryLimit==4*ResourcePolicy.GiB);
-            poolDialog.ModeChoice.SelectedIndex=1;poolDialog.TryApplySettings();
-            check("ACC-U03 leaving custom keeps the pool choice and limit",poolDialog.Value is {Mode:"practical",Pool:ResourcePolicy.PoolShared,PoolMemoryLimit:6UL*ResourcePolicy.GiB});poolDialog.Close();
-
+            var readOnlyDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,true);readOnlyDialog.CpuPercent.Text="25";
+            check("ACC-U03 read-only resource settings reject save",readOnlyDialog.CpuPercent.IsReadOnly&&!readOnlyDialog.TryApplySettings()&&readOnlyDialog.Value is null);readOnlyDialog.Close();
+            var migrationFixture=Fixture();migrationFixture.SchemaVersion=2;migrationFixture.Draft.SchemaVersion=2;migrationFixture.Draft.Resource=legacySettings.Copy();migrationFixture.LastEdited=migrationFixture.Draft.Copy();migrationFixture.Templates["legacy"]=migrationFixture.Draft.Copy();
+            var retainedEntry=Entry("Started",1);var retainedBefore=JsonSerializer.Serialize(retainedEntry,Store.Json);
+            ConfigurationCompatibility.Accept(migrationFixture);
+            config=migrationFixture;Healthy([retainedEntry]);Render();await commandCheckTask;
+            var migratedPolicy=ResourcePolicy.SnapshotFor(config.Draft.Resource,Sample().Total,Sample().CommitLimit);
+            check("ACC-U03 old editable configuration migrates to unlimited without rewriting retained attempts",config.Draft.SchemaVersion==ConfigurationCompatibility.CurrentSchemaVersion&&config.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode&&config.LastEdited!.Resource.Mode==ResourcePolicy.UnlimitedMode&&config.Templates["legacy"].Resource.Mode==ResourcePolicy.UnlimitedMode&&migratedPolicy is {JobMemoryLimit:0,PlanningBytes:0,CpuRate:2500}&&JsonSerializer.Serialize(retainedEntry,Store.Json)==retainedBefore);
+            check("ACC-U03 migrated resource summary distinguishes new unlimited policy from legacy attempt limits",RailResourceText.Text.Contains("内存不限额")&&SlotCostText(config.Draft.Slots[0]).Contains("内存不限额")&&ExitDiagnostics.MemoryText(new JobMemoryEvidence(ResourcePolicy.DefaultJobMemoryLimit,ResourcePolicy.GiB)).Contains("上限"));
             var v1Ledger=new Ledger{SchemaVersion=1,BootId="ui-check"};v1Ledger.Entries.Add(new(){Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"legacy",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new CommandSpec(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),ResourcePolicy.AgentBudget),State="Settled"});
             check("ACC-S3A08 a version 1 terminal ledger needs no monitor recovery",!LedgerNeedsRecovery(v1Ledger));
             var poolLedger=new Ledger{SchemaVersion=2,BootId="ui-check",Pools=[new(){Id=Guid.NewGuid(),MemoryLimit=4*ResourcePolicy.GiB,PolicyHash="HASH",BatchId=Guid.NewGuid()}]};

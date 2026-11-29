@@ -10,6 +10,17 @@ namespace AgentLauncher.App;
 
 public partial class MainWindow
 {
+    // Submenu popups are not in the visual tree until opened; follow their actual items and visible ancestor chain.
+    private static IEnumerable<MenuItem> ReviewMenuItems(ItemsControl? menu)
+    {
+        if(menu is null)yield break;
+        foreach(var item in menu.Items.OfType<MenuItem>().Where(item=>item.Visibility==Visibility.Visible))
+        {
+            yield return item;
+            foreach(var nested in ReviewMenuItems(item))yield return nested;
+        }
+    }
+
     private async Task RunSimpleUiChecksAsync(Action<string, bool> check, string? screenshotFolder = null)
     {
         await saveTask;await commandCheckTask;
@@ -24,15 +35,12 @@ public partial class MainWindow
             await commandCheckTask;
             check("ACC-U04 advanced configuration starts collapsed", (LaunchOptionsExpander.Visibility == Visibility.Collapsed || !LaunchOptionsExpander.IsVisible) && (ConfigurationToolsExpander.Visibility == Visibility.Collapsed || !ConfigurationToolsExpander.IsVisible) && (SessionExpander.Visibility == Visibility.Collapsed || !SessionExpander.IsVisible));
             var more = ReviewFind<Button>(this).First(button => Equals(button.Content, "更多") && button.IsVisible);
-            var moreHeaders = (more.ContextMenu as System.Windows.Controls.ContextMenu)!.Items.OfType<System.Windows.Controls.MenuItem>().Select(item => item.Header as string).ToArray();
-            check("ACC-U04 low Omp and Qoder budgets have a direct repair action", moreHeaders.Contains("长任务资源") && LongTaskButton.IsEnabled);
-            var oldResource = config.Draft.Resource;var oldRevision = config.Draft.Revision;
-            readOnly = true;UpdateSimpleStatus();
-            check("ACC-U04 read-only cannot apply long-task settings", !LongTaskButton.IsEnabled && !ApplyLongTaskResources(sample) && config.Draft.Revision == oldRevision);
-            readOnly = false;
-            check("ACC-U04 one-click profile changes only future draft budgets", ApplyLongTaskResources(sample) && config.Draft.Resource.JobMemoryLimit == 4 * ResourcePolicy.GiB && oldResource.JobMemoryLimit == 2 * ResourcePolicy.GiB && JsonSerializer.Serialize(taskBook, Store.Json) == tasksBefore);
-            await saveTask;await commandCheckTask;
-            check("ACC-U04 applied profile persists and hides low-limit advice", SaveHealthy && Store.Read<Configuration>(configPath)!.Draft.Resource.JobMemoryLimit == 4 * ResourcePolicy.GiB && LongTaskNotice.Visibility == Visibility.Collapsed);
+            var moreHeaders = ReviewMenuItems(more.ContextMenu).Select(item => item.Header as string).ToArray();
+            check("ACC-U04 default UI observes memory and has no cap expansion action", config.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode && !moreHeaders.Contains("长任务资源") && FindName("LongTaskNotice") is null && RailResourceText.Text.Contains("内存不限额") && SlotCostText(config.Draft.Slots[0]).Contains("内存不限额"));
+            var oldRevision=config.Draft.Revision;readOnly=true;UpdateSimpleStatus();
+            check("ACC-U04 observation status does not mutate read-only configuration or task history",config.Draft.Revision==oldRevision&&JsonSerializer.Serialize(taskBook,Store.Json)==tasksBefore);
+            readOnly=false;QueueSave();await saveTask;await commandCheckTask;
+            check("ACC-U04 persisted default remains memory unlimited",SaveHealthy&&Store.Read<Configuration>(configPath)!.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode);
             var firstSlot = config.Draft.Slots[0];var secondBefore = JsonSerializer.Serialize(config.Draft.Slots[1], Store.Json);
             var projectBefore = config.Draft.Project;
             firstSlot.RequiresDirectory = true;
@@ -47,7 +55,7 @@ public partial class MainWindow
                 workspacesTimer.Stop();workspacesOpened=true;workspacesVisible=window.IsVisible;window.Close();
             };
             workspacesTimer.Start();
-            more.ContextMenu!.Items.OfType<MenuItem>().Single(item=>item.Header as string=="工作目录").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            ReviewMenuItems(more.ContextMenu).Single(item=>item.Header as string=="工作目录").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             var workspacesDeadline=DateTime.UtcNow.AddSeconds(5);
             while(workspacesTimer.IsEnabled && DateTime.UtcNow<workspacesDeadline)
             {
@@ -72,14 +80,24 @@ public partial class MainWindow
                 open();
                 return seen;
             }
-            var templatesWindow=OpenNamed("管理组合",()=>more.ContextMenu!.Items.OfType<MenuItem>().Single(item=>item.Header as string=="管理组合").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
-            var remotesWindow=OpenNamed("管理远程主机（VPS）",()=>more.ContextMenu!.Items.OfType<MenuItem>().Single(item=>item.Header as string=="远程主机（VPS）").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
+            var templatesWindow=OpenNamed("管理组合",()=>ReviewMenuItems(more.ContextMenu).Single(item=>item.Header as string=="管理组合").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
             var settingsWindow=OpenNamed("设置",()=>ReviewFind<Button>(this).First(button=>Equals(button.Content,"设置")&&button.IsVisible).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
-            check("ACC-U04 advanced controls remain reachable", moreHeaders.Contains("工作目录") && moreHeaders.Contains("资源设置") && moreHeaders.Contains("远程主机（VPS）") && moreHeaders.Contains("恢复与诊断") && moreHeaders.Contains("运行历史与导出") && moreHeaders.Contains("恢复备份") && moreHeaders.Contains("目录方式") && moreHeaders.Contains("管理组合") && workspacesOpened && templatesWindow is { } && remotesWindow is { } && settingsWindow is { });
+            check("ACC-U04 local advanced controls remain reachable without remote management", moreHeaders.Contains("工作目录") && moreHeaders.Contains("资源设置") && !moreHeaders.Contains("远程主机（VPS）") && moreHeaders.Contains("恢复与诊断") && moreHeaders.Contains("运行历史与导出") && moreHeaders.Contains("恢复备份") && moreHeaders.Contains("目录方式") && moreHeaders.Contains("管理组合") && workspacesOpened && templatesWindow is { } && settingsWindow is { });
             var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "恢复检查", Store.Root, new(Store.Root, "ui-test"), false, new("omp.exe", [], "exe"), 4 * ResourcePolicy.GiB, AgentId: "omp");
             var entry = new ControlEntry { Plan = plan, State = "Started", Detail = "已启动进程；" + ToolRecovery.BlockedMarker + "整机余量不足" };
             status = new(true, "guard-ui", [entry], sample);RenderSessionsNow();
-            check("ACC-U05 a denied live tool offers a copy-only recovery action", ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制继续提示")));
+            check("ACC-U05 a denied live tool offers a copy-only recovery action", ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制核对提示")));
+            RenderRunningProjects();
+            var homeCopy = ReviewFind<Button>(RunningProjectsList).SingleOrDefault(button => Equals(button.Content, "复制核对提示"));
+            check("ACC-U08 memory recovery is directly available on the projects page", homeCopy is not null
+                && ReviewFind<TextBlock>(RunningProjectsList).Any(text => text.Text.Contains("工具内存检查未通过"))
+                && ReviewFind<Button>(RunningProjectsList).Any(button => Equals(button.Content, "打开终端")));
+            entry.Detail = ToolRecovery.DescribeCheck(new Admission(false, "整机余量不足"));
+            RenderSessionsNow();RenderRunningProjects();
+            check("ACC-U08 a failed memory sample offers verification without claiming the tool stopped",
+                ReviewFind<Button>(RunningProjectsList).Any(button => Equals(button.Content, "复制核对提示"))
+                && ReviewFind<TextBlock>(RunningProjectsList).Any(text => text.Text.Contains("工具可能仍在等待或已恢复"))
+                && ReviewFind<TextBlock>(ActiveSessions).Any(text => text.Text.Contains("不代表工具的最终结果")));
             if (screenshotFolder is not null)
             {
                 LaunchOptionsExpander.IsExpanded = false;ConfigurationToolsExpander.IsExpanded = false;
@@ -92,17 +110,31 @@ public partial class MainWindow
                 bitmap.Render(capture);var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                 using var output = System.IO.File.Create(System.IO.Path.Combine(screenshotFolder, "memory-recovery.png"));encoder.Save(output);
             }
-            entry.Detail = "已启动进程；最近一次工具已通过内存检查";RenderSessionsNow();
-            check("ACC-U05 recovered tools remove the stale retry action", !ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制继续提示")));
+            entry.Detail = ToolRecovery.DescribeCheck(new Admission(true, "余量充足"));RenderSessionsNow();
+            RenderRunningProjects();
+            check("ACC-U05 recovered tools remove the stale retry action", !ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制核对提示")));
+            check("ACC-U08 recovered tools remove the projects-page continue prompt", !ReviewFind<Button>(RunningProjectsList).Any(button => Equals(button.Content, "复制核对提示")));
+            homeCopy?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            check("ACC-U08 a stale continue button rechecks the current attempt", ProgressText.Text.Contains("运行状态已变化"));
             entry.Detail = ToolRecovery.BlockedMarker + "余量不足";entry.State = "Settled";RenderSessionsNow();
-            check("ACC-U05 exited sessions never suggest retrying in a live terminal", !ReviewFind<System.Windows.Controls.Button>(Sessions).Any(button => Equals(button.Content, "复制继续提示")) && !ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制继续提示")));
+            RenderRunningProjects();
+            check("ACC-U05 exited sessions never suggest retrying in a live terminal", !ReviewFind<System.Windows.Controls.Button>(Sessions).Any(button => Equals(button.Content, "复制核对提示")) && !ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制核对提示")));
+            check("ACC-U08 finished attempts remove the projects-page recovery action", RunningProjectsList.Children.Count == 0);
             config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "codex", Enabled = true, Profiles = new() { ["codex"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe") } } }] } };
             status = new(true, "low-memory-ui", [], sample with { Available = ResourcePolicy.GiB, At = DateTimeOffset.UtcNow });
             previewOnly = false;
             Render();QueueSave();await saveTask;await commandCheckTask;UpdateLaunch();
-            check("ACC-U06 practical low memory keeps launch available with an advisory hint", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("实用模式不拦截") && !LaunchHint.Text.Contains("等待资源后启动"));
+            check("ACC-U06 unlimited low memory keeps immediate launch available without memory waiting", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && !LaunchHint.Text.Contains("等待资源") && RailResourceText.Text.Contains("内存不限额"));
+            foreach(var unavailable in new MemorySnapshot?[]{null,MissingResourceSample(),sample with{At=DateTimeOffset.UtcNow.AddMinutes(-1)}})
+            {
+                status=new(true,"telemetry unavailable",[],unavailable);RenderRailResource();UpdateLaunch();
+                check("ACC-U06 unavailable memory telemetry remains observable and does not block unlimited launch",LaunchButton.IsEnabled&&RailResourceText.Text.Contains("读数暂不可用")&&RemainingCapacity(1) is not null);
+            }
+            status=new(false,"authority unavailable",[],sample);UpdateLaunch();
+            check("ACC-U06 unlimited mode still blocks an unavailable monitor",!LaunchButton.IsEnabled);
+            status=new(true,"low-memory-ui",[],sample with{Available=ResourcePolicy.GiB,At=DateTimeOffset.UtcNow});
             config.Draft.Resource = new() { Mode = "conservative" };UpdateLaunch();
-            check("ACC-U06 conservative low memory still blocks launch and offers the waiting queue", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("按资源依次启动") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
+            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("依次启动") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
             config.Draft.Resource = new ResourceSettings();
             status = new(true, "recovered-memory-ui", [], sample with { At = DateTimeOffset.UtcNow });UpdateLaunch();
             check("ACC-U06 recovered memory restores immediate launch", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed);

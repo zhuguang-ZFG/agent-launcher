@@ -4,7 +4,7 @@ using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
-if(args.Length==0||args.Length>0&&args[0] is "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
+if(args.Length==0||args.Length>0&&args[0] is "--unlimited-memory-checks" or "--unlimited-memory-fixture" or "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--terminal-reattach-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
 {
     try{AgentLauncher.Tests.TestIsolation.Require();}
     catch(Exception error)when(error is not OutOfMemoryException){Console.Error.WriteLine("REFUSED: "+error.Message);return 78;}
@@ -26,10 +26,10 @@ if(args is ["--delivery-capability-check",var capabilityRoot])
 {
     if(!capabilityRoot.Contains("AgentLauncher-tests-"))throw new IOException("Isolated root required.");
     Directory.CreateDirectory(capabilityRoot);var checks=new List<object>();
-    foreach(var agent in new[]{"omp","codex","claude"})
+    foreach(var agent in Agents.All.Select(agent=>agent.Id))
     {
         var task=new TaskCard{AgentId=agent,Project=capabilityRoot,Name="任务传递测试",Description="只准备参数，不执行任务",DeliveryMode="automatic"};
-        try{var profile=await TaskDelivery.PrepareAsync(task);var cap=await AgentProbe.ProbeCapabilityAsync(agent,new(),capabilityRoot,TimeSpan.FromSeconds(8));var resume=await ResumeCapability.CheckAsync(agent,new(),capabilityRoot,cap);checks.Add(new{agent,ok=true,cap.Version,Delivery=profile.Arguments[..^1],Resume=resume?.Arguments});Console.WriteLine("PASS capability "+agent+" "+cap.Version);}
+        try{var profile=await TaskDelivery.PrepareAsync(task);task.DeliveryMode="interactive";var interactive=await TaskDelivery.PrepareAsync(task);var cap=await AgentProbe.ProbeCapabilityAsync(agent,new(),capabilityRoot,TimeSpan.FromSeconds(8));var resume=await ResumeCapability.CheckAsync(agent,new(),capabilityRoot,cap);if(resume is null)throw new IOException("Session resume capability was not confirmed.");checks.Add(new{agent,ok=true,cap.Version,Delivery=profile.Arguments[..^1],InteractiveDelivery=interactive.Arguments[..^1],Resume=resume.Arguments});Console.WriteLine("PASS capability "+agent+" "+cap.Version);}
         catch(Exception e){checks.Add(new{agent,ok=false,error=e.Message});Console.WriteLine("FAIL capability "+agent+": "+e.Message);}
     }
     Store.Save(Path.Combine(capabilityRoot,"capabilities.json"),checks);return checks.Any(c=>c.GetType().GetProperty("ok")!.GetValue(c) is false)?1:0;
@@ -37,7 +37,7 @@ if(args is ["--delivery-capability-check",var capabilityRoot])
 
 if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE") is {Length:>0} deliveryFixture)
 {
-    if(args.Contains("--help")){Console.WriteLine("Usage: fixture [PROMPT]\n --print  Non-interactive mode\n --resume <id>\n [SESSION_ID]");return 0;}
+    if(args.Contains("--help")){Console.WriteLine(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE") is {Length:>0} helpFixture?File.ReadAllText(helpFixture):"Usage: fixture [PROMPT]\n --print  Non-interactive mode\n --resume <id>\n [SESSION_ID]");return 0;}
     File.WriteAllText(deliveryFixture,JsonSerializer.Serialize(args));return 0;
 }
 
@@ -56,7 +56,26 @@ if(args is ["--omp-handshake-checks"])
     void HandshakeTest(string name,Action action){try{action();Console.WriteLine("PASS "+name);}catch(Exception error){handshakeFailures++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
     MemoryAdmissionChecks.RunHandshakeChecks(HandshakeTest,handshakeRoot);return handshakeFailures==0?0:1;
 }
+if(args is ["--terminal-reattach-checks"])
+{
+    var reattachPassed=0;var reattachFailed=0;
+    void ReattachTest(string name,Action action){try{action();reattachPassed++;Console.WriteLine("PASS "+name);}catch(Exception error){reattachFailed++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
+    AgentLauncher.Tests.TerminalReattachChecks.Run(ReattachTest);
+    Console.WriteLine($"RESULT {reattachPassed} passed, {reattachFailed} failed.");return reattachFailed==0?0:1;
+}
+if(args is ["--unlimited-memory-checks"]) return await AgentLauncher.Tests.UnlimitedMemoryChecks.RunAsync();
+if(args.Length>=3&&args[0]=="--unlimited-memory-fixture") return AgentLauncher.Tests.UnlimitedMemoryChecks.HoldCommitted(args[1],int.Parse(args[2],System.Globalization.CultureInfo.InvariantCulture),args);
 if(args is ["--repair-checks"]) return RepairChecks.Run();
+if(args is ["--task-stop-checks"]) return await TaskStopChecks.RunAsync();
+if(args is ["--local-execution-checks"]) return await AgentLauncher.Tests.LocalExecutionChecks.RunAsync();
+if(args is ["--managed-stop-api-checks"]) return await AgentLauncher.Tests.ManagedStopApiChecks.RunAsync();
+if(args is ["--task-claim-archive-checks"])
+{
+    var archiveFailures=0;
+    AgentLauncher.Tests.TaskClaimArchiveChecks.Run((name,body)=>{try{body();Console.WriteLine("PASS "+name);}catch(Exception error){archiveFailures++;Console.WriteLine("FAIL "+name+": "+error);}},Store.Root);
+    AgentLauncher.Tests.TaskClaimArchiveChecks.RunWorker((name,body)=>{try{body();Console.WriteLine("PASS "+name);}catch(Exception error){archiveFailures++;Console.WriteLine("FAIL "+name+": "+error);}},Store.Root);
+    return archiveFailures==0?0:1;
+}
 if(args is ["--live-startup",var startupAgent]) return await LiveStartupChecks.RunAsync(startupAgent);
 if(args is ["--integration"]) return await Integration.RunAsync();
 if(args is ["--terminal-batch-checks"]) return await Integration.RunAsync(terminalOnly:true);
@@ -102,7 +121,9 @@ if(args.Length>1&&args[0]=="-w"&&Environment.GetEnvironmentVariable("AGENT_LAUNC
     var pane=Array.IndexOf(args,"pane");if(pane<0||pane+1>=args.Length)return 2;
     var attempt=Guid.Parse(args[pane+1]);Directory.CreateDirectory(captureRoot);
     using(var capture=new FileStream(Path.Combine(captureRoot,attempt.ToString("N")+".json"),FileMode.CreateNew))JsonSerializer.Serialize(capture,args);
-    var watch=Stopwatch.StartNew();while(!File.Exists(Path.Combine(captureRoot,attempt.ToString("N")+".release"))){if(watch.Elapsed>TimeSpan.FromSeconds(15))return 3;Thread.Sleep(20);}
+    var immediateExit=int.TryParse(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE_EXIT"),out var terminalFixtureExit);
+    if(immediateExit&&terminalFixtureExit!=0)return terminalFixtureExit;
+    if(!immediateExit){var watch=Stopwatch.StartNew();while(!File.Exists(Path.Combine(captureRoot,attempt.ToString("N")+".release"))){if(watch.Elapsed>TimeSpan.FromSeconds(15))return 3;Thread.Sleep(20);}}
     var claim=Path.Combine(Store.Root,"attempts",attempt.ToString("N"),"claim");Directory.CreateDirectory(Path.GetDirectoryName(claim)!);
     using(var file=new FileStream(claim,FileMode.CreateNew))file.WriteByte(1);
     return 0;
@@ -233,7 +254,7 @@ Test("P01 pagination rejects an admission-state flip between frames",()=>{
 });
 Test("F15 profile switching",()=>{var c=new Configuration();c.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="omp.exe",Arguments=["--omp"]});c.Edit(d=>d.Slots[0].AgentId="codex");Assert(c.Draft.Slots[0].Current.Executable=="","stale executable");c.Edit(d=>d.Slots[0].AgentId="omp");Assert(c.Draft.Slots[0].Current.Arguments[0]=="--omp","lost profile");});
 Test("Agent catalog and pane cap match the supported product surface",()=>{
- Assert(Agents.All.Select(a=>a.Id).SequenceEqual(new[]{"omp","codex","claude"}),"unsupported Agent preset remained selectable");
+ Assert(Agents.All.Select(a=>a.Id).SequenceEqual(new[]{"omp","codex","claude","agy"}),"supported Agent catalog changed unexpectedly");
  Assert(ResourcePolicy.MaxConcurrentAgents==6,"running pane cap changed");
  foreach(var id in new[]{"pi","qoder","kimi","gemini","opencode","hermes","custom"})Assert(Agents.IsKnown(id)&&!Agents.IsSupported(id),"retired identity was not preserved as read-only: "+id);
 });
@@ -331,6 +352,9 @@ Test("ACC-A01 preset argv keeps every argument exact and isolated per agent",()=
  var claude=AgentPresets.For("claude",AgentPresets.ClaudeVerifiedVersion);
  Assert(claude.Count==4&&AgentPresets.For("claude","2.1.999").Count==0,"claude presets missing or leaked to an unverified version");
  Assert(claude.Single(p=>p.Id=="claude-continue").Arguments.SequenceEqual(new[]{"--continue"})&&claude.Single(p=>p.Id=="claude-resume").Fill("sess-1").Arguments.SequenceEqual(new[]{"--resume","sess-1"}),"claude resume argv wrong");
+ var agy=AgentPresets.For("agy",AgentPresets.AgyVerifiedVersion);
+ Assert(agy.Count==4&&AgentPresets.For("agy","1.5.19").Count==0,"Antigravity presets missing or leaked to an unverified version");
+ Assert(agy.Single(p=>p.Semantic=="resume-last").Arguments.SequenceEqual(new[]{"--continue"})&&agy.Single(p=>p.Semantic=="resume-session").Fill("session 中文 with spaces").Arguments.SequenceEqual(new[]{"--resume","session 中文 with spaces"}),"Antigravity resume argv changed");
  foreach(var id in new[]{"pi","qoder","kimi","gemini","opencode","hermes","custom"})Assert(AgentPresets.For(id,"1.0.0").Count==0,"retired Agent exposed presets: "+id);
  var resume=omp.Single(p=>p.Id=="omp-resume");
  var filled=resume.Fill("会话 id; --x");
@@ -345,6 +369,46 @@ Test("ACC-A01 preset argv keeps every argument exact and isolated per agent",()=
  using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--echo",output,..expected],"exe"),cwd,root,job);
  p.Resume();Assert(p.Process.WaitForExit(5000),"child timeout");
  using var data=JsonDocument.Parse(File.ReadAllText(output));Assert(data.RootElement.GetProperty("Args").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(expected),"preset argv corrupt");
+});
+Test("UX12 Antigravity delivers flag-valued prompts unchanged in both modes",()=>{
+    var output=Path.Combine(temp,"agy-delivery.json");var help=Path.Combine(temp,"agy-help.txt");
+    var before=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE");var beforeHelp=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE");
+    try
+    {
+        // These lines are the real agy 1.5.18 help contract; there is no positional [PROMPT].
+        File.WriteAllText(help,"Usage of agy.exe:\n  --print                         Run a single prompt non-interactively and print the response\n  --prompt-interactive            Run an initial prompt interactively and continue the session\n");
+        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",output);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",help);
+        var task=new TaskCard{AgentId="agy",Project=temp,Name="任务 \"中文\"",Description="第一行\n第二行；字面值 --resume & \\",Profile=new(){Executable=Environment.ProcessPath!,Arguments=["--model","model name"]}};
+        var original=task.Profile.Arguments.ToArray();
+        Assert(TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult().Arguments.SequenceEqual(original),"manual Antigravity task changed argv");
+        foreach(var (mode,flag) in new[]{("automatic","--print"),("interactive","--prompt-interactive")})
+        {
+            task.DeliveryMode=mode;var profile=TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();
+            Assert(profile.Arguments.SequenceEqual(new[]{"--model","model name",flag,TaskDelivery.Prompt(task)}),"Antigravity task used positional delivery or changed prompt");
+            var result=AgentProbe.RunAsync(Commands.Resolve("agy",profile),temp,TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            Assert(result.ExitCode==0&&JsonSerializer.Deserialize<string[]>(File.ReadAllText(output))!.SequenceEqual(profile.Arguments),"Antigravity prompt changed across process boundary");
+            Assert(task.Profile.Arguments.SequenceEqual(original),"delivery changed saved profile");
+        }
+    }
+    finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",before);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",beforeHelp);}
+});
+Test("UX12 Antigravity rejects unconfirmed modes conflicts and oversized prompts",()=>{
+    var output=Path.Combine(temp,"agy-refused.json");var help=Path.Combine(temp,"agy-refused-help.txt");
+    var before=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE");var beforeHelp=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE");
+    try
+    {
+        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",output);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",help);
+        var task=new TaskCard{AgentId="agy",Project=temp,Name="test",DeliveryMode="automatic",Profile=new(){Executable=Environment.ProcessPath!}};
+        void Refused(string reason){var refused=false;try{TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();}catch(IOException){refused=true;}Assert(refused,reason);}
+        File.WriteAllText(help,"Usage: other [PROMPT]\n --print Non-interactive mode\n");Refused("positional help was mistaken for Antigravity flag-value support");
+        File.WriteAllText(help,"Usage of agy.exe:\n  --print Run a single prompt non-interactively and print the response\n");
+        task.DeliveryMode="interactive";Refused("interactive mode accepted missing initial-prompt help");task.DeliveryMode="automatic";
+        foreach(var argument in new[]{"--conversation=existing","--resume=existing","-r=existing","--continue","-c","--prompt=other","--print=other","-p=other","--prompt-interactive=other","-i=other","--input-format=stream-json","--remote-agent","--remote-control","models","mcp","update"})
+        {task.Profile.Arguments=[argument];Refused("conflicting Antigravity entry was accepted: "+argument);}
+        task.Profile.Arguments=[];task.Description=new string('x',ResourcePolicy.CommandLineLimit);Refused("oversized Antigravity task escaped command-line limit");
+        Assert(!File.Exists(output),"refused preparation executed a task");
+    }
+    finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",before);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",beforeHelp);}
 });
 Test("ACC-A02 version parsing and bounded probe leave no descendant",()=>{
  Assert(AgentVersion.Parse("omp/18.18.8\n")=="18.18.8"&&AgentVersion.Parse("codex-cli 0.167.1")=="0.167.1"&&AgentVersion.Parse("v1.2.3")=="1.2.3","real version output not parsed");
@@ -370,7 +434,10 @@ Test("ACC-A02 version parsing and bounded probe leave no descendant",()=>{
 });
 Test("G1 Job survives monitor handle close while runner retains ownership",()=>{
  var name=@"Local\AL-survive-"+Guid.NewGuid();using var root=new Job(@"Local\AL-survive-root-"+Guid.NewGuid(),root:true);var job=new Job(name,128*1024*1024);using var runnerHandle=new Job(name,openOnly:true);
- using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--hold","1200"],"exe"),temp,root,job);p.Resume();job.Dispose();using var reopened=new Job(name,openOnly:true);Assert(reopened.Members().Contains(p.Process.Id),"Job lost after monitor close");Assert(p.Process.WaitForExit(4000),"child timeout");
+ var ready=Path.Combine(temp,"survive.ready");var release=Path.Combine(temp,"survive.release");
+ using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--pane-ready",ready,release],"exe"),temp,root,job);p.Resume();
+ try{Assert(SpinWait.SpinUntil(()=>File.Exists(ready),4000),"child readiness timeout");job.Dispose();using var reopened=new Job(name,openOnly:true);Assert(!p.Process.HasExited&&reopened.Members().Contains(p.Process.Id),"Job lost after monitor close");}
+ finally{File.WriteAllText(release,"release");job.Dispose();Assert(p.Process.WaitForExit(4000),"child timeout");}
 });
 Test("G1 CPU cap configured at aggregate root",()=>{using var root=new Job(@"Local\AL-cap-"+Guid.NewGuid(),root:true);var size=Marshal.SizeOf<Native.CpuRate>();var buffer=Marshal.AllocHGlobal(size);try{Native.Check(Native.QueryInformationJobObject(root.Handle,15,buffer,(uint)size,IntPtr.Zero));var rate=Marshal.PtrToStructure<Native.CpuRate>(buffer);Assert(rate.Rate==3500&&(rate.Flags&4)!=0,"CPU cap not configured");}finally{Marshal.FreeHGlobal(buffer);}});
 Test("ACC-R05 reopening an existing root Job does not change CPU limits",()=>{
@@ -435,6 +502,7 @@ Test("F12 portable templates inherit new project without weakening directory pol
  var restored=JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(c,Store.Json),Store.Json)!;Assert(restored.Templates["portable"].IsPortableTemplate&&restored.Draft.Slots[3].RequiresDirectory,"directory binding lost during persistence");
 });
 ResourcePolicyChecks.RunMigration(Test,temp);
+AgentLauncher.Tests.TaskClaimArchiveChecks.Run(Test,temp);
 ResourcePolicyChecks.RunReviewFixes(Test,temp);
 ResourcePolicyChecks.RunDecisions(Test);
 MemoryAdmissionChecks.Run(Test,temp);
@@ -444,8 +512,10 @@ ResourcePolicyChecks.RunPoolAccounting(Test);
 ResourcePolicyChecks.RunAuthorityFixes(Test);
 ConfigurationReviewChecks.Run(Test,temp);
 AgentLauncher.Tests.PaneLayoutChecks.Run(Test);
+AgentLauncher.Tests.TerminalReattachChecks.Run(Test);
 AgentLauncher.Tests.WorkbenchLayoutChecks.Run(Test);
 AgentLauncher.Tests.StartPageSurfaceChecks.Run(Test);
+AgentLauncher.Tests.ProjectLaunchListChecks.Run(Test);
 AgentLauncher.Tests.ThemeTokensChecks.Run(Test);
 AgentLauncher.Tests.TaskChecks.Run(Test,temp);
 AgentLauncher.Tests.TaskUsabilityChecks.Run(Test,temp);

@@ -15,6 +15,7 @@ public partial class MainWindow
     private async Task RunPracticalFixChecksAsync(string folder,Action<string,bool> check)
     {
         var original=config;var polling=timer.IsEnabled;var pumping=taskTimer.IsEnabled;var enabled=queueEnabled;var wasLoading=loading;
+        var previousStop=stopTasksForChecks;var stopCalls=0;stopTasksForChecks=_=>{stopCalls++;return Task.CompletedTask;};
         timer.Stop();taskTimer.Stop();await saveTask;
         try
         {
@@ -40,10 +41,15 @@ public partial class MainWindow
             inspect.Start();await EditSlotAsync(config.Draft.Slots[0].Id);inspect.Stop();
             check("UX12 details open during slow probe and closing cancels promptly",opened&&cancelled&&!editingSlot&&clock.Elapsed<TimeSpan.FromSeconds(3));
             detailProbeForTest=null;
+            var beforeMinimize=WindowState;WindowState=WindowState.Minimized;
+            await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Background);
+            check("ACC-U11 minimizing does not request task termination",stopCalls==0&&!closeRequested);
+            WindowState=beforeMinimize;
             queueEnabled=true;EnterBackground();
             check("UX12 background tray hides window while queue remains enabled",!IsVisible&&queueEnabled&&backgroundIcon is not null&&backgroundTimer.IsEnabled);
             showRequest!.Set();await Task.Delay(1200);
             check("UX12 second-launch signal restores hidden window without stopping queue",IsVisible&&queueEnabled&&!backgroundTimer.IsEnabled);
+            check("ACC-U11 explicit background and restore never request task termination",stopCalls==0&&!closeRequested);
             check("UX12 invalid terminal handle never reports foreground success",!TerminalWindowFinder.Focus(IntPtr.Zero));
             var notifier=SessionNotifier.For(this);notifier.Reset();notifier.TestMode=true;
             var id=Guid.NewGuid();var plan=new LaunchItem(id,Guid.NewGuid(),1,"测试",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("fixture.exe",[],"exe"),ResourcePolicy.AgentBudget);
@@ -84,7 +90,7 @@ public partial class MainWindow
         }
         finally
         {
-            detailProbeForTest=null;if(!IsVisible)RestoreBackground();config=original;queueEnabled=enabled;loading=wasLoading;Render();
+            detailProbeForTest=null;stopTasksForChecks=previousStop;if(!IsVisible)RestoreBackground();config=original;queueEnabled=enabled;loading=wasLoading;Render();
             if(polling)timer.Start();if(pumping)taskTimer.Start();
         }
     }

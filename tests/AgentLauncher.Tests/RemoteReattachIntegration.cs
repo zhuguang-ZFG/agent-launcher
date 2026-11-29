@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
@@ -95,12 +96,16 @@ internal static partial class RemoteExecutionIntegration
             Assert(!File.Exists(Store.OperatorReleasePath(plan.Id)), "reattach wrote operator-release.json");
             Assert(Store.Read<Ledger>(Store.FilePath("control.json"))!.Entries.Count(e => e.Plan.Id == plan.Id) == 1, "reattach created a second ledger entry");
 
-            StartPane(plan.Id, true, false);
+            var attachment=StartPane(plan.Id, true, false);
             var attached = await WaitAsync(plan.Id, "Started");
             var receipt=Store.Read<Receipt>(Store.ReceiptPath(plan.Id));
+            var identityPath=Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"runner-entered.json"));
+            var identityBefore=File.ReadAllBytes(identityPath);var identity=JsonSerializer.Deserialize<JsonElement>(identityBefore,Store.Json);
+            Assert(identity.GetProperty("Pid").GetInt32()==attachment.Id&&identity.GetProperty("ProcessTime").GetInt64()==attachment.StartTime.ToUniversalTime().ToFileTimeUtc(),"reattach runner identity did not bind its process creation time");
             var duplicate=StartPane(plan.Id,true,false);
             await duplicate.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Assert(duplicate.ExitCode!=0&&Store.Read<Receipt>(Store.ReceiptPath(plan.Id))==receipt,"duplicate pane overwrote live SSH receipt");
+            Assert(identityBefore.SequenceEqual(File.ReadAllBytes(identityPath)),"duplicate reattach overwrote the live runner's recovery identity");
             Assert(attached.Detail.Contains("未启用文件同步") && attached.Detail.Contains("未恢复原 Agent") && !attached.Detail.Contains("双向同步"), "None sync or the working shell was misrepresented");
             Assert(!File.Exists(Store.SyncSessionPath(plan.Id)) && !File.Exists(Store.SyncFinalPath(plan.Id)), "None reattach wrote sync evidence");
             var during = await Ipc.SendAsync(new("status", Guid.NewGuid()));

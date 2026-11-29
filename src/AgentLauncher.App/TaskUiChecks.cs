@@ -221,11 +221,8 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                 check($"ACC-B08 shim dispatch {index + 1} reaches review", TaskBookOps.LastRun(taskStore.Load(), taskId)?.State == "Review");
             }
             var executions = File.ReadAllLines(output).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
-            // The memory guard contract injects --extension <packaged omp-memory-guard.mjs> ahead of raw arguments for Omp plans.
-            check("ACC-B08 shim children receive raw arguments once with their working directory intact", executions.Length == 2
-                && executions.All(execution => execution.GetProperty("args").EnumerateArray().Select(value => value.GetString()).ToArray() is { Length: > 2 } received
-                    && received[0] == "--extension" && Path.GetFileName(received[1]) == OmpMemoryGuard.ExtensionFile && File.Exists(received[1])
-                    && received.Skip(2).SequenceEqual(arguments)
+            check("ACC-B08 unlimited shim children receive exact raw arguments without injected extensions", executions.Length == 2
+                && executions.All(execution => execution.GetProperty("args").EnumerateArray().Select(value => value.GetString()).SequenceEqual(arguments)
                     && PhysicalDirectory.Resolve(execution.GetProperty("cwd").GetString()!).Key == PhysicalDirectory.Resolve(root).Key));
             check("ACC-B08 repeat dispatch keeps the prepared workspace but renews batch and attempt identities",
                 runs[0].WorkspaceKey == runs[1].WorkspaceKey && runs[0].BatchId != runs[1].BatchId && runs[0].AttemptId != runs[1].AttemptId);
@@ -304,9 +301,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             await ReconcileTaskRunsAsync();
             executions = File.ReadAllLines(output).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
             check("ACC-B10 resumed shim preserves raw argv and one literal session value", executions.Length == 3
-                && executions[2].GetProperty("args").EnumerateArray().Select(value => value.GetString()).ToArray() is { Length: > 2 } resumedArgs
-                && resumedArgs[0] == "--extension" && Path.GetFileName(resumedArgs[1]) == OmpMemoryGuard.ExtensionFile
-                && resumedArgs.Skip(2).SequenceEqual([.. arguments, "--resume", session]));
+                && executions[2].GetProperty("args").EnumerateArray().Select(value => value.GetString()).SequenceEqual([.. arguments, "--resume", session]));
             var frozenResume = Commands.Resolve("omp", new AgentProfile { Executable = shim, Arguments = [.. arguments, "--resume", session] });
             var occupiedAttempt = Guid.NewGuid();
             check("ACC-B09 queued resume and later occupied session are saved", await UpdateTasksAsync(book =>
@@ -373,12 +368,13 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
     {
         await LoadTasksAsync();
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "任务重试门禁", Store.Root, PhysicalDirectory.Workspace(Store.Root),
-            true, command, ResourcePolicy.AgentBudget, SourceSlotId: Guid.NewGuid(), AgentId: "codex");
+            true, command, 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, SourceSlotId: Guid.NewGuid(), AgentId: "codex");
         var reserved = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), [plan]));
         if (!reserved.Ok) throw new IOException(reserved.Message);
         var revoked = await Ipc.SendAsync(new("revoke", Guid.NewGuid(), Attempt: plan.Id));
         if (!revoked.Ok) throw new IOException(revoked.Message);
         status = await Ipc.SendAsync(new("status", Guid.NewGuid()));
+        await RefreshRetryableAttemptsAsync();
         RenderSessionsNow();
         check("CR-N03 ordinary unstarted quick launch retains its retry action", ReviewFind<Button>(Sessions)
             .Any(button => AutomationProperties.GetName(button) == "仅重试此项 任务重试门禁"));

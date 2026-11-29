@@ -20,7 +20,7 @@ jobs:
       - name: Full gate (model + integration + WPF + prototype + browser)
         shell: pwsh
         run: ./scripts/test.ps1
-      - name: Real Omp pre-tool memory backpressure
+      - name: Legacy Omp memory guard compatibility
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'

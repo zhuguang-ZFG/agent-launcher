@@ -13,7 +13,7 @@ public partial class MainWindow
     {
         return JsonSerializer.Serialize(new {
             Version=typeof(MainWindow).Assembly.GetName().Version?.ToString(),Runtime=Environment.Version.ToString(),At=DateTimeOffset.UtcNow,
-            Protection=new{Configured=config.Draft.Resource,CurrentRootCpuRate=status?.RootCpuRate,GitJobLimitBytes=ResourcePolicy.GitJobMemoryLimit},
+            Protection=new{Configured=config.Draft.Resource,Effective=ResourcePolicy.SnapshotFor(config.Draft.Resource,status?.Memory?.Total??0,status?.Memory?.CommitLimit??0),CurrentRootCpuRate=status?.RootCpuRate,GitJobLimitBytes=ResourcePolicy.GitJobMemoryLimit},
             ConfigReadOnly=readOnly,Unsaved=saveError!=null,CommandCheckFailed=validationError.Length>0,
             Monitor=status==null?"unavailable":status.Ok?"healthy":"needs-reconciliation",Memory=status?.Memory,
             Sessions=status?.Entries?.GroupBy(e=>new{e.Plan.Kind,e.State}).Select(g=>new{g.Key.Kind,g.Key.State,Count=g.Count()}).ToArray(),

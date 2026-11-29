@@ -79,7 +79,7 @@ internal static class MemoryAdmissionChecks
             // Measured on the reference machine 2026-11-13: three live Omp panes at these commit/working-set readings,
             // 3.83 GiB commit free, ~2.5-3.3 GiB physical available. Hard Job caps remain the kernel-enforced limit;
             // admission reserves only planning-based growth (Kubernetes requests), never full hard-cap remainders.
-            var busy = ResourcePolicy.SnapshotFor(new ResourceSettings(), 16 * gib, 34 * gib);
+            var busy = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "practical" }, 16 * gib, 34 * gib);
             var strict = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "conservative" }, 16 * gib, 34 * gib);
             MemorySnapshot Live(ulong commitFree, ulong avail) => new(16 * gib, avail, 34 * gib, commitFree, 30, DateTimeOffset.UtcNow);
             var panes = new[]
@@ -100,7 +100,7 @@ internal static class MemoryAdmissionChecks
         test("ACC-R07 tool guard stops before Job or pool hard limits and resumes with headroom", () =>
         {
             var sample = Sample(8 * gib);
-            Admission Check(ulong? used, ulong? pool = null, ulong? pooled = null, MemorySnapshot? memory = null) =>
+            ToolMemoryDecision Check(ulong? used, ulong? pool = null, ulong? pooled = null, MemorySnapshot? memory = null) =>
                 ToolMemoryPolicy.Check(memory ?? sample, 2 * gib, used, pool, pooled, policy.PhysicalFloor, policy.CommitFloor);
             Assert(Check(gib).Allowed && Check(3 * gib / 2).Allowed, "healthy tool denied");
             Assert(!Check(3 * gib / 2 + 1).Allowed && !Check(2 * gib).Allowed, "hard limit reached before guard stopped tools");
@@ -110,18 +110,57 @@ internal static class MemoryAdmissionChecks
             Assert(!Check(gib, memory: sample with { Available = policy.PhysicalFloor - 1 }).Allowed, "physical pressure ignored");
             Assert(!Check(gib, memory: sample with { At = DateTimeOffset.UtcNow.AddSeconds(-4) }).Allowed, "stale usage allowed tools");
             Assert(Check(gib).Allowed, "pressure recovery remained blocked");
+            Assert(Check(gib) is { Status: ToolMemoryStatus.Ready, Retryable: false }, "healthy sample marked retryable");
+            Assert(Check(2 * gib) is { Status: ToolMemoryStatus.JobPressure, Retryable: true }, "Job pressure not classified for a bounded wait");
+            Assert(Check(gib, 4 * gib, 3 * gib + 1) is { Status: ToolMemoryStatus.PoolPressure, Retryable: true }, "pool pressure not classified for a bounded wait");
+            Assert(Check(gib, memory: sample with { Available = 0 }) is { Status: ToolMemoryStatus.SystemPressure, Retryable: true }, "physical exhaustion not classified as pressure");
+            Assert(Check(gib, memory: sample with { CommitAvailable = 0 }) is { Status: ToolMemoryStatus.SystemPressure, Retryable: true }, "commit exhaustion not classified as pressure");
+            foreach (var unknown in new[] { Check(null), Check(gib, 0, null), Check(gib, 4 * gib, null), Check(gib, memory: sample with { At = DateTimeOffset.UtcNow.AddSeconds(-4) }) })
+                Assert(unknown is { Allowed: false, Status: ToolMemoryStatus.ReadingsUnavailable, Retryable: false }, "unknown occupancy allowed an automatic retry");
+        });
+        test("ACC-R07 failed samples offer verification without declaring a final tool rejection", () =>
+        {
+            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 0, "memory-check", temp, new(temp, "memory-check"),
+                false, new("fixture.exe", [], "exe"), 2 * gib, AgentId: "omp");
+            var entry = new ControlEntry { Plan = plan, State = "Started" };
+            var denied = ToolMemoryPolicy.Check(Sample(policy.CommitFloor), 2 * gib, gib, null, null, policy.PhysicalFloor, policy.CommitFloor);
+            entry.Detail = ToolRecovery.DescribeCheck(new(denied.Allowed, denied.Reason));
+            Assert(ToolRecovery.CanOffer(entry), "a failed sample lost its verification action");
+            Assert(entry.Detail.Contains(ToolRecovery.CheckFailedMarker, StringComparison.Ordinal)
+                && !entry.Detail.Contains(ToolRecovery.BlockedMarker, StringComparison.Ordinal)
+                && entry.Detail.Contains("仍在等待或已恢复", StringComparison.Ordinal)
+                && entry.Detail.Contains("不代表工具的最终结果", StringComparison.Ordinal), "a sample was reported as a final rejection");
+            var allowed = ToolMemoryPolicy.Check(Sample(8 * gib), 2 * gib, gib, null, null, policy.PhysicalFloor, policy.CommitFloor);
+            entry.Detail = ToolRecovery.DescribeCheck(new(allowed.Allowed, allowed.Reason));
+            Assert(!ToolRecovery.CanOffer(entry) && entry.State == "Started"
+                && entry.Detail.Contains("不代表工具已执行或已完成", StringComparison.Ordinal), "sample recovery invented tool execution or completion");
+            entry.Detail = ToolRecovery.BlockedMarker + "旧版本记录";
+            Assert(ToolRecovery.CanOffer(entry), "older runner records lost their verification action");
+            entry.State = "Settled";
+            Assert(!ToolRecovery.CanOffer(entry), "finished attempt offered an active-tool verification action");
+            entry.State = "Started";entry.Plan = plan with { AgentId = "codex" };
+            Assert(!ToolRecovery.CanOffer(entry), "an unrelated agent inherited Omp verification behavior");
+            Assert(ToolRecovery.ContinuePrompt.Contains("禁止重发仍在等待中的步骤", StringComparison.Ordinal)
+                && ToolRecovery.ContinuePrompt.Contains("已执行或结果不明", StringComparison.Ordinal), "verification prompt permitted replay before checking the tool outcome");
         });
         test("ACC-R07 tool admission leaves growth room above both system floors", () =>
         {
             const ulong reserve = 512 * ResourcePolicy.MiB;
             var exact = Sample(policy.CommitFloor + reserve, policy.PhysicalFloor + reserve);
-            Admission Check(MemorySnapshot sample, ulong cap = 2 * gib, ulong? physical = null, ulong? commit = null) =>
+            ToolMemoryDecision Check(MemorySnapshot sample, ulong cap = 2 * gib, ulong? physical = null, ulong? commit = null) =>
                 ToolMemoryPolicy.Check(sample, cap, gib, null, null, physical ?? policy.PhysicalFloor, commit ?? policy.CommitFloor);
             Assert(Check(exact).Allowed, "exact growth margin denied");
             Assert(!Check(exact with { Available = exact.Available - 1 }).Allowed, "physical growth consumed the floor");
             Assert(!Check(exact with { CommitAvailable = exact.CommitAvailable - 1 }).Allowed, "commit growth consumed the floor");
-            Assert(!Check(exact, 4 * gib).Allowed, "larger Job did not retain its larger growth margin");
-            Assert(Check(Sample(policy.CommitFloor + gib, policy.PhysicalFloor + gib), 4 * gib).Allowed, "larger margin did not recover");
+            foreach (var cap in new[] { 2 * gib, 4 * gib, 6 * gib })
+            {
+                Assert(Check(exact, cap).Allowed, "larger Job raised the system growth reserve");
+                Assert(!Check(exact with { Available = exact.Available - 1 }, cap).Allowed, "larger Job bypassed physical floor growth");
+                Assert(!Check(exact with { CommitAvailable = exact.CommitAvailable - 1 }, cap).Allowed, "larger Job bypassed commit floor growth");
+                var itemReserve = Math.Max(reserve, cap / 4);
+                Assert(ToolMemoryPolicy.Check(exact, cap, cap - itemReserve, null, null, policy.PhysicalFloor, policy.CommitFloor).Allowed, "exact task reserve denied");
+                Assert(ToolMemoryPolicy.Check(exact, cap, cap - itemReserve + 1, null, null, policy.PhysicalFloor, policy.CommitFloor) is { Status: ToolMemoryStatus.JobPressure, Retryable: true }, "larger task reserve weakened");
+            }
             Assert(!Check(exact, physical: ulong.MaxValue).Allowed && !Check(exact, commit: ulong.MaxValue).Allowed, "floor arithmetic overflow allowed a tool");
             Assert(Check(exact).Allowed, "healthy tools remained blocked after pressure");
         });
@@ -129,7 +168,7 @@ internal static class MemoryAdmissionChecks
         {
             using var job = new Job("Local\\AL-guard-" + Guid.NewGuid().ToString("N"), 2 * gib);
             using var guard = new OmpMemoryGuard(job, null, 1, 1);
-            bool Query()
+            (bool Allowed, string? Code, bool Retryable) Query()
             {
                 using var pipe = new NamedPipeClientStream(".", guard.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
                 using var timeout = new CancellationTokenSource(3000);
@@ -138,14 +177,14 @@ internal static class MemoryAdmissionChecks
                 using var reader = new StreamReader(pipe);
                 var text = reader.ReadLineAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
                 using var result = JsonDocument.Parse(text!);
-                return result.RootElement.GetProperty("allowed").GetBoolean();
+                return (result.RootElement.GetProperty("allowed").GetBoolean(), result.RootElement.GetProperty("code").GetString(), result.RootElement.GetProperty("retryable").GetBoolean());
             }
-            Assert(Query(), "healthy kernel counters did not allow a tool");
+            Assert(Query() == (true, "Ready", false), "healthy kernel counters did not allow a tool");
             job.SetMemoryLimit(256 * ResourcePolicy.MiB);
-            Assert(!Query(), "low kernel headroom allowed a tool");
+            Assert(Query() == (false, "JobPressure", true), "low kernel headroom did not report retryable pressure");
             Assert(guard.LastDecision is { Allowed: false }, "denial not exposed to the pane receipt publisher");
             job.SetMemoryLimit(2 * gib);
-            Assert(Query(), "recovered kernel headroom did not allow a tool");
+            Assert(Query() == (true, "Ready", false), "recovered kernel headroom did not allow a tool");
             Assert(guard.LastDecision is { Allowed: true }, "recovered tool check did not clear the denial");
         });
         RunHandshakeChecks(test, temp);

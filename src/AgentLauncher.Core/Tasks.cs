@@ -75,8 +75,9 @@ public sealed class TaskCard
         if (Priority is < 0 or > 100) throw new InvalidDataException("优先级超出范围。");
         if (Resource is { } resource)
         {
-            if (resource.Mode is not ("conservative" or "practical" or "custom")) throw new InvalidDataException("任务资源模式无效。");
-            if (resource.JobMemoryLimit == 0 || resource.PlanningBytes == 0) throw new InvalidDataException("任务资源额度无效。");
+            if (resource.Mode is not (ResourcePolicy.UnlimitedMode or "conservative" or "practical" or "custom")) throw new InvalidDataException("任务资源模式无效。");
+            if (resource.Mode != ResourcePolicy.UnlimitedMode && (resource.JobMemoryLimit == 0 || resource.PlanningBytes == 0)) throw new InvalidDataException("任务资源额度无效。");
+            if (resource.CpuRate is < ResourcePolicy.MinCpuRate or > ResourcePolicy.MaxCpuRate) throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
         }
         QuickLaunch?.Validate();
     }
@@ -256,7 +257,7 @@ public static class TaskBookOps
     public static TaskCard Create(TaskBook book, string name, string project, string agentId, AgentProfile profile, string description, IEnumerable<string> acceptance, string directoryMode, ResourceSettings? resource, int priority)
     {
         EnsureTaskCapacity(book,1);
-        if (!Agents.IsSupported(agentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(agentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var task = new TaskCard
         {
             Id = Guid.NewGuid(), Revision = 1, Name = (name ?? "").Trim(), Project = (project ?? "").Trim(), AgentId = agentId, Profile = profile.Copy(),
@@ -334,7 +335,7 @@ public static class TaskBookOps
     {
         var task = book.Tasks.SingleOrDefault(candidate => candidate.Id == taskId) ?? throw new InvalidDataException("任务不存在。");
         if (task.Archived) throw new InvalidDataException("请先从归档恢复任务，再加入队列。");
-        if (!Agents.IsSupported(task.AgentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(task.AgentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         if (!QueuePolicy.CanEnqueue(book.Queue, taskId)) throw new InvalidDataException("该任务已在队列中。");
         if (book.Queue.Count >= TaskSchema.MaxQueueEntries) throw new InvalidDataException("队列已满。");
         if (programFingerprint.Length != 64) throw new InvalidDataException("程序指纹无效，请重新检查 Agent。");
@@ -350,12 +351,17 @@ public static class TaskBookOps
         }
         if (command.Executable.Length == 0 || command.Arguments.Any(argument => argument.Contains('\0'))) throw new InvalidDataException("任务命令无效，请重新检查 Agent。");
         task.Validate();
+        // A new enqueue is new execution intent. Keep already-frozen queue entries and task history intact.
+        var resource = (task.Resource ?? new ResourceSettings()).Copy();
+        resource.Mode = ResourcePolicy.UnlimitedMode;
+        resource.Pool = ResourcePolicy.PoolIndependent;
+        resource.PoolMemoryLimit = null;
         var entry = new QueueEntry
         {
             Id = Guid.NewGuid(), TaskId = taskId, TaskRevision = task.Revision, Priority = task.Priority, Sequence = checked(book.NextSequence + 1),
             EnqueuedAt = DateTimeOffset.UtcNow, Project = task.Project, AgentId = task.AgentId,
             Command = command with { Arguments = [.. command.Arguments] }, ProgramFingerprint = programFingerprint,
-            DirectoryMode = task.DirectoryMode, Resource = (task.Resource ?? new ResourceSettings()).Copy(), DependsOn = [.. task.DependsOn],
+            DirectoryMode = task.DirectoryMode, Resource = resource, DependsOn = [.. task.DependsOn],
             ResumeOf = resumeOf, SessionRef = session, QuickLaunch = task.QuickLaunch
         };
         book.NextSequence = entry.Sequence;
@@ -379,7 +385,7 @@ public static class TaskBookOps
         EnsureAttemptCapacity(book);
         if (book.Attempts.Count(run => !run.Terminal) >= book.MaxRunning) throw new InvalidDataException("并发上限已满，稍后再试。");
         if (book.Attempts.Any(run => run.AttemptId == attemptId)) throw new InvalidDataException("尝试身份重复。");
-        if (!Agents.IsSupported(entry.AgentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(entry.AgentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var queued = book.Queue.SingleOrDefault(candidate => candidate.Id == entry.Id) ?? throw new InvalidDataException("队列项已被移除，不能再次派发。");
         if (queued.Deferred) throw new InvalidDataException("该排队项已暂缓，不能派发。");
         if (!SameIntent(queued, entry)) throw new InvalidDataException("队列项已变化，请重新确认。");

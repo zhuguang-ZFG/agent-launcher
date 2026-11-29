@@ -21,11 +21,17 @@ public partial class MainWindow
         var originalReadOnly = readOnly; var originalQueue = queueEnabled; var originalScope = queueScopeTaskIds;
         var originalSessionExpanded = SessionExpander.IsExpanded; var originalTaskExpanded = TaskExpander.IsExpanded;
         var originalEmbeddedVisibility = EmbeddedPanel.Visibility; var originalEmbeddedTab = EmbeddedTabs.SelectedItem;
+        var originalManagement = showingManagement;var originalMode = windowMode;
         var terminalId = Guid.NewGuid();
         var wasPolling = timer.IsEnabled; var wasPumping = taskTimer.IsEnabled;
         timer.Stop(); taskTimer.Stop();
         await saveTask;
         var diskBefore = File.Exists(configPath) ? File.ReadAllBytes(configPath) : null;
+        async Task ShowProjectsAsync()
+        {
+            if (ReturnToProjectsButton.IsVisible) ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        }
         try
         {
             var initialWindowState = WindowState; var initiallyActive = IsActive; var initiallyVisible = IsVisible;
@@ -52,13 +58,16 @@ public partial class MainWindow
             status = new(true, "navigation fixture", [new() { Plan = new(attemptId, Guid.NewGuid(), 1, "接口服务", Store.Root, PhysicalDirectory.Workspace(Store.Root), false, new("cmd.exe", ["SECRET-COMMAND-ARG"], "exe"), ResourcePolicy.AgentBudget), State = "Started" }]);
             taskBook = new() { Tasks = [new() { Id = taskId, Name = "界面检查", Project = Store.Root }], Queue = [new() { Id = queueId, TaskId = taskId, Project = Store.Root, Sequence = 1 }] };
             queueEnabled = false; queueScopeTaskIds = null;
-            ErrorText.Text = ""; ApplyTheme(); Render(); RenderTasks(); RenderMonitorStatus();
+            windowMode = MainWindowMode.StartPage;
+            ErrorText.Text = ""; ApplyTheme(); Render(); RenderTasks(); RenderMonitorStatus();await ShowProjectsAsync();
             var actions = BuildQuickActions();
             check("UX10 quick actions include stable identities without command arguments", actions.Select(a => a.Id).Distinct().Count() == actions.Length && actions.Any(a => a.Id == "session:" + attemptId) && actions.Any(a => a.Id == "queue:" + queueId) && actions.All(a => !a.Detail.Contains("SECRET") && !a.Title.Contains("SECRET")));
             var configuredProject = config.Draft.Project;
             ProjectPath.Text = Path.Combine(Store.Root, "unconfirmed-path");
             NavigateToSlot(config.Draft.Slots[1].Id);
-            check("UX10 switching Agent preserves pending project input and selection flags", selectedSlotId == config.Draft.Slots[1].Id && ProjectPath.Text.EndsWith("unconfirmed-path") && config.Draft.Project == configuredProject && !config.Draft.Slots[1].Enabled);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check("UX10 switching Agent opens management while preserving pending project input and selection flags", LegacyWorkspace.IsVisible && ReturnToProjectsButton.IsVisible && !StartPagePanel.IsVisible
+                && selectedSlotId == config.Draft.Slots[1].Id && ProjectPath.Text.EndsWith("unconfirmed-path") && config.Draft.Project == configuredProject && !config.Draft.Slots[1].Enabled);
             rendering = true; ProjectPath.Text = configuredProject; rendering = false;
             var revision = config.Draft.Revision;
             var terminalCard = new TerminalCard();
@@ -71,9 +80,11 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
             var focusedElement = Keyboard.FocusedElement as FrameworkElement;
             var sessionRecord = ActiveSessions.Children.OfType<FrameworkElement>().FirstOrDefault(item => Equals(item.Tag, attemptId));
+            check("UX10 session navigation opens the management surface for its exact record", LegacyWorkspace.IsVisible && ReturnToProjectsButton.IsVisible && !StartPagePanel.IsVisible && sessionRecord is { IsVisible: true });
+            await ShowProjectsAsync();
             var moreButton = FindLogical(this).OfType<Button>().First(b => Equals(b.Content, "更多") && b.IsVisible);
-            var moreHeaders = ((moreButton.ContextMenu as ContextMenu)?.Items.OfType<MenuItem>().Select(item => item.Header as string).ToArray()) ?? [];
-            moreButton.ContextMenu!.Items.OfType<MenuItem>().Single(item => item.Header as string == "运行历史与导出").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            var moreHeaders = ReviewMenuItems(moreButton.ContextMenu).Select(item => item.Header as string).ToArray();
+            ReviewMenuItems(moreButton.ContextMenu).Single(item => item.Header as string == "运行历史与导出").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Window? historyWindow=null;
             for(var i=0;i<50 && historyWindow is null;i++)
             {
@@ -94,16 +105,19 @@ public partial class MainWindow
             EmbeddedTabs.SelectedItem = null; EmbeddedTabs.SelectedItem = terminalTab;
             queueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-            check("UX10 rail queue navigation never dispatches or edits the queue", QueueList.Children.OfType<FrameworkElement>().Any(item => Equals(item.Tag, queueId)) && !queueEnabled && taskBook.Queue.Count == 1 && config.Draft.Revision == revision);
+            check("UX10 rail queue navigation opens management without dispatching or editing the queue", LegacyWorkspace.IsVisible && ReturnToProjectsButton.IsVisible && !StartPagePanel.IsVisible
+                && QueueList.Children.OfType<FrameworkElement>().Any(item => Equals(item.Tag, queueId)) && !queueEnabled && taskBook.Queue.Count == 1 && config.Draft.Revision == revision);
             check("UX10 queue navigation reveals the record without closing the terminal", EmbeddedPanel.Visibility == Visibility.Collapsed && embeddedViews.ContainsKey(terminalId) && !embeddedViews[terminalId].Stop.IsCancellationRequested);
             ShowEmbeddedClick(this, new());
             NavigateToSlot(config.Draft.Slots[1].Id);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-            check("UX10 Agent navigation returns from the terminal without closing it", EmbeddedPanel.Visibility == Visibility.Collapsed && selectedSlotId == config.Draft.Slots[1].Id && embeddedViews.ContainsKey(terminalId) && !embeddedViews[terminalId].Stop.IsCancellationRequested);
+            check("UX10 Agent navigation opens management without closing the terminal", LegacyWorkspace.IsVisible && ReturnToProjectsButton.IsVisible && !StartPagePanel.IsVisible
+                && EmbeddedPanel.Visibility == Visibility.Collapsed && selectedSlotId == config.Draft.Slots[1].Id && embeddedViews.ContainsKey(terminalId) && !embeddedViews[terminalId].Stop.IsCancellationRequested);
             ShowEmbeddedClick(this, new());
             JumpTo(SessionExpander);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-            check("UX10 section navigation returns from the terminal without closing it", EmbeddedPanel.Visibility == Visibility.Collapsed && SessionExpander.IsExpanded && embeddedViews.ContainsKey(terminalId) && !embeddedViews[terminalId].Stop.IsCancellationRequested);
+            check("UX10 section navigation opens management without closing the terminal", LegacyWorkspace.IsVisible && ReturnToProjectsButton.IsVisible && !StartPagePanel.IsVisible
+                && EmbeddedPanel.Visibility == Visibility.Collapsed && SessionExpander.IsExpanded && embeddedViews.ContainsKey(terminalId) && !embeddedViews[terminalId].Stop.IsCancellationRequested);
             readOnly = true;
             check("UX10 command availability rechecks read-only state after snapshot", !actions.Single(a => a.Id == "project").Enabled && !actions.Single(a => a.Id.StartsWith("recent:", StringComparison.Ordinal)).Enabled);
             readOnly = false;
@@ -152,6 +166,7 @@ public partial class MainWindow
             foreach (var scale in new[] { 100, 150 })
             {
                 config.TextScalePercent = scale; ApplyTheme(); Render();
+                await ShowProjectsAsync();
                 await resize(650, 700);
                 var choosePoint = ChooseProjectButton.TranslatePoint(new Point(), this);
                 moreButton = FindLogical(this).OfType<Button>().First(b => Equals(b.Content, "更多") && b.IsVisible);
@@ -185,6 +200,7 @@ public partial class MainWindow
             EmbeddedTabs.SelectedItem = originalEmbeddedTab; EmbeddedPanel.Visibility = originalEmbeddedVisibility;
             await saveTask;
             config = originalConfig; status = originalStatus; taskBook = originalBook; selectedSlotId = originalSlot;
+            showingManagement = originalManagement;windowMode = originalMode;
             readOnly = originalReadOnly; queueEnabled = originalQueue; queueScopeTaskIds = originalScope;
             if (diskBefore is not null) File.WriteAllBytes(configPath, diskBefore);
             else if (File.Exists(configPath)) File.Delete(configPath);

@@ -6,7 +6,8 @@ internal static class ResourcePolicyChecks
 {
     public static void RunMigration(Action<string, Action> Test, string temp)
     {
-        Test("ACC-P02 v1 four-slot config loads with practical defaults and keeps user fields", () =>
+        UnlimitedResourceChecks.Run(Test);
+        Test("ACC-P02 v1 four-slot config disables memory limits and keeps user fields", () =>
         {
             var raw = """
             {"SchemaVersion":1,"Draft":{"SchemaVersion":1,"Revision":3,"Project":"","DirectoryMode":"isolated","Layout":"vertical","Slots":[{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1","Enabled":true,"AgentId":"pi","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2","Enabled":false,"AgentId":"codex","Directory":"D:\\proj\\keep","Note":"keep","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3","Enabled":false,"AgentId":"pi","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4","Enabled":false,"AgentId":"hermes","Directory":"","Note":"","Profiles":{}}]}}
@@ -21,7 +22,7 @@ internal static class ResourcePolicyChecks
             if (accepted.Draft.Slots.Count != 4) throw new Exception("slot count changed");
             if (accepted.Draft.Slots[1].Directory != @"D:\proj\keep" || accepted.Draft.Slots[1].Note != "keep") throw new Exception("user fields rewritten");
             if (accepted.Draft.Slots[1].AgentId != "codex" || accepted.Draft.Slots[0].Enabled || accepted.Draft.Slots[0].AgentId != "pi") throw new Exception("retired slot was not disabled safely");
-            if (accepted.Draft.Resource.Mode != "practical") throw new Exception("default mode is not practical");
+            if (accepted.Draft.Resource.Mode != ResourcePolicy.UnlimitedMode) throw new Exception("memory limits remained enabled");
             if (accepted.Draft.Resource.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit) throw new Exception("job cap default lost");
             if (accepted.Draft.Resource.PlanningBytes != ResourcePolicy.DefaultPlanningBytes) throw new Exception("planning default lost");
             if (accepted.Draft.Resource.CpuRate != ResourcePolicy.DefaultCpuRate) throw new Exception("cpu default changed");
@@ -222,14 +223,14 @@ internal static class ResourcePolicyChecks
             File.WriteAllText(path, original);
             var accepted = ConfigurationCompatibility.Accept(Store.Read<Configuration>(path)!);
             if (File.ReadAllText(path) != original) throw new Exception("v1 nested file overwritten");
-            if (accepted.SchemaVersion != 2 || accepted.Draft.SchemaVersion != 2 || accepted.LastEdited!.SchemaVersion != 2 || accepted.Templates["alpha"].SchemaVersion != 2 || accepted.Templates["beta"].SchemaVersion != 2) throw new Exception("nested schema not upgraded");
+            if (accepted.SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion || accepted.Draft.SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion || accepted.LastEdited!.SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion || accepted.Templates["alpha"].SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion || accepted.Templates["beta"].SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion) throw new Exception("nested schema not upgraded");
             if (accepted.Draft.Slots[0].Directory != @"D:\draft" || accepted.Draft.Slots[0].Note != "draft") throw new Exception("draft fields lost");
             if (accepted.LastEdited.Slots[0].Directory != @"D:\edit" || accepted.LastEdited.DirectoryMode != "shared" || accepted.LastEdited.Slots[0].Current.Arguments[0] != "--edit") throw new Exception("LastEdited lost");
             if (accepted.Templates["alpha"].Slots[0].Note != "alpha" || accepted.Templates["beta"].Slots[0].Note != "beta" || !accepted.Templates["beta"].IsPortableTemplate || !accepted.Templates["beta"].Slots[0].RequiresDirectory) throw new Exception("templates lost");
-            if (accepted.Draft.Resource.Mode != "practical" || accepted.LastEdited.Resource.Mode != "practical" || accepted.Templates["alpha"].Resource.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit) throw new Exception("v1 nested defaults missing");
+            if (accepted.Draft.Resource.Mode != ResourcePolicy.UnlimitedMode || accepted.LastEdited.Resource.Mode != ResourcePolicy.UnlimitedMode || accepted.Templates["alpha"].Resource.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit) throw new Exception("v1 nested defaults missing");
             accepted.Templates["alpha"].Resource.Mode = "conservative";
             accepted.Templates["alpha"].Slots[0].Note = "changed";
-            if (accepted.Draft.Resource.Mode != "practical" || accepted.LastEdited.Resource.Mode != "practical" || accepted.Templates["beta"].Slots[0].Note != "beta") throw new Exception("nested objects were aliased");
+            if (accepted.Draft.Resource.Mode != ResourcePolicy.UnlimitedMode || accepted.LastEdited.Resource.Mode != ResourcePolicy.UnlimitedMode || accepted.Templates["beta"].Slots[0].Note != "beta") throw new Exception("nested objects were aliased");
         });
 
         Test("corrupt primary and backup are not silently repaired or overwritten", () =>
@@ -561,7 +562,7 @@ internal static class ResourcePolicyChecks
 
         Test("ACC-S3A05 settings and launch items reject unsupported pool combinations", () =>
         {
-            var draft = new Draft();
+            var draft = new Draft { Resource = new() { Mode = "practical" } };
             draft.Resource.Pool = "shared";
             draft.Resource.JobMemoryLimit = jobLimit;
             draft.Resource.PoolMemoryLimit = 512 * ResourcePolicy.MiB;
@@ -589,7 +590,7 @@ internal static class ResourcePolicyChecks
     public static void RunAuthorityFixes(Action<string, Action> Test)
     {
         var total = 16 * ResourcePolicy.GiB;
-        var policy = ResourcePolicy.SnapshotFor(new ResourceSettings(), total, 32 * ResourcePolicy.GiB);
+        var policy = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "practical" }, total, 32 * ResourcePolicy.GiB);
 
         var digestRoot = Path.Combine(Path.GetTempPath(), "AgentLauncher-digest-" + Guid.NewGuid().ToString("N"));
         var planDir = Path.Combine(digestRoot, "plan");
@@ -636,7 +637,7 @@ internal static class ResourcePolicyChecks
         {
             var large = 128 * ResourcePolicy.GiB;
             var commit = 400 * ResourcePolicy.GiB;
-            var settings = new ResourceSettings();
+            var settings = new ResourceSettings { Mode = "practical" };
             ResourcePolicy.ValidateSettings(settings, large, commit);
             var snapshot = ResourcePolicy.SnapshotFor(settings, large, commit);
             if (snapshot.PhysicalFloor != ResourcePolicy.DefaultPhysicalFloor(large) || snapshot.PhysicalFloor != large / 12)
@@ -695,7 +696,7 @@ internal static class ResourcePolicyChecks
             string? remoteTypeError = null;
             try { ResourcePolicy.ValidateLaunchItem(remote with { RemoteExecution = remote.RemoteExecution! with { AgentType = "pi" } }, policy, total); }
             catch (InvalidDataException e) { remoteTypeError = e.Message; }
-            if (remoteTypeError != "Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。") throw new Exception("retired remote Agent type did not hit its own guard: " + remoteTypeError);
+            if (remoteTypeError != "Agent 类型已移除，请选择当前受支持的本机 Agent。") throw new Exception("retired remote Agent type did not hit its own guard: " + remoteTypeError);
             string? mismatchError = null;
             try { ResourcePolicy.ValidateLaunchItem(remote with { AgentId = "codex" }, policy, total); }
             catch (InvalidDataException e) { mismatchError = e.Message; }

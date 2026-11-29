@@ -9,6 +9,9 @@ internal static class Integration
     {
         if(!(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT")??"").Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Integration requires an isolated test root.");
         Directory.CreateDirectory(Store.Root);var evidence=new List<object>();var cwd=Path.Combine(Store.Root,"项目 & spaces");Directory.CreateDirectory(cwd);
+        // These scenarios deliberately exercise retained capped plans; new-launch defaults are covered separately.
+        Configuration LegacyConfiguration(){var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";return config;}
+        Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         Process Start(string mode,Guid id)
         {
             var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add(mode);start.ArgumentList.Add(id.ToString());
@@ -67,7 +70,7 @@ internal static class Integration
                 Assert(items.All(item=>File.Exists(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim"))),"one or more pane claims are missing");
                 Assert(items.All(item=>Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{Phase:"Finished",ExitCode:0}),"not every pane completed after the shared release");
             }
-            finally { Store.Save(Store.FilePath("configuration.json"),original??new Configuration()); }
+            finally { Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration()); }
         }
         async Task TerminalPair()
         {
@@ -308,7 +311,7 @@ time.sleep(2)
                 }
             }
             }
-            finally{try{Store.Save(Store.FilePath("configuration.json"),original??new Configuration());}catch{}}
+            finally{try{Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration());}catch{}}
         });
         await Test("Shared pool memory recovery note tracks commit fall and rebound across panes",async()=>{
             var readyA=Path.Combine(Store.Root,"pool-pressure.ready.a");var readyB=Path.Combine(Store.Root,"pool-pressure.ready.b");
@@ -461,7 +464,7 @@ else:
                 }
             }
             }
-            finally{try{Store.Save(Store.FilePath("configuration.json"),original??new Configuration());}catch{}}
+            finally{try{Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration());}catch{}}
         });
         await Test("P04 begin rechecks complete resource policy without consuming grant",async()=>{
             var type=System.Reflection.Assembly.LoadFrom(Store.WorkerPath.Replace(".exe",".dll",StringComparison.OrdinalIgnoreCase)).GetType("AgentLauncher.Worker.Monitor",true)!;
@@ -737,33 +740,143 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             Assert(report.Ok,"status unreadable with large terminal history: "+report.Message);
             Assert(report.Entries!.Count(e=>Store.IsTerminal(e))<40,"terminal history not byte-bounded");
         });
+        T? ObserveRecoveryFile<T>(string path)
+        {
+            // Store publishes closed files atomically. Observation must not contend for its 2 s writer mutex.
+            try
+            {
+                using var stream=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+                if(stream.Length>8*1024*1024)throw new InvalidDataException("fixture record exceeds the read bound");
+                return JsonSerializer.Deserialize<T>(stream,Store.Json);
+            }
+            catch(IOException error)when((error.HResult&0xffff) is 2 or 3 or 32 or 33){return default;}
+        }
+        async Task<Receipt> WaitRecoveryReady(LaunchItem item,string ready,int milliseconds)
+        {
+            var watch=Stopwatch.StartNew();Receipt? receipt=null;
+            while(watch.ElapsedMilliseconds<milliseconds)
+            {
+                receipt=ObserveRecoveryFile<Receipt>(Store.ReceiptPath(item.Id));
+                var marker=ObserveRecoveryFile<JsonElement?>(ready);
+                if(receipt is{Phase:"Started"}&&marker is{} value&&value.GetProperty("Pid").GetInt32()==receipt.Pid)return receipt;
+                await Task.Delay(50);
+            }
+            throw new IOException("fixture readiness not confirmed; phase="+receipt?.Phase);
+        }
+        Process PinRecoveryChild(Receipt receipt)
+        {
+            var child=Process.GetProcessById(receipt.Pid);
+            try
+            {
+                _=child.Handle;
+                Assert(!child.HasExited&&child.StartTime.ToFileTimeUtc()==receipt.ProcessTime&&StringComparer.OrdinalIgnoreCase.Equals(child.MainModule?.FileName,Environment.ProcessPath),"fixture child identity changed");
+                return child;
+            }
+            catch{child.Dispose();throw;}
+        }
+        async Task CrashRecoveryMonitor()
+        {
+            var path=Store.FilePath("monitor-pid.json");var pid=ObserveRecoveryFile<int>(path);
+            Assert(pid>0,"isolated monitor PID missing");
+            using var monitor=Process.GetProcessById(pid);_=monitor.Handle;
+            var started=monitor.StartTime.ToUniversalTime();var recorded=File.GetLastWriteTimeUtc(path);
+            Assert(!monitor.HasExited&&StringComparer.OrdinalIgnoreCase.Equals(monitor.MainModule?.FileName,Store.WorkerPath)
+                &&recorded>=started&&recorded-started<TimeSpan.FromSeconds(30)&&ObserveRecoveryFile<int>(path)==pid,"isolated monitor identity changed");
+            monitor.Kill();await monitor.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        async Task<ControlEntry?> WaitRecoverySettled(Guid attempt,Process? runner=null)
+        {
+            var watch=Stopwatch.StartNew();ControlEntry? entry=null;
+            while(watch.Elapsed<TimeSpan.FromSeconds(8))
+            {
+                var timeLeft=TimeSpan.FromSeconds(8)-watch.Elapsed;if(timeLeft<=TimeSpan.Zero)break;
+                using var remaining=new CancellationTokenSource(timeLeft);
+                var status=await Ipc.SendAsync(new("status",Guid.NewGuid()),remaining.Token);
+                entry=status.Entries?.SingleOrDefault(value=>value.Plan.Id==attempt);
+                if(entry?.State=="Settled"&&(runner is null||runner.HasExited))return entry;
+                await Task.Delay(100);
+            }
+            return entry;
+        }
+        async Task CleanupRecovery(LaunchItem item,Process? runner,string release)
+        {
+            File.WriteAllText(release,"release");
+            try
+            {
+                var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
+                if(runner is null){var revoked=await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:item.Id));Assert(revoked.Ok,revoked.Message);return;}
+                var settled=await WaitRecoverySettled(item.Id,runner);
+                if(settled is null||Store.IsTerminal(settled))return;
+                throw new IOException("fixture did not drain after release: "+settled.State);
+            }
+            catch(Exception cleanupError)
+            {
+                evidence.Add(new{name="recovery-fixture-cleanup",attempt=item.Id,error=cleanupError.ToString()});
+                // A failed assertion must not leave this attempt's child holding the following tests' budget.
+                try
+                {
+                    using var job=new Job(Store.JobName(item.Id),openOnly:true);
+                    foreach(var pid in job.Members())
+                    {
+                        Process child;try{child=Process.GetProcessById(pid);}catch(ArgumentException){continue;}
+                        using(child)
+                        {
+                            _=child.Handle;if(child.HasExited)continue;
+                            Native.Check(Native.IsProcessInJob(child.Handle,job.Handle,out var member));Assert(member,"fixture cleanup identity changed");
+                            Native.Check(Native.TerminateProcess(child.Handle,1));await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                        }
+                    }
+                }
+                catch(System.ComponentModel.Win32Exception error)when(error.NativeErrorCode==2){}
+                if(runner is not null&&!runner.HasExited){runner.Kill();await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));}
+                var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
+                var settled=await WaitRecoverySettled(item.Id);
+                Assert(settled is null||Store.IsTerminal(settled),"recovery fixture cleanup left a non-terminal attempt");
+                throw;
+            }
+        }
         await Test("R13 monitor restart preserves running process and reconciles",async()=>{
-            var item=Item("survive",["--hold","4500"]);var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);
-            using var runner=Start("run",item.Id);
-            Receipt? receipt=null;for(var i=0;i<20;i++){await Task.Delay(100);receipt=Store.Read<Receipt>(Store.ReceiptPath(item.Id));if(receipt?.Phase=="Started")break;}
-            Assert(receipt?.Phase=="Started","child not started");
-            // Only kill the isolated monitor identified by this test root's recorded PID.
-            var pid=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var monitor=Process.GetProcessById(pid)){monitor.Kill();await monitor.WaitForExitAsync();}
-            using(var child=Process.GetProcessById(receipt!.Pid))Assert(!child.HasExited,"child died with monitor");
-            var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
-            await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));var status=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(status.Entries!.Single(e=>e.Plan.Id==item.Id).State=="Settled","did not reconcile completion");
+            var ready=Store.FilePath("monitor-recovery.ready");var release=Store.FilePath("monitor-recovery.release");
+            var folder=Directory.CreateDirectory(Store.FilePath("monitor-recovery-project")).FullName;
+            var item=Item("survive",["--pane-ready",ready,release]) with{Cwd=folder,Workspace=PhysicalDirectory.Workspace(folder)};
+            Process? runner=null;var reserved=false;
+            try
+            {
+                var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);reserved=true;
+                runner=Start("run",item.Id);
+                var receipt=await WaitRecoveryReady(item,ready,2000);using var child=PinRecoveryChild(receipt);
+                await CrashRecoveryMonitor();Assert(!child.HasExited,"child died with monitor");
+                var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
+                Assert(!child.HasExited,"child died before explicit release after monitor restart");
+                File.WriteAllText(release,"release");
+                var settled=await WaitRecoverySettled(item.Id,runner);
+                Assert(runner.HasExited&&runner.ExitCode==0&&settled?.State=="Settled","did not reconcile completion");
+            }
+            catch(Exception error){evidence.Add(new{name="R13 monitor-recovery-failure",attempt=item.Id,error=error.ToString()});throw;}
+            finally{try{if(reserved)await CleanupRecovery(item,runner,release);}finally{runner?.Dispose();}}
         });
         await Test("UX12 custody survives both runner and monitor loss without releasing a live process",async()=>
         {
-            var item=Item("custody-recovery",["--hold","4500"]);var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);
-            using var runner=Start("run",item.Id);Receipt? receipt=null;
-            for(var i=0;i<50;i++){receipt=Store.Read<Receipt>(Store.ReceiptPath(item.Id));if(receipt?.Phase=="Started")break;await Task.Delay(100);}
-            Assert(receipt?.Phase=="Started","fixture never started");
-            Assert(File.Exists(Store.FilePath($"attempts/{item.Id:N}/baseline.json")),"runner omitted launch baseline evidence");
-            runner.Kill();await runner.WaitForExitAsync();
-            var pid=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var monitor=Process.GetProcessById(pid)){monitor.Kill();await monitor.WaitForExitAsync();}
-            using(var child=Process.GetProcessById(receipt!.Pid))Assert(!child.HasExited,"crash ended the Agent");
-            using(var retained=new Job(Store.JobName(item.Id),openOnly:true))Assert(retained.Members().Contains(receipt!.Pid),"custody lost live item handle");
-            var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
-            var live=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(!Store.IsTerminal(live.Entries!.Single(e=>e.Plan.Id==item.Id)),"live process released");
-            ControlEntry? settled=null;
-            for(var i=0;i<80;i++){var current=await Ipc.SendAsync(new("status",Guid.NewGuid()));settled=current.Entries?.SingleOrDefault(e=>e.Plan.Id==item.Id);if(settled?.State=="Settled")break;await Task.Delay(100);}
-            Assert(settled?.State=="Settled"&&settled.ExitCode is null,"drained recovered job did not settle honestly");
+            var ready=Store.FilePath("custody-recovery.ready");var release=Store.FilePath("custody-recovery.release");
+            var folder=Directory.CreateDirectory(Store.FilePath("custody-recovery-project")).FullName;
+            var item=Item("custody-recovery",["--pane-ready",ready,release]) with{Cwd=folder,Workspace=PhysicalDirectory.Workspace(folder)};
+            Process? runner=null;var reserved=false;
+            try
+            {
+                var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);reserved=true;
+                runner=Start("run",item.Id);var receipt=await WaitRecoveryReady(item,ready,5000);using var child=PinRecoveryChild(receipt);
+                Assert(File.Exists(Store.FilePath($"attempts/{item.Id:N}/baseline.json")),"runner omitted launch baseline evidence");
+                runner.Kill();await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));await CrashRecoveryMonitor();
+                Assert(!child.HasExited,"crash ended the Agent");
+                using(var retained=new Job(Store.JobName(item.Id),openOnly:true))Assert(retained.Members().Contains(receipt.Pid),"custody lost live item handle");
+                var restored=await Ipc.EnsureMonitorAsync();Assert(restored.Ok,restored.Message);
+                var live=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(!Store.IsTerminal(live.Entries!.Single(e=>e.Plan.Id==item.Id)),"live process released");
+                Assert(!child.HasExited,"fixture lost its exact live process before release");File.WriteAllText(release,"release");
+                var settled=await WaitRecoverySettled(item.Id);
+                Assert(settled?.State=="Settled"&&settled.ExitCode is null,"drained recovered job did not settle honestly");
+            }
+            catch(Exception error){evidence.Add(new{name="UX12 custody-recovery-failure",attempt=item.Id,error=error.ToString()});throw;}
+            finally{try{if(reserved)await CleanupRecovery(item,runner,release);}finally{runner?.Dispose();}}
         });
         foreach(var phase in new[]{"SpawnIntent","CreatedSuspended","Started"})
         await Test("R13 crash at "+phase,async()=>{
@@ -809,26 +922,23 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             try{await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"unsupported preparation record accepted");}catch(IOException e){Assert(e.Message.Contains("版本不支持"),e.Message);}
             Assert(File.ReadAllBytes(prepPath).SequenceEqual(unsupported),"unsupported preparation record was rewritten");
         });
-        await Test("F09/R23 remote sync endpoints follow their isolated worktrees",async()=>{
+        await Test("F09/R23 retired remote preparation refuses before worktrees while legacy mapping remains readable",async()=>{
             var repo=Path.Combine(Store.Root,"tiny-repo");
             var host=new RemoteHost(Guid.NewGuid(),"test","first.invalid",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen,MemoryLimitMib:2048);
             var config=new Configuration{RemoteHosts=[host]};
             var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/two"}]};
             var preparer=new WorkspacePreparer();
-            var plans=await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);
-            Assert(plans.Count==2&&plans[0].Cwd!=plans[1].Cwd&&plans.All(p=>p.RemoteExecution?.WorkspaceSync?.LocalPath==p.Cwd&&p.Cwd!=PhysicalDirectory.Resolve(repo).Path),"remote sync escaped the prepared checkout");
-            Assert(plans.All(p=>p.RemoteExecution!.MemoryLimitBytes==2L*1024*1024*1024),"主机 MiB 上限未换算为字节写入计划");
-            config.RemoteHosts[0]=host with{Address="second.invalid"};
-            var replay=await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);
-            Assert(replay.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd))&&replay.All(p=>p.RemoteExecution is {Host:"second.invalid"}&&p.RemoteExecution.WorkspaceSync?.LocalPath==p.Cwd),"replay used stale host or endpoint");
-            draft.Slots[1].RemoteDirectory="/work/one";
-            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);throw new Exception("isolated slots accepted a shared remote endpoint");}
-            catch(IOException e){Assert(e.Message.Contains("远程目录"),e.Message);}
-            // 三台同权（§88）：同步模式 None 等同于互相断开，启动准备必须拒收。
-            var noneHost=host with{WorkspaceSyncMode=WorkspaceSyncMode.None};
-            var noneDraft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=noneHost.Id,RemoteDirectory="/work/none"}]};
-            try{await preparer.PrepareAsync(noneDraft,_=>{},_=>Task.FromResult(false),default,configuration:new Configuration{RemoteHosts=[noneHost]});throw new Exception("sync mode None was accepted for launch");}
-            catch(IOException e){Assert(e.Message.Contains("同权"),e.Message);}
+            var before=JsonSerializer.Serialize(new{config,draft},Store.Json);
+            var priorRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
+            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);throw new Exception("retired remote preparation was accepted");}
+            catch(IOException e){Assert(e.Message==ExecutionSupport.LocalOnlyMessage,e.Message);}
+            Assert(before==JsonSerializer.Serialize(new{config,draft},Store.Json),"retirement rewrote legacy remote metadata");
+            Assert(priorRecords.SetEquals(Directory.GetFiles(Store.FilePath("preparations"),"*.json")),"retired preparation created worktree authority");
+            var localMapping=Path.Combine(repo,"legacy checkout");
+            Assert(RemoteWorkspaceMappingHelper.DeriveRemoteDirectory(localMapping)=="~/work/legacy-checkout","legacy project mapping changed");
+            Assert(RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("/work/one")&&RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("~/work/two")&&!RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("relative"),"legacy directory validation changed");
+            var arguments=RemoteWorkspaceMappingHelper.BuildSyncArguments(localMapping,host,"/work/one",dryRun:true);
+            Assert(arguments.Contains("--dry-run")&&!arguments.Contains("--delete")&&arguments[^1]=="root@first.invalid:/work/one/", "read-only legacy mapping changed or gained delete authority");
         });
         var validationDraft=new Draft{Project=cwd,DirectoryMode="shared"};
         for(var i=0;i<validationDraft.Slots.Count;i++){var slot=validationDraft.Slots[i];slot.Enabled=i is 1 or 3;slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};}
@@ -914,7 +1024,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         await Test("Terminal two panes exact child cwd and arguments",TerminalPair);
         await Test("Terminal six panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
         await Test("ACC-S3B01 shared pool bills once, keeps kernel caps and launches on a root-pool-item chain",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -948,10 +1058,10 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
                 File.WriteAllText(release,"1");Assert(factory.Process.WaitForExit(5000),"small pool factory did not exit");
             }
             await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:items[1].Id));
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         await Test("ACC-S3B02 a pool with a direct member keeps its handle and budget after item entries finish",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -988,13 +1098,13 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             }
             Assert(released,"pool was not released after its last member exited");
             var final=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(final.AdmissionBlockedReason?.Contains("资源池")!=true,"pool hold persisted after release: "+final.AdmissionBlockedReason);
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
             var pid=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var stale=Process.GetProcessById(pid)){stale.Kill();stale.WaitForExit(5000);}
             var restarted=await Ipc.EnsureMonitorAsync();Assert(restarted.Ok,restarted.Message);
             var after=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(after.AdmissionBlockedReason?.Contains("账本")!=true,"retired pool broke the ledger across restart: "+after.AdmissionBlockedReason);
         });
         await Test("ACC-S3B03 custody retains a surviving pool across crash and releases after proven drain",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -1034,14 +1144,14 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             }
             var current=Store.Read<Ledger>(Store.FilePath("control.json"))!;
             Assert(current.Pools.All(p=>p.Id!=poolId)&&cleared,"custody did not permit proven retirement after direct member drained");
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         await Test("ACC-S3B04 the real preparation path assigns one shared pool and launches through reserve",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var slotA=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-a",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
             var slotB=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-b",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
-            var draft=new Draft{SchemaVersion=2,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
+            var draft=new Draft{SchemaVersion=ConfigurationCompatibility.CurrentSchemaVersion,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
             var preparer=new WorkspacePreparer(config.WorktreeDirectory);
             var plans=(await Task.Run(()=>preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(true),CancellationToken.None))).ToArray();
             var batchPool=plans.Length==2?plans[0].PoolId:null;
@@ -1069,7 +1179,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var settled=false;for(var i=0;i<60&&!settled;i++){var status=await Ipc.SendAsync(new("status",Guid.NewGuid()));settled=status.Entries?.Any(e=>e.Plan.Id==plans[0].Id&&e.State=="Settled")==true;if(!settled)await Task.Delay(100);}
             Assert(settled,"prepared shared item never settled");
             await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:plans[1].Id));
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         var monitorId=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var monitor=Process.GetProcessById(monitorId)){monitor.Refresh();evidence.Add(new{name="idle-monitor-memory",privateBytes=monitor.PrivateMemorySize64,workingSet=monitor.WorkingSet64});}
         await Ipc.EnsureMonitorAsync();await WorkspaceReviewChecks.RunAsync(Test,cwd);

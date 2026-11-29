@@ -491,7 +491,7 @@ internal static class ObserverRunner
                 Workspace: PhysicalDirectory.Workspace(fixture.Directory), Shared: false,
                 Command: new CommandSpec(options.RunnerExecutable, arguments.ToArray(), "soak"),
                 Budget: ResourcePolicy.DefaultJobMemoryLimit, Kind: "agent",
-                PlanningBytes: ResourcePolicy.DefaultPlanningBytes);
+                PlanningBytes: ResourcePolicy.DefaultPlanningBytes, AgentId: "omp");
             return new PlannedItem(item, stateDirectory, stopFile, resultFile);
         }
 

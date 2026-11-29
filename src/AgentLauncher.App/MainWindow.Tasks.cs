@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -44,6 +44,7 @@ public partial class MainWindow
             taskLoadError = e.Message;
             ErrorText.Text = "任务文件无法读取，队列已停用，不会覆盖原文件。\n" + e.Message;
         }
+        await RefreshRetryableAttemptsAsync();
         RenderTasks();
     }
 
@@ -55,6 +56,7 @@ public partial class MainWindow
         {
             taskBook = await Task.Run(() => taskStore.Update(expected, change));
             ErrorText.Text = "";
+            await RefreshRetryableAttemptsAsync();
             RenderTasks();
             return true;
         }
@@ -62,6 +64,7 @@ public partial class MainWindow
         {
             ErrorText.Text = failure + "：" + e.Message;
             try { taskBook = await Task.Run(taskStore.Load); taskLoadError = ""; } catch (Exception reload) when (reload is IOException or JsonException or InvalidDataException) { taskBook = null; taskLoadError = reload.Message; }
+            await RefreshRetryableAttemptsAsync();
             RenderTasks();
             return false;
         }
@@ -70,7 +73,7 @@ public partial class MainWindow
     private void RenderTasks()
     {
         renderingTasks = true;
-        try { RenderTaskCards(); } finally { renderingTasks = false; UpdateQuickQueueButton(); RenderSessions(); RenderRail(); }
+        try { RenderTaskCards(); } finally { renderingTasks = false; UpdateQuickQueueButton(); RenderSessions(); RenderRail(); UpdateLaunch(); }
     }
 
     private void RenderTaskCards()
@@ -261,14 +264,14 @@ public partial class MainWindow
     }
 
     private AgentProfile ConfiguredTaskProfile(string agentId) =>
-        config.Draft.Slots.OrderByDescending(slot => slot.Enabled && slot.AgentId == agentId)
+        config.Draft.Slots.Where(slot => !IsRemoteSlot(slot)).OrderByDescending(slot => slot.Enabled && slot.AgentId == agentId)
             .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0))?.Copy() ?? new();
 
     private async Task NewTaskAsync()
     {
         if (taskBook is null) { ErrorText.Text = taskLoadError; return; }
         if (taskBook.Tasks.Count(task => !task.Archived) >= TaskSchema.MaxTasks) { ErrorText.Text = "活动任务已达 200 张，请用任务卡片的「归档」释放名额；历史会保留。"; return; }
-        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && Agents.IsSupported(slot.AgentId))?.AgentId ?? "omp";
+        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "omp";
         await EditTaskFormAsync(null, agent, ConfiguredTaskProfile(agent));
     }
 
@@ -368,7 +371,7 @@ public partial class MainWindow
             return;
         }
         if (!await UpdateTasksAsync(book => TaskBookOps.Enqueue(book, id, command, fingerprint), "入队失败")) return;
-        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；关闭窗口不会结束已启动的进程。";
+        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；关闭启动器会结束运行任务，等待项保留并暂停。";
         if (queueEnabled) await PumpQueueAsync();
     }
 
@@ -380,7 +383,7 @@ public partial class MainWindow
         queuePumping = true;
         queueCancellation = new();
         queuePausedByRecovery = false;
-        UpdateQuickQueueButton();
+        UpdateLaunch();
         return queuePumpTask = RunQueuePumpAsync(queueCancellation);
     }
 
@@ -419,7 +422,7 @@ public partial class MainWindow
             queuePumping = false;
             queueCancellation = null;
             cancellation.Dispose();
-            UpdateQuickQueueButton();
+            UpdateLaunch();
             if (taskBook is not null) { RenderQueueEntries(taskBook); RenderRail(); }
         }
     }
@@ -466,15 +469,15 @@ public partial class MainWindow
         if (book.Attempts.Count >= TaskSchema.MaxAttempts) { QueueStatusText.Text = TaskBookOps.AttemptCapacityMessage; queueEnabled = false; taskTimer.Stop(); return; }
         try
         {
-            var ledger = await Task.Run(TaskRecoveryReader.ReadLedger, cancellationToken);
-            if (ledger?.TaskClaims.Count >= LedgerMigration.MaxTaskClaims)
-            { QueueStatusText.Text = "领取证据已达 1200 条上限，尚未准备工作目录或新增预约。迁移任务历史不会减少领取证据；请导出记录后联系维护者迁移控制账本。"; queueEnabled = false; taskTimer.Stop(); return; }
+            // ReadLedger validates the complete claim archive before any workspace preparation.
+            // The authority moves old claims to immutable segments when the bounded active set fills.
+            _ = await Task.Run(TaskRecoveryReader.ReadLedger, cancellationToken);
         }
         catch (Exception e) when (e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
         { QueueStatusText.Text = "领取记录无法核对，尚未准备或预约：" + e.Message; return; }
         await RefreshAsync();
         cancellationToken.ThrowIfCancellationRequested();
-        if (status?.Ok != true || status.Memory is null) { QueueStatusText.Text = "监控状态不可用，队列暂不启动。"; return; }
+        if (status?.Ok != true) { QueueStatusText.Text = "监控状态不可用，队列暂不启动。"; return; }
         if (status.AdmissionHardBlockedReason is { Length: > 0 } blocked) { QueueStatusText.Text = "队列暂停：" + blocked; return; }
         if (book.Queue.Count == 0)
         {
@@ -492,7 +495,7 @@ public partial class MainWindow
         }
         var entry = book.Queue.Single(candidate => candidate.Id == decision.Next.EntryId);
         var task = book.Tasks.Single(candidate => candidate.Id == entry.TaskId);
-        if(!Agents.IsSupported(task.AgentId)){await HoldEntryAsync(entry,"Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code；请编辑任务改选受支持 Agent 后重新入队。");return;}
+        if(!Agents.IsSupported(task.AgentId)){await HoldEntryAsync(entry,"Agent 类型已移除，请选择当前受支持的本机 Agent；请编辑任务改选受支持 Agent 后重新入队。");return;}
         if (task.Revision != entry.TaskRevision) { await HoldEntryAsync(entry, "任务已被修改，请重新入队。"); return; }
         // The latch is global, but it only stops the entry whose own frozen settings ask for a conservative policy; a
         // practical/custom entry proceeds to prepare and is re-authorized (or refused) by the monitor's reserve.
@@ -560,8 +563,8 @@ public partial class MainWindow
         ResourcePolicySnapshot policy;
         try
         {
-            policy = ResourcePolicy.SnapshotFor(entry.Resource, status.Memory.Total, status.Memory.CommitLimit);
-            ResourcePolicy.ValidateSettings(entry.Resource, status.Memory.Total, status.Memory.CommitLimit);
+            policy = ResourcePolicy.SnapshotFor(entry.Resource, status.Memory?.Total??0, status.Memory?.CommitLimit??0);
+            ResourcePolicy.ValidateSettings(entry.Resource, status.Memory?.Total??0, status.Memory?.CommitLimit??0);
         }
         catch (Exception e) when (e is InvalidDataException or ArgumentException)
         {
@@ -571,11 +574,11 @@ public partial class MainWindow
         var forceIsolated = TaskBookOps.RequiresIsolatedWorkspace(entry);
         var pendingBudget = new BudgetItem(entry.Id, "agent", policy.PlanningBytes, policy.JobMemoryLimit,
             policy.PoolMode == ResourcePolicy.PoolShared ? entry.Id : null,
-            policy.PoolMode == ResourcePolicy.PoolShared ? policy.PoolMemoryLimit : null);
+            policy.PoolMode == ResourcePolicy.PoolShared ? policy.PoolMemoryLimit : null, Unlimited:policy.Mode==ResourcePolicy.UnlimitedMode);
         BudgetItem[] requested = forceIsolated
             ? [pendingBudget, new(Guid.Empty, "git", policy.GitPlanningBytes, policy.GitJobMemoryLimit)] : [pendingBudget];
         var reserved = ResourcePolicy.ReservedFor(status);
-        var admission = ResourcePolicy.Evaluate(status.Memory, policy, reserved, requested);
+        var admission = ResourcePolicy.Evaluate(status.Memory??MissingResourceSample(), policy, reserved, requested);
         if (admission.Kind == AdmissionKind.Deny) { await HoldEntryAsync(entry, "资源不足：" + admission.Reason); return; }
 
         var draft = new Draft
@@ -589,11 +592,15 @@ public partial class MainWindow
             Slots = [new Slot { Id = task.Id, Enabled = true, AgentId = task.AgentId, Profiles = new() { [task.AgentId] = profile } }]
         };
 
+        string terminal;
+        try{terminal=await ResolveLaunchTerminalAsync(cancellationToken);}
+        catch(Exception error)when(error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {await HoldEntryAsync(entry,"无法打开终端："+error.Message);return;}
         LaunchItem[] planned;
         try
         {
             var preparer = new WorkspacePreparer(entry.QuickLaunch?.WorktreeRoot ?? config.WorktreeDirectory);
-            var activeWorkspaces = status.Entries?.Where(candidate => !Store.IsTerminal(candidate) && candidate.Plan.Kind == "agent").Select(candidate => candidate.Plan.Workspace).ToArray() ?? [];
+            var activeWorkspaces = status.Entries?.Where(candidate => !Store.IsTerminal(candidate) && candidate.Plan.Kind == "agent" && !IsRemotePlan(candidate.Plan)).Select(candidate => candidate.Plan.Workspace).ToArray() ?? [];
             planned = (await Task.Run(() => preparer.PrepareAsync(draft, text => Dispatcher.Invoke(() => QueueStatusText.Text = text),
                 _ => Task.FromResult(false), cancellationToken, activeWorkspaces, forceIsolated, entry.QuickLaunch?.WorkspaceKey, config))).ToArray();
         }
@@ -614,12 +621,12 @@ public partial class MainWindow
         cancellationToken.ThrowIfCancellationRequested();
         await RefreshAsync();
         cancellationToken.ThrowIfCancellationRequested();
-        if (status?.Ok != true || status.Memory is null || status.AdmissionHardBlockedReason is { Length: > 0 })
+        if (status?.Ok != true || status.AdmissionHardBlockedReason is { Length: > 0 })
         { await HoldEntryAsync(entry, status?.AdmissionHardBlockedReason ?? "准备后监控状态不可用，等待重新核验。"); return; }
         if (status.AdmissionPressure && string.Equals(entry.Resource.Mode, "conservative", StringComparison.Ordinal))
         { await HoldEntryAsync(entry, PressureMessage); return; }
         reserved = ResourcePolicy.ReservedFor(status);
-        admission = ResourcePolicy.Evaluate(status.Memory, policy, reserved, [ResourcePolicy.BudgetOf(plan, plan.PoolId is null ? null : policy.PoolMemoryLimit)]);
+        admission = ResourcePolicy.Evaluate(status.Memory??MissingResourceSample(), policy, reserved, [ResourcePolicy.BudgetOf(plan, plan.PoolId is null ? null : policy.PoolMemoryLimit)]);
         if (admission.Kind == AdmissionKind.Deny) { await HoldEntryAsync(entry, "资源不足：" + admission.Reason); return; }
 
         Response reserve;
@@ -642,6 +649,7 @@ public partial class MainWindow
 
         var recorded = false;
         var submitted = false;
+        var submissionAttempted = false;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -653,17 +661,23 @@ public partial class MainWindow
             cancellationToken.ThrowIfCancellationRequested();
             QueueStatusText.Text = $"正在提交任务：{task.Name}";
             cancellationToken.ThrowIfCancellationRequested();
-            await SubmitPanesAsync("",[plan],"vertical");
+            submissionAttempted = true;
+            await SubmitPanesAsync(terminal,[plan],"vertical",cancellationToken);
             submitted = true;
             QueueStatusText.Text = $"已提交任务：{task.Name}。进程出现不代表 Agent 已就绪。";
         }
-        catch (Exception e) when (e is IOException or FileNotFoundException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or FileNotFoundException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
             ErrorText.Text = "Terminal 提交结果未确认，请核对运行记录：" + e.Message;
         }
         finally
         {
-            if (!submitted) await RevokeQueueReservationAsync(plan.Id, recorded, cancellationToken.IsCancellationRequested);
+            if (!submitted && (!submissionAttempted || cancellationToken.IsCancellationRequested)) await RevokeQueueReservationAsync(plan.Id, recorded, cancellationToken.IsCancellationRequested);
+            else if (!submitted)
+            {
+                queueEnabled = false;taskTimer.Stop();queuePausedByRecovery = true;RenderTasks();
+                QueueStatusText.Text = "终端提交结果未确认，队列已暂停并保留预约；请核对运行记录，不会自动重放。";
+            }
         }
     }
 
@@ -726,13 +740,13 @@ public partial class MainWindow
         var path = Store.FilePath("control.json");
         try
         {
-            var ledger = Store.Read<Ledger>(path);
+            var ledger = TaskRecoveryReader.ReadLedger();
             if (ledger is null)
                 return File.Exists(path + ".bak")
                     ? new QueueClaimObservation(null, null, "控制账本缺失但存在备份，无法核对领取记录。")
                     : new QueueClaimObservation(null, null, "");
             var accepted = LedgerMigration.Accept(ledger);
-            var claim = accepted.TaskClaims.FirstOrDefault(candidate => candidate.EntryId == entryId);
+            var claim = TaskRecoveryReader.FindClaim(accepted, entryId);
             return new QueueClaimObservation(claim, claim is null ? null : accepted.Entries.FirstOrDefault(candidate => candidate.Plan.Id == claim.AttemptId), "");
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)

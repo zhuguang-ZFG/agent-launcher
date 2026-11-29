@@ -27,20 +27,49 @@ public partial class MainWindow
 
     private readonly Dictionary<Guid,PaneView> embeddedViews=[];
 
-    // Launch always uses the in-app terminal host. A saved EmbeddedTerminal=false must not open Windows Terminal.
-    private Task<string> ResolveLaunchTerminalAsync(CancellationToken ct=default)=>Task.FromResult("");
-
-    private Task SubmitPanesAsync(string terminal,IReadOnlyList<LaunchItem> plans,string layout,CancellationToken ct=default,bool reattach=false,WorkbenchPaneView? replace=null)
+    private Task<string> ResolveLaunchTerminalAsync(CancellationToken ct=default)
     {
+        if(config.EmbeddedTerminal)return Task.FromResult("");
+        var terminalPath=config.TerminalPath;
+        return Task.Run(()=>Commands.Terminal(terminalPath),ct);
+    }
+
+    private async Task SubmitPanesAsync(string terminal,IReadOnlyList<LaunchItem> plans,string layout,CancellationToken ct=default,bool reattach=false,WorkbenchPaneView? replace=null,ICollection<LaunchItem>? submitted=null)
+    {
+        foreach(var plan in plans)ExecutionSupport.RequireLocal(plan);
         var opened=new List<LaunchItem>();
         try
         {
+            if(terminal.Length>0)
+            {
+                try
+                {
+                    await Task.Run(()=>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if(reattach)Commands.SubmitReattachPane(terminal,plans.Single());
+                        else Commands.SubmitTerminal(terminal,plans,layout,ct);
+                    },ct);
+                    if(reattach)foreach(var plan in plans)RemoveEmbedded(plan.Id);
+                    opened.AddRange(plans);
+                }
+                catch
+                {
+                    // terminal.json is written before submission. Only a Worker's one-shot claim
+                    // proves a new pane arrived; old reattach claims cannot prove a new shell opened.
+                    if(!reattach)opened.AddRange(await Task.Run(()=>plans.Where(plan=>File.Exists(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"claim")))).ToArray()));
+                    throw;
+                }
+                return;
+            }
             foreach(var plan in plans)
             {
                 ct.ThrowIfCancellationRequested();
                 var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true};
                 start.ArgumentList.Add("terminal-host");start.ArgumentList.Add(plan.Id.ToString());start.ArgumentList.Add(reattach?"reattach":"start");
                 using var host=Process.Start(start)??throw new IOException("无法打开应用内终端。");
+                if(reattach&&File.Exists(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"terminal.json"))))
+                    await ConfirmEmbeddedHostAndClearExternalReferenceAsync(plan,host,ct);
                 if(reattach&&embeddedViews.ContainsKey(plan.Id))RemoveEmbedded(plan.Id);
                 OpenEmbeddedForSubmit(plan,replace);
                 opened.Add(plan);
@@ -48,9 +77,10 @@ public partial class MainWindow
         }
         finally
         {
-            PresentSubmittedPanes(opened,replace);
+            if(submitted is not null)foreach(var plan in opened)submitted.Add(plan);
+            if(terminal.Length>0)PresentExternalPlans(opened);
+            else PresentSubmittedPanes(opened,replace);
         }
-        return Task.CompletedTask;
     }
 
     private void OpenEmbeddedForSubmit(LaunchItem plan,WorkbenchPaneView? replace,bool connect=true) =>
@@ -64,6 +94,27 @@ public partial class MainWindow
     }
 
     private sealed record EmbeddedMarker(int Pid,long ProcessTime);
+
+    private static async Task ConfirmEmbeddedHostAndClearExternalReferenceAsync(LaunchItem plan,Process host,CancellationToken ct)
+    {
+        var expected=new EmbeddedMarker(host.Id,host.StartTime.ToUniversalTime().ToFileTimeUtc());
+        var marker=Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"embedded.json"));
+        var deadline=Stopwatch.StartNew();
+        while(deadline.Elapsed<TimeSpan.FromSeconds(3))
+        {
+            ct.ThrowIfCancellationRequested();
+            if(host.HasExited)throw new IOException("新嵌入终端在确认前已结束，原外部终端记录保留。");
+            var recorded=await Task.Run(()=>Store.Read<EmbeddedMarker>(marker),ct);
+            if(recorded==expected&&!host.HasExited)
+            {
+                File.Delete(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"terminal.json")));
+                return;
+            }
+            await Task.Delay(50,ct);
+        }
+        throw new IOException("新嵌入终端可能已经创建，但宿主身份尚未确认；原外部终端记录保留，请核对后再操作。");
+    }
+
     private async Task<bool> TryShowEmbeddedAsync(LaunchItem plan)
     {
         if(!embeddedViews.ContainsKey(plan.Id))
@@ -72,7 +123,7 @@ public partial class MainWindow
             if(!await Task.Run(()=>EmbeddedHostAlive(marker)))return false;
         }
         if(windowMode==MainWindowMode.StartPage)EnterWorkbench([plan]);
-        else{OpenEmbedded(plan);AttachWorkbenchPane(plan);RelayoutWorkbench();UpdateWorkbenchChrome();}
+        else{showingManagement=false;ApplyWindowMode();OpenEmbedded(plan);AttachWorkbenchPane(plan);RelayoutWorkbench();UpdateWorkbenchChrome();}
         return true;
     }
     // 重新打开必须核对记录的宿主仍在：只看文件存在会把已死或已崩溃的会话当成可重开；PID 复用不算存活，启动时间（FILETIME UTC）必须一致。启动时间读不出时保持可重开，方向与 Worker 的 ProcessAlive 相同。
@@ -269,7 +320,7 @@ public partial class MainWindow
     {
         if(EmbeddedTabs?.SelectedItem is TabItem {Tag:Guid id}&&embeddedViews.TryGetValue(id,out var view))Dispatcher.BeginInvoke(()=>view.Card.Focus(),DispatcherPriority.Input);
     }
-    private void CloseEmbeddedClick(object sender,RoutedEventArgs e){if(EmbeddedTabs.SelectedItem is TabItem {Tag:Guid id})RemoveEmbedded(id);}
+    private async void CloseEmbeddedClick(object sender,RoutedEventArgs e){if(EmbeddedTabs.SelectedItem is TabItem {Tag:Guid id})await GuardAsync(()=>CloseProjectTerminalAsync(id));}
     private void RemoveEmbedded(Guid id,bool detachPane=true)
     {
         if(!embeddedViews.Remove(id,out var view))return;

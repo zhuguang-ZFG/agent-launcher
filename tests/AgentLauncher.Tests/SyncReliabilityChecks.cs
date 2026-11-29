@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
@@ -626,33 +627,38 @@ internal static class SyncReliabilityChecks
             assert(AgentLauncher.Windows.WorkspaceInsights.FindSyncSession(relative, @"D:\fixture\hub", "jy.example.com", "/home/other/work", "agent", 22) is null, "凭目录尾段匹配了其他用户的目录");
         });
 
-        test("R41 None save and launch are rejected with readable equal-rights copy", () =>
+        test("R41 legacy sync validation remains readable for preserved remote data", () =>
         {
-            // 保存侧共享文案（EditHost 使用同一函数；偏差：规格 §6 的「None 继续允许」已被 IMPLEMENTATION §92 拒收决定取代）。
+            // 保留旧数据解释规则；历史同步模式合法不代表当前允许启动远程 Agent。
             var error = RemoteHostEditor.ValidateSyncMode(WorkspaceSyncMode.None);
             assert(error is not null && error.Contains("同权") && error.Contains("mutagen") && error.Contains("sshfs"), "None 保存拒收文案缺少同权与改法：" + error);
             assert(RemoteHostEditor.ValidateSyncMode(WorkspaceSyncMode.Mutagen) == null && RemoteHostEditor.ValidateSyncMode(WorkspaceSyncMode.SshfsMount) == null, "合法模式被拒收");
-            // 启动侧：WorkspacePreparer 对 None 主机拒收（与 RemoteExecutionChecks 的 F09/R23 断言同源，R41 独立复证）。
+            foreach(var mode in new[]{WorkspaceSyncMode.None,WorkspaceSyncMode.Mutagen,WorkspaceSyncMode.SshfsMount})
+                assert(RemoteHostEditor.ParseSyncMode(RemoteHostEditor.SyncModeText(mode),WorkspaceSyncMode.None)==mode,"旧同步模式不能无损读取："+mode);
+        });
+
+        test("R41 retired None launch refuses before disk access and preserves its saved binding", () =>
+        {
+            // 项目和 worktree 根刻意不存在；停用提示必须早于目录、同步或 SSH 准备。
             var temp = Path.Combine(Path.GetTempPath(), "AgentLauncher-tests-r41-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temp);
-            try
+            var host = new RemoteHost(Guid.NewGuid(), "R41 VPS", "r41.invalid", 22, "root", "agent", ["omp"], null, WorkspaceSyncMode.None);
+            var draft = new Draft
             {
-                var host = new RemoteHost(Guid.NewGuid(), "R41 VPS", "r41.example.com", 22, "root", "agent", ["omp"], null, WorkspaceSyncMode.None);
-                var configuration = new Configuration { SchemaVersion = 2, RemoteHosts = [host] };
-                var draft = new Draft
-                {
-                    SchemaVersion = 2,
-                    Project = temp,
-                    DirectoryMode = "isolated",
-                    Slots = [new Slot { Enabled = true, AgentId = "omp", RemoteHostId = host.Id, RemoteDirectory = "/home/agent/work" }]
-                };
-                var preparer = new AgentLauncher.Windows.WorkspacePreparer(Path.Combine(temp, "worktrees"));
-                var rejected = false;
-                try { preparer.PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), default, configuration: configuration).GetAwaiter().GetResult(); }
-                catch (IOException e) { rejected = e.Message.Contains("同权"); }
-                assert(rejected, "None 主机启动未被拒收或错误缺少同权说明");
-            }
-            finally { Directory.Delete(temp, recursive: true); }
+                SchemaVersion = 2,
+                Project = temp,
+                DirectoryMode = "isolated",
+                Slots = [new Slot { Enabled = true, AgentId = "omp", RemoteHostId = host.Id, RemoteDirectory = "/home/agent/work" }]
+            };
+            var configuration = new Configuration { SchemaVersion = 2, Draft=draft, RemoteHosts = [host] };
+            var saved=JsonSerializer.SerializeToUtf8Bytes(configuration,Store.Json);
+            var restored=JsonSerializer.Deserialize<Configuration>(saved,Store.Json)!;
+            var lockPath=Store.FilePath("preparation.lock");var hadLock=File.Exists(lockPath);
+            var progress=0;var confirmations=0;IOException? refusal=null;
+            try{new WorkspacePreparer(Path.Combine(temp,"worktrees")).PrepareAsync(restored.Draft,_=>progress++,_=>{confirmations++;return Task.FromResult(false);},default,configuration:restored).GetAwaiter().GetResult();}
+            catch(IOException error){refusal=error;}
+            assert(refusal?.Message==ExecutionSupport.LocalOnlyMessage,"None 主机应提示远程已停用及本机入口，而非建议重新启用同步："+refusal?.Message);
+            assert(progress==0&&confirmations==0&&!Directory.Exists(temp)&&File.Exists(lockPath)==hadLock,"远程拒收进入了工作区或准备锁路径");
+            assert(saved.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(restored,Store.Json)),"远程拒收删除或转换了已保存的 None 主机绑定");
         });
     }
 }

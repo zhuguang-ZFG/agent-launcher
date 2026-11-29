@@ -15,25 +15,31 @@
     <TextBlock DockPanel.Dock="Top" x:Name="ProgressText" Margin="0,0,0,8" TextWrapping="Wrap" Style="{StaticResource Caption}" AutomationProperties.LiveSetting="Polite"/>
     <Button DockPanel.Dock="Right" x:Name="CancelButton" Content="停止后续步骤" Style="{StaticResource QuietButton}" IsEnabled="False" Click="CancelClick" Margin="0,0,8,0"><Button.Visibility><Binding Path="IsEnabled" RelativeSource="{RelativeSource Self}" Converter="{StaticResource BooleanVisibility}"/></Button.Visibility></Button>
     <Button DockPanel.Dock="Right" x:Name="RetrySaveButton" Content="重试保存" Style="{StaticResource QuietButton}" Padding="8,2" Margin="0,0,8,0" Visibility="Collapsed" Click="RetrySaveClick" AutomationProperties.Name="重试保存"/>
+    <Button DockPanel.Dock="Right" x:Name="UndoProjectRemovalButton" Content="撤销移除" Style="{StaticResource QuietButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="UndoProjectRemovalClick" AutomationProperties.Name="撤销移除项目"/>
+    <Button DockPanel.Dock="Left" x:Name="ReturnToProjectsButton" Content="返回项目" Style="{StaticResource QuietButton}" Visibility="Collapsed" Click="ReturnToProjectsClick"/>
    </DockPanel>
    <Grid>
   <DockPanel x:Name="StartPagePanel">
    <DockPanel DockPanel.Dock="Top" Margin="28,16,28,8">
-    <Button DockPanel.Dock="Right" Content="更多" Style="{StaticResource QuietButton}" Click="MoreClick" Margin="8,0,0,0" Padding="6,2" MinHeight="26" FontSize="12" ToolTip="工作目录、资源设置、远程主机、恢复与诊断、运行历史与导出">
+    <Button DockPanel.Dock="Right" Content="更多" Style="{StaticResource QuietButton}" Click="MoreClick" Margin="8,0,0,0" Padding="6,2" MinHeight="26" FontSize="12" ToolTip="工作目录、资源设置、恢复与诊断、运行历史与导出">
      <Button.ContextMenu>
       <ContextMenu>
-       <MenuItem Header="工作目录" Click="WorkspacesClick"/>
-       <MenuItem Header="资源设置" Click="ResourceClick"/>
-       <MenuItem Header="远程主机（VPS）" Click="RemoteHostsClick" AutomationProperties.Name="远程主机"/>
-       <MenuItem Header="目录方式" Click="DirectoryModeClick"/>
-       <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
-       <MenuItem Header="添加 Agent" Click="AddClick"/>
-       <MenuItem Header="编辑 Agent" Click="EditSelectedClick"/>
-       <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
-       <MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/>
-       <MenuItem Header="补齐本机 Agent" Click="InstalledAgentsClick"/>
-       <MenuItem Header="按资源依次启动" Click="QueueQuickClick"/>
-       <MenuItem Header="长任务资源" Click="LongTaskClick"/>
+       <MenuItem Header="Agent 设置">
+        <MenuItem Header="添加 Agent" Click="AddClick"/>
+        <MenuItem Header="编辑 Agent" Click="EditSelectedClick"/>
+        <MenuItem Header="补齐本机 Agent" Click="InstalledAgentsClick"/>
+       </MenuItem>
+       <MenuItem Header="项目配置">
+        <MenuItem Header="工作目录" Click="WorkspacesClick"/>
+        <MenuItem Header="资源设置" Click="ResourceClick"/>
+        <MenuItem Header="目录方式" Click="DirectoryModeClick"/>
+       </MenuItem>
+       <MenuItem Header="高级功能">
+        <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
+        <MenuItem Header="依次启动" Click="QueueQuickClick"/>
+        <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
+        <MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/>
+       </MenuItem>
        <Separator/>
        <MenuItem Header="恢复备份" Click="RestoreBackupClick"/>
       </ContextMenu>
@@ -42,23 +48,36 @@
     <Button x:Name="StartPageSettingsButton" DockPanel.Dock="Right" Content="设置" Style="{StaticResource QuietButton}" Click="SettingsClick" AutomationProperties.AutomationId="Settings" Padding="6,2" MinHeight="26" FontSize="12" KeyboardNavigation.TabIndex="90"/>
     <TextBlock Text="多 Agent 启动器" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
    </DockPanel>
+   <Grid x:Name="StartPageActionRow" DockPanel.Dock="Bottom" Margin="28,12,28,12" MaxWidth="820" HorizontalAlignment="Stretch">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <TextBlock x:Name="LaunchHint" Text="先添加项目文件夹" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"/>
+    <Button Grid.Column="1" x:Name="LaunchButton" Content="启动所选 0 个项目" Style="{StaticResource PrimaryButton}" MinWidth="168" Click="LaunchClick" AutomationProperties.AutomationId="Launch" IsDefault="True" KeyboardNavigation.TabIndex="80"/>
+   </Grid>
    <ScrollViewer x:Name="StartPageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalAlignment="Stretch">
     <Grid x:Name="StartPageColumn" MaxWidth="820" MinWidth="0" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="28,8,28,32">
      <StackPanel>
-      <DockPanel Margin="0,0,0,16" LastChildFill="True">
-       <Button DockPanel.Dock="Right" x:Name="ChooseProjectButton" Content="更换" Click="ChooseClick" AutomationProperties.AutomationId="ChooseProject" Style="{StaticResource QuietButton}" Padding="8,2" MinHeight="26" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="12" KeyboardNavigation.TabIndex="10"/>
-       <TextBlock x:Name="ProjectTitle" Text="还没有选择项目" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-      </DockPanel>
       <Border x:Name="AgentChipCard" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="16,14">
        <StackPanel>
-        <TextBlock x:Name="AgentSectionLabel" Text="选择 Agent" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"/>
-        <WrapPanel x:Name="AgentChipPanel"/>
+        <TextBlock x:Name="ProjectIntroLabel" Text="添加项目 → 选择 Agent → 启动" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,0,0,12"/>
+        <DockPanel>
+         <Button x:Name="ChooseProjectButton" DockPanel.Dock="Right" Content="＋ 添加项目" Click="ChooseClick" AutomationProperties.AutomationId="ChooseProject" Style="{StaticResource ChipButton}" Padding="12,8" Margin="12,0,0,0" FontSize="14" KeyboardNavigation.TabIndex="10" ToolTip="选择一个或多个项目文件夹 · Ctrl+O"/>
+         <TextBlock x:Name="ProjectTitle" Text="选择要运行的项目" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <TextBlock x:Name="ProjectFolderPath" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+        <TextBlock x:Name="ProjectAddHint" Text="可一次选择多个文件夹，也可以把它们拖进窗口。" Style="{StaticResource Caption}" Margin="0,8,0,0"/>
+        <TextBlock x:Name="AgentSectionLabel" Text="勾选项目后，使用底部按钮启动。" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,12,0,12"/>
+        <StackPanel x:Name="AgentChipPanel"/>
        </StackPanel>
       </Border>
-      <DockPanel x:Name="StartPageActionRow" Margin="0,16,0,0" LastChildFill="True">
-       <Button DockPanel.Dock="Right" x:Name="LaunchButton" Content="启动 0 个" Style="{StaticResource PrimaryButton}" MinWidth="168" Click="LaunchClick" AutomationProperties.AutomationId="Launch" IsDefault="True" KeyboardNavigation.TabIndex="80"/>
-       <TextBlock x:Name="LaunchHint" Text="先选择项目文件夹" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,16,0"/>
-      </DockPanel>
+      <Border x:Name="RunningProjectsSection" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="0,16,0,0" Visibility="Collapsed">
+       <Expander x:Name="RunningProjectsExpander" Header="运行中的项目" IsExpanded="True">
+        <StackPanel Margin="0,8,0,0">
+         <TextBlock x:Name="RunningProjectsHint" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+         <StackPanel x:Name="RunningProjectsList"/>
+         <Button Content="运行详情与恢复" Click="RunningProjectsDetailsClick" Style="{StaticResource QuietButton}" HorizontalAlignment="Left"/>
+        </StackPanel>
+       </Expander>
+      </Border>
      </StackPanel>
     </Grid>
    </ScrollViewer>
@@ -66,6 +85,7 @@
   <DockPanel x:Name="WorkbenchPanel" Visibility="Collapsed">
    <DockPanel x:Name="WorkbenchTopBar" DockPanel.Dock="Top" Margin="20,10,20,8">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button Content="返回项目" Click="ReturnToProjectsFromWorkbenchClick" Style="{StaticResource QuietButton}" ToolTip="回到项目列表，当前任务继续运行" Margin="0,0,8,0"/>
      <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 6" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0"/>
      <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="26" MinWidth="32" Margin="0,0,4,0" ToolTip="添加窗格" AutomationProperties.Name="添加窗格" FontSize="16" Click="AddPaneClick"/>
      <Button Content="设置" Style="{StaticResource QuietButton}" Click="SettingsClick" AutomationProperties.AutomationId="WorkbenchSettings" Padding="6,2" MinHeight="26" FontSize="12"/>
@@ -114,8 +134,8 @@
      <DockPanel>
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
        <Button x:Name="RestoreBackupButton" Content="恢复备份" Click="RestoreBackupClick" Visibility="Collapsed" Margin="0,0,2,0" Padding="6,2" MinHeight="26" FontSize="12"/>
-       <Button Content="更多" Style="{StaticResource QuietButton}" Click="MoreClick" Margin="0,0,2,0" Padding="6,2" MinHeight="26" FontSize="12" ToolTip="工作目录、资源设置、远程主机、恢复与诊断、运行历史与导出">
-        <Button.ContextMenu><ContextMenu><MenuItem Header="工作目录" Click="WorkspacesClick"/><MenuItem Header="资源设置" Click="ResourceClick"/><MenuItem Header="远程主机（VPS）" Click="RemoteHostsClick" AutomationProperties.Name="远程主机"/><MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/><MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/></ContextMenu></Button.ContextMenu>
+       <Button Content="更多" Style="{StaticResource QuietButton}" Click="MoreClick" Margin="0,0,2,0" Padding="6,2" MinHeight="26" FontSize="12" ToolTip="工作目录、资源设置、恢复与诊断、运行历史与导出">
+        <Button.ContextMenu><ContextMenu><MenuItem Header="工作目录" Click="WorkspacesClick"/><MenuItem Header="资源设置" Click="ResourceClick"/><MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/><MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/></ContextMenu></Button.ContextMenu>
        </Button>
        <Button Content="⚙" Style="{StaticResource QuietButton}" Click="ResourceClick" Padding="6,2" MinHeight="26" ToolTip="资源设置" AutomationProperties.Name="资源设置"/>
       </StackPanel>
@@ -126,7 +146,6 @@
      <Button.ContextMenu><ContextMenu x:Name="RailOverflowMenu" Opened="RailOverflowMenuOpened">
       <MenuItem Header="更换项目" Click="ChooseClick"/>
       <MenuItem Header="资源设置" Click="ResourceClick"/>
-      <MenuItem Header="远程主机（VPS）" Click="RemoteHostsClick" AutomationProperties.Name="远程主机"/>
       <MenuItem Header="工作目录" Click="WorkspacesClick"/>
       <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
       <MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/>
@@ -168,9 +187,6 @@
          <DockPanel Margin="0,0,0,10"><TextBlock x:Name="DetailTitle" Text="要一起启动的 Agent" Style="{StaticResource Heading}" VerticalAlignment="Center"/></DockPanel>
          <Border Style="{StaticResource FlatCard}" Padding="0"><StackPanel x:Name="SlotList"/></Border>
         </StackPanel>
-       </Border>
-       <Border x:Name="LongTaskNotice" Style="{StaticResource Notice}" Margin="0,0,0,12" Visibility="Collapsed">
-        <DockPanel><Button x:Name="LongTaskButton" DockPanel.Dock="Right" Content="新任务上限改为 4 GiB" Click="LongTaskClick" Margin="12,0,0,0" ToolTip="增加内存余量，不保证任务不退出。新任务采用独立 4 GiB 上限和 1536 MiB 规划量；已有任务和排队计划保持原值"/><TextBlock x:Name="LongTaskText" TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource WarningInk}"/></DockPanel>
        </Border>
        <Border x:Name="ActiveNow" Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
         <StackPanel>
@@ -239,7 +255,7 @@
         <StackPanel Margin="0,12,0,0">
          <DockPanel Margin="0,0,0,8">
           <Button DockPanel.Dock="Right" x:Name="NewTaskButton" Content="＋ 新建任务" Style="{StaticResource QuietButton}" Click="NewTaskClick" AutomationProperties.AutomationId="NewTask" Margin="8,0,0,0"/>
-          <ComboBox DockPanel.Dock="Right" x:Name="TaskConcurrency" Width="110" Margin="8,0,0,0" VerticalAlignment="Top" SelectionChanged="TaskConcurrencyChanged" AutomationProperties.Name="任务队列并发上限" ToolTip="同时执行的队列任务数；仍受资源与工作目录保护">
+          <ComboBox DockPanel.Dock="Right" x:Name="TaskConcurrency" Width="110" Margin="8,0,0,0" VerticalAlignment="Top" SelectionChanged="TaskConcurrencyChanged" AutomationProperties.Name="任务队列并发上限" ToolTip="同时执行的队列任务数；保留工作目录互斥检查">
            <ComboBoxItem Content="并发 1" Tag="1"/>
            <ComboBoxItem Content="并发 2" Tag="2"/>
            <ComboBoxItem Content="并发 3" Tag="3"/>
@@ -263,9 +279,9 @@
    <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12">
     <StackPanel>
      <Grid x:Name="FooterGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <StackPanel x:Name="FooterMessage" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="260"><DockPanel Margin="0,4,0,0"><TextBlock x:Name="SaveStatus" DockPanel.Dock="Left" Text="配置自动保存" Style="{StaticResource Caption}" VerticalAlignment="Center" MinWidth="80" MaxWidth="200" Margin="0,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><Button x:Name="RefreshLaunchButton" DockPanel.Dock="Right" Content="重新检查" Style="{StaticResource QuietButton}" Padding="8,2" Click="RefreshLaunchClick"/><Button x:Name="ReconcileButton" DockPanel.Dock="Right" Content="核对并释放占用" Style="{StaticResource QuietButton}" Padding="8,2" Margin="4,0,0,0" Visibility="Collapsed" Click="ReconcileClick" AutomationProperties.Name="核对并释放占用" ToolTip="核对无存活进程的陈旧占用并释放其预约预算；仍在运行或无法证明的记录保持阻塞。这是本机预约核对，不是远程名额释放，也不会结束远端进程。"/><TextBlock x:Name="MemoryBoardText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="320" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="内存：读取中…" AutomationProperties.Name="内存看板" AutomationProperties.AutomationId="MemoryBoard" ToolTip="VPS 会话在远端运行，降低本机内存占用"/></DockPanel></StackPanel>
+      <StackPanel x:Name="FooterMessage" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="260"><DockPanel Margin="0,4,0,0"><TextBlock x:Name="SaveStatus" DockPanel.Dock="Left" Text="配置自动保存" Style="{StaticResource Caption}" VerticalAlignment="Center" MinWidth="80" MaxWidth="200" Margin="0,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><Button x:Name="RefreshLaunchButton" DockPanel.Dock="Right" Content="重新检查" Style="{StaticResource QuietButton}" Padding="8,2" Click="RefreshLaunchClick"/><Button x:Name="ReconcileButton" DockPanel.Dock="Right" Content="核对并释放占用" Style="{StaticResource QuietButton}" Padding="8,2" Margin="4,0,0,0" Visibility="Collapsed" Click="ReconcileClick" AutomationProperties.Name="核对并释放占用" ToolTip="核对无存活进程的陈旧占用并释放其预约预算；仍在运行或无法证明的记录保持阻塞。这是本机预约核对，不是远程名额释放，也不会结束远端进程。"/><TextBlock x:Name="MemoryBoardText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="320" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="内存：读取中…" AutomationProperties.Name="内存看板" AutomationProperties.AutomationId="MemoryBoard" ToolTip="本机内存与系统可用内存"/></DockPanel></StackPanel>
       <WrapPanel x:Name="FooterActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-       <Button x:Name="QueueQuickButton" Content="按资源依次启动" Click="QueueQuickClick" AutomationProperties.AutomationId="QueueQuick" Margin="0,0,8,0" ToolTip="将勾选项固定为任务，按并发 1 等待资源；不改变原配置或终止活动任务" Visibility="Collapsed"/>
+       <Button x:Name="QueueQuickButton" Content="依次启动" Click="QueueQuickClick" AutomationProperties.AutomationId="QueueQuick" Margin="0,0,8,0" ToolTip="将勾选项固定为任务，按并发 1 依次执行；不改变原配置或终止活动任务" Visibility="Collapsed"/>
       </WrapPanel>
      </Grid>
     </StackPanel>
@@ -275,7 +291,7 @@
   <DockPanel x:Name="EmbeddedPanel" Visibility="Collapsed" Background="{DynamicResource Surface}" Margin="0">
    <DockPanel DockPanel.Dock="Top" Margin="16,10,16,8">
     <Button DockPanel.Dock="Right" Content="返回配置" Click="HideEmbeddedClick" Padding="12,4"/>
-    <Button DockPanel.Dock="Right" Content="关闭视图" ToolTip="运行中的 Agent 可从会话记录重新打开" Click="CloseEmbeddedClick" Margin="0,0,8,0" Padding="12,4"/>
+    <Button DockPanel.Dock="Right" Content="结束任务并关闭" ToolTip="结束此项目的 Agent 和工具进程，保留项目文件与历史记录" Click="CloseEmbeddedClick" Margin="0,0,8,0" Padding="12,4"/>
     <TextBlock Text="Agent 终端" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
    </DockPanel>
    <TabControl x:Name="EmbeddedTabs" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" Padding="1" SelectionChanged="EmbeddedTabChanged" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>

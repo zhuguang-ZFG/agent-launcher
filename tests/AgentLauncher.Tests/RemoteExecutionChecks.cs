@@ -247,84 +247,47 @@ internal static class RemoteExecutionChecks
             }
         });
 
-        test("R6 WorkspacePreparer generates remote plan without local resource fields", () =>
+        test("R6 retired remote preparation refuses every sync mode before workspace access and preserves saved evidence", () =>
         {
-            // 端到端测试（第一部分）：WorkspacePreparer 生成远程计划
-            // 验证：远程计划没有 PlanningBytes/ResourceMode/PoolId（不被 Worker 拒绝）
-            var tempDir = Path.Combine(Path.GetTempPath(), "agent-launcher-test-" + Guid.NewGuid().ToString("N"));
+            var tempDir = Path.Combine(Path.GetTempPath(), "AgentLauncher-tests-retired-remote-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
-
             try
             {
-                var configuration = new Configuration
+                var project=Path.Combine(tempDir,"unavailable-project");
+                var worktrees=Path.Combine(tempDir,"worktrees");
+                var host=new RemoteHost(Guid.NewGuid(),"历史 VPS","retired.invalid",2222,"root","agent",["omp"],null);
+                var draft=new Draft{SchemaVersion=2,Project=project,DirectoryMode="isolated",Slots=
+                [
+                    new Slot{Enabled=true,AgentId="codex",Profiles=new(){["codex"]=new(){Executable=Path.Combine(tempDir,"missing-cli.exe")}}},
+                    new Slot{Enabled=true,AgentId="omp",RemoteHostId=host.Id,RemoteDirectory="/home/agent/work/test",Note="保留旧绑定"}
+                ]};
+                var configuration=new Configuration{SchemaVersion=2,Draft=draft,RemoteHosts=[host]};
+                var remote=new RemoteExecutionSpec(host.Address,host.SshPort,host.SshUser,host.AgentUser,"omp","/home/agent/work/test",["--continue"],null,null);
+                var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"历史远程任务",project,new(project,"retained-workspace"),false,new("omp",["--continue"],"remote"),0,AgentId:"omp",RemoteExecution:remote);
+                var history=new Ledger{BootId="retained-boot",Entries=[new(){Plan=plan,Digest=Store.Digest(plan),State="Disconnected",Detail="保留未确认的远程结果"}]};
+                var historyPath=Path.Combine(tempDir,"control-history.json");var historyBytes=JsonSerializer.SerializeToUtf8Bytes(history,Store.Json);File.WriteAllBytes(historyPath,historyBytes);
+                var configurationPath=Path.Combine(tempDir,"configuration.json");
+                var lockPath=Store.FilePath("preparation.lock");var hadLock=File.Exists(lockPath);var lockChangedAt=hadLock?File.GetLastWriteTimeUtc(lockPath):default;
+                var preparationPath=Store.FilePath("preparations");var existingPreparations=Directory.Exists(preparationPath)?Directory.GetFiles(preparationPath).OrderBy(path=>path).ToArray():[];
+                foreach(var mode in new[]{WorkspaceSyncMode.None,WorkspaceSyncMode.Mutagen,WorkspaceSyncMode.SshfsMount})
                 {
-                    SchemaVersion = 2,
-                    RemoteHosts =
-                    [
-                        new RemoteHost(
-                            Id: Guid.NewGuid(),
-                            Name: "测试 VPS",
-                            Address: "fake.example.com",
-                            SshPort: 22,
-                            SshUser: "root",
-                            AgentUser: "agent",
-                            AvailableAgents: ["omp"],
-                            SshKeyPath: null
-                        )
-                    ]
-                };
-
-                var draft = new Draft
-                {
-                    SchemaVersion = 2,
-                    Project = tempDir,
-                    DirectoryMode = "isolated",
-                    Slots =
-                    [
-                        new Slot
-                        {
-                            Enabled = true,
-                            AgentId = "omp",
-                            RemoteHostId = configuration.RemoteHosts[0].Id,
-                            RemoteDirectory = "/home/agent/work/test"
-                        }
-                    ]
-                };
-
-                var preparer = new WorkspacePreparer(Path.Combine(tempDir, "worktrees"));
-                var plans = preparer.PrepareAsync(
-                    draft,
-                    _ => { },
-                    _ => Task.FromResult(false),
-                    CancellationToken.None,
-                    configuration: configuration
-                ).GetAwaiter().GetResult();
-
-                // 验证：生成了 1 个计划
-                assert(plans.Count == 1, $"应生成 1 个计划，实际：{plans.Count}");
-
-                var plan = plans[0];
-
-                // 验证：计划有 RemoteExecution spec
-                assert(plan.RemoteExecution is not null, "远程计划应有 RemoteExecution spec");
-                var remote = plan.RemoteExecution!;
-                assert(remote.Host == "fake.example.com", $"远程主机地址应为 fake.example.com，实际：{remote.Host}");
-                assert(remote.RemoteWorkingDirectory == "/home/agent/work/test", $"远程工作目录应为 /home/agent/work/test，实际：{remote.RemoteWorkingDirectory}");
-
-                // 验证：计划没有本地资源字段（不被 Worker 拒绝）
-                assert(plan.PlanningBytes is null, "远程计划不应有 PlanningBytes（本地资源限制）");
-                assert(plan.ResourceMode is null, "远程计划不应有 ResourceMode（本地资源限制）");
-                assert(plan.PoolId is null, "远程计划不应有 PoolId（共享池）");
-                assert(plan.Budget == 0, "远程计划 Budget 应为 0（不受本地 Job 限制）");
-                // 三台同权：同步模式 None 在准备层拒收，准备必须给出可读错误而不是生成不同步的计划。
-                configuration.RemoteHosts[0]=configuration.RemoteHosts[0] with{Address="edited.example",SshPort=2222,WorkspaceSyncMode=WorkspaceSyncMode.None};
-                try{preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:configuration).GetAwaiter().GetResult();assert(false,"同步模式 None 被启动接受");}
-                catch(IOException e){assert(e.Message.Contains("同权"),"None 拒收说明缺少同权理由："+e.Message);}
-                // 主机编辑（地址/端口/同步模式）仍须反映到新准备，不复用旧端点。
-                configuration.RemoteHosts[0]=configuration.RemoteHosts[0] with{WorkspaceSyncMode=WorkspaceSyncMode.SshfsMount};
-                var edited=preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:configuration).GetAwaiter().GetResult().Single();
-                assert(edited.RemoteExecution is {Host:"edited.example",SshPort:2222,WorkspaceSync:{Mode:WorkspaceSyncMode.SshfsMount}},"准备缓存复用了旧主机或同步配置");
-                assert(MutagenSyncSession.MutagenEndpoint(edited.RemoteExecution!,"/work")=="agent@edited.example:2222:/work","Mutagen 端口丢失");
+                    configuration.RemoteHosts[0]=host with{WorkspaceSyncMode=mode};
+                    var before=JsonSerializer.SerializeToUtf8Bytes(configuration,Store.Json);File.WriteAllBytes(configurationPath,before);
+                    var restored=JsonSerializer.Deserialize<Configuration>(File.ReadAllBytes(configurationPath),Store.Json)!;
+                    var progress=0;var confirmations=0;IOException? refusal=null;
+                    try{new WorkspacePreparer(worktrees).PrepareAsync(restored.Draft,_=>progress++,_=>{confirmations++;return Task.FromResult(false);},default,configuration:restored).GetAwaiter().GetResult();}
+                    catch(IOException error){refusal=error;}
+                    assert(refusal?.Message==ExecutionSupport.LocalOnlyMessage,"远程停用应先于缺失项目、CLI 或同步模式校验拒收："+mode+" / "+refusal?.Message);
+                    assert(progress==0&&confirmations==0&&!Directory.Exists(project)&&!Directory.Exists(worktrees),"远程拒收触发了准备进度、确认或工作区写入");
+                    assert(before.SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(restored,Store.Json))&&before.SequenceEqual(File.ReadAllBytes(configurationPath)),"远程拒收改写了已保存配置或旧槽位绑定");
+                    assert(File.ReadAllBytes(historyPath).SequenceEqual(historyBytes),"远程拒收改写了历史执行证据");
+                }
+                assert(File.Exists(lockPath)==hadLock&&(!hadLock||File.GetLastWriteTimeUtc(lockPath)==lockChangedAt),"远程拒收进入了准备锁写入路径");
+                var afterPreparations=Directory.Exists(preparationPath)?Directory.GetFiles(preparationPath).OrderBy(path=>path).ToArray():[];
+                assert(existingPreparations.SequenceEqual(afterPreparations),"远程拒收创建了准备记录");
+                var retained=JsonSerializer.Deserialize<Ledger>(File.ReadAllBytes(historyPath),Store.Json)!.Entries.Single();
+                assert(retained.Plan.Id==plan.Id&&retained.Plan.RemoteExecution is{Host:"retired.invalid",SshPort:2222}&&retained.Plan.RemoteExecution.Arguments.SequenceEqual(remote.Arguments)&&retained.State=="Disconnected"&&retained.ExitCode is null,"历史身份或未知结果被改写");
+                assert(MutagenSyncSession.MutagenEndpoint(remote,"/work")=="agent@retired.invalid:2222:/work","旧同步端点解析丢失 SSH 端口");
             }
             finally
             {

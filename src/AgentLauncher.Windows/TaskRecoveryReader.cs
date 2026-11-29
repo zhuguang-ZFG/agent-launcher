@@ -12,12 +12,23 @@ public sealed record TaskRecoveryEvidence(TaskReservationClaim? Claim, ControlEn
 /// <summary>Read-only evidence lookup. It never creates a monitor, releases occupancy, or infers completion from absence.</summary>
 public static class TaskRecoveryReader
 {
+    internal static TaskClaimArchive Claims { get; } = new(Store.Root);
+    public static TaskReservationClaim? FindClaim(Ledger ledger, Guid entryId) => Claims.FindByEntry(ledger, entryId);
+    public static TaskReservationClaim? FindAttemptClaim(Ledger ledger, Guid attemptId) => Claims.FindByAttempt(ledger, attemptId);
+    public static HashSet<Guid> FindClaimedAttempts(Ledger ledger, IReadOnlySet<Guid> candidates)
+    {
+        var claimed = new HashSet<Guid>();
+        Claims.Visit(ledger, claim => { if (candidates.Contains(claim.AttemptId)) claimed.Add(claim.AttemptId); });
+        return claimed;
+    }
     public static Ledger? ReadLedger()
     {
         var path = Store.FilePath("control.json");
         var ledger = Store.Read<Ledger>(path);
         if (ledger is null && File.Exists(path + ".bak")) throw new InvalidDataException("控制记录主文件缺失，仍有备份。需要维护者核对；当前保留所有占用。");
-        return ledger is null ? null : LedgerMigration.Accept(ledger);
+        Claims.RequireLedger(ledger is not null);
+        if (ledger is not null) Claims.Validate(ledger);
+        return ledger;
     }
 
     public static ControlEntry? ReadAttempt(Guid id, Ledger? ledger = null)
@@ -41,7 +52,7 @@ public static class TaskRecoveryReader
         try
         {
             var ledger = ReadLedger();
-            var claim = ledger?.TaskClaims.FirstOrDefault(item => item.EntryId == entryId);
+            var claim = ledger is null ? null : Claims.FindByEntry(ledger, entryId);
             var original = claim is null ? null : ReadAttempt(claim.AttemptId, ledger);
             if (original is not null && (original.Plan.SourceSlotId != taskId || original.Digest != Store.Digest(original.Plan)))
                 return new(claim, null, null, "原尝试与本任务身份不一致，请联系维护者核对。");

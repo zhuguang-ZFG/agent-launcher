@@ -20,6 +20,7 @@ public partial class MainWindow
         await commandCheckTask;
         var previous = config;
         var previousStatus = status;
+        var previousManagement = showingManagement;
         var previousReadOnly = readOnly;
         var previousError = ErrorText.Text;
         var previousTimer = timer.IsEnabled;
@@ -29,9 +30,11 @@ public partial class MainWindow
         try
         {
             windowMode = MainWindowMode.StartPage;
+            showingManagement = false;
             capDeniedSticky = false;
             config = new()
             {
+                EmbeddedTerminal = true,
                 Theme = "dark",
                 Draft = new()
                 {
@@ -60,21 +63,22 @@ public partial class MainWindow
                 && !LaunchOptionsExpander.IsVisible);
             check("start page has a single launch button with the approved label",
                 LaunchButton.IsVisible
-                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(CountReadySelected(), false))
+                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
                 && !LaunchHint.Text.Contains("预览不是")
                 && !LaunchHint.Text.Contains("启动授权"));
-            check("agent chips live on the start page", AgentChipPanel.IsVisible && ReviewFind<ToggleButton>(AgentChipPanel).Count() == 7);
+            check("agent chips live on the start page", AgentChipPanel.IsVisible && ReviewFind<ToggleButton>(AgentChipPanel).Count(chip => chip.Tag is Guid) == 7);
 
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            var chipBottom = AgentChipCard.TranslatePoint(new Point(0, AgentChipCard.ActualHeight), this).Y;
+            var scrollBottom = StartPageScroll.TranslatePoint(new Point(0, StartPageScroll.ActualHeight), this).Y;
+            var footerAt = StartPageActionRow.TranslatePoint(new Point(), this);
             var buttonAt = LaunchButton.TranslatePoint(new Point(), this);
-            var nearChips = buttonAt.Y - chipBottom is >= -8 and <= 96;
-            var pinnedToWindowCorner = ActualHeight - (buttonAt.Y + LaunchButton.ActualHeight) < 48 && ActualWidth - (buttonAt.X + LaunchButton.ActualWidth) < 48;
-            check("start-page content is in a composed column",
+            check("start-page content keeps its launch footer visible below the scrolling project list",
                 StartPageColumn.MaxWidth is >= 760 and <= 880
-                && LaunchButton.IsVisible
-                && nearChips
-                && !pinnedToWindowCorner);
+                && LaunchButton.IsVisible && LaunchButton.ActualWidth > 0 && LaunchButton.ActualHeight > 0
+                && buttonAt.X >= -0.5 && buttonAt.Y >= -0.5
+                && buttonAt.X + LaunchButton.ActualWidth <= ActualWidth + 0.5
+                && buttonAt.Y + LaunchButton.ActualHeight <= ActualHeight + 0.5
+                && footerAt.Y >= scrollBottom - 0.5 && buttonAt.Y >= footerAt.Y - 0.5);
 
             Color? ChipFill(ToggleButton chip)
             {
@@ -90,8 +94,8 @@ public partial class MainWindow
                 return Walk(chip)?.Background is SolidColorBrush brush ? brush.Color : null;
             }
             bool PaleFill(Color color) => 0.299 * color.R + 0.587 * color.G + 0.114 * color.B > 180;
-            var selectedChip = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.IsChecked == true);
-            var unreadyChipFill = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.IsChecked != true);
+            var selectedChip = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked == true);
+            var unreadyChipFill = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked != true);
             var selectedFill = selectedChip is null ? null : ChipFill(selectedChip);
             var idleFill = unreadyChipFill is null ? null : ChipFill(unreadyChipFill);
             check("selected chips are not light fills on the dark page",
@@ -111,18 +115,19 @@ public partial class MainWindow
                 CountReadySelected() == WorkbenchLayout.MaxPanes
                 && LaunchHint.Text.Contains(StartPageSurface.CapDenied));
 
-            var chips = ReviewFind<ToggleButton>(AgentChipPanel).ToArray();
-            var firstChip = chips.FirstOrDefault();
-            check("start page tab order is project, chips, launch, then settings",
+            var chips = ReviewFind<ToggleButton>(AgentChipPanel).Where(chip => chip.Tag is Guid).ToArray();
+            var projectRows = AgentChipPanel.Children.OfType<FrameworkElement>().ToArray();
+            check("start page tab order is add project, local project rows, launch, then settings",
                 ChooseProjectButton.TabIndex == 10
-                && firstChip is not null
-                && KeyboardNavigation.GetTabIndex(firstChip) == 20
-                && KeyboardNavigation.GetTabIndex(chips[^1]) == 20 + chips.Length - 1
+                && projectRows.Length == chips.Length && projectRows.Length > 0
+                && projectRows.All(row => KeyboardNavigation.GetTabNavigation(row) == KeyboardNavigationMode.Local)
+                && KeyboardNavigation.GetTabIndex(projectRows[0]) == 20
+                && KeyboardNavigation.GetTabIndex(projectRows[^1]) == 20 + projectRows.Length - 1
                 && LaunchButton.TabIndex == 80
                 && LaunchButton.IsDefault
                 && StartPageSettingsButton.TabIndex == 90
-                && ChooseProjectButton.TabIndex < KeyboardNavigation.GetTabIndex(firstChip)
-                && KeyboardNavigation.GetTabIndex(chips[^1]) < LaunchButton.TabIndex
+                && ChooseProjectButton.TabIndex < KeyboardNavigation.GetTabIndex(projectRows[0])
+                && KeyboardNavigation.GetTabIndex(projectRows[^1]) < LaunchButton.TabIndex
                 && LaunchButton.TabIndex < StartPageSettingsButton.TabIndex);
 
             var toggleId = config.Draft.Slots.First(slot => slot.Enabled && IsSlotReady(slot)).Id;
@@ -153,6 +158,18 @@ public partial class MainWindow
             startPageLaunchClicksForChecks = 0;
             try
             {
+                var projectAgent = ReviewFind<ComboBox>(AgentChipPanel).Single(combo => Equals(combo.Tag, toggleId));
+                var selectedAgent = projectAgent.SelectedValue as string;
+                await FocusElementForChecksAsync(projectAgent);
+                var enterAgent = RaiseWindowPreviewKeyDownForChecks(Key.Enter, ModifierKeys.None);
+                check("window PreviewKeyDown Enter in a closed project Agent selector blocks default launch",
+                    enterAgent.Handled && startPageLaunchClicksForChecks == 0 && windowMode == MainWindowMode.StartPage && Equals(projectAgent.SelectedValue, selectedAgent));
+                projectAgent.IsDropDownOpen = true;
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Input);
+                var enterOpenAgent = RaiseWindowPreviewKeyDownForChecks(Key.Enter, ModifierKeys.None);
+                check("window PreviewKeyDown Enter closes the project Agent dropdown without losing its selection or launching",
+                    enterOpenAgent.Handled && !projectAgent.IsDropDownOpen && Equals(projectAgent.SelectedValue, selectedAgent)
+                    && startPageLaunchClicksForChecks == 0 && SlotFor(toggleId).AgentId == selectedAgent);
                 await FocusElementForChecksAsync(LaunchButton);
                 var enterStart = RaiseWindowPreviewKeyDownForChecks(Key.Enter, ModifierKeys.None);
                 check("window PreviewKeyDown Enter on the start page calls launch and stays on the start page",
@@ -191,7 +208,7 @@ public partial class MainWindow
                 windowMode == MainWindowMode.StartPage
                 && StartPagePanel.Visibility == Visibility.Visible
                 && WorkbenchPanel.Visibility == Visibility.Collapsed
-                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(CountReadySelected(), false))
+                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
                 && ErrorBanner.IsVisible
                 && ErrorText.IsVisible
                 && ErrorText.Text.Contains("零启动原因")
@@ -221,18 +238,21 @@ public partial class MainWindow
 
             config.EmbeddedTerminal = false;
             config.TerminalPath = System.IO.Path.Combine(Store.Root, "missing-wt.exe");
-            var resolved = await ResolveLaunchTerminalAsync();
             ResetWorkbenchForChecks();
-            EnterWorkbench([FakePlan(1, "仍走嵌入")]);
+            var missingTerminalRejected = false;
+            try { await ResolveLaunchTerminalAsync(); }
+            catch (System.IO.IOException) { missingTerminalRejected = true; }
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("saved external Terminal setting still opens the embedded workbench",
-                resolved.Length == 0
-                && windowMode == MainWindowMode.Workbench
-                && WorkbenchPanel.IsVisible
-                && !StartPagePanel.IsVisible
+            check("missing external Terminal is rejected without opening an empty embedded card",
+                missingTerminalRejected
+                && windowMode == MainWindowMode.StartPage
+                && !WorkbenchPanel.IsVisible
+                && StartPagePanel.IsVisible
                 && !EmbeddedPanel.IsVisible
-                && ReviewFind<TerminalCard>(WorkbenchHost).Count() == 1
+                && embeddedViews.Count == 0 && workbenchPanes.Count == 0
+                && !ReviewFind<TerminalCard>(WorkbenchHost).Any()
                 && PreviewCard.Visibility != Visibility.Visible);
+            config.EmbeddedTerminal = true;config.TerminalPath = "";
 
             ResetWorkbenchForChecks();
             var reopen = FakePlan(3, "重开会话");
@@ -288,17 +308,24 @@ public partial class MainWindow
             EnterWorkbench([stopA, stopB]);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             var stopRootA = PaneRoot("停止甲");
-            var stopButton = stopRootA is null ? null : ReviewFind<Button>(stopRootA).FirstOrDefault(button => Equals(button.Content, "停止"));
+            var stopButton = stopRootA is null ? null : ReviewFind<Button>(stopRootA).FirstOrDefault(button => Equals(button.Content, "中断"));
             if (stopButton is not null) stopButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            else SetWorkbenchPaneStatusForChecks(stopA.Id, WorkbenchPaneStatus.Exited, "退出码 1");
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             stopRootA = PaneRoot("停止甲");
-            check("after stopping one pane the workbench stays open and that pane offers restart",
+            check("interrupting an unconnected pane never invents an exit or offers restart",
+                stopButton is not null && workbenchPanes.Single(pane => pane.Id == stopA.Id).Status != WorkbenchPaneStatus.Exited
+                && HasButton(stopRootA, "中断") && !HasButton(stopRootA, StartPageSurface.RestartPane)
+                && ErrorText.Text.Contains("尚未连接"));
+            status = new(true, "workbench-ui", [new() { Plan = stopA, State = "Settled", Detail = "退出码 1" }, new() { Plan = stopB, State = "Started" }], status?.Memory);
+            SyncWorkbenchPanesFromStatus();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("after a confirmed pane exit the workbench stays open and that pane offers restart",
                 windowMode == MainWindowMode.Workbench
                 && WorkbenchPanel.Visibility == Visibility.Visible
                 && StartPagePanel.Visibility == Visibility.Collapsed
                 && VisibleHostTiles() == 2
                 && HasButton(stopRootA, StartPageSurface.RestartPane));
+            ErrorText.Text = "";
 
             SetWorkbenchPaneStatusForChecks(stopB.Id, WorkbenchPaneStatus.Exited, "已退出");
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
@@ -381,15 +408,29 @@ public partial class MainWindow
             var live = FakePlan(1, "停后同步");
             EnterWorkbench([live]);
             var livePane = workbenchPanes.Single(item => item.Id == live.Id);
-            StopWorkbenchPane(livePane);
+            await InterruptWorkbenchPaneAsync(livePane);
             status = new Response(true, "workbench-ui", [new ControlEntry { Plan = live, State = "Started", Detail = "已启动进程" }], status?.Memory);
             SyncWorkbenchPanesFromStatus();
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("a user-stopped pane stays exited when the monitor still reports it running",
+            check("an interrupted pane stays running while the monitor still reports it running",
                 windowMode == MainWindowMode.Workbench
-                && livePane.Status == WorkbenchPaneStatus.Exited
-                && HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane)
-                && !HasButton(PaneRoot("停后同步"), "停止"));
+                && livePane.Status == WorkbenchPaneStatus.Running
+                && !HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane)
+                && HasButton(PaneRoot("停后同步"), "中断"));
+            foreach (var uncertain in new[] { "Unknown", "Disconnected", "Exited", "Reattaching" })
+            {
+                status = new(true, "workbench-ui", [new() { Plan = live, State = uncertain }], status?.Memory);
+                SyncWorkbenchPanesFromStatus();
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                check("an unconfirmed " + uncertain + " pane stays active without a restart action", livePane.Status == WorkbenchPaneStatus.Waiting
+                    && !HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane) && !BackToStartButton.IsVisible);
+            }
+            status = new(true, "workbench-ui", [new() { Plan = live, State = "Settled", Detail = "全部受管进程已退出" }], status?.Memory);
+            SyncWorkbenchPanesFromStatus();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("only a confirmed terminal ledger state offers restart after an interrupt", livePane.Status == WorkbenchPaneStatus.Exited
+                && HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane) && !HasButton(PaneRoot("停后同步"), "中断"));
+            ErrorText.Text = "";
 
             ResetWorkbenchForChecks();
             var original = FakePlan(1, "原格");
@@ -560,7 +601,7 @@ public partial class MainWindow
             var viewportHeight = WorkbenchScroll.ViewportHeight > 0 ? WorkbenchScroll.ViewportHeight : WorkbenchHost.ActualHeight;
             var narrowLayout = WorkbenchLayout.Layout(viewportWidth, viewportHeight, 3);
             var narrowRoot = PaneRoot("窄列1");
-            var stopVisible = narrowRoot is not null && ReviewFind<Button>(narrowRoot).Any(button => Equals(button.Content, "停止") && button.IsVisible && button.ActualHeight > 0);
+            var stopVisible = narrowRoot is not null && ReviewFind<Button>(narrowRoot).Any(button => Equals(button.Content, "中断") && button.IsVisible && button.ActualHeight > 0);
             var titleVisible = narrowRoot is not null && ReviewFind<FrameworkElement>(narrowRoot).Any(item => AutomationProperties.GetName(item) == "窄列1 标题" && item.IsVisible && item.ActualHeight > 0);
             check("a narrow workbench stacks three panes in a scrollable single column",
                 WorkbenchLayout.UseSingleColumn(viewportWidth, 3)
@@ -598,16 +639,21 @@ public partial class MainWindow
                     Source = narrowTitle
                 });
             }
-            var narrowStopButton = narrowRoot is null ? null : ReviewFind<Button>(narrowRoot).FirstOrDefault(button => Equals(button.Content, "停止") && button.IsVisible);
+            var narrowStopButton = narrowRoot is null ? null : ReviewFind<Button>(narrowRoot).FirstOrDefault(button => Equals(button.Content, "中断") && button.IsVisible);
             if (narrowStopButton is not null) narrowStopButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("narrow column title and Stop remain clickable without leaving the workbench",
+            check("narrow column title and interrupt remain clickable without inventing an exit",
                 narrowTitle is not null
                 && narrowStopButton is not null
                 && windowMode == MainWindowMode.Workbench
                 && focusedPaneId == workbenchPanes[0].Id
-                && HasButton(PaneRoot("窄列1"), StartPageSurface.RestartPane)
-                && !HasButton(PaneRoot("窄列1"), "停止"));
+                && !HasButton(PaneRoot("窄列1"), StartPageSurface.RestartPane)
+                && HasButton(PaneRoot("窄列1"), "中断"));
+            status = new(true, "workbench-ui", [new() { Plan = workbenchPanes[0].Plan, State = "Settled", Detail = "已退出" }], status?.Memory);
+            SyncWorkbenchPanesFromStatus();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("a confirmed narrow pane exit exposes its clickable restart action", HasButton(PaneRoot("窄列1"), StartPageSurface.RestartPane)
+                && !HasButton(PaneRoot("窄列1"), "中断") && windowMode == MainWindowMode.Workbench);
             ResetWorkbenchForChecks();
             var slashRoot = System.IO.Path.Combine(Store.Root, "slash-root");
             var slashPlan = FakePlan(1, "斜杠甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "slash", Cwd = slashRoot };
@@ -625,6 +671,7 @@ public partial class MainWindow
             ErrorText.Text = previousError;
             capDeniedSticky = false;
             config = previous;
+            showingManagement = previousManagement;
             status = previousStatus;
             readOnly = previousReadOnly;
             if (previousTimer) timer.Start();

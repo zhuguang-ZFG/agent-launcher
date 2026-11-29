@@ -127,6 +127,7 @@ public sealed class WorkspacePreparer
         draftRevision=draft.Revision;
         draft.Validate();
         var active=draft.Slots.Where(s=>s.Enabled).ToArray();if(active.Length==0)throw new IOException("先勾选本次启动项。");
+        if(active.Any(slot=>slot.RemoteHostId is not null))throw new IOException(ExecutionSupport.LocalOnlyMessage);
         // A single quick-launch input can demand a worktree even when it is the only item for its workspace.
         // Refuse anything else before the preparation lock or any record exists, so it can never fan out to other slots.
         if(forceIsolated&&active.Length!=1)throw new IOException("强制独立目录一次只能准备一个启动项。");
@@ -137,12 +138,12 @@ public sealed class WorkspacePreparer
         if(active.Any(s=>s.RequiresDirectory&&string.IsNullOrWhiteSpace(s.Directory)))throw new IOException("通用组合中有需要单独指定的工作目录，请先在对应 Agent 详情中选择文件夹。");
         var batch=Guid.NewGuid();var plans=new List<LaunchItem>();
         // One shared pool per prepared batch: every agent item joins it, Git preparation stays independently billed.
-        var poolId=ResourcePolicy.PoolModeOf(resourceSettings)==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
+        var effectiveResource=ResourcePolicy.SnapshotFor(resourceSettings,0,0);
+        var poolId=effectiveResource.PoolMode==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
         foreach(var slot in active)
         {
             ct.ThrowIfCancellationRequested();var cwd=PhysicalDirectory.Resolve(string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory).Path;
             var position=draft.Slots.IndexOf(slot)+1;
-            var resource=draft.Resource??new ResourceSettings();
             
             // 远程执行：如果槽位配置了远程主机，生成 RemoteExecution spec，跳过本地资源字段
             RemoteExecutionSpec? remoteSpec=null;
@@ -189,7 +190,7 @@ public sealed class WorkspacePreparer
             else
             {
                 // 本地执行：正常设置资源字段
-                plans.Add(new(Guid.NewGuid(),batch,position,slot.DisplayName,cwd,PhysicalDirectory.Workspace(cwd),draft.DirectoryMode=="shared",Commands.Resolve(slot.AgentId,slot.Current),resource.JobMemoryLimit,PlanningBytes:resource.PlanningBytes,ResourceMode:resource.Mode,SourceSlotId:slot.Id,AgentId:slot.AgentId,PoolId:poolId));
+                plans.Add(new(Guid.NewGuid(),batch,position,slot.DisplayName,cwd,PhysicalDirectory.Workspace(cwd),draft.DirectoryMode=="shared",Commands.Resolve(slot.AgentId,slot.Current),effectiveResource.JobMemoryLimit,PlanningBytes:effectiveResource.PlanningBytes,ResourceMode:effectiveResource.Mode,SourceSlotId:slot.Id,AgentId:slot.AgentId,PoolId:poolId));
             }
         }
         // The enqueue-time source identity can go stale if the project directory is replaced; refuse before any preparation/Git write.
@@ -295,7 +296,7 @@ public sealed class WorkspacePreparer
         // Prepared directories are reusable; launch authorization IDs are always fresh.
         var launchBatch=Guid.NewGuid();
         // Launch authorization IDs are always fresh; a shared pool belongs to exactly one launch batch.
-        var launchPool=ResourcePolicy.PoolModeOf(resourceSettings)==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
+        var launchPool=effectiveResource.PoolMode==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
         // Only worktrees are reusable. Bind the current host and the actual prepared checkout for every launch.
         return plans.Select(p=>
         {

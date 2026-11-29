@@ -43,7 +43,7 @@ public partial class MainWindow
         var node=Commands.FindExe("node.exe")??throw new IOException("Node fixture missing.");
         const string fixture="process.stdin.setEncoding('utf8');for(let i=0;i<90;i++)console.log('history-'+i);console.log('READY');process.stdin.on('data',s=>{console.log('ACK '+s.trim());if(s.includes('quit'))process.exit(0)});setTimeout(()=>process.exit(2),60000)";
         var slot=new Slot{Enabled=true,AgentId="codex",CustomName="本机 Agent",Profiles=new(){["codex"]=new(){Executable=node,Arguments=["-e",fixture]}}};
-        config=new Configuration{Draft=new(){Project=project,Slots=[slot]}};
+        config=new Configuration{EmbeddedTerminal=true,Draft=new(){Project=project,Slots=[slot]}};
         Store.Save(configPath,config);Render();
         await LaunchAsync();
         var id=embeddedViews.Keys.Single();
@@ -72,6 +72,8 @@ public partial class MainWindow
         // The client is published before setup returns to live mode; a new frame proves that setup has finished.
         await WaitFor(()=>view.Client is not null&&!view.Finished&&view.Card.View.AppliedCount>framesBeforeReconnect&&ScreenText().Contains("READY"),"失效标签未重连");
         if(!ReferenceEquals(originalTab,view.Tab)||embeddedViews.Count!=1)throw new IOException("重连重复创建标签");
+        await CheckMixedTerminalNavigationAsync(plan);
+        await CheckMalformedTerminalRecoveryAsync(plan);
         view.Card.Find("history-0");
         await WaitFor(()=>view.Card.IsReadingHistory&&view.Card.ViewportText.Contains("history-0"),"历史搜索未返回已滚出的输出");
         view.Card.Select(0,9);if(view.Card.SelectionText!="history-0")throw new IOException("历史选择复制结果错误");
@@ -95,7 +97,7 @@ public partial class MainWindow
         RemoveEmbedded(id);
         for(var i=0;i<100&&EmbeddedHostAlive(marker);i++)await Task.Delay(100);
         if(EmbeddedHostAlive(marker))throw new IOException("关闭已结束视图后宿主未退出");
-        Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,HistorySearch=true,HistoryCopy=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
+        Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
     }
     private sealed record StageState(string Stage,Guid Attempt,int AgentPid);
     // design.md §8 生命周期门：返回 "exit"（干净退出）、"close-window"（走真实 WPF 关闭路径）或 "keep-alive"（保持运行等待外部打击）。
@@ -115,7 +117,7 @@ public partial class MainWindow
             _=>throw new IOException("未知 lifecycle 阶段: "+stage)
         };
         var slot=new Slot{Enabled=true,AgentId="codex",CustomName="本机 Agent",Profiles=new(){["codex"]=new(){Executable=node,Arguments=["-e",fixture]}}};
-        config=new Configuration{Draft=new(){Project=project,Slots=[slot]}};
+        config=new Configuration{EmbeddedTerminal=true,Draft=new(){Project=project,Slots=[slot]}};
         Store.Save(configPath,config);Render();
         await LaunchAsync();
         var id=embeddedViews.Keys.Single();

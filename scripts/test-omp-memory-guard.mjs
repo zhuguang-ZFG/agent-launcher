@@ -9,7 +9,12 @@ import { totalmem } from "node:os";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const omp = process.argv[2];
-const sub = process.argv[3] === "sub";
+const options = process.argv.slice(3);
+const sub = options[0] === "sub";
+if (sub) options.shift();
+let expectedVersion = "18.20.0";
+if (options.length === 2 && options[0] === "--expected-version" && /^\d+\.\d+\.\d+$/.test(options[1])) expectedVersion = options[1];
+else if (options.length) throw new Error("Usage: node scripts/test-omp-memory-guard.mjs <omp.exe> [sub] [--expected-version x.y.z]");
 if (!omp) throw new Error("Pass the installed omp.exe path; this test installs no runtime.");
 const output = resolve(root, "artifacts", "omp-memory-guard-" + randomUUID());
 mkdirSync(output, { recursive: true });
@@ -37,7 +42,9 @@ const environment = { ...process.env, PI_CODING_AGENT_DIR: config, AGENT_LAUNCHE
     LAUNCHER_GUARD_SCOPE: sub ? "sub" : "main",
     LAUNCHER_GUARD_RESULTS: join(output, "results.json"), LAUNCHER_GUARD_EXECUTED: join(output, "executed.txt") };
 const version = execFileSync(omp, ["--version"], { env: environment, encoding: "utf8", windowsHide: true, timeout: 10000 }).trim();
-assert.match(version, /\b18\.20\.0\b/, "this adapter's real-host contract is pinned to Omp 18.20.0");
+const observedVersion = /^omp\/(\d+\.\d+\.\d+)$/.exec(version)?.[1];
+writeFileSync(join(output, "version.json"), JSON.stringify({ expectedVersion, version, matched: observedVersion === expectedVersion }));
+assert.equal(observedVersion, expectedVersion, `real-host verification expected Omp ${expectedVersion}; Evidence: ${output}`);
 const args = ["--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp", "--no-session", "--no-title",
     "--extension", resolve(root, "src/AgentLauncher.Windows/omp-memory-guard.mjs"),
     "--extension", resolve(root, "tests/fixtures/omp-memory-provider.mjs"),
@@ -67,6 +74,10 @@ try {
         const parent = JSON.parse(readFileSync(environment.LAUNCHER_GUARD_RESULTS + ".parent", "utf8"));
         assert.equal(parent.results[0].isError, false, "child task did not complete");
     }
-    writeFileSync(join(output, "result.json"), JSON.stringify({ passed: true, requests, hellos, version, scope: sub ? "real task child agent-loop" : "real root agent-loop", providerNetwork: false }));
+    writeFileSync(join(output, "result.json"), JSON.stringify({ passed: true, requests, hellos, version, expectedVersion, concurrency, scope: sub ? "real task child agent-loop" : "real root agent-loop", providerNetwork: false }));
     console.log(`PASS real Omp: pressure blocked one tool; recovery executed once; Agent exited normally. Evidence: ${output}`);
+} catch (error) {
+    writeFileSync(join(output, "result.json"), JSON.stringify({ passed: false, requests, hellos, version, expectedVersion, scope: sub ? "real task child agent-loop" : "real root agent-loop", providerNetwork: false, error: error.stack }));
+    console.error(`FAIL real Omp. Evidence: ${output}`);
+    throw error;
 } finally { clearTimeout(timer); server.close(); }

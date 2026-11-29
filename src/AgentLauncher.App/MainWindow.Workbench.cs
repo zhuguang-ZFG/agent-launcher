@@ -41,7 +41,9 @@ public partial class MainWindow
     private bool capDeniedSticky;
     private Guid? maximizedPaneId;
     private Guid? focusedPaneId;
-    private readonly HashSet<Guid> userStoppedPaneIds = [];
+#if INTEGRATION_TESTS
+    private Func<CancellationToken,Task>? workbenchLaunchPreparationForChecks;
+#endif
 
     private void ApplyWindowMode()
     {
@@ -49,6 +51,7 @@ public partial class MainWindow
         StartPagePanel.Visibility = workbench ? Visibility.Collapsed : Visibility.Visible;
         WorkbenchPanel.Visibility = workbench ? Visibility.Visible : Visibility.Collapsed;
         LegacyWorkspace.Visibility = Visibility.Collapsed;
+        ReturnToProjectsButton.Visibility = Visibility.Collapsed;
         Rail.Visibility = Visibility.Collapsed;
         PreviewCard.Visibility = Visibility.Collapsed;
         Preview.Visibility = Visibility.Collapsed;
@@ -63,11 +66,14 @@ public partial class MainWindow
         if (LaunchButton is not null) LaunchButton.IsDefault = !workbench;
         UpdateWorkbenchChrome();
         if (workbench) RelayoutWorkbench();
+        RenderRunningProjects();
+        if (showingManagement) ShowManagementSection(SessionExpander);
     }
 
     private void PresentStartedPlans(IReadOnlyList<LaunchItem> started)
     {
         if (started.Count == 0) return;
+        if (!config.EmbeddedTerminal) { PresentExternalPlans(started);return; }
         if (windowMode == MainWindowMode.StartPage) EnterWorkbench(started);
         else
         {
@@ -90,7 +96,8 @@ public partial class MainWindow
         if (started.Count >= 1)
         {
             PresentStartedPlans(started);
-            ShowPartialLaunchNotice(started.Count, Math.Max(requested, started.Count), string.IsNullOrWhiteSpace(reason) ? "未能全部启动" : reason);
+            if (config.EmbeddedTerminal) ShowPartialLaunchNotice(started.Count, Math.Max(requested, started.Count), string.IsNullOrWhiteSpace(reason) ? "未能全部启动" : reason);
+            else if (started.Count < requested) ProgressText.Text = $"已提交 {started.Count}/{requested} 个项目，请查看运行详情核对其余项目。";
             return;
         }
         ErrorText.Text = string.IsNullOrWhiteSpace(reason) ? "启动失败：没有启动任何 Agent" : reason;
@@ -109,6 +116,7 @@ public partial class MainWindow
 
     private void EnterWorkbench(IReadOnlyList<LaunchItem> started)
     {
+        showingManagement = false;
         var fromStart = windowMode == MainWindowMode.StartPage;
         if (fromStart) DetachStaleWorkbenchTiles(started);
         windowMode = WorkbenchLayout.AfterLaunchAttempt(started.Count);
@@ -142,7 +150,6 @@ public partial class MainWindow
 
     private void ReplaceWorkbenchPane(WorkbenchPaneView pane, LaunchItem plan)
     {
-        userStoppedPaneIds.Remove(pane.Id);
         if (pane.Id != plan.Id) RemoveEmbedded(pane.Id, detachPane: false);
         if (!embeddedViews.ContainsKey(plan.Id))
         {
@@ -191,8 +198,8 @@ public partial class MainWindow
         var statusDot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 22, MinWidth = 24, FontSize = 12, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
-        var stopButton = new Button { Content = "停止", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 22, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-        AutomationProperties.SetName(stopButton, plan.Name + " 停止");
+        var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 22, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(stopButton, plan.Name + " 中断");
         var titleDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 6, 0) };
         DockPanel.SetDock(stopButton, Dock.Right);
         DockPanel.SetDock(menuButton, Dock.Right);
@@ -260,7 +267,7 @@ public partial class MainWindow
         titleBar.MouseDoubleClick += (_, _) => ToggleMaximizeWorkbenchPane(pane);
         titleBar.MouseLeftButtonDown += (_, _) => FocusWorkbenchPane(pane);
         root.PreviewMouseDown += (_, _) => FocusWorkbenchPane(pane);
-        stopButton.Click += (_, _) => StopWorkbenchPane(pane);
+        stopButton.Click += async (_, _) => await GuardAsync(() => InterruptWorkbenchPaneAsync(pane));
         menuButton.Click += (_, _) => OpenPaneMenu(pane, menuButton);
         restartButton.Click += (_, _) => _ = GuardAsync(() => RestartWorkbenchPaneAsync(pane));
         SetWorkbenchPaneStatus(pane, status, pane.ExitReason);
@@ -334,18 +341,16 @@ public partial class MainWindow
     private void UpdateWorkbenchChrome()
     {
         if (WorkbenchProjectTitle is null) return;
-        var project = config.Draft.Project;
-        WorkbenchProjectTitle.Text = string.IsNullOrWhiteSpace(project) ? "未选择项目" : ProjectName(project);
-        WorkbenchProjectTitle.ToolTip = string.IsNullOrWhiteSpace(project) ? null : project;
+        var projects = workbenchPanes.Select(pane => pane.Plan.Cwd).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        WorkbenchProjectTitle.Text = projects.Length switch { 0 => "项目工作台", 1 => ProjectName(projects[0]), _ => projects.Length + " 个项目" };
+        WorkbenchProjectTitle.ToolTip = projects.Length == 0 ? null : string.Join("\n", projects);
         WorkbenchCapacity.Text = "运行中 " + CountActiveWorkbenchPanes() + " / 最多 " + WorkbenchLayout.MaxPanes;
-        WorkbenchResource.Text = status?.Memory is { } sample
-            ? $"{RailResourceMode(config.Draft.Resource?.Mode)} · 可用 {GiB(sample.Available)} GiB"
-            : "资源：未读取";
+        WorkbenchResource.Text = ResourceObservationText();
         BackToStartButton.Content = StartPageSurface.BackToStart;
         BackToStartButton.Visibility = WorkbenchLayout.ShowBackToStart(windowMode, CountActiveWorkbenchPanes()) ? Visibility.Visible : Visibility.Collapsed;
         var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
         AddPaneButton.IsEnabled = windowMode == MainWindowMode.Workbench && !full;
-        AddPaneButton.ToolTip = full ? StartPageSurface.CapDenied : "添加窗格";
+        AddPaneButton.ToolTip = full ? StartPageSurface.CapDenied : "添加项目并启动";
         RefreshPaneChrome();
     }
 
@@ -362,7 +367,6 @@ public partial class MainWindow
         maximizedPaneId = null;
         focusedPaneId = null;
         var keepIds = keep.Select(plan => plan.Id).ToHashSet();
-        userStoppedPaneIds.RemoveWhere(id => !keepIds.Contains(id));
         foreach (var id in workbenchPanes.Select(pane => pane.Id).Concat(embeddedViews.Keys).Distinct().ToArray())
         {
             if (!keepIds.Contains(id)) RemoveEmbedded(id);
@@ -401,16 +405,14 @@ public partial class MainWindow
             return;
         }
         var menu = new ContextMenu();
+        var addProject = new MenuItem { Header = "添加项目文件夹并启动…", IsEnabled = CanEditSlots };
+        addProject.Click += (_, _) => _ = GuardAsync(() => ChooseProjectFoldersAsync(launchAfterAdding: true));
+        menu.Items.Add(addProject);
         foreach (var slot in AddableWorkbenchSlots())
         {
-            var item = new MenuItem { Header = slot.DisplayName, Tag = slot.Id };
+            var item = new MenuItem { Header = ProjectName(ProjectDirectory(config.Draft, slot)) + " · " + slot.DisplayName, Tag = slot.Id };
             item.Click += (_, _) => _ = GuardAsync(() => AddOrRestartWorkbenchSlotAsync(slot));
             menu.Items.Add(item);
-        }
-        if (menu.Items.Count == 0)
-        {
-            ErrorText.Text = "没有可添加的 Agent。请先在起步页配置可启动的项目 Agent。";
-            return;
         }
         menu.PlacementTarget = AddPaneButton;
         menu.Placement = PlacementMode.Bottom;
@@ -524,11 +526,31 @@ public partial class MainWindow
         if (windowMode != MainWindowMode.StartPage || modifiers != ModifierKeys.None) return false;
         if (key == Key.Space)
         {
-            if (Keyboard.FocusedElement is not ToggleButton chip || AgentChipPanel is null || !AgentChipPanel.Children.Contains(chip)) return false;
+            if (Keyboard.FocusedElement is not ToggleButton chip || chip.Tag is not Guid || AgentChipPanel is null || !Within(chip, AgentChipPanel)) return false;
             if (!isRepeat) TryToggleStartPageChip(chip);
             return true;
         }
         if (key != Key.Enter) return false;
+        if (Keyboard.FocusedElement is DependencyObject focused)
+        {
+            for (var current = focused; current is not null; current = LogicalTreeHelper.GetParent(current) ?? (current is Visual visual ? VisualTreeHelper.GetParent(visual) : null))
+            {
+                var combo = current as ComboBox ?? (current is ComboBoxItem item ? ItemsControl.ItemsControlFromItemContainer(item) as ComboBox : null);
+                if (combo is not null)
+                {
+                    // An unhandled Enter may invoke the default launch button after PreviewKeyDown.
+                    // Accept the dropdown's highlighted choice before consuming the key.
+                    if (!isRepeat && combo.IsDropDownOpen)
+                    {
+                        var highlighted = Enumerable.Range(0, combo.Items.Count).FirstOrDefault(index => combo.ItemContainerGenerator.ContainerFromIndex(index) is ComboBoxItem { IsHighlighted: true }, -1);
+                        combo.IsDropDownOpen = false;
+                        if (highlighted >= 0) combo.SelectedIndex = highlighted;
+                    }
+                    return true;
+                }
+                if (current is Button && !ReferenceEquals(current, LaunchButton)) return false;
+            }
+        }
         if (Keyboard.FocusedElement is TextBox box && !box.IsReadOnly) return false;
         if (!LaunchButton.IsEnabled) return false;
         if (!isRepeat) LaunchClick(this, new());
@@ -571,32 +593,25 @@ public partial class MainWindow
         {
             var pane = workbenchPanes[i];
             var remote = pane.Plan.RemoteExecution is not null;
-            pane.TitleText.Text = pane.Plan.Name;
-            pane.TitleText.ToolTip = pane.Plan.Name;
+            pane.TitleText.Text = ProjectName(pane.Plan.Cwd) + " · " + pane.Plan.Name;
+            pane.TitleText.ToolTip = pane.Plan.Name + "\n" + pane.Plan.Cwd;
             pane.PlaceText.Text = remote ? "远程" : "本机";
             pane.PlaceText.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
         }
     }
 
-    private void StopWorkbenchPane(WorkbenchPaneView pane)
+    private async Task InterruptWorkbenchPaneAsync(WorkbenchPaneView pane)
     {
         if (!IsActiveWorkbenchStatus(pane.Status)) return;
-        if (embeddedViews.TryGetValue(pane.Id, out var view))
+        if (embeddedViews.TryGetValue(pane.Id, out var view) && view.Client is { } client)
         {
-            view.Stop.Cancel();
-            view.Client?.Dispose();
+            await client.SendInputAsync(new byte[] { 3 }, view.Stop.Token);
+            ProgressText.Text = "已发送 Ctrl+C，正在等待 Agent 响应；任务状态仍由后台确认。";
         }
-        userStoppedPaneIds.Add(pane.Id);
-        var reason = string.IsNullOrWhiteSpace(pane.ExitReason) ? "已停止" : pane.ExitReason;
-        SetWorkbenchPaneStatus(pane, WorkbenchPaneStatus.Exited, reason);
+        else ErrorText.Text = "终端尚未连接，请先重新连接后再中断。";
     }
 
-    private void CloseWorkbenchPane(WorkbenchPaneView pane)
-    {
-        RemoveEmbedded(pane.Id);
-        RelayoutWorkbench();
-        UpdateWorkbenchChrome();
-    }
+    private async void CloseWorkbenchPane(WorkbenchPaneView pane) => await GuardAsync(() => CloseProjectTerminalAsync(pane.Id));
 
     private void OpenPaneMenu(WorkbenchPaneView pane, Button owner)
     {
@@ -610,7 +625,7 @@ public partial class MainWindow
             restore.Click += (_, _) => RestoreWorkbenchGrid();
             menu.Items.Add(restore);
         }
-        var close = new MenuItem { Header = "关闭格子" };
+        var close = new MenuItem { Header = "结束任务并关闭", ToolTip = "结束此项目的 Agent 和工具进程，保留项目文件与历史记录。" };
         close.Click += (_, _) => CloseWorkbenchPane(pane);
         menu.Items.Add(close);
         menu.PlacementTarget = owner;
@@ -628,11 +643,6 @@ public partial class MainWindow
             var entry = entries.FirstOrDefault(item => item.Plan.Id == pane.Id);
             if (entry is null) continue;
             var mapped = MapControlEntryStatus(entry);
-            if (userStoppedPaneIds.Contains(pane.Id))
-            {
-                if (mapped != WorkbenchPaneStatus.Exited) continue;
-                userStoppedPaneIds.Remove(pane.Id);
-            }
             var reason = mapped == WorkbenchPaneStatus.Exited
                 ? (string.IsNullOrWhiteSpace(entry.Detail) ? (entry.ExitCode is { } code ? "退出码 " + code : "已退出") : entry.Detail)
                 : pane.ExitReason;
@@ -645,13 +655,13 @@ public partial class MainWindow
         foreach (var pane in workbenchPanes) SetWorkbenchPaneStatus(pane, pane.Status, pane.ExitReason);
     }
 
-    private static WorkbenchPaneStatus MapControlEntryStatus(ControlEntry entry) => entry.State switch
+    private static WorkbenchPaneStatus MapControlEntryStatus(ControlEntry entry) => Store.IsTerminal(entry) ? WorkbenchPaneStatus.Exited : entry.State switch
     {
         "Pending" or "Creating" => WorkbenchPaneStatus.Starting,
         "Started" or "Running" => WorkbenchPaneStatus.Running,
         "Waiting" => WorkbenchPaneStatus.Waiting,
         "Pressure" => WorkbenchPaneStatus.Pressure,
-        _ => WorkbenchPaneStatus.Exited
+        _ => WorkbenchPaneStatus.Waiting
     };
 
     private async Task RestartWorkbenchPaneAsync(WorkbenchPaneView pane, Slot? slot = null)
@@ -666,29 +676,40 @@ public partial class MainWindow
         await LaunchSlotsOnWorkbenchAsync([target], pane);
     }
 
-    private async Task LaunchSlotsOnWorkbenchAsync(IReadOnlyList<Slot> slots, WorkbenchPaneView? replace = null)
+    private Task LaunchSlotsOnWorkbenchAsync(IReadOnlyList<Slot> slots, WorkbenchPaneView? replace = null)
     {
-        if (slots.Count == 0) return;
-        if (closeRequested || busy || launchFinalizing || launchCancellation != null || !cancelTask.IsCompleted || readOnly || submittedAttempts.Length > 0)
+        if (slots.Count == 0) return Task.CompletedTask;
+        if (closeRequested || busy || queuePumping || launchFinalizing || launchCancellation != null || !cancelTask.IsCompleted || readOnly || submittedAttempts.Length > 0)
         {
             ErrorText.Text = "当前不能启动新的窗格，请稍后再试。";
-            return;
+            return Task.CompletedTask;
         }
-        if (replace is null && workbenchPanes.Count + slots.Count > WorkbenchLayout.MaxPanes)
+        if (config.EmbeddedTerminal && replace is null && workbenchPanes.Count + slots.Count > WorkbenchLayout.MaxPanes)
         {
             ErrorText.Text = StartPageSurface.CapDenied;
             UpdateWorkbenchChrome();
-            return;
+            return Task.CompletedTask;
         }
         launchCancellation = new();
         SetBusy(true);
         ErrorText.Text = "";
+        return launchTask = LaunchSlotsOnWorkbenchCoreAsync(slots, replace, launchCancellation.Token);
+    }
+
+    private async Task LaunchSlotsOnWorkbenchCoreAsync(IReadOnlyList<Slot> slots, WorkbenchPaneView? replace, CancellationToken ct)
+    {
+        // The caller must publish ownership before preparation can show a modal dialog.
+        await Task.Yield();
         try
         {
-            var draft = config.Draft.Copy();
+            ct.ThrowIfCancellationRequested();
+            var draft = SelectedLaunchDraft();
             var ids = slots.Select(slot => slot.Id).ToHashSet();
-            foreach (var item in draft.Slots) item.Enabled = ids.Contains(item.Id);
+            foreach (var item in draft.Slots) item.Enabled = ids.Contains(item.Id) && !SlotIsRunning(item.Id);
+            if (!draft.Slots.Any(item => item.Enabled)) { ProgressText.Text = "所选项目已在运行，请打开已有终端。";return; }
 #if INTEGRATION_TESTS
+            if (workbenchLaunchPreparationForChecks is { } prepare) await prepare(ct);
+            ct.ThrowIfCancellationRequested();
             if (workbenchLaunchFailureForChecks is { Length: > 0 } failure)
             {
                 workbenchLaunchFailureForChecks = null;
@@ -771,22 +792,25 @@ public partial class MainWindow
 #endif
 
     private int CountReadySelected() =>
-        config.Draft.Slots.Count(slot => slot.Enabled && IsSlotReady(slot));
+        config.Draft.Slots.Count(slot => slot.Enabled && IsSlotReady(slot) && !SlotIsRunning(slot.Id));
 
     private bool IsSlotReady(Slot slot) =>
-        chipStatus.TryGetValue(slot.Id, out var status) && status.Ready;
+        !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId) && chipStatus.TryGetValue(slot.Id, out var status) && status.Ready;
 
     private string SlotChipReason(Slot slot) =>
-        chipStatus.TryGetValue(slot.Id, out var status) ? status.Reason : (commandsChecking ? "正在检查" : "暂不清楚");
+        IsRemoteSlot(slot) ? LocalOnlyMessage : chipStatus.TryGetValue(slot.Id, out var status) ? status.Reason : (commandsChecking ? "正在检查" : "暂不清楚");
 
     private int? RemainingCapacity(int alreadySelected)
     {
-        if (status?.Memory is not { } memory || !ResourcePolicy.IsSampleValid(memory)) return null;
-        var room = Math.Max(0, WorkbenchLayout.MaxPanes - alreadySelected);
+        if(status?.Ok!=true)return null;
+        var memory=status.Memory??MissingResourceSample();
+        if(config.Draft.Resource.Mode!=ResourcePolicy.UnlimitedMode&&!ResourcePolicy.IsSampleValid(memory))return null;
+        var active = status.Entries?.Count(entry => entry.Plan.Kind == "agent" && !IsRemotePlan(entry.Plan) && !Store.IsTerminal(entry)) ?? 0;
+        var room = Math.Max(0, WorkbenchLayout.MaxPanes - active - alreadySelected);
         var remaining = 0;
         for (var extra = 1; extra <= room; extra++)
         {
-            var draft = config.Draft.Copy();
+            var draft = SelectedLaunchDraft();
             var enabled = draft.Slots.Count(slot => slot.Enabled);
             while (draft.Slots.Count(slot => slot.Enabled) < enabled + extra)
                 draft.Slots.Add(new Slot { Enabled = true, AgentId = draft.Slots.FirstOrDefault()?.AgentId ?? "omp" });
@@ -797,56 +821,7 @@ public partial class MainWindow
         return remaining;
     }
 
-    private void RenderAgentChips()
-    {
-        if (AgentChipPanel is null) return;
-        var previous = rendering;
-        rendering = true;
-        try
-        {
-            AgentChipPanel.Children.Clear();
-            var chipIndex = 0;
-            foreach (var slot in config.Draft.Slots)
-            {
-                var ready = IsSlotReady(slot);
-                var reason = SlotChipReason(slot);
-                var place = slot.RemoteHostId is null ? "本机" : (PlaceLabel(slot) ?? "远程");
-                var chip = new ToggleButton
-                {
-                    Tag = slot.Id,
-                    Style = (Style)FindResource("AgentChip"),
-                    IsChecked = slot.Enabled,
-                    IsEnabled = (slot.Enabled || ready) && !readOnly && !busy && !loading && !closeRequested
-                };
-                AutomationProperties.SetName(chip, slot.DisplayName);
-                var menu = new ContextMenu();
-                var edit = new MenuItem { Header = "编辑此项" };
-                var slotId = slot.Id;
-                edit.Click += (_, _) => EditSlot(slotId);
-                menu.Items.Add(edit);
-                chip.ContextMenu = menu;
-                var body = new StackPanel();
-                var name = new TextBlock { Text = slot.DisplayName, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-                name.SetResourceReference(TextBlock.ForegroundProperty, ready ? "Ink" : "Muted");
-                body.Children.Add(name);
-                var placeText = new TextBlock { Text = place, FontSize = 11, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
-                placeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                body.Children.Add(placeText);
-                var state = new TextBlock { Text = ready ? "就绪" : "未就绪 · " + reason, FontSize = 11, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
-                state.SetResourceReference(TextBlock.ForegroundProperty, ready ? "Muted" : "WarningInk");
-                body.Children.Add(state);
-                chip.Content = body;
-                chip.ToolTip = ready ? place : reason;
-                var id = slot.Id;
-                KeyboardNavigation.SetTabIndex(chip, 20 + chipIndex);
-                chipIndex++;
-                chip.Checked += (_, _) => { if (!rendering) TrySetSlotEnabled(id, true, chip); };
-                chip.Unchecked += (_, _) => { if (!rendering) TrySetSlotEnabled(id, false, chip); };
-                AgentChipPanel.Children.Add(chip);
-            }
-        }
-        finally { rendering = previous; }
-    }
+    private void RenderAgentChips() => RenderProjectRows();
 
     private bool TrySetSlotEnabled(Guid id, bool enable, ToggleButton? chip)
     {
@@ -869,7 +844,12 @@ public partial class MainWindow
             }
         }
         capDeniedSticky = false;
-        return Edit(draft => draft.Slots.Single(item => item.Id == id).Enabled = enable);
+        return Edit(draft =>
+        {
+            var target = draft.Slots.Single(item => item.Id == id);
+            if (string.IsNullOrWhiteSpace(target.Directory) && !string.IsNullOrWhiteSpace(draft.Project)) target.Directory = draft.Project;
+            target.Enabled = enable;
+        });
     }
 
 #if INTEGRATION_TESTS

@@ -70,8 +70,9 @@ internal static class QuickLaunchQueue
         TaskBookOps.EnsureTaskCapacity(book, imports.Length);
         if (book.Queue.Count + imports.Length > TaskSchema.MaxQueueEntries) throw new InvalidDataException("队列已满。");
 
-        // New quick tasks are billed independently: a shared draft pool only describes the pre-freeze configuration.
+        // New quick tasks use the current uncapped policy; historical queues are not rewritten.
         var resource = draft.Resource.Copy();
+        resource.Mode = ResourcePolicy.UnlimitedMode;
         resource.Pool = ResourcePolicy.PoolIndependent;
         resource.PoolMemoryLimit = null;
         var sequence = book.NextSequence;

@@ -2,7 +2,13 @@
 
 ## Project Overview
 
-**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that configures and launches AI CLI agents (Pi, Codex, Claude, etc.) into Windows Terminal split panes, with per-item Git worktree isolation, resource budgets (Win32 Job Objects), and fail-closed admission control. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
+**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that launches supported local agents (Omp, Codex, Claude Code, and Antigravity) into at most six local terminal panes, with per-item Git worktree isolation, CPU limits and process ownership (Win32 Job Objects), and fail-closed execution authority. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
+
+**Current scope (2026-11-29 user decision): local agents only.** VPS host management, maintenance/upgrades, sync, remote polling, new remote dispatch and remote reattach are retired. Keep old remote configuration and unknown history read-only; never convert them into local tasks, mark them ended, contact remote hosts automatically, or include them in local stop-all. Historical remote specs/tests remain evidence, not active release blockers. Validate the boundary with `LocalExecutionChecks` and `LocalOnlyUiChecks`.
+
+**Current memory policy (2026-11-29 user decision): new local Agent starts are unlimited.** Memory is observed, not used for launch admission, per-Agent/shared-pool caps, Omp tool guards or injected tool-concurrency limits. Keep CPU limits, the six-Agent ceiling, creation inside Jobs, process custody, directory/claim authority and managed stop. Git preparation retains its 1 GiB cap. Configuration schema 3 migrates editable settings to `unlimited` while preserving legacy numeric fields; effective values come from `ResourcePolicy.SnapshotFor`, not those retained fields. Existing frozen attempts/queue entries and running Jobs retain their original policy; do not silently rewrite or restart them. This decision supersedes older memory-protection requirements. See [current plan](docs/superpowers/plans/2026-11-29-unlimited-local-agents.md).
+
+The repository and desktop launch entries share `artifacts/current-preview.json`, bound to the selected package's distribution manifest hash. Fall back to `artifacts/preview` only when no selection exists; invalid selections fail closed. `control.json` schema 5 stores a constant-size claim archive head; hot claims remain bounded at 1,200, lifetime claims persist in immutable segments. Active task attempts remain capped at 1,000 and use explicit history archival.
 
 Status discipline: this is a technical preview, **not** a stable release. `docs/CONTRACTS.md` is the target contract; `docs/IMPLEMENTATION.md` records what is actually implemented and measured. Never claim a partially tested scenario passes; never present spec signatures as compiled behavior.
 
@@ -18,13 +24,13 @@ Four projects in a linear dependency chain — **Core ← Windows ← {Worker, A
 | `AgentLauncher.App` | Chinese WPF UI (code-behind, no MVVM); drag-drop, edit transactions, launch receipts | No synchronous waits on children; "started" ≠ "ready" |
 | `AgentLauncher.Tests` | Console test runner (not xunit) + cross-process integration scenarios | Never writes to real user projects |
 
-Data flow: App reads config → spawns Worker `monitor` via `Ipc.EnsureMonitorAsync` → user submits → monitor arbitrates `reserve` → `begin` → `resume` (exactly-once, epoch + plan digest) → Worker `pane <id>` claims the attempt, creates the process suspended in two Jobs (outer CPU 35% cap, per-item 2 GiB commit), writes receipt phases, waits for Job drain. Windows Terminal only hosts panes; the UI is not the agents' lifecycle owner.
+Data flow: App reads config → spawns Worker `monitor` via `Ipc.EnsureMonitorAsync` → user submits → monitor arbitrates `reserve` → `begin` → `resume` (exactly-once, epoch + plan digest) → Worker `pane <id>` claims the attempt, creates the process suspended in two Jobs (shared configured CPU cap, per-attempt ownership without a new Agent memory cap), writes receipt phases, waits for Job drain. Windows Terminal only hosts panes; the UI is not the agents' lifecycle owner.
 
 Key invariants:
 - **Fail-closed**: lost Job handle, boot-id change, or unexpected processes in the root Job block all new launches.
 - **Atomic persistence**: temp file + flush + `File.Replace` with `.bak`, serialized by per-path named mutex. Corrupted/future-schema config blocks overwrite and new launches.
-- **No kill-on-close, no auto-merge, no auto worktree cleanup.**
-- Resource numbers: agent budget 2 GiB, git 1 GiB, total CPU 35%, deny at CPU ≥ 80%, samples stale after 3 s.
+- **Normal launcher close stops all managed Agent attempts; explicit project-terminal close stops that attempt.** Await authoritative completion; failures keep the launcher usable. Minimize, explicit background mode, navigation and accidental pipe disconnects preserve tasks. Do not use handle loss/crash as stop intent. No auto-merge or auto worktree cleanup.
+- Current resource numbers: Agent memory cap/planning/floors 0 in explicit `unlimited` snapshots; Git 1 GiB; total CPU defaults to 35% and retains the configured value. Memory samples become stale after 3 s but do not gate unlimited launches. Historical limited snapshots retain their original thresholds.
 
 ## Key Directories
 

@@ -2,6 +2,9 @@ param([switch]$SkipUi, [switch]$SkipBrowser, [string]$RuntimeDirectory = (Join-P
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runtime=[IO.Path]::GetFullPath($RuntimeDirectory)
+# Exercise host-specific PowerShell/shortcut behavior before the longer native builds.
+& node --test (Join-Path $root 'tests/launcher-entry.test.mjs')
+if($LASTEXITCODE -ne 0){throw 'Launcher entry checks failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.TerminalModel.Tests/AgentLauncher.TerminalModel.Tests.csproj') -c Release
 if($LASTEXITCODE -ne 0){throw 'Embedded terminal model tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.ManualRelay.Tests/AgentLauncher.ManualRelay.Tests.csproj') -c Release
@@ -28,14 +31,18 @@ try {
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --repair-checks
   if($LASTEXITCODE -ne 0){throw 'Repair checks failed'}
   Copy-Item (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'repair-results.json') (Join-Path $root 'artifacts/repair-results.json')
-  foreach($suite in @('admission-integration','startup-queue','parallel-batch','terminal-batch','integration','remote-execution-integration','remote-startup-e2e','sync-reliability-integration')){
+  $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-stop-api-'+[guid]::NewGuid().ToString('N'))
+  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --managed-stop-api-checks
+  if($LASTEXITCODE -ne 0){throw 'Managed stop API checks failed'}
+  Copy-Item (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'managed-stop-api-results.json') (Join-Path $root 'artifacts/managed-stop-api-results.json')
+  foreach($suite in @('unlimited-memory','local-execution','task-claim-archive','task-stop','admission-integration','startup-queue','parallel-batch','terminal-batch','integration')){
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-'+$suite+'-'+[guid]::NewGuid().ToString('N'))
     $testArgument=if($suite -in @('integration','admission-integration','remote-execution-integration','remote-startup-e2e','sync-reliability-integration')){'--'+$suite}else{'--'+$suite+'-checks'}
     try { & (Join-Path $runtime 'AgentLauncher.Tests.exe') $testArgument }
     finally {
     $diagnostics=Join-Path $root ('artifacts/ci-diagnostics/'+$suite)
     New-Item -ItemType Directory -Path $diagnostics -Force | Out-Null
-    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','admission-integration-results.json','remote-execution-integration-results.json','remote-e2e-results.json','attempts')){
+    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','unlimited-memory-results.json','task-stop-results.json','admission-integration-results.json','remote-execution-integration-results.json','remote-e2e-results.json','attempts')){
       $source=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT $name
       if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $diagnostics -Recurse -Force}
     }
@@ -62,6 +69,21 @@ try {
     $p=Start-Process (Join-Path $runtime 'AgentLauncher.App.exe') -WindowStyle Hidden -ArgumentList '--embedded-check',('"'+$embeddedReport+'"') -PassThru
     if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Embedded terminal UI check timed out'}
     if($p.ExitCode -ne 0 -or -not (Get-Content $embeddedReport -Raw | ConvertFrom-Json).Passed){$embeddedDetail=if(Test-Path -LiteralPath $embeddedReport){Get-Content $embeddedReport -Raw}else{'No embedded report was written'};throw "Embedded terminal UI check failed (exit $($p.ExitCode)): $embeddedDetail"}
+    $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-close-'+[guid]::NewGuid().ToString('N'))
+    $closeState=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'close-state.json'
+    $p=Start-Process (Join-Path $runtime 'AgentLauncher.App.exe') -WindowStyle Hidden -ArgumentList '--embedded-stage','close-window',('"'+$closeState+'"') -PassThru
+    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Close-window task termination check timed out'}
+    if($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $closeState)){throw 'Close-window task termination fixture failed'}
+    $closed=Get-Content -LiteralPath $closeState -Raw -Encoding UTF8 | ConvertFrom-Json
+    $receiptPath=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT ('attempts/'+([guid]$closed.Attempt).ToString('N')+'/receipt.json')
+    $receipt=Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $ledger=Get-Content -LiteralPath (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'control.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $entries=@($ledger.Entries | Where-Object { $_.Plan.Id -eq $closed.Attempt })
+    $sameAgentAlive=$false
+    try{$agent=Get-Process -Id $closed.AgentPid -ErrorAction Stop;$sameAgentAlive=-not $agent.HasExited -and $agent.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $receipt.ProcessTime}catch [Microsoft.PowerShell.Commands.ProcessCommandException]{}
+    $passed=$entries.Count -eq 1 -and $entries[0].State -eq 'Settled' -and $receipt.Phase -eq 'Finished' -and -not $sameAgentAlive
+    [ordered]@{Passed=$passed;Attempt=$closed.Attempt;State=$entries[0].State;Phase=$receipt.Phase;ExitCode=$receipt.ExitCode;SameAgentAlive=$sameAgentAlive;AppExitCode=$p.ExitCode} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'artifacts/close-ui.json') -Encoding UTF8
+    if(-not $passed){throw 'Closing the main window did not end its actual Agent process'}
   }
   & node --test (Join-Path $root 'tests/prototype.test.cjs')
   if($LASTEXITCODE -ne 0){throw 'Prototype model tests failed'}

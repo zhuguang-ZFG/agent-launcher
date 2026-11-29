@@ -62,7 +62,7 @@ public static class TerminalAppearance
         }
         return id switch
         {
-            "codex"=>"#E5C07B","claude"=>"#C678DD","omp"=>"#D19A66",_=>"#ABB2BF"
+            "codex"=>"#E5C07B","claude"=>"#C678DD","omp"=>"#D19A66","agy"=>"#56B6C2",_=>"#ABB2BF"
         };
     }
 
@@ -75,7 +75,9 @@ public static class TerminalAppearance
         Console.WriteLine($"  {item.Position:00}  {DisplayText(item.Name,80)}");
         if(color)Console.ResetColor();
         Console.WriteLine($"  {DisplayText(item.Cwd,180)}");
-        Console.WriteLine("  正在加载 Agent · 已启用资源保护");
+        Console.WriteLine(item.ResourceMode==ResourcePolicy.UnlimitedMode
+            ? "  正在加载 Agent · 内存不限额"
+            : "  正在加载 Agent · 保留原资源设置");
         Console.WriteLine("  ────────────────────────────────────────");
         Console.WriteLine();
         // Never redraw a dashboard over the Agent's terminal UI or consume its input.

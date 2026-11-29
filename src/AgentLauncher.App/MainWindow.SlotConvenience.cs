@@ -129,7 +129,7 @@ public partial class MainWindow
         && slot.RemoteHostId is null && slot.RemoteDirectory is null && slot.Profiles.Count == 0 && slot.CustomName is null;
     private bool CanEditSlots => !loading && !busy && !readOnly && !closeRequested;
     private bool CanAddSlot => CanEditSlots && config.Draft.Slots.Count < ResourcePolicy.MaxSlots;
-    private bool CanEditSlot(Guid id) => CanEditSlots && config.Draft.Slots.Any(s => s.Id == id);
+    private bool CanEditSlot(Guid id) => CanEditSlots && !SlotIsRunning(id) && config.Draft.Slots.Any(s => s.Id == id);
 
     private void AddAgentSlot()
     {
@@ -143,6 +143,7 @@ public partial class MainWindow
     private void DuplicateSlot(Guid id)
     {
         if (!CanAddSlot || config.Draft.Slots.FirstOrDefault(s => s.Id == id) is not { } source) return;
+        if(IsRemoteSlot(source)){ErrorText.Text=LocalOnlyMessage;return;}
         var duplicate = source.Duplicate();
         var baseName = duplicate.DisplayName;
         var names = config.Draft.Slots.Select(s => s.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -195,9 +196,9 @@ public partial class MainWindow
     {
         var toggle = new CheckBox
         {
-            IsChecked = slot.Enabled, IsEnabled = CanEditSlots && Agents.IsSupported(slot.AgentId), Tag = slot.Id,
+            IsChecked = slot.Enabled, IsEnabled = CanEditSlots && Agents.IsSupported(slot.AgentId) && (!IsRemoteSlot(slot) || slot.Enabled), Tag = slot.Id,
             VerticalAlignment = VerticalAlignment.Center, MinHeight = 36,
-            ToolTip = $"{position:00} · {slot.DisplayName} · {Agents.Get(slot.AgentId).Name}\n"+(Agents.IsSupported(slot.AgentId)?"勾选加入本次启动；取消勾选不结束已运行的会话":"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。")
+            ToolTip = $"{position:00} · {slot.DisplayName} · {Agents.Get(slot.AgentId).Name}\n"+(IsRemoteSlot(slot)?LocalOnlyMessage+" 可取消勾选此旧配置。":Agents.IsSupported(slot.AgentId)?"勾选加入本次启动；取消勾选不结束已运行的会话":"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。")
         };
         AutomationProperties.SetName(toggle, $"第 {position} 项{(inRail ? "侧栏" : "")}本次启动");
         // UIA TogglePattern raises Checked/Unchecked without Click. Both controls share the same guarded transaction.
@@ -205,7 +206,7 @@ public partial class MainWindow
         {
             if (rendering) return;
             var value = toggle.IsChecked == true;
-            if (CanEditSlot(slot.Id) && Edit(d => d.Slots.Single(s => s.Id == slot.Id).Enabled = value)) return;
+            if ((!value || !IsRemoteSlot(slot)) && CanEditSlot(slot.Id) && Edit(d => d.Slots.Single(s => s.Id == slot.Id).Enabled = value)) return;
             var wasRendering = rendering; rendering = true;
             try { toggle.IsChecked = config.Draft.Slots.FirstOrDefault(s => s.Id == slot.Id)?.Enabled ?? slot.Enabled; }
             finally { rendering = wasRendering; }

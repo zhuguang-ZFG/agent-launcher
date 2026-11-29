@@ -311,11 +311,10 @@ public static partial class Commands
     }
     public static CommandSpec Resolve(string agentId,AgentProfile profile)
     {
-        if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var agent=Agents.Get(agentId);
         var input=string.IsNullOrWhiteSpace(profile.Executable)?agent.Command:profile.Executable;
         var path=FindExe(input)??throw new FileNotFoundException($"未找到 {agent.Name} 命令，请选择程序位置。");
-        CommandSpec Protect(CommandSpec command)=>agentId=="omp"?OmpMemoryGuard.Attach(command):command;
         if(Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase))
         {
             var command=new CommandSpec(path,profile.Arguments,"exe");
@@ -325,11 +324,10 @@ public static partial class Commands
                 if(!Path.IsPathFullyQualified(entryScript)||!File.Exists(entryScript))throw new IOException("Node.exe 的入口脚本必须是已存在的绝对路径；请在第一个参数中选择完整脚本路径。");
                 command=new(path,[Path.GetFullPath(entryScript),..profile.Arguments.Skip(1)],"node-shim");
             }
-            // A guarded agent configured as Node.exe must start with its entry script; otherwise Attach would prepend
-            // options Node rejects and the pane would silently fail. Surface the misconfiguration instead.
+            // Node-backed agents still need an explicit entry script; an arbitrary Node REPL is not the selected CLI.
             if(agentId=="omp"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
-                throw new IOException("Node.exe 手动配置必须以入口脚本（.js/.cjs/.mjs）作为第一个参数，否则无法附加内存保护组件。");
-            return Protect(command);
+                throw new IOException("Node.exe 手动配置必须以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
+            return command;
         }
         if(!Path.GetExtension(path).Equals(".cmd",StringComparison.OrdinalIgnoreCase))throw new IOException("首版只支持 exe 和已识别的 Node 启动脚本。");
         if(new FileInfo(path).Length>8192)throw new IOException("启动脚本超出适配范围。");
@@ -349,7 +347,7 @@ CALL :find_dp0
         {
             var native=Path.Combine(folder,"node_modules","@anthropic-ai","claude-code","bin","claude.exe");
             if(!File.Exists(native))throw new FileNotFoundException("Claude 原生入口不存在，请修复该 CLI 安装。");
-            return Protect(new(native,[..profile.Arguments],"exe"));
+            return new(native,[..profile.Arguments],"exe");
         }
         // Full-template matching avoids translating arbitrary wrappers with hidden setup semantics.
         string? script=null;
@@ -379,7 +377,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         if(script==null||!File.Exists(script))throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
         // The npm shim prefers a sibling node.exe; otherwise it resolves node through PATH.
         var node=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
-        return Protect(new(node,[script,..profile.Arguments],"node-shim"));
+        return new(node,[script,..profile.Arguments],"node-shim");
     }
     public static string Terminal(string explicitPath)
     {

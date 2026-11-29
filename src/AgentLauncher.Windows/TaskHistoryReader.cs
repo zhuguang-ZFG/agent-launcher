@@ -39,12 +39,22 @@ public static class TaskHistoryReader
                 if (!items.ContainsKey(entry.Plan.Id)) items[entry.Plan.Id] = new(entry.Plan.Id, entry.Plan.SourceSlotId, entry.Plan.Name, entry.State, entry.Created, entry.Detail);
             }
             // Claims remain visible even if neither the attempt nor its archive survived; absence is an unknown result.
-            foreach (var claim in ledger.TaskClaims)
+            try
             {
-                var queue = book?.Queue.FirstOrDefault(entry => entry.Id == claim.EntryId);
-                if (taskId is not null && queue?.TaskId != taskId) continue;
-                if (!items.ContainsKey(claim.AttemptId)) items[claim.AttemptId] = new(claim.AttemptId, queue?.TaskId, "已领取的历史尝试", "结果未知", null, "领取证据仍保留；请选择记录核对身份归档。缺少记录不能视为已结束。");
+                var addedClaims = 0; long omittedClaims = 0;
+                TaskRecoveryReader.Claims.Visit(ledger, claim =>
+                {
+                    var queue = book?.Queue.FirstOrDefault(entry => entry.Id == claim.EntryId);
+                    if (taskId is not null && queue?.TaskId != taskId) return;
+                    if (items.ContainsKey(claim.AttemptId)) return;
+                    // The authority scan remains complete; only the diagnostic display is bounded.
+                    if (addedClaims >= 500) { omittedClaims++; return; }
+                    addedClaims++;
+                    items[claim.AttemptId] = new(claim.AttemptId, queue?.TaskId, "已领取的历史尝试", "结果未知", null, "领取证据仍保留；请选择记录核对身份归档。缺少记录不能视为已结束。");
+                });
+                if (omittedClaims > 0) notices.Add($"仅领取证据的历史本次最多显示 500 条，另有 {omittedClaims} 条未展开；证据仍保留，可按任务筛选或打开记录目录核对。");
             }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { notices.Add("领取归档不可读取：" + e.Message); }
         }
         var root = Store.FilePath("attempts");
         if (Directory.Exists(root))
