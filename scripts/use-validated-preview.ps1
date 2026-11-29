@@ -17,13 +17,13 @@ if (-not (Test-Path -LiteralPath $entry -PathType Leaf) -or -not (Test-Path -Lit
 $desktop = [IO.Path]::GetFullPath($DesktopDirectory)
 $shortcutPath = Join-Path $desktop (([string][char]0x591A)+' Agent '+([string][char]0x542F)+([string][char]0x52A8)+([string][char]0x5668)+'.lnk')
 if ($CheckOnly) { Write-Output ('Validated desktop target: '+$package); exit 0 }
+. (Join-Path $PSScriptRoot 'windows-shortcut.ps1')
 $backupRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../artifacts/launcher-entry-backups'))
 New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
 $selectionPath = Join-Path $repository 'artifacts/current-preview.json'
 $pendingPath = Join-Path $repository 'artifacts/current-preview.pending.json'
 $activationLock = [IO.File]::Open(($selectionPath+'.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
 try {
-$shell = New-Object -ComObject WScript.Shell
 $previousShortcut = $null
 $resuming = Test-Path -LiteralPath $pendingPath
 if ($resuming) {
@@ -37,7 +37,7 @@ if ($resuming) {
 }
 $rollbackShortcut = $null
 if (Test-Path -LiteralPath $shortcutPath) {
-    $existing = $shell.CreateShortcut($shortcutPath)
+    $existing = [AgentLauncher.Entry.Shortcut]::Read($shortcutPath)
     if ($existing.TargetPath -notmatch 'AgentLauncher|powershell' -and $existing.Arguments -notmatch 'AgentLauncher|Launch.ps1') { throw 'The desktop shortcut has an unexpected target; it was not replaced.' }
     $rollbackShortcut = Join-Path $backupRoot ('before-'+[guid]::NewGuid().ToString('N')+'.lnk')
     Copy-Item -LiteralPath $shortcutPath -Destination $rollbackShortcut
@@ -54,14 +54,7 @@ try {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($selection | ConvertTo-Json))
     $stream = [IO.File]::Open($selectionTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    $shortcut = $shell.CreateShortcut($temporary)
-    $shortcut.TargetPath = $entry
-    $shortcut.Arguments = ''
-    $shortcut.WindowStyle = 7
-    $shortcut.WorkingDirectory = $repository
-    $shortcut.IconLocation = (Join-Path $package 'AgentLauncher.App.exe')+',0'
-    $shortcut.Description = 'Multi-Agent Launcher - validated package'
-    $shortcut.Save()
+    [AgentLauncher.Entry.Shortcut]::Write($temporary,$entry,'',$repository,(Join-Path $package 'AgentLauncher.App.exe'),'Multi-Agent Launcher - validated package')
     if (-not $resuming) {
         $pending = [ordered]@{SchemaVersion=1;ShortcutPath=$shortcutPath;PreviousShortcut=$previousShortcut}
         $journalBytes = [Text.Encoding]::UTF8.GetBytes(($pending | ConvertTo-Json))
@@ -75,8 +68,11 @@ try {
     $changedShortcut = $true
     if (Test-Path -LiteralPath $shortcutPath) { [IO.File]::Replace($temporary,$shortcutPath,$replaceBackup); Remove-Item -LiteralPath $replaceBackup -ErrorAction SilentlyContinue }
     else { [IO.File]::Move($temporary,$shortcutPath) }
-    $saved = $shell.CreateShortcut($shortcutPath)
-    if ($saved.TargetPath -ne $shortcut.TargetPath -or $saved.Arguments -ne $shortcut.Arguments -or $saved.WorkingDirectory -ne $repository) { throw 'Desktop entry verification failed.' }
+    $saved = [AgentLauncher.Entry.Shortcut]::Read($shortcutPath)
+    if ($saved.TargetPath -ne $entry -or $saved.Arguments -ne '' -or $saved.WorkingDirectory -ne $repository) {
+        # Identify mismatched fields without logging user-specific paths or arguments.
+        throw ('Desktop entry verification failed: targetMatch='+($saved.TargetPath -eq $entry)+'; argumentsMatch='+($saved.Arguments -eq '')+'; directoryMatch='+($saved.WorkingDirectory -eq $repository))
+    }
     # Commit the shared selection last. The entry refuses launch until the pending journal is cleared.
     if (Test-Path -LiteralPath $selectionPath) { [IO.File]::Replace($selectionTemp,$selectionPath,(Join-Path $backupRoot ('selection-'+[guid]::NewGuid().ToString('N')+'.json'))) }
     else { [IO.File]::Move($selectionTemp,$selectionPath) }

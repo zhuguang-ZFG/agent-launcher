@@ -34,22 +34,39 @@ function ps(script, args = [], moduleMode = null) {
     assert.equal(result.error, undefined, result.error?.message);
     return result;
 }
-function fixture() {
+function fixture(unicodeDirectories = false) {
     // CI TEMP may contain an 8.3 alias (RUNNER~1); COM/.NET return the expanded directory.
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'AgentLauncher-tests-entry-')));
-    const workspace = join(root, "repo space ' &");
+    const workspace = join(root, unicodeDirectories ? "repo 中文 🚀 space ' &" : "repo space ' &");
     mkdirSync(join(workspace, 'scripts'), { recursive: true });
     mkdirSync(join(workspace, 'artifacts'));
-    const desktop = join(root, 'desktop'); mkdirSync(desktop);
-    for (const file of ['use-validated-preview.ps1', 'launch-current.ps1', 'launch-preview.ps1']) {
+    const desktop = join(root, unicodeDirectories ? 'desktop 中文 🚀' : 'desktop'); mkdirSync(desktop);
+    for (const file of ['use-validated-preview.ps1', 'launch-current.ps1', 'launch-preview.ps1', 'windows-shortcut.ps1']) {
         const source = join(repo, 'scripts', file);
         if (existsSync(source)) copyFileSync(source, join(workspace, 'scripts', file));
     }
     copyFileSync(join(repo, 'Start-AgentLauncher.cmd'), join(workspace, 'Start-AgentLauncher.cmd'));
     const readLink = join(root, 'read-link.ps1');
-    writeFileSync(readLink, 'param([string]$Path)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\nif(-not [IO.File]::Exists($Path)){throw "Shortcut is missing: $Path"}\n$shell=[Activator]::CreateInstance([type]::GetTypeFromProgID("WScript.Shell"))\n$link=$shell.CreateShortcut($Path)\nImport-Module -Assembly ([Reflection.Assembly]::LoadWithPartialName("Microsoft.PowerShell.Commands.Utility"))\n@{Target=$link.TargetPath;Arguments=$link.Arguments;Directory=$link.WorkingDirectory}|ConvertTo-Json\n');
+    const shortcutModule = "'" + join(workspace, 'scripts/windows-shortcut.ps1').replaceAll("'", "''") + "'";
+    // Explorer's automation reader is independent of the production IShellLinkW declarations.
+    writeFileSync(readLink, `param([string]$Path)
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+if(-not [IO.File]::Exists($Path)){throw "Shortcut is missing: $Path"}
+Import-Module -Assembly ([Reflection.Assembly]::LoadWithPartialName('Microsoft.PowerShell.Commands.Utility'))
+$shell=[Activator]::CreateInstance([type]::GetTypeFromProgID('Shell.Application'))
+$folder=$null;$item=$null;$link=$null
+try {
+    $folder=$shell.Namespace([IO.Path]::GetDirectoryName($Path))
+    $item=$folder.ParseName([IO.Path]::GetFileName($Path))
+    $link=$item.GetLink
+    @{Target=$link.Path;Arguments=$link.Arguments;Directory=$link.WorkingDirectory}|ConvertTo-Json
+} finally {
+    foreach($instance in @($link,$item,$folder,$shell)){if($null -ne $instance){[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($instance)}}
+}
+`);
     const createLink = join(root, 'create-link.ps1');
-    writeFileSync(createLink, 'param([string]$Path,[string]$Target)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n$shell=[Activator]::CreateInstance([type]::GetTypeFromProgID("WScript.Shell"))\n$link=$shell.CreateShortcut($Path)\n$link.TargetPath=$Target\n$link.Save()\nif(-not [IO.File]::Exists($Path)){throw "Shortcut was not saved: $Path"}\n');
+    writeFileSync(createLink, '\uFEFFparam([string]$Path,[string]$Target)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n. ' + shortcutModule + '\n[AgentLauncher.Entry.Shortcut]::Write($Path,$Target,"",[IO.Path]::GetDirectoryName($Target),$Target,"Shortcut fixture")\nif(-not [IO.File]::Exists($Path)){throw "Shortcut was not saved: $Path"}\n');
     const makePackage = name => {
         const dir = join(workspace, 'artifacts', name); mkdirSync(dir);
         for (const file of required) {
@@ -120,6 +137,23 @@ test('R17 shortcut fixture preserves Chinese paths without PowerShell module aut
     assert.equal(read.status, 0, read.stderr);
     assert.equal(read.stderr, '');
     assert.equal(resolve(JSON.parse(read.stdout).Target).toLowerCase(), resolve(join(packageDir, 'AgentLauncher.App.exe')).toLowerCase());
+});
+
+test('R17 activation preserves Unicode shortcut names and directories outside the ANSI code page', () => {
+    const f = fixture(true); const packageDir = f.makePackage('preview');
+    const selected = ps(f.select, ['-PackageDirectory', packageDir, '-DesktopDirectory', f.desktop]);
+    assert.equal(selected.status, 0, selected.stderr);
+    const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+    assert.ok(existsSync(shortcut), 'activation did not save the exact Chinese shortcut path');
+    const read = ps(f.readLink, [shortcut]);
+    assert.equal(read.status, 0, read.stderr);
+    const actual = JSON.parse(read.stdout);
+    assert.equal(resolve(actual.Target).toLowerCase(), resolve(join(f.workspace, 'Start-AgentLauncher.cmd')).toLowerCase());
+    assert.equal(resolve(actual.Directory).toLowerCase(), resolve(f.workspace).toLowerCase());
+    assert.equal(actual.Arguments, '');
+    const replacement = ps(f.select, ['-PackageDirectory', packageDir, '-DesktopDirectory', f.desktop]);
+    assert.equal(replacement.status, 0, replacement.stderr);
+    assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
 });
 
 test('R17 corrupt selection or changed manifest refuses instead of silently launching an older package', () => {

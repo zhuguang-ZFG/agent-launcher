@@ -2,6 +2,9 @@ param([switch]$SkipUi, [switch]$SkipBrowser, [string]$RuntimeDirectory = (Join-P
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $runtime=[IO.Path]::GetFullPath($RuntimeDirectory)
+# Exercise host-specific PowerShell/shortcut behavior before the longer native builds.
+& node --test (Join-Path $root 'tests/launcher-entry.test.mjs')
+if($LASTEXITCODE -ne 0){throw 'Launcher entry checks failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.TerminalModel.Tests/AgentLauncher.TerminalModel.Tests.csproj') -c Release
 if($LASTEXITCODE -ne 0){throw 'Embedded terminal model tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.ManualRelay.Tests/AgentLauncher.ManualRelay.Tests.csproj') -c Release
@@ -86,8 +89,6 @@ try {
   if($LASTEXITCODE -ne 0){throw 'Prototype model tests failed'}
   & node --test (Join-Path $root 'tests/omp-memory-guard.test.mjs')
   if($LASTEXITCODE -ne 0){throw 'Omp memory guard protocol checks failed'}
-  & node --test (Join-Path $root 'tests/launcher-entry.test.mjs')
-  if($LASTEXITCODE -ne 0){throw 'Launcher entry checks failed'}
   if(-not $SkipBrowser){& node (Join-Path $root 'scripts/test-browser.mjs');if($LASTEXITCODE -ne 0){throw 'Browser tests failed'}}
 } finally {
   $env:PI_CODING_AGENT_DIR=$previousPiAgentDir
