@@ -22,21 +22,21 @@ public sealed class TaskHistoryWindow : Window
     private long selectionRevision;
     private sealed record Row(TaskHistoryItem Item)
     {
-        public string Label => $"{(Item.At is { } at ? at.ToLocalTime().ToString("MM-dd HH:mm") : "时间待核对")} · {Item.Name} · {TaskUsability.StateLabel(Item.State)} · {Item.AttemptId.ToString("N")[..8]}";
+        public string Label => $"{(Item.At is { } at ? at.ToLocalTime().ToString("MM-dd HH:mm") : "时间待核对")} · {Item.Name} · {TaskUsability.StateLabel(Item.State)} · {(Item.AttemptId == Guid.Empty ? Item.TaskId ?? Guid.Empty : Item.AttemptId).ToString("N")[..8]}";
     }
 
-    public TaskHistoryWindow(Window owner, TaskHistorySnapshot snapshot, Func<Task>? archiveHistory = null)
+    public TaskHistoryWindow(Window owner, TaskHistorySnapshot snapshot, Func<Task>? archiveHistory = null, Func<TaskCard, Task>? copyTask = null)
     {
         this.snapshot = snapshot; Owner = owner; Title = "任务历史与诊断";
         Width = Math.Min(860, SystemParameters.WorkArea.Width - 32); Height = Math.Min(720, SystemParameters.WorkArea.Height - 32); WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Style = (Style)Application.Current.Resources[typeof(Window)];
         var root = new DockPanel { Margin = new Thickness(20) };
         notice.Text = $"已保留 {snapshot.Items.Length} 条记录，可按任务名称、状态或尝试编号搜索。" + (snapshot.Notice.Length > 0 ? "\n" + snapshot.Notice : "");
-        notice.Text += "\n每次最多迁移 200 条已结束旧尝试；最近尝试、验收中、续接引用及缺失证明会保留。领取记录另行自动归档，去重证据始终保留，不会重新执行旧任务。";
+        notice.Text += "\n接近活动容量时会自动维护历史，每批最多 200 条尝试和 32 张已完成或已归档任务卡。验收中、依赖、续接引用及缺失证明会保留；全部历史仍可搜索，不会自动重放。";
         DockPanel.SetDock(notice, Dock.Top); root.Children.Add(notice);
         AutomationProperties.SetName(search, "搜索历史任务、状态或尝试编号"); DockPanel.SetDock(search, Dock.Top); search.Margin = new Thickness(0, 0, 0, 8); root.Children.Add(search);
         var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) }; DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
-        if (archiveHistory is not null) Add("迁移已结束历史", async () =>
+        if (archiveHistory is not null) Add("维护已结束历史", async () =>
         {
             await archiveHistory();
             notice.Text = "已迁移可核对的旧尝试，当前窗口仍保留迁移前快照；重新打开历史可查看最新容量。迁移文件保存在 tasks.json.history，领取证据和运行占用保留。";
@@ -46,6 +46,14 @@ public sealed class TaskHistoryWindow : Window
             var picker = new SaveFileDialog { Filter = "JSON|*.json", FileName = "agent-launcher-history.json" };
             if (picker.ShowDialog(this) == true)
                 await File.WriteAllTextAsync(picker.FileName, JsonSerializer.Serialize(new { At = DateTimeOffset.UtcNow, Records = Filtered().Select(item => new { item.AttemptId, item.TaskId, item.Name, item.State, item.At }), Notice = "任务状态与进程状态分别记录；缺失历史不表示已完成。" }, new JsonSerializerOptions { WriteIndented = true }));
+        });
+        if (copyTask is not null) Add("复制为新任务", async () =>
+        {
+            if (list.SelectedItem is not Row row) { notice.Text = "请先选择一条任务历史。"; return; }
+            var source = row.Item.ArchivedTask ?? snapshot.Book?.Tasks.FirstOrDefault(task => task.Id == row.Item.TaskId);
+            if (source is null) { notice.Text = "该历史没有保留任务编辑内容。"; return; }
+            await copyTask(source);
+            notice.Text = "已复制为新任务；原始身份与历史保留，尚未入队。请回到任务列表核对后再执行。";
         });
         diagnosticActions.Add(Add("复制本条诊断", () => { Clipboard.SetText(detail.Text); notice.Text = "已复制当前显示的诊断；其中可能包含工作目录。"; return Task.CompletedTask; }));
         diagnosticActions.Add(Add("导出本条诊断", async () =>
@@ -57,7 +65,7 @@ public sealed class TaskHistoryWindow : Window
         actions.Children.Add(review);
         review.Click += (_, _) =>
         {
-            if (list.SelectedItem is Row { Item.Run: { } run } && snapshot.Book?.Tasks.FirstOrDefault(task => task.Id == run.TaskId) is { } task)
+            if (list.SelectedItem is Row { Item.Run: { } run } && (snapshot.Book?.Tasks.FirstOrDefault(task => task.Id == run.TaskId) ?? (list.SelectedItem as Row)?.Item.ArchivedTask) is { } task)
                 new TaskReviewWindow(this, task, run, (list.SelectedItem as Row)?.Item.ArchivedEvidence is { } evidence ? [evidence] : null).Show();
         };
         Add("打开记录目录", () => { Directory.CreateDirectory(Store.Root); Process.Start(new ProcessStartInfo(Store.Root) { UseShellExecute = true }); return Task.CompletedTask; });
@@ -80,7 +88,7 @@ public sealed class TaskHistoryWindow : Window
     private IEnumerable<TaskHistoryItem> Filtered()
     {
         var query = search.Text.Trim();
-        return snapshot.Items.Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.State.Contains(query, StringComparison.OrdinalIgnoreCase) || TaskUsability.StateLabel(item.State).Contains(query, StringComparison.OrdinalIgnoreCase) || item.AttemptId.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || item.AttemptId.ToString("N").Contains(query, StringComparison.OrdinalIgnoreCase));
+        return snapshot.Items.Where(item => query.Length == 0 || item.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || item.State.Contains(query, StringComparison.OrdinalIgnoreCase) || TaskUsability.StateLabel(item.State).Contains(query, StringComparison.OrdinalIgnoreCase) || item.AttemptId.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) || item.AttemptId.ToString("N").Contains(query, StringComparison.OrdinalIgnoreCase) || item.TaskId?.ToString().Contains(query, StringComparison.OrdinalIgnoreCase) == true || item.TaskId?.ToString("N").Contains(query, StringComparison.OrdinalIgnoreCase) == true);
     }
 
     private void Render()
@@ -104,7 +112,7 @@ public sealed class TaskHistoryWindow : Window
             if (revision != selectionRevision) return;
             detail.Text = text;
             foreach (var action in diagnosticActions) action.IsEnabled = true;
-            review.IsEnabled = row.Item.Run is not null && snapshot.Book?.Tasks.Any(task => task.Id == row.Item.TaskId) == true;
+            review.IsEnabled = row.Item.Run is not null && (row.Item.ArchivedTask is not null || snapshot.Book?.Tasks.Any(task => task.Id == row.Item.TaskId) == true);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { if (revision == selectionRevision) detail.Text = "无法核对：" + e.Message; }
     }

@@ -64,6 +64,13 @@ if(args is ["--terminal-reattach-checks"])
     Console.WriteLine($"RESULT {reattachPassed} passed, {reattachFailed} failed.");return reattachFailed==0?0:1;
 }
 if(args is ["--unlimited-memory-checks"]) return await AgentLauncher.Tests.UnlimitedMemoryChecks.RunAsync();
+if(args is ["--native-sampling-check"])
+{
+    AgentLauncher.Tests.TestIsolation.Require();
+    var samplingRoot=Path.Combine(Store.Root,"sampling-check");Directory.CreateDirectory(samplingRoot);
+    await RuntimeReviewChecks.CheckNativeSamplingAsync(samplingRoot);
+    Console.WriteLine("PASS P01 real CPU sampling keeps status and oversized reserve replies readable");return 0;
+}
 if(args.Length>=3&&args[0]=="--unlimited-memory-fixture") return AgentLauncher.Tests.UnlimitedMemoryChecks.HoldCommitted(args[1],int.Parse(args[2],System.Globalization.CultureInfo.InvariantCulture),args);
 if(args is ["--repair-checks"]) return RepairChecks.Run();
 if(args is ["--task-stop-checks"]) return await TaskStopChecks.RunAsync();
@@ -255,7 +262,7 @@ Test("P01 pagination rejects an admission-state flip between frames",()=>{
 Test("F15 profile switching",()=>{var c=new Configuration();c.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="omp.exe",Arguments=["--omp"]});c.Edit(d=>d.Slots[0].AgentId="codex");Assert(c.Draft.Slots[0].Current.Executable=="","stale executable");c.Edit(d=>d.Slots[0].AgentId="omp");Assert(c.Draft.Slots[0].Current.Arguments[0]=="--omp","lost profile");});
 Test("Agent catalog and pane cap match the supported product surface",()=>{
  Assert(Agents.All.Select(a=>a.Id).SequenceEqual(new[]{"omp","codex","claude","agy"}),"supported Agent catalog changed unexpectedly");
- Assert(ResourcePolicy.MaxConcurrentAgents==6,"running pane cap changed");
+ Assert(ResourcePolicy.MaxConcurrentAgents==16,"running pane capacity changed");
  foreach(var id in new[]{"pi","qoder","kimi","gemini","opencode","hermes","custom"})Assert(Agents.IsKnown(id)&&!Agents.IsSupported(id),"retired identity was not preserved as read-only: "+id);
 });
 Test("Retired Agent commands are refused before executable resolution",()=>{
@@ -439,7 +446,7 @@ Test("G1 Job survives monitor handle close while runner retains ownership",()=>{
  try{Assert(SpinWait.SpinUntil(()=>File.Exists(ready),4000),"child readiness timeout");job.Dispose();using var reopened=new Job(name,openOnly:true);Assert(!p.Process.HasExited&&reopened.Members().Contains(p.Process.Id),"Job lost after monitor close");}
  finally{File.WriteAllText(release,"release");job.Dispose();Assert(p.Process.WaitForExit(4000),"child timeout");}
 });
-Test("G1 CPU cap configured at aggregate root",()=>{using var root=new Job(@"Local\AL-cap-"+Guid.NewGuid(),root:true);var size=Marshal.SizeOf<Native.CpuRate>();var buffer=Marshal.AllocHGlobal(size);try{Native.Check(Native.QueryInformationJobObject(root.Handle,15,buffer,(uint)size,IntPtr.Zero));var rate=Marshal.PtrToStructure<Native.CpuRate>(buffer);Assert(rate.Rate==3500&&(rate.Flags&4)!=0,"CPU cap not configured");}finally{Marshal.FreeHGlobal(buffer);}});
+Test("G1 CPU cap configured at aggregate root",()=>{using var root=new Job(@"Local\AL-cap-"+Guid.NewGuid(),root:true,cpuRate:3500);var size=Marshal.SizeOf<Native.CpuRate>();var buffer=Marshal.AllocHGlobal(size);try{Native.Check(Native.QueryInformationJobObject(root.Handle,15,buffer,(uint)size,IntPtr.Zero));var rate=Marshal.PtrToStructure<Native.CpuRate>(buffer);Assert(rate.Rate==3500&&(rate.Flags&4)!=0,"CPU cap not configured");}finally{Marshal.FreeHGlobal(buffer);}});
 Test("ACC-R05 reopening an existing root Job does not change CPU limits",()=>{
  var name=@"Local\AL-reuse-"+Guid.NewGuid();
  using var first=new Job(name,root:true,cpuRate:ResourcePolicy.DefaultCpuRate);
@@ -502,6 +509,8 @@ Test("F12 portable templates inherit new project without weakening directory pol
  var restored=JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(c,Store.Json),Store.Json)!;Assert(restored.Templates["portable"].IsPortableTemplate&&restored.Draft.Slots[3].RequiresDirectory,"directory binding lost during persistence");
 });
 ResourcePolicyChecks.RunMigration(Test,temp);
+AgentLauncher.Tests.RuntimeContinuityChecks.Run(Test);
+AgentLauncher.Tests.PreparationLockChecks.Run(Test,temp);
 AgentLauncher.Tests.TaskClaimArchiveChecks.Run(Test,temp);
 ResourcePolicyChecks.RunReviewFixes(Test,temp);
 ResourcePolicyChecks.RunDecisions(Test);

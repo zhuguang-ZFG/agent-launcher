@@ -71,7 +71,7 @@ public partial class MainWindow
                 FormWindow? dialog = null;
                 for (var i = 0; i < 100 && dialog is null; i++)
                 {
-                    dialog = OwnedWindows.OfType<FormWindow>().FirstOrDefault(window => window.IsVisible && window.Title == "依次启动");
+                    dialog = OwnedWindows.OfType<FormWindow>().FirstOrDefault(window => window.IsVisible && window.Title == "加入并执行");
                     if (dialog is null) await Task.Delay(25);
                 }
                 if (dialog is null) throw new IOException("Quick queue confirmation did not open: " + ErrorText.Text);
@@ -87,7 +87,7 @@ public partial class MainWindow
             check("QQ cancelling import leaves tasks and quick configuration unchanged", File.ReadAllText(taskStore.FilePath) == before && JsonSerializer.Serialize(config.Draft, Store.Json) == original);
             await AnswerAsync(true, duplicateClick: true);
             var queued = taskStore.Load();
-            check("QQ double click imports each enabled slot exactly once", queued.Tasks.Count == 2 && queued.Queue.Count == 2 && queued.MaxRunning == 1
+            check("QQ double click imports each enabled slot exactly once", queued.Tasks.Count == 2 && queued.Queue.Count == 2 && queued.MaxRunning == QueuePolicy.DefaultMaxRunning
                 && queued.Queue.Select(entry => queued.Tasks.Single(task => task.Id == entry.TaskId).QuickLaunch!.Position).SequenceEqual([1, 3]));
             check("QQ queued profiles keep raw arguments and disable inherited memory protection without changing quick settings", queued.Tasks.All(task => task.Profile.Arguments.SequenceEqual(args)
                 && task.Resource is { Mode:ResourcePolicy.UnlimitedMode,Pool: ResourcePolicy.PoolIndependent } budget && ResourcePolicy.SnapshotFor(budget,16*ResourcePolicy.GiB,32*ResourcePolicy.GiB).JobMemoryLimit==0)
@@ -120,7 +120,7 @@ public partial class MainWindow
             await UpdateTasksAsync(book => { foreach (var taskId in book.Queue.Select(entry => entry.TaskId).ToArray()) TaskBookOps.Dequeue(book, taskId); }, "批次夹具清理失败");
             await AnswerAsync(true, wholeQueue: true);
             var whole = taskStore.Load();
-            check("UX05 whole queue requires an explicit choice and resets global concurrency", whole.MaxRunning == 1 && whole.LastDispatchTaskIds is null && queueScopeTaskIds is null && whole.Queue.Count == 2);
+            check("UX05 whole queue requires an explicit choice and preserves global concurrency", whole.MaxRunning == 3 && whole.LastDispatchTaskIds is null && queueScopeTaskIds is null && whole.Queue.Count == 2);
             await ToggleQueueAsync();
             await UpdateTasksAsync(book => { foreach (var taskId in book.Queue.Select(entry => entry.TaskId).ToArray()) TaskBookOps.Dequeue(book, taskId); }, "整个队列夹具清理失败");
             await RunQueueClaimRecoveryChecksAsync(check);
@@ -185,6 +185,7 @@ public partial class MainWindow
                 PlanningBytes: policy.PlanningBytes, ResourceMode: policy.Mode, SourceSlotId: firstEntry.TaskId, AgentId: firstEntry.AgentId);
             var reserve = await Ipc.ReserveWithCleanupAsync([claimed], default, null, policy, null, ResourcePolicy.PolicyHash(policy),
                 ResourcePolicy.PlanDigest([claimed]), null, firstEntry.Id);
+            if (!reserve.Ok) Store.Save(Store.FilePath("queue-claim-reserve-failure.json"), new { reserve.Message, RequestedPolicy = policy, Status = status?.Message });
             check("QQ-C08 reserve before StartRun records the durable queue claim", reserve.Ok);
             var revoke = await Ipc.SendAsync(new("revoke", Guid.NewGuid(), Attempt: claimed.Id));
             check("QQ-C08 revoke confirms the unstarted attempt while the durable claim survives",

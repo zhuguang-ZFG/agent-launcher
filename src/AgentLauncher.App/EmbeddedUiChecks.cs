@@ -100,7 +100,7 @@ public partial class MainWindow
         Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
     }
     private sealed record StageState(string Stage,Guid Attempt,int AgentPid);
-    // design.md §8 生命周期门：返回 "exit"（干净退出）、"close-window"（走真实 WPF 关闭路径）或 "keep-alive"（保持运行等待外部打击）。
+    // 生命周期门：close-window 先验证普通关闭保留进程，再通过明确退出验证停止任务。
     private async Task<string> RunEmbeddedStageAsync(string stage,string statePath)
     {
         if(!Store.Root.Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Lifecycle stages require an isolated test root.");
@@ -174,8 +174,21 @@ public partial class MainWindow
                 return "exit";
             }
             case "close-window":
+            {
                 Close();
+                await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.Background);
+                using var agent=System.Diagnostics.Process.GetProcessById(receipt.Pid);
+                var preserved=!closeRequested&&!closing&&IsEnabled&&!agent.HasExited
+                    &&agent.StartTime.ToUniversalTime().ToFileTimeUtc()==receipt.ProcessTime
+                    &&Store.Read<Receipt>(Store.ReceiptPath(id)) is {Phase:"Started"}
+                    &&embeddedViews.ContainsKey(id);
+                if(!preserved)throw new IOException("普通关闭未保留正在运行的本机 Agent。");
+                if(IsVisible&&!ErrorText.Text.Contains("无法隐藏到通知区域"))throw new IOException("普通关闭未隐藏到托盘且未显示回退原因。");
+                Store.Save(statePath,new{Stage=stage,Attempt=id,AgentPid=receipt.Pid,DefaultClosePreservedTask=true,HiddenToTray=!IsVisible,TrayFallback=IsVisible,StartedAt=DateTimeOffset.UtcNow});
+                await StopAndExitAsync();
+                if(!closing)throw new IOException("明确退出未完成："+ErrorText.Text);
                 return "close-window";
+            }
             default: // crash-wait / worker-exit：保持 UI 运行，由外部脚本完成打击动作。
                 return "keep-alive";
         }

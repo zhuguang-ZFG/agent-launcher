@@ -90,20 +90,20 @@ internal static class AdmissionIntegration
             SaveAuthority();
         });
 
-        await Test("R21 concurrency cap allows 6 agents, rejects the 7th, and does not count git", async () =>
+        await Test("R21 concurrency cap allows 16 agents, rejects overflow, and does not count git", async () =>
         {
-            Assert(ResourcePolicy.MaxConcurrentAgents==6,"running pane cap changed");
+            Assert(ResourcePolicy.MaxConcurrentAgents==16,"running pane capacity changed");
             SaveAuthority(enabledCount:16);
             var six = Enumerable.Range(0, ResourcePolicy.MaxConcurrentAgents).Select(i => Item("cap-" + i,i+1)).ToArray();
             var hash = ResourcePolicy.PolicyHash(policy);
             var digest = ResourcePolicy.PlanDigest(six);
             var reserved = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), six, Policy: policy, PolicyHash: hash, PlanDigest: digest, DraftRevision: 3));
-            Assert(reserved.Ok, "6-agent batch was rejected: " + reserved.Message);
+            Assert(reserved.Ok, "16-agent batch was rejected: " + reserved.Message);
             var replay = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), six, Policy: policy, PolicyHash: hash, PlanDigest: digest, DraftRevision: 3));
             Assert(replay.Ok && replay.Message == "请求已记录", "exact replay was not idempotent: " + replay.Message);
-            var seventh = Item("cap-7",ResourcePolicy.MaxConcurrentAgents+1);
+            var seventh = Item("cap-overflow");
             var overflow = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), [seventh], Policy: policy, PolicyHash: hash, PlanDigest: ResourcePolicy.PlanDigest([seventh]), DraftRevision: 3));
-            Assert(!overflow.Ok && overflow.Message.Contains($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个"), "7th agent was accepted: " + overflow.Message);
+            Assert(!overflow.Ok && overflow.Message.Contains($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个"), "overflow agent was accepted: " + overflow.Message);
             var git = GitItem("cap-git",ResourcePolicy.MaxSlots);
             var gitReserve = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), [git], Policy: policy, PolicyHash: hash, PlanDigest: ResourcePolicy.PlanDigest([git]), DraftRevision: 3));
             Assert(gitReserve.Ok, "git preparation was blocked by the agent concurrency cap: " + gitReserve.Message);
@@ -418,7 +418,7 @@ internal static class AdmissionIntegration
             }
         });
 
-        await Test("R21 legacy ledger with seven pending agents is refused at begin and six still begins", async () =>
+        await Test("R21 over-cap legacy ledger is refused at begin and a full batch still begins", async () =>
         {
             SaveAuthority();
             var controlPath = Store.FilePath("control.json");
@@ -427,7 +427,7 @@ internal static class AdmissionIntegration
                 var ledger = new Ledger { BootId = Store.BootId() };
                 for (var index = 0; index < count; index++)
                 {
-                    var plan = Item("legacy-" + index, index + 1);
+                    var plan = Item("legacy-" + index, index % ResourcePolicy.MaxSlots + 1);
                     ledger.Entries.Add(new ControlEntry { Plan = plan, Digest = Store.Digest(plan), State = "Pending" });
                 }
                 return ledger;
@@ -441,7 +441,7 @@ internal static class AdmissionIntegration
             }
             async Task StartWith(Ledger ledger)
             {
-                // Ledgers written before the six-pane cap cannot be produced through reserve, so the crafted book is published
+                // Ledgers written above the pane capacity cannot be produced through reserve, so the crafted book is published
                 // while no monitor holds it in memory; the order (stop, publish, start) is what makes the load authoritative.
                 StopMonitor();
                 Store.Save(controlPath, ledger);
@@ -451,13 +451,13 @@ internal static class AdmissionIntegration
             await StartWith(LedgerFor(ResourcePolicy.MaxConcurrentAgents+1));
             var seven = Store.Read<Ledger>(controlPath)!;
             var refused = await Ipc.SendAsync(new("begin", Guid.NewGuid(), Attempt: seven.Entries[0].Plan.Id));
-            Assert(!refused.Ok && refused.Message.Contains($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个"), "seven pending agents were not refused at begin: " + refused.Message);
+            Assert(!refused.Ok && refused.Message.Contains($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个"), "over-cap pending agents were not refused at begin: " + refused.Message);
             var retained = Store.Read<Ledger>(controlPath)!;
             Assert(retained.Entries.Count == ResourcePolicy.MaxConcurrentAgents+1 && retained.Entries.All(entry => entry.State == "Pending"), "refused begin changed or consumed the legacy ledger");
             await StartWith(LedgerFor(ResourcePolicy.MaxConcurrentAgents));
             var six = Store.Read<Ledger>(controlPath)!;
             var began = await Ipc.SendAsync(new("begin", Guid.NewGuid(), Attempt: six.Entries[0].Plan.Id));
-            Assert(began.Ok, "six pending agents were refused at begin: " + began.Message);
+            Assert(began.Ok, "full batch were refused at begin: " + began.Message);
             var cleanup = Store.Read<Ledger>(controlPath)!;
             // The begun entry is Creating: only Pending entries can be revoked, while an unstarted Creating grant settles as
             // FailedBeforeStart on the monitor's next refresh (no receipt, no job member). Wait for that tick before reading.

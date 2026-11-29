@@ -53,13 +53,13 @@ internal static class UnlimitedMemoryChecks
         var failures = 0;
         Process? monitor = null;
 
-        void SaveAuthority(string mode = ResourcePolicy.UnlimitedMode)
+        void SaveAuthority(string mode = ResourcePolicy.UnlimitedMode, int cpuRate = 2500)
         {
             var config = new Configuration();
             config.Draft.Project = cwd;
             config.Draft.DirectoryMode = "shared";
             config.Draft.Resource.Mode = mode;
-            config.Draft.Resource.CpuRate = 2500;
+            config.Draft.Resource.CpuRate = cpuRate;
             Store.Save(Store.FilePath("configuration.json"), config);
         }
 
@@ -197,6 +197,32 @@ internal static class UnlimitedMemoryChecks
                     Assert(child.WaitForExit(3000) && job.Members().Length == 0 && Store.IsTerminal(await Entry(item)), "managed stop did not drain the unlimited task");
                 }
                 finally { await StopIfPresent(item); }
+            });
+
+            await Test("R44 CPU cap changes live and unlimited Git crosses its old limit", async () =>
+            {
+                SaveAuthority(cpuRate:0);
+                var item=Item("unlimited-git-above-old-cap",1152) with{Kind="git",AgentId=null};
+                plans.Add(item);
+                try
+                {
+                    Assert((await Ipc.SendAsync(new("status",Guid.NewGuid()))).RootCpuRate==0,"monitor did not disable CPU control");
+                    await Reserve(item);var receipt=await Start(item);
+                    using var child=Process.GetProcessById(receipt.Pid);_=child.Handle;
+                    using var root=new Job(Store.RootJob,openOnly:true);
+                    using var job=new Job(Store.JobName(item.Id),openOnly:true);
+                    Assert(root.QueryCpuRate() is {Flags:0}&&job.QueryMemory() is {LimitBytes:0,PeakBytes:>ResourcePolicy.GiB},"Git or shared CPU still capped");
+                    foreach(var rate in new[]{10000,2500,0})
+                    {
+                        SaveAuthority(cpuRate:rate);var status=await Ipc.SendAsync(new("status",Guid.NewGuid()));
+                        Assert(status.Ok&&status.RootCpuRate==rate&&!child.HasExited&&child.StartTime.ToFileTimeUtc()==receipt.ProcessTime,"live CPU change interrupted task or was not applied");
+                    }
+                    File.WriteAllText(item.Command.Arguments[1]+".release","");
+                    Assert(child.WaitForExit(3000),"unlimited Git did not finish normally");
+                    for(var i=0;i<75&&!Store.IsTerminal(await Entry(item));i++)await Task.Delay(40);
+                    Assert(job.Members().Length==0&&Store.IsTerminal(await Entry(item)),"finished Git still occupies its Job");
+                }
+                finally{File.WriteAllText(item.Command.Arguments[1]+".release","");SaveAuthority();}
             });
 
             await Test("R43 migrating editable settings leaves an active legacy Job cap and frozen metadata intact", async () =>

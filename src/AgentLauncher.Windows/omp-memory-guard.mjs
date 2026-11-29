@@ -60,16 +60,24 @@ export function announceLoaded(pipeName, connect = createConnection, options = {
     }, options).then(result => result === true);
 }
 
-function delay(milliseconds, signal) {
+function delayUntil(deadline, signal) {
     if (signal?.aborted) return Promise.resolve(false);
     return new Promise(resolve => {
+        let timer;
         const finish = () => {
             clearTimeout(timer);
+            const remaining = deadline - performance.now();
+            // Timer callbacks can arrive early relative to the monotonic clock.
+            // Re-arm the same wait instead of sending another pressure query.
+            if (!signal?.aborted && remaining > 0) {
+                timer = setTimeout(finish, Math.ceil(remaining));
+                return;
+            }
             signal?.removeEventListener("abort", finish);
             resolve(!signal?.aborted);
         };
-        const timer = setTimeout(finish, milliseconds);
         signal?.addEventListener("abort", finish, { once: true });
+        finish();
     });
 }
 
@@ -89,7 +97,7 @@ export function createMemoryGate(pipeName, connect = createConnection, signal) {
                 cooldownUntil = performance.now() + 8000;
                 return result;
             }
-            if (!await delay(Math.min(500, remaining), signal)) return cancelled;
+            if (!await delayUntil(Math.min(performance.now() + 500, deadline), signal)) return cancelled;
             const queryBudget = deadline - performance.now();
             if (queryBudget <= 0) {
                 cooldownUntil = performance.now() + 8000;

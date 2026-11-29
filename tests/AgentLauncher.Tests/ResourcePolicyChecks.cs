@@ -25,7 +25,7 @@ internal static class ResourcePolicyChecks
             if (accepted.Draft.Resource.Mode != ResourcePolicy.UnlimitedMode) throw new Exception("memory limits remained enabled");
             if (accepted.Draft.Resource.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit) throw new Exception("job cap default lost");
             if (accepted.Draft.Resource.PlanningBytes != ResourcePolicy.DefaultPlanningBytes) throw new Exception("planning default lost");
-            if (accepted.Draft.Resource.CpuRate != ResourcePolicy.DefaultCpuRate) throw new Exception("cpu default changed");
+            if (accepted.Draft.Resource.CpuRate != ResourcePolicy.UnlimitedCpuRate) throw new Exception("old default CPU cap remained enabled");
             if (ResourcePolicy.DefaultJobMemoryLimit != 2 * ResourcePolicy.GiB) throw new Exception("job default is not 2 GiB");
             if (ResourcePolicy.DefaultCpuRate != 3500) throw new Exception("cpu default is not 35%");
             if (File.ReadAllText(path) != raw) throw new Exception("legacy file overwritten on accept");

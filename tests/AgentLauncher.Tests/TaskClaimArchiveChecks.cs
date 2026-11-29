@@ -15,7 +15,7 @@ internal static class TaskClaimArchiveChecks
         test("UX12 claim schema 5 requires an explicit archive head and keeps schema 3 claims mandatory", () =>
         {
             var current = LedgerMigration.Accept(JsonSerializer.Deserialize<Ledger>("{\"SchemaVersion\":5,\"TaskClaims\":[],\"TaskClaimArchive\":null}")!);
-            Assert(current.SchemaVersion == 5, "explicit empty archive did not migrate");
+            Assert(current.SchemaVersion == LedgerMigration.CurrentSchemaVersion, "explicit empty archive did not migrate");
             Reject(() => LedgerMigration.Accept(JsonSerializer.Deserialize<Ledger>("{\"SchemaVersion\":5,\"TaskClaims\":[]}")!));
             Reject(() => LedgerMigration.Accept(JsonSerializer.Deserialize<Ledger>("{\"SchemaVersion\":4}")!));
             Assert(LedgerMigration.Accept(JsonSerializer.Deserialize<Ledger>("{\"SchemaVersion\":2}")!).TaskClaims.Count == 0, "legacy empty claims rejected");

@@ -47,7 +47,7 @@ public partial class MainWindow
     {
         if (!CanEditSlots || addingProjectFolders) return;
         if (paths.Length == 0) return;
-        if (paths.Length > ResourcePolicy.MaxSlots) throw new IOException("一次最多添加 6 个项目文件夹。");
+        if (paths.Length > ResourcePolicy.MaxSlots) throw new IOException($"一次最多添加 {ResourcePolicy.MaxSlots} 个项目文件夹。");
         if (ProjectPath.Text != config.Draft.Project) throw new IOException("请先完成正在编辑的项目路径，再添加项目。");
         var revision = config.Draft.Revision;
         var inputRevision = projectInputRevision;

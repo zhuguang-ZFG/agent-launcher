@@ -3,7 +3,7 @@ using AgentLauncher.Core;
 
 namespace AgentLauncher.Windows;
 
-public sealed record TaskHistoryItem(Guid AttemptId, Guid? TaskId, string Name, string State, DateTimeOffset? At, string Detail, TaskRun? Run = null, ControlEntry? ArchivedEvidence = null);
+public sealed record TaskHistoryItem(Guid AttemptId, Guid? TaskId, string Name, string State, DateTimeOffset? At, string Detail, TaskRun? Run = null, ControlEntry? ArchivedEvidence = null, TaskCard? ArchivedTask = null);
 public sealed record TaskHistorySnapshot(TaskBook? Book, TaskHistoryItem[] Items, string Notice);
 
 public static class TaskHistoryReader
@@ -16,14 +16,16 @@ public static class TaskHistoryReader
         try { book = store.Load(); } catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { notices.Add("任务记录不可读取：" + e.Message); }
         try { ledger = TaskRecoveryReader.ReadLedger(); } catch (Exception e) when (e is IOException or JsonException or InvalidDataException or UnauthorizedAccessException) { notices.Add("运行记录不可读取：" + e.Message); }
         var items = new Dictionary<Guid, TaskHistoryItem>();
+        var historicalTasks = new Dictionary<Guid, TaskCard>();
         if (book is not null)
         {
             foreach (var archive in store.ReadHistoryArchives(book))
             {
+                foreach (var task in archive.Tasks.Where(task => taskId is null || task.Id == taskId)) historicalTasks[task.Id] = task.Copy();
                 foreach (var run in archive.Attempts.Where(run => taskId is null || run.TaskId == taskId))
                 {
                     var name = archive.Tasks.FirstOrDefault(task => task.Id == run.TaskId)?.Name ?? "已迁移任务";
-                    items[run.AttemptId] = new(run.AttemptId, run.TaskId, name, run.State, run.At, run.Detail, run.Copy(), archive.Evidence.Single(entry => entry.Plan.Id == run.AttemptId));
+                    items[run.AttemptId] = new(run.AttemptId, run.TaskId, name, run.State, run.At, run.Detail, run.Copy(), archive.Evidence.Single(entry => entry.Plan.Id == run.AttemptId), archive.Tasks.FirstOrDefault(task => task.Id == run.TaskId)?.Copy());
                 }
             }
             foreach (var run in book.Attempts.Where(run => taskId is null || run.TaskId == taskId))
@@ -80,11 +82,19 @@ public static class TaskHistoryReader
                 }
             }
         }
-        return new(book, items.Values.OrderByDescending(item => item.At).ThenBy(item => item.AttemptId).ToArray(), string.Join("\n", notices));
+        foreach (var (id, item) in items.ToArray())
+            if (item.ArchivedTask is null && item.TaskId is { } knownTask && historicalTasks.TryGetValue(knownTask, out var historicalTask))
+                items[id] = item with { ArchivedTask = historicalTask.Copy() };
+        var cardOnly = historicalTasks.Values.Where(task => book?.Tasks.Any(active => active.Id == task.Id) != true && !items.Values.Any(item => item.TaskId == task.Id))
+            .Select(task => new TaskHistoryItem(Guid.Empty, task.Id, task.Name, "已归档任务卡", task.UpdatedAt, "任务内容已保留；此卡没有已归档的执行尝试。", ArchivedTask: task));
+        return new(book, items.Values.Concat(cardOnly).OrderByDescending(item => item.At).ThenBy(item => item.AttemptId).ToArray(), string.Join("\n", notices));
     }
 
     public static string Diagnostic(TaskHistoryItem item)
     {
+        if (item.AttemptId == Guid.Empty && item.ArchivedTask is { } task)
+            return JsonSerializer.Serialize(new { task.Id, task.Name, task.Project, task.Description, task.Acceptance, task.AgentId, task.DirectoryMode,
+                Notice = "归档任务卡，仅保留编辑内容；没有执行证据，不能推断任务已运行或已完成。" }, new JsonSerializerOptions { WriteIndented = true });
         Ledger? ledger = null;
         var ledgerNotice = "";
         try { ledger = TaskRecoveryReader.ReadLedger(); }

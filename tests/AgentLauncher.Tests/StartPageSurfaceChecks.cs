@@ -15,11 +15,12 @@ internal static class StartPageSurfaceChecks
             Assert(StartPageSurface.LaunchButtonText(6, true) == "正在启动…", "starting");
         });
 
-        Test("seventh ready agent cannot be selected", () =>
+        Test("sixteen ready agents can be selected and overflow is refused", () =>
         {
             Assert(StartPageSurface.CanSelect(0, true), "first");
             Assert(StartPageSurface.CanSelect(5, true), "sixth");
-            Assert(!StartPageSurface.CanSelect(6, true), "seventh");
+            Assert(StartPageSurface.CanSelect(6, true)&&StartPageSurface.CanSelect(15,true), "seventh through sixteenth");
+            Assert(!StartPageSurface.CanSelect(16,true),"seventeenth");
             Assert(!StartPageSurface.CanSelect(0, false), "unready");
             Assert(StartPageSurface.CapDenied == "最多同时 " + WorkbenchLayout.MaxPanes + " 个", "copy");
         });

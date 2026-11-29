@@ -195,7 +195,7 @@ internal static class Program
 #if INTEGRATION_TESTS
                     if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="MemoryWatchStart")throw new System.ComponentModel.Win32Exception(6,"Controlled notification initialization failure");
 #endif
-                    if(plan.Kind=="git"||plan.ResourceMode!=ResourcePolicy.UnlimitedMode)memoryWatch=new JobMemoryWatch(job);
+                    if(plan.Budget>0||plan.ResourceMode!=ResourcePolicy.UnlimitedMode)memoryWatch=new JobMemoryWatch(job);
                 }
                 catch(System.ComponentModel.Win32Exception e){memoryNotificationError=$"Win32 {e.NativeErrorCode}: {e.Message}";}
                 if(plan.PoolId is {} poolId){panePoolId=poolId;pool=new Job(Store.PoolName(poolId),openOnly:true);}
@@ -561,7 +561,6 @@ internal sealed partial class Monitor : IDisposable
 #endif
     private int? rootCpuRate;
     private string? rootCpuReason;
-    private bool retireForCpuChange;
     private Job? root;
     private MemorySnapshot? sample;
     private MemorySnapshot? budgetBaseline;
@@ -651,7 +650,6 @@ internal sealed partial class Monitor : IDisposable
                         // Completed authority work must not spend the time reserved for transmitting its outcome.
                         using var replyDeadline=new CancellationTokenSource(3000);
                         Ipc.WriteResponseAsync(pipe,response,replyDeadline.Token).GetAwaiter().GetResult();
-                        if(retireForCpuChange&&CanRetire())return 0;
                     }
                     catch(InvalidOperationException)when(!pipe.IsConnected){/* A peer may disappear between accept and the first read. */}
                     catch(Exception e)when(e is IOException or OperationCanceledException or JsonException){/* Peer failure never grants additional authorization. */}
@@ -979,18 +977,18 @@ internal sealed partial class Monitor : IDisposable
     private void RefreshRootCpu()
     {
         if(root==null)return;
-        var actual=root.QueryCpuRate();
-        rootCpuRate=actual is {} rate&&(rate.Flags&5)==5?checked((int)rate.Rate):null;
-        retireForCpuChange=false;
-        if(rootCpuRate==null){rootCpuReason="无法核对当前根 Job 的 CPU 硬封顶，已暂停新启动。";return;}
+        rootCpuRate=ReadRate();
+        if(rootCpuRate==null){rootCpuReason="无法核对当前 CPU 设置，已暂停新启动。";return;}
         try
         {
             var (settings,_)=LoadAuthority();var desired=settings.Mode is "custom" or ResourcePolicy.UnlimitedMode?settings.CpuRate:ResourcePolicy.DefaultCpuRate;
             if(rootCpuRate==desired){rootCpuReason=null;return;}
-            rootCpuReason=$"当前根 Job CPU 封顶为 {rootCpuRate.Value/100.0:0.##}%，新配置为 {desired/100.0:0.##}%；现有 Job 不会修改。请等待现有任务结束并让监控器退出，再重新检查资源。";
-            retireForCpuChange=CanRetire();
+            root.SetCpuRate(desired);
+            rootCpuRate=ReadRate();
+            rootCpuReason=rootCpuRate==desired?null:"CPU 设置尚未核对成功，已暂停新启动；现有任务继续运行。";
         }
-        catch(Exception e)when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){rootCpuReason="无法核对根 Job CPU 配置，已暂停新启动："+e.Message;}
+        catch(Exception e)when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or System.ComponentModel.Win32Exception){rootCpuReason="无法应用 CPU 设置，已暂停新启动："+e.Message;}
+        int? ReadRate()=>root.QueryCpuRate() is {} rate?rate.Flags==0?0:rate.Flags==5&&rate.Rate is >=1500 and <=10000?(int)rate.Rate:null:null;
     }
     private Response Handle(Request request)
     {
@@ -1038,8 +1036,8 @@ internal sealed partial class Monitor : IDisposable
                 }
                 else
                 {
-                    var unlimited=p.Kind=="agent"&&p.ResourceMode==ResourcePolicy.UnlimitedMode&&p.Budget==0&&p.PlanningBytes==0&&p.PoolId is null;
-                    if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&!unlimited&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
+                    var unlimited=p.ResourceMode==ResourcePolicy.UnlimitedMode&&p.Budget==0&&p.PlanningBytes==0&&p.PoolId is null;
+                    if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&!unlimited&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&!unlimited&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
                 }
                 if(p.RetryOf is {} sourceId)
                 {
@@ -1051,7 +1049,7 @@ internal sealed partial class Monitor : IDisposable
                     if(Store.Digest(p with{Id=source.Plan.Id,BatchId=source.Plan.BatchId,RetryOf=source.Plan.RetryOf})!=source.Digest)throw new IOException("重试计划与原项不同，请重新配置启动。");
                 }
                 if(PhysicalDirectory.Workspace(p.Cwd).Key!=p.Workspace.Key)throw new IOException("目录身份变化。");
-                if(p.Kind=="git" && active.Any(e=>e.Plan.Kind=="git"))throw new IOException("已有 Git 准备正在运行，请稍后重试。");
+                if(p.Kind=="git" && active.Any(e=>e.Plan.Kind=="git"&&PreparationLocks.RepositoryIdentity(e.Plan.Workspace).Key==PreparationLocks.RepositoryIdentity(p.Workspace).Key))throw new IOException("此仓库已有 Git 准备正在运行，请稍后重试。");
                 if(p.Kind=="agent" && active.Any(e=>e.Plan.Kind=="agent"&&PhysicalDirectory.Overlaps(e.Plan.Workspace,p.Workspace)&&(!p.Shared||!e.Plan.Shared)))throw new IOException("工作目录已被独立会话占用，请选择另一个工作目录。");
                 active.Add(new(){Plan=p});
             }
@@ -1079,7 +1077,7 @@ internal sealed partial class Monitor : IDisposable
                 if(record==null)addedPools.Add(new(){Id=poolId,MemoryLimit=policy.PoolMemoryLimit,PolicyHash=binding.Hash,BatchId=items[0].BatchId});
                 else if(record.MemoryLimit!=policy.PoolMemoryLimit||record.PolicyHash!=binding.Hash)throw new IOException("资源池策略已变化，请撤销后重新准备。");
             }
-            var entries=items.Select(p=>new ControlEntry{Plan=p,Digest=Store.Digest(p),Epoch=epoch,Mode=policy.Mode,JobMemoryLimit=p.Kind=="git"?policy.GitJobMemoryLimit:p.RemoteExecution is not null?policy.JobMemoryLimit:p.Budget,PlanningBytes=ResourcePolicy.BudgetOf(p).PlanningBytes,PhysicalFloor=policy.PhysicalFloor,CommitFloor=policy.CommitFloor,CpuRate=rootCpuRate??policy.CpuRate,Pool=policy.PoolMode,PoolMemoryLimit=policy.PoolMode==ResourcePolicy.PoolShared?policy.PoolMemoryLimit:null}).ToArray();
+            var entries=items.Select(p=>new ControlEntry{Plan=p,Digest=Store.Digest(p),Epoch=epoch,PolicySnapshot=policy,Mode=policy.Mode,JobMemoryLimit=p.Kind=="git"?policy.GitJobMemoryLimit:p.RemoteExecution is not null?policy.JobMemoryLimit:p.Budget,PlanningBytes=ResourcePolicy.BudgetOf(p).PlanningBytes,PhysicalFloor=policy.PhysicalFloor,CommitFloor=policy.CommitFloor,CpuRate=policy.CpuRate,Pool=policy.PoolMode,PoolMemoryLimit=policy.PoolMode==ResourcePolicy.PoolShared?policy.PoolMemoryLimit:null}).ToArray();
             foreach(var candidate in entries)Ipc.EnsureEntryRepresentable(candidate);
             TaskReservationClaim? claim=request.Operation=="reserve-task"?new(request.TaskEntryId!.Value,items[0].Id):null;
             var claims=ClaimArchive.PrepareReservation(ledger,claim);
@@ -1608,7 +1606,8 @@ internal sealed partial class Monitor : IDisposable
         if(sample==null&&queued.Resource.Mode!=ResourcePolicy.UnlimitedMode)throw new IOException("资源读数不可用，暂停创建。");
         ResourcePolicy.ValidateSettings(queued.Resource,sample?.Total??0,sample?.CommitLimit??0);
         var policy=ResourcePolicy.SnapshotFor(queued.Resource,sample?.Total??0,sample?.CommitLimit??0);
-        if(rootCpuRate is {} cpu&&cpu!=policy.CpuRate)throw new IOException("队列 CPU 配置与当前根 Job 不一致，现有 Job 不会修改。");
+        // CPU is shared live configuration. Frozen queue policy still binds the original intent;
+        // the current root rate is recorded separately and never rewrites the queued command or digest.
         var hash=ResourcePolicy.PolicyHash(policy);var digest=ResourcePolicy.PlanDigest(items);
         if(request.Policy!=policy||request.PolicyHash!=hash||request.PlanDigest!=digest)throw new IOException("队列策略或计划摘要与冻结授权不一致。");
         ResourcePolicy.ValidateLaunchItem(plan,policy,sample?.Total??0);
@@ -1631,6 +1630,7 @@ internal sealed partial class Monitor : IDisposable
     }
     private ResourcePolicySnapshot PolicyFromEntry(ControlEntry entry)
     {
+        if(entry.PolicySnapshot is {} frozen)return frozen;
         var settings=new ResourceSettings
         {
             Mode=entry.Mode??entry.Plan.ResourceMode??"practical",
@@ -1642,7 +1642,10 @@ internal sealed partial class Monitor : IDisposable
             Pool=entry.Pool??ResourcePolicy.PoolIndependent,
             PoolMemoryLimit=entry.PoolMemoryLimit
         };
-        return ResourcePolicy.SnapshotFor(settings,sample?.Total??0,sample?.CommitLimit??0);
+        var policy=ResourcePolicy.SnapshotFor(settings,sample?.Total??0,sample?.CommitLimit??0);
+        // All entries predating explicit policy storage used the same Git preparation cap.
+        // Preserve those bytes and the original CPU value for exact claimed-request replay.
+        return policy with{CpuRate=entry.CpuRate??ResourcePolicy.DefaultCpuRate,GitJobMemoryLimit=ResourcePolicy.GitJobMemoryLimit,GitPlanningBytes=ResourcePolicy.DefaultGitPlanningBytes};
     }
     private AdmissionDecision Decide(ResourcePolicySnapshot policy,IReadOnlyList<BudgetItem> reserved,IReadOnlyList<BudgetItem> requested,bool includeSoftBudget=true)
     {
@@ -1693,7 +1696,7 @@ internal sealed partial class Monitor : IDisposable
         {
             var path=Store.FilePath("configuration.json");
             var config=Store.Read<Configuration>(path);
-            if(config==null)return ResourcePolicy.DefaultCpuRate;
+            if(config==null)return ResourcePolicy.UnlimitedCpuRate;
             config=ConfigurationCompatibility.Accept(config);
             return config.Draft.Resource.Mode is "custom" or ResourcePolicy.UnlimitedMode?config.Draft.Resource.CpuRate:ResourcePolicy.DefaultCpuRate;
         }

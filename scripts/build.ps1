@@ -28,7 +28,7 @@ The check does not install dependencies or change saved configuration.
 Windows Terminal and the selected CLI are user-installed. Git is required for worktrees.
 Keep App, Worker, DLLs, JSON files, omp-memory-guard.mjs, LICENSE and NOTICE from the same package together.
 distribution.json records the source commit, source state and file hashes.
-To remove this portable package, close its App and wait for all managed tasks to finish,
+To remove this portable package, choose the explicit stop-and-exit action and wait for all managed tasks to finish,
 then remove the extracted directory. User state and worktrees are retained separately.
 Current acceptance limitations: docs/IMPLEMENTATION.md in the source repository.
 '@

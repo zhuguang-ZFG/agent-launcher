@@ -11,6 +11,7 @@ public partial class MainWindow
     /// </summary>
     private async Task CopyAsCompareGroupAsync(Guid taskId)
     {
+        using var historyGuard = ProtectTaskHistory(taskId);
         if (taskBook is null) { ErrorText.Text = taskLoadError; return; }
         var original = taskBook.Tasks.SingleOrDefault(candidate => candidate.Id == taskId);
         if (original is null) { ErrorText.Text = "任务不存在，请刷新后重试。"; return; }
@@ -44,6 +45,7 @@ public partial class MainWindow
         var selectedAgents = new[] { "agent1", "agent2", "agent3", "agent4" }.Take(count)
             .Select(key => options.Any(option => option.Id == dialog.Values[key]) ? dialog.Values[key] : defaultAgent).ToArray();
 
+        await MaintainTaskCapacityAsync(count, protectedTaskId: taskId);
         var groupId = Guid.NewGuid().ToString("N")[..8];
         var createdIds = new List<Guid>(count);
         if (!await UpdateTasksAsync(book =>

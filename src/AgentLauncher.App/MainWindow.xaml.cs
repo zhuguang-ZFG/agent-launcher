@@ -79,6 +79,7 @@ public partial class MainWindow : Window
         PreviewKeyDown+=MainKeyDown;
         LaunchButton.ToolTip="Ctrl+Enter · 启动已勾选项";RefreshLaunchButton.ToolTip="F5 · 重新检查启动条件";
         Closing+=ClosingWindow;
+        InitializeBackgroundLifecycle();
         SystemParameters.StaticPropertyChanged+=SystemAppearanceChanged;Closed+=(_,_)=>{SystemParameters.StaticPropertyChanged-=SystemAppearanceChanged;SaveWindowPlacement();};
     }
     private void SystemAppearanceChanged(object? sender,PropertyChangedEventArgs e){if(!loading)Dispatcher.BeginInvoke(new Action(ApplyTheme));}
@@ -89,6 +90,9 @@ public partial class MainWindow : Window
     }
     private async Task LoadAsync()
     {
+#if INTEGRATION_TESTS
+        if(backgroundFixtureForChecks)return;
+#endif
         var configMissing=!File.Exists(configPath)&&File.Exists(configPath+".bak");
         try
         {
@@ -103,12 +107,18 @@ public partial class MainWindow : Window
         if(arguments.Contains("--external-terminal")&&!readOnly&&config.EmbeddedTerminal){config.EmbeddedTerminal=false;QueueSave();await saveTask;}
         RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();_=GuardAsync(DiscoverCatalogAsync);await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
 #if INTEGRATION_TESTS
+        if(arguments is ["--background-check",var backgroundReport])
+        {
+            try{await CheckBackgroundAsync(backgroundReport);closing=true;Close();}
+            catch(Exception e)when(e is not OutOfMemoryException){Store.Save(backgroundReport+".error.json",new{Error=e.ToString()});Application.Current.Shutdown(1);}
+            return;
+        }
         if(arguments is ["--idle-check",var reportPath])
         {
             using var process=Process.GetCurrentProcess();var samples=new List<object>();var started=DateTime.UtcNow;var cpu=process.TotalProcessorTime;
             for(var i=0;i<30;i++){await Task.Delay(2000);process.Refresh();samples.Add(new{At=DateTimeOffset.UtcNow,PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64});}
             var percent=(process.TotalProcessorTime-cpu).TotalSeconds/(DateTime.UtcNow-started).TotalSeconds/Environment.ProcessorCount*100;
-            Store.Save(reportPath,new{Samples=samples,CpuPercent=percent,LogicalProcessors=Environment.ProcessorCount});Close();return;
+            Store.Save(reportPath,new{Samples=samples,CpuPercent=percent,LogicalProcessors=Environment.ProcessorCount});closing=true;Close();return;
         }
         if(arguments is ["--usability-check",var usabilityFolder]&&!uiChecksStarted)
         {
@@ -146,7 +156,7 @@ public partial class MainWindow : Window
             await Task.Delay(500);UpdateLayout();var dpi=VisualTreeHelper.GetDpi(this);var bitmap=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);bitmap.Render(this);
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(path))encoder.Save(file);
             using(var process=Process.GetCurrentProcess()){process.Refresh();Store.Save(path+".json",new{Width=ActualWidth,Height=ActualHeight,Dpi=dpi.PixelsPerInchX,PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64,LaunchEnabled=LaunchButton.IsEnabled,Error=ErrorText.Text});}
-            Close();
+            closing=true;Close();
         }
         if(arguments is ["--screenshot-demo",var demoPath])
         {
@@ -161,7 +171,7 @@ public partial class MainWindow : Window
             await Task.Delay(700);UpdateLayout();
             var dpi=VisualTreeHelper.GetDpi(this);var bitmap=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);bitmap.Render(this);
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(demoPath))encoder.Save(file);
-            Close();
+            closing=true;Close();
         }
 #endif
     }
@@ -625,7 +635,7 @@ public partial class MainWindow : Window
         var pendingProject=!string.Equals(ProjectPath.Text.Trim(),config.Draft.Project,StringComparison.Ordinal);
         var count=config.Draft.Slots.Count(s=>s.Enabled);
         var concurrencyBlocked=ConcurrencyBlocked(count);
-        return closeRequested?("正在关闭窗口，等待本次操作与配置保存完成…","Muted"):
+        return closeRequested?("正在结束任务并退出，等待本次操作与配置保存完成…","Muted"):
             launchFinalizing&&launchStopping||launchCancellation?.IsCancellationRequested==true||!cancelTask.IsCompleted?("正在停止后续步骤并核对撤销结果，暂不能再次启动","Muted"):
             launchFinalizing?("正在完成本次启动收尾；可以编辑配置，暂不能再次启动","Muted"):
             busy?("正在准备文件夹并打开终端","Muted"):
@@ -701,10 +711,10 @@ public partial class MainWindow : Window
         var live=visible.Where(e=>!Store.IsTerminal(e)).ToArray();
         ActiveNow.Visibility=live.Length>0?Visibility.Visible:Visibility.Collapsed;
         ActiveNowHint.Text=live.Any(e=>e.Plan.RemoteExecution!=null)
-            ?"旧远程记录保留原状态，请在原主机手动核对。新任务仅在本机运行，退出启动器只停止本机任务。"
-            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭启动器会结束全部任务；最小化或后台运行会继续任务。";
-        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭启动器会结束运行任务，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
-        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭启动器会结束运行任务，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
+            ?"旧远程记录保留原状态，请在原主机手动核对。关闭窗口会继续后台运行；「结束任务并退出」只停止本机任务。"
+            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭窗口会继续后台运行；需要结束任务时，请在快捷操作或托盘菜单选择「结束任务并退出」。";
+        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭窗口会继续后台运行，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
+        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭窗口会继续后台运行，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
         foreach(var e in visible)
         {
             var row=new StackPanel{Tag=e.Plan.Id,Focusable=true,Margin=new(0,0,0,8)};
@@ -1217,43 +1227,10 @@ public partial class MainWindow : Window
         if(e.Data.GetData(DataFormats.FileDrop) is not string[] paths)return;e.Handled=true;
         await GuardAsync(()=>AddProjectFoldersAsync(paths));
     }
-    private async void ClosingWindow(object? sender,CancelEventArgs e)
+    private void ClosingWindow(object? sender,CancelEventArgs e)
     {
-        if(closing)return;e.Cancel=true;
+        if(closing||sessionEnding||Dispatcher.HasShutdownStarted)return;e.Cancel=true;
         if(closeRequested)return;
-        var closeNote=TaskUsability.CloseQueueNotice(queueEnabled?taskBook?.Queue.Count??0:0,busy);
-        if(closeNote.Length>0)
-        {
-#if INTEGRATION_TESTS
-            var answer=TestConfirm?.Invoke(closeNote,"结束任务并关闭",MessageBoxButton.YesNo)??MessageBox.Show(this,closeNote,"结束任务并关闭",MessageBoxButton.YesNo,MessageBoxImage.Question);
-#else
-            var answer=MessageBox.Show(this,closeNote,"结束任务并关闭",MessageBoxButton.YesNo,MessageBoxImage.Question);
-#endif
-            if(answer!=MessageBoxResult.Yes)return;
-        }
-        closeRequested=true;var restartTimer=timer.IsEnabled;timer.Stop();var restartMemory=memoryTimer.IsEnabled;memoryTimer.Stop();IsEnabled=false;UpdateLaunch();
-        try
-        {
-            queueEnabled=false;taskTimer.Stop();queueCancellation?.Cancel();
-            launchCancellation?.Cancel();
-            // Keep the Dispatcher alive until both launch compensation and an explicit stop have settled.
-            await GuardAsync(()=>launchTask);await GuardAsync(()=>cancelTask);
-            await GuardAsync(()=>quickQueueTask);await GuardAsync(()=>queuePumpTask);
-            await commandCheckTask;await saveTask;
-            if(saveError!=null&&MessageBox.Show(this,"配置尚未保存："+saveError+"\n仍要关闭？","保存失败",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
-            ProgressText.Text="正在结束全部项目及其工具进程，完成后关闭…";
-            await StopManagedTasksAsync();
-            await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
-            closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
-        }
-        catch(Exception error)when(error is not OutOfMemoryException)
-        {
-            ErrorText.Text="关闭未完成："+error.Message;
-            ProgressText.Text="窗口已保留，请核对运行状态后重试关闭。";
-        }
-        finally
-        {
-            if(!closing){closeRequested=false;IsEnabled=true;if(restartTimer)timer.Start();if(restartMemory)memoryTimer.Start();RenderTasks();UpdateLaunch();}
-        }
+        EnterBackground();
     }
 }

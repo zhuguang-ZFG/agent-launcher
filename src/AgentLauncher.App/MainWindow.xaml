@@ -36,7 +36,7 @@
        </MenuItem>
        <MenuItem Header="高级功能">
         <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
-        <MenuItem Header="依次启动" Click="QueueQuickClick"/>
+        <MenuItem Header="加入并执行" Click="QueueQuickClick"/>
         <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
         <MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/>
        </MenuItem>
@@ -86,7 +86,7 @@
    <DockPanel x:Name="WorkbenchTopBar" DockPanel.Dock="Top" Margin="20,10,20,8">
     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
      <Button Content="返回项目" Click="ReturnToProjectsFromWorkbenchClick" Style="{StaticResource QuietButton}" ToolTip="回到项目列表，当前任务继续运行" Margin="0,0,8,0"/>
-     <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 6" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+     <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,12,0"/>
      <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="26" MinWidth="32" Margin="0,0,4,0" ToolTip="添加窗格" AutomationProperties.Name="添加窗格" FontSize="16" Click="AddPaneClick"/>
      <Button Content="设置" Style="{StaticResource QuietButton}" Click="SettingsClick" AutomationProperties.AutomationId="WorkbenchSettings" Padding="6,2" MinHeight="26" FontSize="12"/>
      <Button x:Name="BackToStartButton" Content="回到起步页" Style="{StaticResource QuietButton}" Padding="6,2" MinHeight="26" Margin="4,0,0,0" Visibility="Collapsed" FontSize="12" Click="BackToStartClick"/>
@@ -260,6 +260,18 @@
            <ComboBoxItem Content="并发 2" Tag="2"/>
            <ComboBoxItem Content="并发 3" Tag="3"/>
            <ComboBoxItem Content="并发 4" Tag="4"/>
+           <ComboBoxItem Content="并发 5" Tag="5"/>
+           <ComboBoxItem Content="并发 6" Tag="6"/>
+           <ComboBoxItem Content="并发 7" Tag="7"/>
+           <ComboBoxItem Content="并发 8" Tag="8"/>
+           <ComboBoxItem Content="并发 9" Tag="9"/>
+           <ComboBoxItem Content="并发 10" Tag="10"/>
+           <ComboBoxItem Content="并发 11" Tag="11"/>
+           <ComboBoxItem Content="并发 12" Tag="12"/>
+           <ComboBoxItem Content="并发 13" Tag="13"/>
+           <ComboBoxItem Content="并发 14" Tag="14"/>
+           <ComboBoxItem Content="并发 15" Tag="15"/>
+           <ComboBoxItem Content="并发 16" Tag="16"/>
           </ComboBox>
           <Button x:Name="QueueToggleButton" Content="执行队列" Click="QueueToggleClick" AutomationProperties.AutomationId="QueueToggle" Margin="0,0,8,0" VerticalAlignment="Top"/>
           <Button Content="后台运行" Click="BackgroundClick" ToolTip="收起到通知区域，队列和通知继续运行；双击图标或再次打开启动器可恢复" Margin="0,0,8,0" VerticalAlignment="Top"/>
@@ -281,7 +293,7 @@
      <Grid x:Name="FooterGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <StackPanel x:Name="FooterMessage" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="260"><DockPanel Margin="0,4,0,0"><TextBlock x:Name="SaveStatus" DockPanel.Dock="Left" Text="配置自动保存" Style="{StaticResource Caption}" VerticalAlignment="Center" MinWidth="80" MaxWidth="200" Margin="0,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><Button x:Name="RefreshLaunchButton" DockPanel.Dock="Right" Content="重新检查" Style="{StaticResource QuietButton}" Padding="8,2" Click="RefreshLaunchClick"/><Button x:Name="ReconcileButton" DockPanel.Dock="Right" Content="核对并释放占用" Style="{StaticResource QuietButton}" Padding="8,2" Margin="4,0,0,0" Visibility="Collapsed" Click="ReconcileClick" AutomationProperties.Name="核对并释放占用" ToolTip="核对无存活进程的陈旧占用并释放其预约预算；仍在运行或无法证明的记录保持阻塞。这是本机预约核对，不是远程名额释放，也不会结束远端进程。"/><TextBlock x:Name="MemoryBoardText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="320" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="内存：读取中…" AutomationProperties.Name="内存看板" AutomationProperties.AutomationId="MemoryBoard" ToolTip="本机内存与系统可用内存"/></DockPanel></StackPanel>
       <WrapPanel x:Name="FooterActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-       <Button x:Name="QueueQuickButton" Content="依次启动" Click="QueueQuickClick" AutomationProperties.AutomationId="QueueQuick" Margin="0,0,8,0" ToolTip="将勾选项固定为任务，按并发 1 依次执行；不改变原配置或终止活动任务" Visibility="Collapsed"/>
+       <Button x:Name="QueueQuickButton" Content="加入并执行" Click="QueueQuickClick" AutomationProperties.AutomationId="QueueQuick" Margin="0,0,8,0" ToolTip="将勾选项保存为任务，按已设置的队列并发执行" Visibility="Collapsed"/>
       </WrapPanel>
      </Grid>
     </StackPanel>

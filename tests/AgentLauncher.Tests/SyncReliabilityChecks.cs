@@ -439,7 +439,7 @@ internal static class SyncReliabilityChecks
 
         test("R43 resource boundaries unchanged and single link never means all converged", () =>
         {
-            assert(ResourcePolicy.MaxConcurrentAgents == 6, "6 窗格名额被改动");
+            assert(ResourcePolicy.MaxConcurrentAgents == 16, "16 窗格名额被改动");
             assert(ResourcePolicy.MaxSlots == 16, "16 保存槽位被改动");
             var remote = new ControlEntry { Plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "r", "D:\\fixture", new("D:\\fixture", "k"), false, new("omp", [], "remote"), 0, AgentId: "omp", RemoteExecution: new RemoteExecutionSpec("jy.example.com", 22, "root", "agent", "omp", "/home/agent/work", [], null, null)), State = "Disconnected" };
             assert(!ControlEntryStates.IsTerminal(remote), "远程 Disconnected 被当成终态（会腾出名额）");

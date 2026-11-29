@@ -72,8 +72,8 @@ try {
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-close-'+[guid]::NewGuid().ToString('N'))
     $closeState=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'close-state.json'
     $p=Start-Process (Join-Path $runtime 'AgentLauncher.App.exe') -WindowStyle Hidden -ArgumentList '--embedded-stage','close-window',('"'+$closeState+'"') -PassThru
-    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Close-window task termination check timed out'}
-    if($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $closeState)){throw 'Close-window task termination fixture failed'}
+    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Background-close and explicit-exit check timed out'}
+    if($p.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $closeState)){throw 'Background-close and explicit-exit fixture failed'}
     $closed=Get-Content -LiteralPath $closeState -Raw -Encoding UTF8 | ConvertFrom-Json
     $receiptPath=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT ('attempts/'+([guid]$closed.Attempt).ToString('N')+'/receipt.json')
     $receipt=Get-Content -LiteralPath $receiptPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -81,9 +81,9 @@ try {
     $entries=@($ledger.Entries | Where-Object { $_.Plan.Id -eq $closed.Attempt })
     $sameAgentAlive=$false
     try{$agent=Get-Process -Id $closed.AgentPid -ErrorAction Stop;$sameAgentAlive=-not $agent.HasExited -and $agent.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $receipt.ProcessTime}catch [Microsoft.PowerShell.Commands.ProcessCommandException]{}
-    $passed=$entries.Count -eq 1 -and $entries[0].State -eq 'Settled' -and $receipt.Phase -eq 'Finished' -and -not $sameAgentAlive
-    [ordered]@{Passed=$passed;Attempt=$closed.Attempt;State=$entries[0].State;Phase=$receipt.Phase;ExitCode=$receipt.ExitCode;SameAgentAlive=$sameAgentAlive;AppExitCode=$p.ExitCode} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'artifacts/close-ui.json') -Encoding UTF8
-    if(-not $passed){throw 'Closing the main window did not end its actual Agent process'}
+    $passed=$closed.DefaultClosePreservedTask -eq $true -and $entries.Count -eq 1 -and $entries[0].State -eq 'Settled' -and $receipt.Phase -eq 'Finished' -and -not $sameAgentAlive
+    [ordered]@{Passed=$passed;DefaultClosePreservedTask=$closed.DefaultClosePreservedTask;HiddenToTray=$closed.HiddenToTray;TrayFallback=$closed.TrayFallback;Attempt=$closed.Attempt;State=$entries[0].State;Phase=$receipt.Phase;ExitCode=$receipt.ExitCode;SameAgentAlive=$sameAgentAlive;AppExitCode=$p.ExitCode} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'artifacts/close-ui.json') -Encoding UTF8
+    if(-not $passed){throw 'Ordinary close must preserve the Agent and explicit exit must end it'}
   }
   & node --test (Join-Path $root 'tests/prototype.test.cjs')
   if($LASTEXITCODE -ne 0){throw 'Prototype model tests failed'}

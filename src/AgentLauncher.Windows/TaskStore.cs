@@ -17,7 +17,7 @@ public sealed partial class TaskStore
     public TaskBook ReadBackup()
     {
         var book = Store.Read<TaskBook>(path + ".bak") ?? throw new IOException("没有可读取的任务备份。");
-        if (book.SchemaVersion is 1 or 2 or 3 or 4) book.SchemaVersion = TaskSchema.Current;
+        if (book.SchemaVersion is 1 or 2 or 3 or 4 or 5) book.SchemaVersion = TaskSchema.Current;
         book.Validate();
         ValidateHistory(book);
         return book;
@@ -28,7 +28,7 @@ public sealed partial class TaskStore
         var bytes = ReadBoundedBytes(SnapshotPath(fingerprint));
         if (Convert.ToHexString(SHA256.HashData(bytes)) != fingerprint.ToUpperInvariant()) throw new InvalidDataException("任务快照指纹不匹配。");
         var book = JsonSerializer.Deserialize<TaskBook>(bytes, Store.Json) ?? throw new InvalidDataException("任务快照为空。");
-        if (book.SchemaVersion is 1 or 2 or 3 or 4) book.SchemaVersion = TaskSchema.Current;
+        if (book.SchemaVersion is 1 or 2 or 3 or 4 or 5) book.SchemaVersion = TaskSchema.Current;
         book.Validate(); ValidateHistory(book); return book;
     }
 
@@ -81,7 +81,7 @@ public sealed partial class TaskStore
             var backupBytes = ReadBoundedBytes(path + ".bak");
             if (!string.Equals(Convert.ToHexString(SHA256.HashData(backupBytes)), expectedFingerprint, StringComparison.Ordinal)) throw new IOException("任务备份已变化，请刷新并重新核对。");
             var book = JsonSerializer.Deserialize<TaskBook>(backupBytes, Store.Json) ?? throw new InvalidDataException("任务备份为空。");
-            if (book.SchemaVersion is 1 or 2 or 3 or 4) book.SchemaVersion = TaskSchema.Current;
+            if (book.SchemaVersion is 1 or 2 or 3 or 4 or 5) book.SchemaVersion = TaskSchema.Current;
             book.Validate();
             ValidateHistory(book);
             book.Revision = Math.Max(checked(book.Revision + 1), DateTimeOffset.UtcNow.UtcTicks);
@@ -145,7 +145,7 @@ public sealed partial class TaskStore
             throw new InvalidDataException("任务主文件缺失，但仍有历史快照；队列已停用。请在恢复与诊断中核对并恢复快照，不会创建空任务文件。");
         book ??= new TaskBook();
         // Old books have neither archived cards nor deferred intents. Upgrade only in memory until a successful edit.
-        if (book.SchemaVersion is 1 or 2 or 3 or 4) book.SchemaVersion = TaskSchema.Current;
+        if (book.SchemaVersion is 1 or 2 or 3 or 4 or 5) book.SchemaVersion = TaskSchema.Current;
         book.Validate();
         ValidateHistory(book);
         return book;
@@ -167,7 +167,9 @@ public sealed partial class TaskStore
             mutex.Dispose();
         }
     }
-    public TaskBook Update(long expectedRevision, Action<TaskBook> change)
+    public TaskBook Update(long expectedRevision, Action<TaskBook> change) => UpdateCore(expectedRevision, book => { change(book); return true; });
+
+    private TaskBook UpdateCore(long expectedRevision, Func<TaskBook, bool> change)
     {
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant())))[..16];
         using var mutex = new Mutex(false, @"Local\AgentLauncher-tasks-" + Store.Scope + "-" + key);
@@ -178,7 +180,7 @@ public sealed partial class TaskStore
         {
             var book = Load();
             if (book.Revision != expectedRevision) throw new IOException("任务文件已被其他窗口修改，请重新核对后再试。");
-            change(book);
+            if (!change(book)) return book;
             book.Revision = checked(book.Revision + 1);
             book.Validate();
             SnapshotPrimary();
