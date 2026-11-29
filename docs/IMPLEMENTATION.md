@@ -1810,3 +1810,5 @@ powershell -NoProfile -File scripts/test.ps1
 本机最终分阶段验证：原生 **370/0**（含真实CPU flags与默认/自定义迁移、仓库锁、字节分批历史），历史同步6/0、修复37/0、停止API14/0、不限额运行时6/0、本机执行/领取归档/任务停止及准入通过；实际16个Terminal窗格均就绪。集成唯一失败为P01夹具仍用7项作为超限，改为17项并强化拒绝断言后定向复验退出0，其余集成场景通过。WPF旧按钮断言更新后 **674/0、57.87秒**；内嵌与真实关闭流程Passed=true（默认关闭保留同一Agent，明确退出后Settled/Finished）；Node原型5/0、旧守卫15/0、浏览器五项通过。最初入口13/0、终端模型21/0和relay检查通过。未将中断后续跑写成单次完整脚本通过，精确提交完整运行交由CI。
 
 证据均在 `artifacts/runtime-improvements-20261129/`：`gate.log`、`gate2.log`、`native-sampling-final.log`、`gate-final-ui-js.log`、`ui-early3/ui-checks.json`、两份独立审查报告；真实关闭结果另见 `artifacts/close-ui.json`。截图：[16项容量的起步页](images/runtime-continuity-20261129.png)。后续干净源码生产包、CI与入口激活状态写入同目录交付记录，不继承旧版长稳或人工DPI/输入法/Narrator结论。
+
+PR #17 首次 CI（46254535673，源码 `80d3cd3`）原生 **369/1**：R39 复制的 `mutagen.exe` 在夹具清理时访问被拒绝，未取得具体占用句柄来源。仅修正测试生命周期：核对子进程 PID/创建时间后有界排空，对临时访问/共享冲突最多重试5秒，清理失败时保留原始断言异常；永久失败仍失败并保留现场。真实文件锁回归先红（65/1）后绿，最终专项 **67/0**，主任务独立复跑亦 **67/0**。未放松截断输出断言或修改生产探针。证据 `sync-fixture-notes.md`、`sync-red.log`、`sync-final.log`、`sync-root-verification.log`；后续完整 CI 以实际运行结果为准。

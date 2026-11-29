@@ -10,6 +10,8 @@ namespace AgentLauncher.Tests;
 // 全部用 canned mutagen sync list --long 文本与本地进程夹具，不依赖真实 mutagen/VPS。
 internal static class SyncReliabilityChecks
 {
+    private sealed record FixtureChild(int ProcessId, long StartedAt);
+
     // 与真实输出同形：短横线分隔、段内缩进、Last error 在 Status 之前、Transition problems 在 Beta 段内。
     internal static string Session(
         string name, string mode, string status,
@@ -53,7 +55,8 @@ internal static class SyncReliabilityChecks
             var start = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
             foreach (var arg in new[] { "sync", "list", "--long", "overflow-child:" + Environment.ProcessId }) start.ArgumentList.Add(arg);
             using var child = Process.Start(start)!;
-            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, $"child-{child.Id}.pid"), child.Id.ToString());
+            File.WriteAllText(Path.Combine(AppContext.BaseDirectory, $"child-{child.Id}.json"),
+                JsonSerializer.Serialize(new FixtureChild(child.Id, child.StartTime.ToUniversalTime().Ticks)));
             if (await child.StandardError.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)) != "ready") return 3;
             return 0;
         }
@@ -92,12 +95,13 @@ internal static class SyncReliabilityChecks
         return 7;
     }
 
-    private static void WithListFixture(Action action)
+    private static void WithListFixture(Action action, Action? cleanupRetry = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "AgentLauncher-tests-probe-boundary-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var cwd = Environment.CurrentDirectory;
         var path = Environment.GetEnvironmentVariable("PATH");
+        Exception? failure = null;
         try
         {
             // apphost 仍加载原 Tests.dll；复制同目录依赖，无需生产注入点。
@@ -108,20 +112,62 @@ internal static class SyncReliabilityChecks
             Environment.SetEnvironmentVariable("PATH", root);
             action();
         }
+        catch (Exception error) when (error is not OutOfMemoryException) { failure = error; throw; }
         finally
         {
             Environment.CurrentDirectory = cwd;
             Environment.SetEnvironmentVariable("PATH", path);
-            foreach (var file in Directory.EnumerateFiles(root, "child-*.pid"))
+            try { CleanupListFixture(root, cleanupRetry); }
+            catch (Exception cleanupError) when (failure is not null && cleanupError is not OutOfMemoryException)
             {
-                try
-                {
-                    using var child = Process.GetProcessById(int.Parse(File.ReadAllText(file)));
-                    if (!child.WaitForExit(5000)) { child.Kill(true); child.WaitForExit(); }
-                }
-                catch (ArgumentException) { } // 已退出。
+                throw new AggregateException("Probe assertion and fixture cleanup both failed.", failure, cleanupError);
             }
-            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void CleanupListFixture(string root, Action? cleanupRetry)
+    {
+        var failures = new List<Exception>();
+        foreach (var file in Directory.EnumerateFiles(root, "child-*.json"))
+        {
+            try
+            {
+                var identity = JsonSerializer.Deserialize<FixtureChild>(File.ReadAllText(file)) ?? throw new IOException("Missing fixture child identity.");
+                Process child;
+                try { child = Process.GetProcessById(identity.ProcessId); }
+                catch (ArgumentException) { continue; } // 已退出。
+                using (child)
+                {
+                    try
+                    {
+                        if (child.HasExited) continue;
+                        // Retain this process handle and verify creation time before waiting or killing.
+                        _ = child.Handle;
+                        if (child.StartTime.ToUniversalTime().Ticks != identity.StartedAt) continue;
+                        if (!child.WaitForExit(5000))
+                        {
+                            child.Kill(true);
+                            if (!child.WaitForExit(5000)) throw new IOException("Probe fixture child did not exit after termination.");
+                        }
+                    }
+                    catch (InvalidOperationException) when (child.HasExited) { }
+                }
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { failures.Add(error); }
+        }
+        if (failures.Count > 0) throw new AggregateException("Probe fixture children could not be drained.", failures);
+        var deadline = Stopwatch.StartNew();
+        while (true)
+        {
+            try { Directory.Delete(root, recursive: true); return; }
+            // Exited image sections and file scanners can briefly retain a copied apphost.
+            // A permanent access failure still fails the test and retains its fixture evidence.
+            catch (Exception error) when (deadline.Elapsed < TimeSpan.FromSeconds(5)
+                && (error is UnauthorizedAccessException || error is IOException && (error.HResult & 0xffff) is 32 or 33))
+            {
+                cleanupRetry?.Invoke();
+                Thread.Sleep(25);
+            }
         }
     }
 
@@ -258,6 +304,47 @@ internal static class SyncReliabilityChecks
             assert(!result.Ok, "截断但成功退出的 list 被当成成功观测");
             assert(result.Output.Length == 0 && result.Error.Contains("截断"), "截断探针泄漏前缀或缺少可读原因");
         }));
+
+        test("R39 probe fixture cleanup waits for a transient executable file lock", () =>
+        {
+            FileStream? heldImage = null;
+            string? fixtureRoot = null;
+            var retries = 0;
+            try
+            {
+                WithListFixture(() =>
+                {
+                    fixtureRoot = Environment.CurrentDirectory;
+                    heldImage = new FileStream(Path.Combine(fixtureRoot, "mutagen.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                }, () =>
+                {
+                    retries++;
+                    heldImage!.Dispose();
+                });
+                assert(retries > 0 && !Directory.Exists(fixtureRoot), "临时程序占用未被重试清理，或夹具目录仍被保留");
+            }
+            finally { heldImage?.Dispose(); }
+        });
+
+        test("R39 probe fixture cleanup preserves an assertion when cleanup also fails", () =>
+        {
+            FileStream? heldImage = null;
+            var probeFailure = new InvalidDataException("probe assertion fixture");
+            var cleanupFailure = new IOException("cleanup failure fixture");
+            AggregateException? combined = null;
+            try
+            {
+                WithListFixture(() =>
+                {
+                    heldImage = new FileStream(Path.Combine(Environment.CurrentDirectory, "mutagen.exe"), FileMode.Open, FileAccess.Read, FileShare.Read);
+                    throw probeFailure;
+                }, () => throw cleanupFailure);
+            }
+            catch (AggregateException error) { combined = error; }
+            finally { heldImage?.Dispose(); }
+            assert(combined?.InnerExceptions.Count == 2 && ReferenceEquals(combined.InnerExceptions[0], probeFailure)
+                && ReferenceEquals(combined.InnerExceptions[1], cleanupFailure), "夹具清理掩盖了原始探针断言或清理异常");
+        });
 
         foreach (var fixture in new[] { "empty", "whitespace", "garbage", "name-only", "missing-alpha", "missing-beta", "missing-status", "mixed", "false-no-sessions" })
             test("R39 list probe rejects successful " + fixture, () => WithListFixture(() =>
