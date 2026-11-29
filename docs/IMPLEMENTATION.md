@@ -1856,4 +1856,12 @@ PR #17 首次 CI（46254535673，源码 `80d3cd3`）原生 **369/1**：R39 复�
 
 最终复验 **退出0**：WPF **727/0，68.15秒**（包含新增6条工作台几何和9条目录操作检查），内嵌终端 Passed=true，普通关闭保留任务/明确退出结束任务 Passed=true；Node 原型5/0、兼容守卫15/0、浏览器5项通过。机器为 Windows x64 / .NET SDK 8.0.419、系统 DPI 120。证据 `gate-tail-result.json`、`gate-tail.log`、`final-ui/`、`embedded-ui.json`、`close-ui.json`、`prototype-browser-results.json`。截图已目视核对，560px / 150% 的全部顶部操作可见，终端使用纵向滚动；[窄工作台](images/ui-workbench-compact-20261129.png)、[宽工作台](images/ui-workbench-wide-20261129.png)。测试修正经独立复核通过。物理 DPI 切换、Narrator、实际 Explorer/剪贴板调用和长时间稳定性不在本轮验证范围。
 
-此前提交 `13ac914` 的 PR #18 完整 GitHub gate 已成功（run `46263725213`）；本轮最终提交的 CI 状态以 PR 对应 SHA 为准。桌面入口继续共用已验证包选择，交付时从干净提交构建新包并完成生产入口检查后切换。
+此前提交 `13ac914` 的 PR #18 完整 GitHub gate 已成功（run `46263725213`）。最终提交 `fa763f1` 的完整 gate（run `46266403008`）通过，合并后的 `main` `572afd2` gate（run `46268295588`）也通过。桌面入口共用已验证包 `artifacts/preview-ui-fa763f1`，其跟踪源码与合并后 main 一致；不是重新执行本节全部本机测试。
+
+## 119. 当前不限额策略的长稳工具修复（2026-11-29）
+
+审计在 `572afd2` 复现：`observe --admission-only` 使用当前 unlimited 策略，真实 monitor 报告 CPU=0；旧工具却要求 3500，退出 4，cleanup.verified=true。两项旧计划还保留 768 MiB 规划/2 GiB 上限，无法作为当前策略长稳证据。复现报告见 `artifacts/current-project-audit-20261129/soak-admission.json`；新增门禁脚本针对旧运行时再次得到同一失败。
+
+修复将计划与预约改为显式 unlimited（预算/规划 0、无共享内存池），核对内核根 Job CPU Flags/Rate=0 和内存上限 0；每次运行检查同时核对每项 Job 无内存上限，结束仍要求峰值大于零、进程零退出和 Job 排空。`scripts/test.ps1` 新增真实准入阶段：全新临时根、真实采样、两个实际预约及撤销核实，保留环境变量和失败诊断，不启动 Agent。普通准入及短校准不会获得长期稳定性结论。
+
+已通过单独准入检查与本机 Omp 19.3.0 的 20 秒双任务校准（退出 0，`calibration-completed`，stability.eligible=false，cleanup.verified=true），证据 `artifacts/soak-fix-20261129/calibration.json`。独立只读审查通过，无阻断发现。完整门禁与干净提交上的 3 × 1800 秒正式运行尚待完成；原宿主 3.5 GiB 余量、时长、活动、身份和清理条件未放宽。文档统一当前 16 容量、默认不限额和普通关闭进入后台；旧历史报告不改写成当前版本通过。

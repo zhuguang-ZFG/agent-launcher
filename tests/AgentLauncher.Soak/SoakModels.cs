@@ -67,6 +67,7 @@ internal sealed class BudgetEvidence
     public string Kind { get; set; } = "";
     public ulong PlanningBytes { get; set; }
     public ulong JobMemoryLimit { get; set; }
+    public bool Unlimited { get; set; }
 }
 
 internal sealed class AdmissionEvidence
@@ -87,7 +88,10 @@ internal sealed class AdmissionEvidence
     public ulong CommitFloor { get; set; }
     public bool SampleValid { get; set; }
     public int? MonitoredRootCpuRate { get; set; }
-    public int ExpectedRootCpuRate { get; set; } = 3500;
+    public int ExpectedRootCpuRate { get; set; }
+    public uint? NativeRootCpuFlags { get; set; }
+    public uint? NativeRootCpuRate { get; set; }
+    public ulong? NativeRootMemoryLimit { get; set; }
     public bool RootCpuMatches { get; set; }
     public string? Blocker { get; set; }
 }
@@ -247,6 +251,8 @@ internal sealed class CleanupEvidence
 
 internal sealed class SoakResult
 {
+    public ReservationEvidence? PreflightReservation { get; set; }
+    public bool PreflightReservationsRevoked { get; set; }
     public int SchemaVersion { get; set; } = 1;
     public string Status { get; set; } = "running";
     public string Mode { get; set; } = "";
