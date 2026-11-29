@@ -66,7 +66,7 @@ public sealed class Draft
         if (SchemaVersion is < 1 or > ConfigurationCompatibility.CurrentSchemaVersion || Slots == null || Slots.Count is < 1 or > ResourcePolicy.MaxSlots || Slots.Any(s => s == null) || Slots.Select(s => s.Id).Distinct().Count() != Slots.Count || !new[] { "isolated", "prepared", "shared" }.Contains(DirectoryMode) || !new[] { "vertical", "horizontal" }.Contains(Layout)) throw new InvalidDataException("配置版本或结构不支持，未修改原配置。");
         if(Project==null)throw new InvalidDataException("项目目录字段缺失，未修改原配置。");
         if (Resource == null || Resource.Mode is not (ResourcePolicy.UnlimitedMode or "conservative" or "practical" or "custom")) throw new InvalidDataException("资源配置不完整或不支持。");
-        if (Resource.CpuRate < ResourcePolicy.MinCpuRate || Resource.CpuRate > ResourcePolicy.MaxCpuRate) throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+        if (!ResourcePolicy.IsValidCpuRate(Resource.CpuRate)) throw new InvalidDataException("CPU 上限应为 0（不限制）或 15% 到 100%。");
         if (Resource.Mode != ResourcePolicy.UnlimitedMode)
         {
             if (Resource.JobMemoryLimit < ResourcePolicy.MinJobMemoryLimit) throw new InvalidDataException("Job 内存上限不能低于 1 GiB。");
@@ -154,6 +154,7 @@ public sealed class ControlEntry
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? CpuRate { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Pool { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public ulong? PoolMemoryLimit { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public ResourcePolicySnapshot? PolicySnapshot { get; set; }
 }
 // Single source of truth for "this attempt can no longer be running": the monitor, the ledger migration and every
 // resource preview must agree, so the state set is never repeated by hand.

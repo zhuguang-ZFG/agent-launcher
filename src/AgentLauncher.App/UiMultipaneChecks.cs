@@ -35,8 +35,8 @@ public partial class MainWindow
             check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(3))&&LaunchButton.Content as string==StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
             status=new(false,"offline",Memory:Sample());UpdateLaunch();
             check("ACC-S01 unavailable status never reports a launchable configuration",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("正在等待后台检查就绪"));
-            Healthy([..Enumerable.Range(1,6).Select(i=>Entry("Started",i))]);UpdateLaunch();
-            check("ACC-U08 concurrency cap refuses launches beyond six active agent panes",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("同时运行的 Agent 窗格最多 6 个"));
+            Healthy([..Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(i=>Entry("Started",i))]);UpdateLaunch();
+            check("ACC-U08 concurrency cap refuses launches beyond sixteen active agent panes",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个"));
             Healthy();UpdateLaunch();
 
             check("ACC-L03 preview stays off the start page",windowMode==MainWindowMode.StartPage&&!PreviewCard.IsVisible&&!Preview.IsVisible);
@@ -65,7 +65,7 @@ public partial class MainWindow
 
             var resourceDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,false);
             check("ACC-U03 resource dialog shows memory observation with only a CPU input",resourceDialog.MemoryStatus.Text=="内存不限额"&&!resourceDialog.CpuPercent.IsReadOnly&&FindLogical(resourceDialog).OfType<TextBox>().Count()==1&&!FindLogical(resourceDialog).OfType<ComboBox>().Any());
-            foreach(var invalidCpu in new[]{"NaN","14","81","35.5"})
+            foreach(var invalidCpu in new[]{"NaN","14","101","35.5"})
             {
                 resourceDialog.CpuPercent.Text=invalidCpu;
                 check("ACC-U03 invalid CPU input is rejected: "+invalidCpu,!resourceDialog.TryApplySettings()&&resourceDialog.Value is null&&resourceDialog.ValidationMessage.Text.Length>0&&resourceDialog.CpuPercent.Text==invalidCpu);
@@ -77,9 +77,9 @@ public partial class MainWindow
             check("ACC-U03 missing telemetry does not prevent CPU settings with known idle authority",unknownMemoryDialog.TryApplySettings()&&unknownMemoryDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:4000}&&FindLogical(unknownMemoryDialog).OfType<TextBlock>().Any(text=>text.Text=="当前内存读数暂不可用"));unknownMemoryDialog.Close();
             var legacySettings=new ResourceSettings{Mode="custom",JobMemoryLimit=3*ResourcePolicy.GiB,CpuRate=2500,Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=4*ResourcePolicy.GiB};
             var activeDialog=new ResourceSettingsWindow(this,legacySettings,Sample(),true,false);
-            check("ACC-U03 active CPU stays locked while new settings remove memory limits",activeDialog.CpuPercent.IsReadOnly&&activeDialog.TryApplySettings()&&activeDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:2500,Pool:ResourcePolicy.PoolIndependent,PoolMemoryLimit:null}&&legacySettings is {Mode:"custom",JobMemoryLimit:3*ResourcePolicy.GiB,Pool:ResourcePolicy.PoolShared});
-            activeDialog.CpuPercent.Text="40";
-            check("ACC-U03 programmatic CPU edit cannot bypass active protection",!activeDialog.TryApplySettings()&&activeDialog.Value is null);activeDialog.Close();
+            check("ACC-U03 active tasks allow explicit CPU adjustment",!activeDialog.CpuPercent.IsReadOnly&&activeDialog.TryApplySettings()&&activeDialog.Value is {Mode:ResourcePolicy.UnlimitedMode,CpuRate:2500,Pool:ResourcePolicy.PoolIndependent,PoolMemoryLimit:null}&&legacySettings is {Mode:"custom",JobMemoryLimit:3*ResourcePolicy.GiB,Pool:ResourcePolicy.PoolShared});
+            activeDialog.CpuPercent.Text="0";
+            check("ACC-U03 active CPU cap can be disabled",activeDialog.TryApplySettings()&&activeDialog.Value is {CpuRate:0});activeDialog.Close();
             var readOnlyDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,true);readOnlyDialog.CpuPercent.Text="25";
             check("ACC-U03 read-only resource settings reject save",readOnlyDialog.CpuPercent.IsReadOnly&&!readOnlyDialog.TryApplySettings()&&readOnlyDialog.Value is null);readOnlyDialog.Close();
             var migrationFixture=Fixture();migrationFixture.SchemaVersion=2;migrationFixture.Draft.SchemaVersion=2;migrationFixture.Draft.Resource=legacySettings.Copy();migrationFixture.LastEdited=migrationFixture.Draft.Copy();migrationFixture.Templates["legacy"]=migrationFixture.Draft.Copy();

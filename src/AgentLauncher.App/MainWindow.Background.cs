@@ -13,28 +13,49 @@ public partial class MainWindow
     private BackgroundIcon? backgroundIcon;
     private EventWaitHandle? showRequest;
     private readonly DispatcherTimer backgroundTimer=new(){Interval=TimeSpan.FromSeconds(1)};
+    private bool sessionEnding;
+
+    private void InitializeBackgroundLifecycle()
+    {
+        backgroundTimer.Tick+=(_,_)=>{if(showRequest?.WaitOne(0)==true)RestoreBackground();};
+        Application.Current.SessionEnding+=BackgroundSessionEnding;
+        Closed+=(_,_)=>
+        {
+            Application.Current.SessionEnding-=BackgroundSessionEnding;
+            backgroundTimer.Stop();backgroundIcon?.Dispose();showRequest?.Dispose();
+        };
+    }
+    private void BackgroundSessionEnding(object sender,SessionEndingCancelEventArgs e)=>sessionEnding=!e.Cancel;
 
     private void BackgroundClick(object sender,RoutedEventArgs e)=>EnterBackground();
     private void EnterBackground()
     {
-        if(closeRequested||loading||OwnedWindows.Cast<Window>().Any(w=>w.IsVisible))return;
+        if(closeRequested||closing||sessionEnding||OwnedWindows.Cast<Window>().Any(w=>w.IsVisible))return;
         try
         {
-            if(backgroundIcon is null)
-            {
-                showRequest=new(false,EventResetMode.AutoReset,@"Local\"+Store.Pipe+"-show");
-                backgroundIcon=new BackgroundIcon(this,RestoreBackground,()=>
-                {
-                    var menu=new ContextMenu{Placement=PlacementMode.MousePoint};
-                    var restore=new MenuItem{Header="打开启动器"};restore.Click+=(_,_)=>RestoreBackground();menu.Items.Add(restore);
-                    var exit=new MenuItem{Header="结束任务并退出"};exit.Click+=(_,_)=>{RestoreBackground();Close();};menu.Items.Add(exit);menu.IsOpen=true;
-                });
-                backgroundTimer.Tick+=(_,_)=>{if(showRequest?.WaitOne(0)==true)RestoreBackground();};
-                Closed+=(_,_)=>{backgroundTimer.Stop();backgroundIcon?.Dispose();showRequest?.Dispose();};
-            }
-            backgroundIcon.Show();backgroundTimer.Start();Hide();
+            ShowBackgroundIcon();backgroundTimer.Start();Hide();
         }
-        catch(Exception ex)when(ex is not OutOfMemoryException){ErrorText.Text="后台运行未开启："+ex.Message;}
+        catch(Exception ex)when(ex is not OutOfMemoryException)
+        {
+            backgroundTimer.Stop();backgroundIcon?.Hide();
+            if(!IsVisible)Show();
+            ErrorText.Text="无法隐藏到通知区域，窗口已保留，任务继续运行："+ex.Message+" 如需退出，请在快捷操作选择「结束任务并退出」。";
+            UpdateLaunch();
+        }
+    }
+    private void ShowBackgroundIcon()
+    {
+#if INTEGRATION_TESTS
+        if(showBackgroundIconForChecks is {} show){show();return;}
+#endif
+        showRequest??=new(false,EventResetMode.AutoReset,@"Local\"+Store.Pipe+"-show");
+        backgroundIcon??=new BackgroundIcon(this,RestoreBackground,()=>
+        {
+            var menu=new ContextMenu{Placement=PlacementMode.MousePoint};
+            var restore=new MenuItem{Header="打开启动器"};restore.Click+=(_,_)=>RestoreBackground();menu.Items.Add(restore);
+            var exit=new MenuItem{Header="结束任务并退出",IsEnabled=!closeRequested};exit.Click+=async (_,_)=>await StopAndExitAsync();menu.Items.Add(exit);menu.IsOpen=true;
+        });
+        backgroundIcon.Show();
     }
     internal void RestoreBackground()
     {

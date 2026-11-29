@@ -90,8 +90,8 @@ public partial class MainWindow
             var closePrompt = "";
             TestConfirm = (text, _, _) => { closePrompt = text; return MessageBoxResult.No; };
             queueEnabled = true;
-            var closingArgs = new CancelEventArgs(); ClosingWindow(this, closingArgs);
-            check("UX03 closing an idle but enabled queue asks and cancel preserves it", closingArgs.Cancel && closePrompt.Contains("2") && closePrompt.Contains("继续执行") && !closeRequested && queueEnabled);
+            await StopAndExitAsync();
+            check("UX03 explicit exit of an enabled queue asks and cancel preserves it", closePrompt.Contains("2") && closePrompt.Contains("继续执行") && !closeRequested && queueEnabled);
             queueEnabled = false; taskTimer.Stop();
 
             var attempt = Guid.NewGuid();
@@ -123,6 +123,16 @@ public partial class MainWindow
                 check("UX08 verified archive remains readable when the live ledger and receipt are damaged", diagnostic.Contains("Revoked") && diagnostic.Contains("LedgerNotice") && diagnostic.Contains("ReceiptNotice") && !TaskRecoveryReader.Inspect(first.Id, head.Id).CanReplaceIntent);
             }
             finally { File.WriteAllBytes(Store.FilePath("control.json"), ledgerBytes); File.WriteAllBytes(Store.ReceiptPath(attempt), receiptBytes); }
+            var claimedBefore = File.ReadAllBytes(taskStore.FilePath);
+            var migrationRejected = false;
+            try { await UpgradeQueuedResourceAsync(head.Id); } catch (IOException) { migrationRejected = true; }
+            check("UX12 legacy resource upgrade refuses a durable claim even when original attempt is terminal", migrationRejected && claimedBefore.SequenceEqual(File.ReadAllBytes(taskStore.FilePath)));
+            var unclaimedBefore = taskStore.Load().Queue.Single(entry => entry.Id == tail.Id).Copy();
+            await UpgradeQueuedResourceAsync(tail.Id);
+            var renewed = taskStore.Load().Queue.Single(entry => entry.TaskId == second.Id);
+            check("UX12 explicit unclaimed upgrade uses current resources fresh identity and preserves other claims", renewed.Id != tail.Id && renewed.Sequence == unclaimedBefore.Sequence
+                && renewed.Resource.Mode == ResourcePolicy.UnlimitedMode && renewed.Resource.CpuRate == config.Draft.Resource.CpuRate && renewed.Command.Arguments.SequenceEqual(unclaimedBefore.Command.Arguments)
+                && !queueEnabled && taskStore.Load().Attempts.Count == 0 && ledgerBytes.SequenceEqual(File.ReadAllBytes(Store.FilePath("control.json"))));
             await ReplaceQueueIntentAsync(head.Id);
             var recovered = taskStore.Load();
             var replacement = recovered.Queue.Single(entry => entry.TaskId == first.Id);
@@ -181,7 +191,7 @@ public partial class MainWindow
         await RunTaskUsabilityChecksAsync(Check, folder);
         await RunQuickQueueChecksAsync(Check);
         Store.Save(Path.Combine(folder, "usability-checks.json"), new { passed = checks, Dpi = VisualTreeHelper.GetDpi(this).PixelsPerInchX });
-        Close();
+        closing=true;Close();
     }
 }
 #endif

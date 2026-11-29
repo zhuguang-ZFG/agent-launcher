@@ -5,7 +5,7 @@ internal static class UnlimitedResourceChecks
 {
     public static void Run(Action<string, Action> test)
     {
-        test("ACC-U01 new local settings disable memory limits and preserve CPU and Git", () =>
+        test("ACC-U01 new local settings disable Agent and Git memory limits and preserve optional CPU", () =>
         {
             var settings = new ResourceSettings { CpuRate = 2500, Pool = ResourcePolicy.PoolShared,
                 PoolMemoryLimit = 6 * ResourcePolicy.GiB, PhysicalFloorOverride = 4 * ResourcePolicy.GiB };
@@ -14,8 +14,8 @@ internal static class UnlimitedResourceChecks
             Assert(policy.JobMemoryLimit == 0 && policy.PlanningBytes == 0 && policy.PhysicalFloor == 0 && policy.CommitFloor == 0,
                 "legacy memory settings leaked into the effective policy");
             Assert(policy.PoolMode == ResourcePolicy.PoolIndependent && policy.PoolMemoryLimit == 0, "unlimited policy retained a memory pool");
-            Assert(policy.CpuRate == 2500 && policy.GitJobMemoryLimit == ResourcePolicy.GiB
-                && policy.GitPlanningBytes == ResourcePolicy.DefaultGitPlanningBytes, "CPU or Git protection changed");
+            Assert(policy.CpuRate == 2500 && policy.GitJobMemoryLimit == 0
+                && policy.GitPlanningBytes == 0, "optional CPU changed or Git cap remained");
             Assert(settings.Pool == ResourcePolicy.PoolShared && settings.PoolMemoryLimit == 6 * ResourcePolicy.GiB,
                 "snapshot mutated preserved configuration");
             ResourcePolicy.ValidateSnapshot(policy, 0, 0);
@@ -32,10 +32,10 @@ internal static class UnlimitedResourceChecks
             var draft = new Draft { SchemaVersion = 2, Revision = 8, Project = "preserved", Resource = settings.Copy() };
             var config = new Configuration { SchemaVersion = 2, Draft = draft, LastEdited = draft.Copy(), Templates = new() { ["saved"] = draft.Copy() } };
             var accepted = ConfigurationCompatibility.Accept(config);
-            Assert(accepted.SchemaVersion == 3, "configuration schema did not advance");
+            Assert(accepted.SchemaVersion == ConfigurationCompatibility.CurrentSchemaVersion, "configuration schema did not advance");
             foreach (var migrated in new[] { accepted.Draft, accepted.LastEdited!, accepted.Templates["saved"] })
             {
-                Assert(migrated.SchemaVersion == 3 && migrated.Resource.Mode == ResourcePolicy.UnlimitedMode,
+                Assert(migrated.SchemaVersion == ConfigurationCompatibility.CurrentSchemaVersion && migrated.Resource.Mode == ResourcePolicy.UnlimitedMode,
                     "nested draft retained memory enforcement");
                 var legacy = migrated.Resource.Copy(); legacy.Mode = settings.Mode;
                 Assert(JsonSerializer.Serialize(legacy) == JsonSerializer.Serialize(settings), "migration erased legacy settings");
@@ -73,14 +73,16 @@ internal static class UnlimitedResourceChecks
             var limited = ResourcePolicy.SnapshotFor(new() { Mode = "practical" }, 16 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB);
             Reject(() => ResourcePolicy.ValidateLaunchItem(plan, limited, 16 * ResourcePolicy.GiB));
             Reject(() => ResourcePolicy.ValidateLaunchItem(plan with { ResourceMode = "practical" }, limited, 16 * ResourcePolicy.GiB));
-            foreach (var invalid in new[] { policy with { CpuRate = 0 }, policy with { GitJobMemoryLimit = 0 },
-                policy with { GitPlanningBytes = 0 }, policy with { JobMemoryLimit = ResourcePolicy.GiB }, policy with { PlanningBytes = 1 },
+            foreach (var invalid in new[] { policy with { CpuRate = 1 }, policy with { GitJobMemoryLimit = ResourcePolicy.GiB },
+                policy with { GitPlanningBytes = 1 }, policy with { JobMemoryLimit = ResourcePolicy.GiB }, policy with { PlanningBytes = 1 },
                 policy with { PhysicalFloor = 1 }, policy with { CommitFloor = 1 }, policy with { PoolMode = ResourcePolicy.PoolShared },
                 policy with { PoolMemoryLimit = ResourcePolicy.GiB } })
                 Reject(() => ResourcePolicy.ValidateSnapshot(invalid, 16 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB));
-            var git = plan with { Kind = "git", Budget = ResourcePolicy.GitJobMemoryLimit, PlanningBytes = ResourcePolicy.DefaultGitPlanningBytes };
+            var git = plan with { Kind = "git", Budget = 0, PlanningBytes = 0 };
             ResourcePolicy.ValidateLaunchItem(git, policy, 0);
-            Reject(() => ResourcePolicy.ValidateLaunchItem(git with { Budget = 0 }, policy, 0));
+            Reject(() => ResourcePolicy.ValidateLaunchItem(git with { Budget = ResourcePolicy.GiB }, policy, 0));
+            Reject(() => ResourcePolicy.ValidateLaunchItem(git with { ResourceMode = null }, policy, 0));
+            Assert(ResourcePolicy.BudgetOf(git).Unlimited, "unlimited Git was accounted as legacy capped work");
         });
 
         test("ACC-U05 mixed accounting keeps unlimited zeros and legacy default reserves distinct", () =>
@@ -108,7 +110,7 @@ internal static class UnlimitedResourceChecks
                 PhysicalFloorOverride = 0, CommitFloorOverride = ulong.MaxValue, Pool = "legacy-unused", PoolMemoryLimit = 0 } };
             draft.Validate();
             ResourcePolicy.ValidateSettings(draft.Resource, 0, 0);
-            draft.Resource.CpuRate = 0;
+            draft.Resource.CpuRate = 1;
             Reject(draft.Validate);
             Reject(() => ResourcePolicy.ValidateSettings(draft.Resource, 0, 0));
             draft.Resource.CpuRate = ResourcePolicy.DefaultCpuRate;

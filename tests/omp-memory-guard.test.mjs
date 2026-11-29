@@ -115,6 +115,36 @@ test("ACC-R07 a failed 0x02 hello retries once and never blocks tool_call regist
 const pressure = { allowed: false, reason: "等待内存余量", code: "SystemPressure", retryable: true };
 const ready = { allowed: true, reason: "内存余量充足", code: "Ready", retryable: false };
 
+function controlledClock(context, earlyBy = 0) {
+    let now = 0;
+    const timers = new Map();
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+    context.mock.method(performance, "now", () => now);
+    context.mock.method(globalThis, "setTimeout", (callback, milliseconds) => {
+        const timer = {};
+        // Model timer rounding / early wakeups relative to the monotonic clock.
+        timers.set(timer, { callback, due: now + Math.max(1, Math.floor(milliseconds) - earlyBy) });
+        return timer;
+    });
+    context.mock.method(globalThis, "clearTimeout", timer => timers.delete(timer));
+    return {
+        async advanceTo(target) {
+            await flush();
+            for (let callbacks = 0; ; callbacks++) {
+                const next = [...timers].sort((a, b) => a[1].due - b[1].due)[0];
+                if (!next || next[1].due > target) break;
+                assert.ok(callbacks < 1000, "timer loop failed to make progress");
+                now = next[1].due;
+                timers.delete(next[0]);
+                next[1].callback();
+                await flush();
+            }
+            now = target;
+            await flush();
+        }
+    };
+}
+
 test("ACC-R07 temporary pressure rechecks current memory and permits recovery", async () => {
     let queries = 0;
     const gate = createMemoryGate(pipe, transport(socket => {
@@ -146,6 +176,67 @@ test("ACC-R07 persistent pressure shares one deadline and later batch tools do n
     assert.equal(queries, before + 5, "later tools retried during the failure cooldown");
     healthy = true;
     assert.deepEqual(await gate(), ready, "cooldown hid fresh recovery");
+});
+
+test("ACC-R07 early timer callbacks preserve poll spacing and the shared deadline", async context => {
+    const clock = controlledClock(context, 1);
+    const queryTimes = [];
+    const gate = createMemoryGate(pipe, transport(socket => {
+        queryTimes.push(performance.now());
+        socket.emit("data", JSON.stringify(pressure) + "\n");
+    }));
+    const first = gate();
+    let result;
+    void first.then(value => { result = value; });
+    assert.equal(gate(), first, "concurrent tools did not share the pressure wait");
+    await clock.advanceTo(8000);
+    assert.deepEqual(result, pressure, "early callbacks extended the shared deadline");
+    assert.ok(queryTimes.length <= 17, `early callbacks caused extra polls: ${queryTimes.join(", ")}`);
+    for (let i = 1; i < queryTimes.length; i++) {
+        assert.ok(queryTimes[i] - queryTimes[i - 1] >= 500, "pressure rechecked before the next poll was due");
+    }
+    const before = queryTimes.length;
+    assert.deepEqual(await gate(), pressure);
+    assert.equal(queryTimes.length, before + 1, "deadline did not start the batch cooldown");
+});
+
+test("ACC-R07 cancellation stops a wait re-armed after an early timer callback", async context => {
+    const clock = controlledClock(context, 1);
+    const controller = new AbortController();
+    let queries = 0;
+    const gate = createMemoryGate(pipe, transport(socket => {
+        queries++;
+        socket.emit("data", JSON.stringify(pressure) + "\n");
+    }), controller.signal);
+    const result = gate();
+    await clock.advanceTo(499);
+    controller.abort();
+    assert.equal((await result).code, "Cancelled");
+    await clock.advanceTo(8000);
+    assert.equal(queries, 1, "a cancelled wait sent another pressure query");
+});
+
+test("ACC-R07 the last silent IPC query expires at the shared deadline", async context => {
+    const clock = controlledClock(context);
+    let waiting;
+    let destroyed = false;
+    const gate = createMemoryGate(pipe, transport(socket => {
+        if (performance.now() === 7500) {
+            waiting = socket;
+            socket.destroy = () => { destroyed = true; };
+        } else socket.emit("data", JSON.stringify(pressure) + "\n");
+    }));
+    let result;
+    void gate().then(value => { result = value; });
+    await clock.advanceTo(7999);
+    assert.ok(waiting, "last query never reached the endpoint");
+    assert.equal(result, undefined, "last query did not retain its remaining IPC budget");
+    assert.equal(destroyed, false);
+    await clock.advanceTo(8000);
+    assert.equal(result?.code, "GuardUnavailable", "last IPC query exceeded the shared deadline");
+    assert.equal(destroyed, true, "deadline left the IPC socket open");
+    waiting.emit("data", JSON.stringify(ready) + "\n");
+    assert.equal(result.allowed, false, "late IPC recovery changed the completed denial");
 });
 
 test("ACC-R07 unavailable IPC and unclassified or unknown readings do not retry", async () => {

@@ -134,7 +134,7 @@ public partial class MainWindow
             check("ACC-U06 unlimited mode still blocks an unavailable monitor",!LaunchButton.IsEnabled);
             status=new(true,"low-memory-ui",[],sample with{Available=ResourcePolicy.GiB,At=DateTimeOffset.UtcNow});
             config.Draft.Resource = new() { Mode = "conservative" };UpdateLaunch();
-            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("依次启动") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
+            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("加入并执行") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
             config.Draft.Resource = new ResourceSettings();
             status = new(true, "recovered-memory-ui", [], sample with { At = DateTimeOffset.UtcNow });UpdateLaunch();
             check("ACC-U06 recovered memory restores immediate launch", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed);

@@ -98,9 +98,12 @@ public partial class MainWindow
         check("ACC-B06 dispatch holds a changed program instead of launching", detail.Contains("程序或参数已变化") && taskStore.Load().Attempts.Count == attemptsBefore && QueueStatusText.Text.Contains("程序或参数已变化"));
         await ToggleQueueAsync();
         check("ACC-B05 queue toggles back to paused", !queueEnabled && QueueToggleButton.Content as string == "执行队列");
+        TaskConcurrency.SelectedIndex = ResourcePolicy.MaxSlots - 1;
+        for (var i = 0; i < 50 && taskBook?.MaxRunning != ResourcePolicy.MaxSlots; i++) await Task.Delay(100);
+        check("ACC-B05 queue concurrency exposes and persists all sixteen slots", TaskConcurrency.Items.Count == ResourcePolicy.MaxSlots && taskStore.Load().MaxRunning == ResourcePolicy.MaxSlots);
         TaskConcurrency.SelectedIndex = 1;
         for (var i = 0; i < 50 && taskBook?.MaxRunning != 2; i++) await Task.Delay(100);
-        check("ACC-B05 queue concurrency is adjustable within 1-4", taskStore.Load().MaxRunning == 2 && TaskConcurrency.SelectedIndex == 1);
+        check("ACC-B05 queue concurrency is adjustable within 1-16", taskStore.Load().MaxRunning == 2 && TaskConcurrency.SelectedIndex == 1);
         TaskConcurrency.SelectedIndex = 0;
         for (var i = 0; i < 50 && taskBook?.MaxRunning != 1; i++) await Task.Delay(100);
         check("ACC-B05 queue concurrency restores to one", taskStore.Load().MaxRunning == 1 && taskBook?.MaxRunning == 1);

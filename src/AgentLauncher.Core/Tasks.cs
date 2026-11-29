@@ -4,8 +4,8 @@ namespace AgentLauncher.Core;
 
 public static class TaskSchema
 {
-    // Version 5 links immutable history archives; older writers must not overwrite those links.
-    public const int Current = 5;
+    // Version 6 permits immutable card-only archives; older writers must not overwrite those links.
+    public const int Current = 6;
     public const int MaxNameLength = 120;
     public const int MaxDescriptionLength = 20000;
     public const int MaxAcceptanceItems = 32;
@@ -77,7 +77,7 @@ public sealed class TaskCard
         {
             if (resource.Mode is not (ResourcePolicy.UnlimitedMode or "conservative" or "practical" or "custom")) throw new InvalidDataException("任务资源模式无效。");
             if (resource.Mode != ResourcePolicy.UnlimitedMode && (resource.JobMemoryLimit == 0 || resource.PlanningBytes == 0)) throw new InvalidDataException("任务资源额度无效。");
-            if (resource.CpuRate is < ResourcePolicy.MinCpuRate or > ResourcePolicy.MaxCpuRate) throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+            if (!ResourcePolicy.IsValidCpuRate(resource.CpuRate)) throw new InvalidDataException("CPU 可选不限或 15% 到 100%。");
         }
         QuickLaunch?.Validate();
     }
@@ -117,6 +117,8 @@ public sealed class QueueEntry
 public sealed class TaskRun
 {
     public string? ReverifiedFingerprint { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public long? CompletedTaskRevision { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? CompletedTaskUpdatedAt { get; set; }
     [JsonRequired] public Guid TaskId { get; set; }
     [JsonRequired] public long TaskRevision { get; set; }
     [JsonRequired] public Guid AttemptId { get; set; }
@@ -134,6 +136,7 @@ public sealed class TaskRun
     public TaskRun Copy() => new()
     {
         TaskId = TaskId, TaskRevision = TaskRevision, AttemptId = AttemptId, BatchId = BatchId, State = State, At = At,
+        CompletedTaskRevision = CompletedTaskRevision, CompletedTaskUpdatedAt = CompletedTaskUpdatedAt,
         Detail = Detail, ResumeOf = ResumeOf, SessionRef = SessionRef, WorkspaceKey = WorkspaceKey, WorkspacePath = WorkspacePath, SourceSlotId = SourceSlotId, ProgramFingerprint = ProgramFingerprint, ReverifiedFingerprint = ReverifiedFingerprint
     };
 }
@@ -147,7 +150,7 @@ public sealed class TaskBook
     [JsonRequired] public List<TaskCard> Tasks { get; set; } = [];
     [JsonRequired] public List<QueueEntry> Queue { get; set; } = [];
     [JsonRequired] public List<TaskRun> Attempts { get; set; } = [];
-    [JsonRequired] public int MaxRunning { get; set; } = 1;
+    [JsonRequired] public int MaxRunning { get; set; } = QueuePolicy.DefaultMaxRunning;
     [JsonRequired] public long NextSequence { get; set; }
     public List<Guid>? LastDispatchTaskIds { get; set; }
     public List<TaskHistoryReference> HistoryArchives { get; set; } = [];
@@ -183,12 +186,12 @@ public sealed class TaskBook
         if (Attempts.Any(run => run is null) || Attempts.Select(run => run.AttemptId).Distinct().Count() != Attempts.Count) throw new InvalidDataException("尝试身份重复。");
         if (Tasks.Any(task => task.Archived && Attempts.Any(run => run.TaskId == task.Id && !run.Terminal))) throw new InvalidDataException("结果未确认的任务不能归档。");
         if (LastDispatchTaskIds is { } selection && (selection.Count > TaskSchema.MaxTasks || selection.Distinct().Count() != selection.Count || selection.Any(id => !Tasks.Any(task => task.Id == id)))) throw new InvalidDataException("上次批次范围无效。");
-        if (HistoryArchives is null || HistoryArchives.Count > 10000 || HistoryArchives.Any(archive => archive is null || archive.Id == Guid.Empty || archive.Count is < 1 or > TaskSchema.MaxAttempts || archive.Sha256 is null || archive.Sha256.Length != 64 || archive.Sha256.Any(ch => !Uri.IsHexDigit(ch))) || HistoryArchives.Select(archive => archive.Id).Distinct().Count() != HistoryArchives.Count)
+        if (HistoryArchives is null || HistoryArchives.Count > 10000 || HistoryArchives.Any(archive => archive is null || archive.Id == Guid.Empty || archive.Count is < 0 or > TaskSchema.MaxAttempts || archive.TaskCount is < 0 or > TaskSchema.MaxStoredTasks || archive.Count == 0 && archive.TaskCount == 0 || archive.Sha256 is null || archive.Sha256.Length != 64 || archive.Sha256.Any(ch => !Uri.IsHexDigit(ch))) || HistoryArchives.Select(archive => archive.Id).Distinct().Count() != HistoryArchives.Count)
             throw new InvalidDataException("任务历史归档索引无效。");
     }
 }
 
-public sealed record TaskHistoryReference(Guid Id, string Sha256, int Count);
+public sealed record TaskHistoryReference(Guid Id, string Sha256, int Count, int TaskCount = 0);
 
 /// <summary>Pure queue ordering and admission-free scheduling. Resource admission stays with the monitor.</summary>
 public sealed record QueueCandidate(Guid EntryId, Guid TaskId, long TaskRevision, int Priority, long Sequence, DateTimeOffset EnqueuedAt, Guid[] DependsOn, bool Deferred = false);
@@ -197,7 +200,7 @@ public sealed record QueueDecision(QueueCandidate? Next, IReadOnlyList<QueueWait
 
 public static class QueuePolicy
 {
-    public const int DefaultMaxRunning = 1;
+    public const int DefaultMaxRunning = 4;
 
     /// <summary>Highest priority first, then FIFO. Only one entry is dispatched per tick; dependencies must already be completed.</summary>
     public static QueueDecision Decide(IReadOnlyList<QueueCandidate> entries, int running, int maxRunning, Func<Guid, bool> taskCompleted)
@@ -274,12 +277,12 @@ public static class TaskBookOps
     /// Creates one queued task per enabled draft slot from frozen resolved inputs. The whole import is validated and staged
     /// before the book changes, so a bad later item, capacity limit, or duplicate active import leaves the book untouched.
     /// </summary>
-    public static IReadOnlyList<Guid> EnqueueQuickLaunch(TaskBook book, Draft draft, IReadOnlyList<QuickLaunchItem> items, string worktreeRoot, bool resetConcurrency = true) =>
+    public static IReadOnlyList<Guid> EnqueueQuickLaunch(TaskBook book, Draft draft, IReadOnlyList<QuickLaunchItem> items, string worktreeRoot, bool resetConcurrency = false) =>
         QuickLaunchQueue.Enqueue(book, draft, items, worktreeRoot, resetConcurrency);
 
     public static void EnsureTaskCapacity(TaskBook book, int additional)
     {
-        if (book.Tasks.Count + additional > TaskSchema.MaxStoredTasks) throw new InvalidDataException("任务历史已达保留上限，请导出历史并联系维护者迁移；不会删除身份记录以放行。");
+        if (book.Tasks.Count + additional > TaskSchema.MaxStoredTasks) throw new InvalidDataException("活动文件的任务记录已满；请打开历史与诊断维护归档。排队、未验收或缺少退出证明的任务会保留。");
         if (book.Tasks.Count(task => !task.Archived) + additional > TaskSchema.MaxTasks) throw new InvalidDataException("活动任务已达 200 张，请先归档已结束或尚未执行的任务。");
     }
 
@@ -292,7 +295,7 @@ public static class TaskBookOps
         if (!archived) EnsureTaskCapacity(book, 0);
         if (!archived && book.Tasks.Count(candidate => !candidate.Archived) >= TaskSchema.MaxTasks) throw new InvalidDataException("活动任务已满，请先归档其他任务。");
         task.Archived = archived;
-        task.UpdatedAt = DateTimeOffset.UtcNow;
+        task.UpdatedAt = NextUpdate(task.UpdatedAt);
     }
 
     public static void SetDeferred(TaskBook book, Guid entryId, bool deferred)
@@ -319,7 +322,7 @@ public static class TaskBookOps
             || draft.Profile.Executable != current.Profile.Executable || !draft.Profile.Arguments.SequenceEqual(current.Profile.Arguments)
             || !SameResource(draft.Resource, current.Resource);
         draft.Revision = launchRelevant ? checked(current.Revision + 1) : current.Revision;
-        draft.UpdatedAt = DateTimeOffset.UtcNow;
+        draft.UpdatedAt = NextUpdate(current.UpdatedAt);
         draft.Validate();
         if (launchRelevant)
         {
@@ -369,9 +372,27 @@ public static class TaskBookOps
         return entry;
     }
 
+    /// <summary>Explicit new intent after the caller verifies that the old entry has no durable claim.
+    /// Keep command/session/order frozen; the new identity prevents any old plan digest from being reused.</summary>
+    public static QueueEntry RenewQueueResource(TaskBook book, Guid entryId, ResourceSettings current)
+    {
+        var index = book.Queue.FindIndex(entry => entry.Id == entryId);
+        if (index < 0) throw new InvalidDataException("排队项已变化，请刷新后重试。");
+        var old = book.Queue[index];
+        if (!Agents.IsSupported(old.AgentId) || book.Attempts.Any(run => run.TaskId == old.TaskId && !run.Terminal))
+            throw new InvalidDataException("执行中或结果未知的任务不能更新资源，请先核对历史。");
+        if (!ResourcePolicy.IsValidCpuRate(current.CpuRate)) throw new InvalidDataException("CPU 可选不限或 15% 到 100%。");
+        var replacement = old.Copy();
+        replacement.Id = Guid.NewGuid(); replacement.EnqueuedAt = DateTimeOffset.UtcNow; replacement.Detail = "";
+        replacement.Resource = current.Copy(); replacement.Resource.Mode = ResourcePolicy.UnlimitedMode;
+        replacement.Resource.Pool = ResourcePolicy.PoolIndependent; replacement.Resource.PoolMemoryLimit = null;
+        book.Queue[index] = replacement;
+        return replacement;
+    }
+
     public static void Dequeue(TaskBook book, Guid taskId) => book.Queue.RemoveAll(entry => entry.TaskId == taskId);
 
-    public const string AttemptCapacityMessage = "任务尝试已达 1000 条，尚未预约或启动。请在「历史与诊断」中迁移已结束历史以释放活动记录名额；原始证据和领取记录会保留。";
+    public const string AttemptCapacityMessage = "活动尝试已达 1000 条，自动维护未找到足够的可迁移记录，尚未预约或启动。请在「历史与诊断」核对未验收、续接引用或缺少退出证明的记录；历史证据继续保留。";
 
     public static void EnsureAttemptCapacity(TaskBook book)
     {
@@ -411,7 +432,7 @@ public static class TaskBookOps
             task.DirectoryMode = "prepared";
             if (entry.QuickLaunch is { } quick) task.QuickLaunch = quick with { WorkspaceKey = workspaceKey, IsolateWorkspace = false };
             task.Revision = checked(task.Revision + 1);
-            task.UpdatedAt = DateTimeOffset.UtcNow;
+            task.UpdatedAt = NextUpdate(task.UpdatedAt);
         }
         return run;
     }
@@ -448,7 +469,9 @@ public static class TaskBookOps
     public static TaskRun Complete(TaskBook book, Guid taskId)
     {
         var run = book.Attempts.LastOrDefault(candidate => candidate.TaskId == taskId && candidate.State == "Review") ?? throw new InvalidDataException("没有等待验收的尝试。");
+        var task = book.Tasks.Single(candidate => candidate.Id == taskId);
         run.State = "Completed";
+        run.CompletedTaskRevision = task.Revision; run.CompletedTaskUpdatedAt = task.UpdatedAt;
         run.Detail = string.IsNullOrEmpty(run.Detail) ? "人工验收完成" : run.Detail + "；人工验收完成";
         return run;
     }
@@ -459,7 +482,7 @@ public static class TaskBookOps
         var item = task.Acceptance.SingleOrDefault(candidate => candidate.Id == itemId) ?? throw new InvalidDataException("验收项不存在。");
         if (item.Checked == value) return;
         item.Checked = value;
-        task.UpdatedAt = DateTimeOffset.UtcNow;
+        task.UpdatedAt = NextUpdate(task.UpdatedAt);
     }
 
     public static void SetRunDetail(TaskBook book, Guid attemptId, string detail)
@@ -483,6 +506,12 @@ public static class TaskBookOps
         && string.Equals(left.Command.Executable, right.Command.Executable, StringComparison.Ordinal)
         && string.Equals(left.Command.Adapter, right.Command.Adapter, StringComparison.Ordinal)
         && left.Command.Arguments.SequenceEqual(right.Command.Arguments);
+
+    private static DateTimeOffset NextUpdate(DateTimeOffset previous)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return now > previous ? now : previous.AddTicks(1);
+    }
 
     private static bool SameResource(ResourceSettings? left, ResourceSettings? right)
     {

@@ -124,7 +124,7 @@ public sealed class Job : IDisposable
 {
     public SafeFileHandle Handle { get; }
     public bool CreatedNew { get; }
-    public Job(string name, ulong memory=0, bool root=false, bool openOnly=false, int cpuRate=ResourcePolicy.DefaultCpuRate)
+    public Job(string name, ulong memory=0, bool root=false, bool openOnly=false, int cpuRate=ResourcePolicy.UnlimitedCpuRate)
     {
         if(openOnly)
         {
@@ -139,7 +139,7 @@ public sealed class Job : IDisposable
         CreatedNew=Marshal.GetLastWin32Error()!=183;
         try
         {
-            if(CreatedNew && root) Set(15,new Native.CpuRate{Flags=1|4,Rate=(uint)cpuRate});
+            if(CreatedNew && root && cpuRate!=ResourcePolicy.UnlimitedCpuRate) SetCpuRate(cpuRate);
             if(CreatedNew && memory>0)Set(9,new Native.ExtendedLimits{Basic=new Native.BasicLimits{Flags=0x200},JobMemory=(UIntPtr)memory});
         }
         catch { Handle.Dispose();throw; }
@@ -153,6 +153,11 @@ public sealed class Job : IDisposable
             return Marshal.PtrToStructure<Native.CpuRate>(p);
         }
         finally{Marshal.FreeHGlobal(p);}
+    }
+    public void SetCpuRate(int rate)
+    {
+        if(!ResourcePolicy.IsValidCpuRate(rate))throw new ArgumentOutOfRangeException(nameof(rate));
+        Set(15,new Native.CpuRate{Flags=rate==0?0u:5u,Rate=(uint)rate});
     }
     public JobMemoryEvidence? QueryMemory()
     {

@@ -185,7 +185,7 @@ internal static partial class RemoteExecutionIntegration
                 live++;
                 n++;
             }
-            Assert(ResourcePolicy.MaxConcurrentAgents == 6, "cap constant changed");
+            Assert(ResourcePolicy.MaxConcurrentAgents == 16, "cap constant changed");
             var seventh = Make("reattach-cap-seventh", "cap.example.com", []);
             var denied = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), [seventh], Policy: policy, PolicyHash: ResourcePolicy.PolicyHash(policy), PlanDigest: ResourcePolicy.PlanDigest([seventh]), DraftRevision: 3));
             Assert(!denied.Ok && denied.Message.Contains("最多 6"), "seventh pane was admitted while disconnected/reattached entries were live: " + denied.Message);

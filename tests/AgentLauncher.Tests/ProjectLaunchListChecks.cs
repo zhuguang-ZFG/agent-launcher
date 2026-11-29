@@ -205,13 +205,13 @@ internal static class ProjectLaunchListChecks
             Assert(Snapshot(ProjectLaunchList.AddFolders(legacy, [], "codex")) == Snapshot(legacy), "empty addition rejected an existing over-cap configuration");
         });
 
-        test("F04 six selected projects and saved-slot capacity reject overflow atomically", () =>
+        test("F04 selected projects and saved-slot capacity reject overflow atomically", () =>
         {
             var source = new Draft();
             var six = ProjectLaunchList.AddFolders(source, Enumerable.Range(0, WorkbenchLayout.MaxPanes).Select(index => @"C:\work\p" + index).ToArray(), "codex");
             Assert(six.Slots.Count(slot => slot.Enabled) == WorkbenchLayout.MaxPanes, "enabled blank consumed a spurious extra place");
             RefusedWithoutMutation(six, [@"C:\work\overflow"]);
-            var five = new Draft { Slots = Enumerable.Range(0, 5).Select(index => new Slot { Enabled = true, Directory = @"C:\work\existing" + index }).ToList() };
+            var five = new Draft { Slots = Enumerable.Range(0, WorkbenchLayout.MaxPanes-1).Select(index => new Slot { Enabled = true, Directory = @"C:\work\existing" + index }).ToList() };
             RefusedWithoutMutation(five, [@"C:\work\six", @"C:\work\seven"]);
             var full = new Draft { Slots = Enumerable.Range(0, ResourcePolicy.MaxSlots).Select(index => new Slot { Directory = @"C:\saved\p" + index }).ToList() };
             RefusedWithoutMutation(full, [@"C:\work\extra"]);

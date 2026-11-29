@@ -42,7 +42,7 @@ internal static class Integration
             try
             {
                 var batch=Guid.NewGuid();var pool=Guid.NewGuid();var release=Path.Combine(Store.Root,"terminal-6.release");
-                var items=Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(n=>Item("Terminal 6-pane fixture "+n,["--pane-ready",Path.Combine(Store.Root,$"terminal-6-{n}.json"),release]) with{BatchId=batch,Position=n,Shared=true,PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,PoolId=pool,AgentId="codex"}).ToArray();
+                var items=Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(n=>Item("Terminal full-capacity fixture "+n,["--pane-ready",Path.Combine(Store.Root,$"terminal-6-{n}.json"),release]) with{BatchId=batch,Position=n,Shared=true,PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,PoolId=pool,AgentId="codex"}).ToArray();
                 using var monitor=Process.GetProcessById(Store.Read<int>(Store.FilePath("monitor-pid.json")));_ = monitor.Handle;
                 var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),items));Assert(reserve.Ok,reserve.Message);
                 int[] missing=[];var runners=new List<Process>();
@@ -57,7 +57,7 @@ internal static class Integration
                     missing=items.Where(item=>!File.Exists(Path.Combine(Store.Root,$"terminal-6-{item.Position}.json"))).Select(item=>item.Position).ToArray();
                     var snapshot=new{missing,monitorExited=monitor.HasExited,monitorExitCode=monitor.HasExited?(int?)monitor.ExitCode:null,items=items.Select(item=>new{item.Id,item.Position,claim=File.Exists(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim")),receipt=Store.Read<Receipt>(Store.ReceiptPath(item.Id)),entered=Store.Read<JsonElement?>(Store.FilePath(Path.Combine("attempts",item.Id.ToString("N"),"runner-entered.json"))),error=Store.Read<JsonElement?>(Store.FilePath(Path.Combine("attempts",item.Id.ToString("N"),"runner-error.json")))}).ToArray()};
                     Store.Save(Store.FilePath("terminal-16-diagnostics.json"),snapshot);
-                    Console.WriteLine("Terminal six pane diagnostics: "+JsonSerializer.Serialize(snapshot,Store.Json));
+                    Console.WriteLine("Terminal full-capacity diagnostics: "+JsonSerializer.Serialize(snapshot,Store.Json));
                     File.WriteAllText(release,"release");
                     var finished=Stopwatch.StartNew();
                     while(finished.Elapsed<TimeSpan.FromSeconds(15)&&items.Any(item=>File.Exists(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim"))&&Store.Read<Receipt>(Store.ReceiptPath(item.Id))?.Phase is not("Finished" or "FailedBeforeStart")))await Task.Delay(100);
@@ -195,7 +195,7 @@ internal static class Integration
         if(terminalOnly)
         {
             if(!directBatch)await Test("Terminal two panes exact child cwd and arguments",TerminalPair);
-            await Test("Terminal six panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
+            await Test("Terminal sixteen panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
             Store.Save(Store.FilePath("integration-results.json"),evidence);
             return evidence.Any(e=>e.GetType().GetProperty("passed")?.GetValue(e) is false)?1:0;
         }
@@ -1022,7 +1022,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             Assert(Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{Phase:"Finished",ExitCode:0}&&File.Exists(output),"literal title changed Terminal command parsing");await Ipc.SendAsync(new("status",Guid.NewGuid()));
         });
         await Test("Terminal two panes exact child cwd and arguments",TerminalPair);
-        await Test("Terminal six panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
+        await Test("Terminal sixteen panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
         await Test("ACC-S3B01 shared pool bills once, keeps kernel caps and launches on a root-pool-item chain",async()=>{
             var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
@@ -1183,6 +1183,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         });
         var monitorId=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var monitor=Process.GetProcessById(monitorId)){monitor.Refresh();evidence.Add(new{name="idle-monitor-memory",privateBytes=monitor.PrivateMemorySize64,workingSet=monitor.WorkingSet64});}
         await Ipc.EnsureMonitorAsync();await WorkspaceReviewChecks.RunAsync(Test,cwd);
+        await AgentLauncher.Tests.PreparationLockChecks.RunCommandAsync(Test,cwd);
         await RuntimeReviewChecks.RunAsync(Test,cwd);
         await ReviewIntegrationChecks.RunAsync(Test,cwd);
         Store.Save(Path.Combine(Store.Root,"integration-results.json"),evidence);

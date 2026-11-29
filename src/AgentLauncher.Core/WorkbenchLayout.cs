@@ -21,7 +21,7 @@ public sealed record WorkbenchLayoutResult(int Columns, int Rows, bool SingleCol
 
 public static class WorkbenchLayout
 {
-    public const int MaxPanes = 6;
+    public const int MaxPanes = ResourcePolicy.MaxConcurrentAgents;
     public const int MinPaneWidth = 420;
     public const int MinPaneHeight = 240;
     public const double DefaultGap = 8;
@@ -35,7 +35,7 @@ public static class WorkbenchLayout
             1 => (1, 1),
             2 => (2, 1),
             <= 4 => (2, 2),
-            _ => (2, 3)
+            _ => (2, (paneCount + 1) / 2)
         };
     }
 

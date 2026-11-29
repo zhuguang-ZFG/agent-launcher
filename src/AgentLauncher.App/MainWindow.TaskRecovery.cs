@@ -42,7 +42,7 @@ public partial class MainWindow
                 evidence = TaskRecoveryReader.Inspect(id, queue.Id);
                 text.AppendLine("当前等待原因：" + (queue.Detail.Length > 0 ? queue.Detail : queue.Deferred ? "已暂缓" : "等待检查"));
                 if (evidence.Failure.Length > 0) text.AppendLine("证据暂不可读取：" + evidence.Failure);
-                else if (evidence.Claim is null) text.AppendLine("尚无领取记录。可核对新的程序与目录后重新入队；也可暂缓此项，让其他独立任务先执行。");
+                else if (evidence.Claim is null) text.AppendLine("尚无领取记录。可在等待项选择「按当前资源重新排队」解除旧资源快照；也可核对新的程序与目录后重新入队，或暂缓此项。");
                 else
                 {
                     text.AppendLine("原尝试编号：" + evidence.Claim.AttemptId);
@@ -58,7 +58,7 @@ public partial class MainWindow
             else text.AppendLine("任务当前不在等待队列。可从「历史与诊断」查看本任务所有已保留尝试。");
         }
         else if (book is not null) text.AppendLine($"任务文件可读取：活动 {book.Tasks.Count(task => !task.Archived)} 张，等待 {book.Queue.Count} 项。可在任务卡或等待项的「原因与恢复」中核对具体任务。");
-        if (book is not null) text.AppendLine($"活动尝试 {book.Attempts.Count}/{TaskSchema.MaxAttempts}，已迁移 {book.HistoryArchives.Sum(archive => archive.Count)} 条。历史窗口可分批迁移已证明退出的旧尝试；最近记录、验收中和续接引用会保留，可能没有可迁移项。");
+        if (book is not null) text.AppendLine($"活动尝试 {book.Attempts.Count}/{TaskSchema.MaxAttempts}，已迁移 {book.HistoryArchives.Sum(archive => archive.Count)} 条。接近容量时自动归档有退出证明的旧尝试和已完成任务卡；历史中可搜索并复制为新任务。验收中、依赖、续接及证明不足的记录保留。");
         try
         {
             var ledger = TaskRecoveryReader.ReadLedger();

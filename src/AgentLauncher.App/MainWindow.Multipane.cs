@@ -161,10 +161,9 @@ public partial class MainWindow
             if(status?.Ok!=true){ErrorText.Text="运行状态不可用，资源设置未应用；请稍后重试。";return;}
             if(revision!=config.Draft.Revision){ErrorText.Text="配置已改变，资源设置未应用；请重新打开。";return;}
             ResourcePolicy.ValidateSettings(next,status.Memory?.Total??0,status.Memory?.CommitLimit??0);
-            var nowActive=status.Entries is null||status.Entries.Any(e=>!Store.IsTerminal(e));
-            if(nowActive&&next.CpuRate!=initial.CpuRate){ErrorText.Text="存在活动批次或尚未核对的预约，CPU 上限不能修改；请重新打开。";return;}
             if(!Edit(d=>d.Resource=next.Copy()))return;
-            await saveTask;await RefreshAsync();ProgressText.Text="资源设置已更新，只作用于之后的新批次；不会更改已运行 Job。";
+            await saveTask;await RefreshAsync();
+            ProgressText.Text=status?.RootCpuRate==next.CpuRate?$"CPU 设置已生效：{ResourcePolicy.CpuText(next.CpuRate)}。":"资源设置已保存，正在等待监控器应用 CPU 设置。";
         }
         finally{showingResourceSettings=false;}
     }

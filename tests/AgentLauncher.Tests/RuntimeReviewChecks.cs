@@ -11,6 +11,7 @@ using AgentLauncher.Windows;
 
 internal static class RuntimeReviewChecks
 {
+    public static Task CheckNativeSamplingAsync(string cwd)=>NativeSamplingAsync(cwd);
     private static MemorySnapshot FreshSample()=>new(16*ResourcePolicy.GiB,12*ResourcePolicy.GiB,32*ResourcePolicy.GiB,24*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);
 
     // Regressions are pending review: they require the INTEGRATION_TESTS published Worker (fake sampler + env-root test hooks).
@@ -32,7 +33,8 @@ internal static class RuntimeReviewChecks
         await test("CR10 a merely busy pipe does not start a second monitor",()=>BusyPipeAsync(cwd));
         await test("CR10 a complete request retains its response budget while authority reads are busy",()=>SlowAuthorityReplyAsync(cwd));
         await test("ACC-S03 status signatures invalidate on activity history blockers and epoch",()=>StatusSignatureAsync(cwd));
-        await test("ACC-C01 status exposes the existing root CPU and rejects an idle configuration mismatch",()=>RootCpuAsync(cwd));
+        await test("ACC-C01 monitor applies CPU changes and exposes verified current settings",()=>RootCpuAsync(cwd));
+        await test("R44 queue replay retains its immutable policy across CPU changes and monitor restart",()=>TaskPolicyReplayAsync(cwd));
         await test("ACC-S03 unchanged receipt metadata skips reads but still reconciles Job members",()=>ReceiptCacheAsync(cwd));
         await test("QQ-C01 two clients cannot reserve one queue entry with different attempt IDs",()=>TaskClaimClientsAsync(cwd));
         await test("QQ-C02 queue claim survives monitor restart before StartRun",()=>TaskClaimRestartAsync(cwd));
@@ -334,9 +336,9 @@ internal static class RuntimeReviewChecks
         foreach(var slot in config.Draft.Slots)slot.Enabled=true;
         Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
         var batch=Guid.NewGuid();
-        // Seven panes exceed the fixed 6-pane ceiling, so every reserve is refused for a stable reason while
+        // An oversized batch exceeds the supported pane count, so every reserve is refused for a stable reason while
         // real CPU sampling keeps status and reply frames readable. No child is ever started.
-        while(config.Draft.Slots.Count<7)config.Draft.Slots.Add(new(){Enabled=true});
+        while(config.Draft.Slots.Count<=ResourcePolicy.MaxConcurrentAgents)config.Draft.Slots.Add(new(){Enabled=true});
         var items=config.Draft.Slots.Select((slot,index)=>new LaunchItem(Guid.NewGuid(),batch,index+1,slot.DisplayName,cwd,PhysicalDirectory.Workspace(cwd),true,
             new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:slot.Id,AgentId:slot.AgentId)).ToArray();
         for(var i=0;i<50;i++)
@@ -345,7 +347,7 @@ internal static class RuntimeReviewChecks
             Assert(status.Memory is {} sample&&double.IsFinite(sample.CpuPercent),"native status lost the CPU sample: "+JsonSerializer.Serialize(status,Store.Json));
             var reply=await monitor.SendAsync(new("reserve",Guid.NewGuid(),items));
             Assert(reply.Memory==null||double.IsFinite(reply.Memory.CpuPercent),"reserve returned a non-finite CPU reading");
-            Assert(reply.Ok||!string.IsNullOrWhiteSpace(reply.Message),"denial lost its reason");
+            Assert(!reply.Ok&&!string.IsNullOrWhiteSpace(reply.Message),"oversized sampling fixture was admitted or denial lost its reason");
         }
         var final=await monitor.SendAsync(new("status",Guid.NewGuid()));
         Assert(final.Entries is {Length:0},"sampling test unexpectedly reserved a launch");
@@ -657,11 +659,36 @@ internal static class RuntimeReviewChecks
     {
         var root=OwnedRoot(cwd);using var probe=new MonitorProbe(new Ledger(),FreshSample(),Path.Combine(root,"control.json"));
         var job=new Job("Local\\AgentLauncher-cpu-review-"+Guid.NewGuid().ToString("N"),root:true,cpuRate:4000);probe.Set("root",job);
+        Store.Save(Path.Combine(root,"configuration.json"),new Configuration());
         probe.Invoke("Refresh",false);var status=probe.Status();
-        Assert(status.RootCpuRate==4000,"status reported a configured rate instead of the actual existing root");
-        Assert(status.AdmissionBlockedReason?.Contains("CPU")==true,"different idle configuration was silently declared applied");
-        Assert(job.QueryCpuRate()?.Rate==4000,"monitor changed the existing Job CPU rate");
+        Assert(status.RootCpuRate==0,"status did not report the applied unlimited setting");
+        Assert(status.AdmissionBlockedReason?.Contains("CPU")!=true,"applied CPU setting still blocked admission");
+        Assert(job.QueryCpuRate() is {Flags:0},"kernel CPU cap remained enabled");
         return Task.CompletedTask;
+    }
+
+    private static async Task TaskPolicyReplayAsync(string cwd)
+    {
+        using var monitor=await OwnedMonitor.StartAsync(cwd);
+        var project=Path.Combine(monitor.Root,"unlimited-queue");Directory.CreateDirectory(project);
+        var config=new Configuration();config.Draft.Project=project;
+        Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
+        var book=new TaskBook();var command=new CommandSpec(Environment.ProcessPath!,["--hold","1"],"exe");
+        var task=TaskBookOps.Create(book,"policy replay",project,"codex",new(){Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new(){CpuRate=3500},0);
+        var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
+        Store.Save(Path.Combine(monitor.Root,"tasks.json"),book);
+        var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,task.Name,project,PhysicalDirectory.Workspace(project),true,command,0,
+            PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:task.Id,AgentId:"codex");
+        var policy=ResourcePolicy.SnapshotFor(queued.Resource,0,0);var request=TaskReservation(queued,plan,policy);
+        var first=await monitor.SendAsync(request);Assert(first.Ok,first.Message);
+        Assert(first.Entries?.Single().PolicySnapshot==policy&&first.RootCpuRate is null or 0,"frozen binding was not persisted");
+        config.Draft.Resource.CpuRate=2500;Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
+        var replay=await monitor.SendAsync(request);Assert(replay.Ok&&replay.Entries?.Single().Digest==Store.Digest(plan),"CPU change broke exact replay: "+replay.Message);
+        Assert((await monitor.SendAsync(new("status",Guid.NewGuid()))).RootCpuRate==2500,"shared CPU update was not applied");
+        monitor.Crash();using var restarted=await OwnedMonitor.StartAsync(cwd,existingRoot:monitor.Root);
+        replay=await restarted.SendAsync(request);Assert(replay.Ok&&replay.Entries?.Single().PolicySnapshot==policy,"restart lost full original policy: "+replay.Message);
+        var different=request with{Policy=policy with{CpuRate=2500}};
+        Assert(!(await restarted.SendAsync(different)).Ok,"mutated replay policy accepted");
     }
 
     private static async Task ReceiptCacheAsync(string cwd)

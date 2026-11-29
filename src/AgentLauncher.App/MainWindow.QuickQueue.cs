@@ -30,9 +30,9 @@ public partial class MainWindow
         QueueQuickButton.IsEnabled = canQueue;
         var waitingForResources = canQueue && status?.Ok == true
             && !IsPreviewStale && DecideAdmission(SelectedLaunchDraft(), status.Memory, status.Entries, budgets: status.Budgets).Kind == AdmissionKind.Deny;
-        QueueQuickButton.Content = quickQueueImporting ? "正在加入队列…" : waitingForResources ? "检查后依次启动" : "依次启动";
+        QueueQuickButton.Content = quickQueueImporting ? "正在加入队列…" : waitingForResources ? "检查后加入并执行" : "加入并执行";
         QueueQuickButton.Style = (Style)FindResource(waitingForResources ? "PrimaryButton" : "QuietButton");
-        QueueQuickButton.ToolTip = QueueQuickButton.IsEnabled ? "将勾选项保存为任务；默认只执行本批次，按并发 1 依次执行。" : taskBook is null ? "任务文件无法读取，请打开「恢复与诊断」。" : LaunchHint.Text;
+        QueueQuickButton.ToolTip = QueueQuickButton.IsEnabled ? $"将勾选项保存为任务；默认只执行本批次，按队列并发 {taskBook?.MaxRunning ?? QueuePolicy.DefaultMaxRunning} 执行。" : taskBook is null ? "任务文件无法读取，请打开「恢复与诊断」。" : LaunchHint.Text;
         if(config.Draft.Slots.Any(slot=>slot.Enabled&&!SlotIsRunning(slot.Id)&&IsRemoteSlot(slot)))
         {
             QueueQuickButton.ToolTip=LocalOnlyMessage;
@@ -70,19 +70,20 @@ public partial class MainWindow
                 var slot = snapshot.Slots.Single(candidate => candidate.Id == item.SlotId);
                 return $"{snapshot.Slots.IndexOf(slot) + 1:00} · {slot.DisplayName} · {item.Project}";
             }));
-            var confirmation = new FormWindow(this, "依次启动", [("scope", "本次执行范围", "batch", false)],
+            var confirmation = new FormWindow(this, "加入并执行", [("scope", "本次执行范围", "batch", false)],
                 $"本次勾选 {items.Count} 项：\n{names}\n\n"
-                + $"默认仅执行这 {items.Count} 项，本批次并发为 1；已有 {pending} 个等待项不会由本窗口派发，原并发设置保留。\n\n"
-                + "选择「整个队列」才会同时执行已有等待项，并把全局并发改成 1。\n"
-                + "关闭窗口会结束运行任务并暂停后续派发，重开后需点「继续执行」。\n"
+                + $"默认仅执行这 {items.Count} 项，并发沿用队列设置 {taskBook?.MaxRunning ?? QueuePolicy.DefaultMaxRunning}；已有 {pending} 个等待项不会由本窗口派发。\n\n"
+                + "选择「整个队列」才会同时执行已有等待项；可在任务队列调整并发。\n"
+                + "普通关闭窗口后队列继续后台执行；「结束任务并退出」才会停止任务并暂停后续派发。\n"
                 + "任务说明需复制到对应终端；程序、参数、目录与资源按当前设置保存。同仓库独立目录仍会创建 worktree。",
-                choices: new() { ["scope"] = [("batch", $"仅本批次 · {items.Count} 项（推荐）"), ("all", $"整个队列 · 新增 {items.Count} 项 + 已有 {pending} 项；全局并发改为 1")] },
+                choices: new() { ["scope"] = [("batch", $"仅本批次 · {items.Count} 项（推荐）"), ("all", $"整个队列 · 新增 {items.Count} 项 + 已有 {pending} 项")] },
                 applyLabel: "确认范围并启动");
             if (confirmation.ShowDialog() != true || closeRequested) return;
             includeExisting = confirmation.Values["scope"] == "all";
+            await MaintainTaskCapacityAsync(items.Count);
             if (!await UpdateTasksAsync(book =>
             {
-                imported = TaskBookOps.EnqueueQuickLaunch(book, snapshot, items, destination, resetConcurrency: includeExisting);
+                imported = TaskBookOps.EnqueueQuickLaunch(book, snapshot, items, destination, resetConcurrency: false);
                 book.LastDispatchTaskIds = includeExisting ? null : imported.ToList();
             }, "快速启动入队失败")) return;
             TaskExpander.IsExpanded = true;
@@ -101,7 +102,7 @@ public partial class MainWindow
         queueEnabled = true;
         taskTimer.Start();
         RenderTasks();
-        QueueStatusText.Text = includeExisting ? "已启动整个队列，全局并发为 1。" : $"仅执行本批次 {imported.Count} 项，并发 1；其他等待项与原并发设置保留。";
+        QueueStatusText.Text = includeExisting ? $"已启动整个队列，并发 {taskBook!.MaxRunning}。" : $"仅执行本批次 {imported.Count} 项，并发 {taskBook!.MaxRunning}；其他等待项保持暂停。";
         await PumpQueueAsync();
     }
 

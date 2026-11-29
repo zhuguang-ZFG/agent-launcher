@@ -54,10 +54,44 @@ public partial class MainWindow
             var recovery = TaskButton("恢复指引 " + task.Name, "原因与恢复…");
             recovery.Click += async (_, _) => await GuardAsync(() => ShowTaskRecoveryAsync(task.Id));
             actions.Children.Add(recovery);
+            if (entry.Resource.Mode != ResourcePolicy.UnlimitedMode || ResourcePolicy.PoolModeOf(entry.Resource) != ResourcePolicy.PoolIndependent)
+            {
+                var upgrade = TaskButton("更新排队资源 " + task.Name, "按当前资源重新排队…");
+                upgrade.IsEnabled = !queuePumping && !closeRequested;
+                upgrade.Click += async (_, _) => await GuardAsync(async () =>
+                {
+                    var cpu = config.Draft.Resource.CpuRate == 0 ? "不限" : $"{config.Draft.Resource.CpuRate / 100}%";
+                    if (MessageBox.Show(this, $"此项保留了旧资源快照。将使用当前设置（内存不限，CPU {cpu}）生成新的排队身份，保留原命令、顺序和会话。\n已领取、运行中或无法核对的记录不会更改；更新后队列暂停，需明确继续执行。", "按当前资源重新排队", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                    await UpgradeQueuedResourceAsync(entry.Id);
+                });
+                actions.Children.Add(upgrade);
+            }
             row.Children.Add(actions);
             QueueList.Children.Add(row);
         }
         if (book.Queue.Count == 0) QueueList.Children.Add(new TextBlock { Text = "没有等待项。", FontSize = 12 });
+    }
+
+    private async Task UpgradeQueuedResourceAsync(Guid entryId)
+    {
+        if (queuePumping || queueEditing || closeRequested) throw new IOException("正在核对启动，请先暂停队列后重试。");
+        // The named mutex excludes other windows, but is reentrant on this UI thread. Block timer dispatch
+        // before the first await so this window cannot claim the old identity while evidence is being read.
+        queueEditing = true; queueEnabled = false; taskTimer.Stop();
+        var upgraded = false;
+        try
+        {
+            using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
+            var fresh = await Task.Run(taskStore.Load);
+            var entry = fresh.Queue.SingleOrDefault(candidate => candidate.Id == entryId) ?? throw new IOException("排队项已变化，请刷新后重试。");
+            var evidence = await Task.Run(() => TaskRecoveryReader.Inspect(entry.TaskId, entryId));
+            if (evidence.Failure.Length > 0 || evidence.Claim is not null) throw new IOException("此项已被领取或无法核对，保留原资源与身份；请打开「原因与恢复」。 " + evidence.Failure);
+            taskBook = fresh;
+            var resource = config.Draft.Resource.Copy();
+            upgraded = await UpdateTasksAsync(book => TaskBookOps.RenewQueueResource(book, entryId, resource), "资源更新失败");
+        }
+        finally { queueEditing = false; RenderTasks(); }
+        if (upgraded) QueueStatusText.Text = "已按当前资源生成新的排队身份；原记录保留，队列已暂停，点「继续执行」开始。";
     }
 
     private async Task SetQueueDeferredAsync(Guid entryId, bool deferred)
@@ -93,6 +127,7 @@ public partial class MainWindow
 
     private async Task SetTaskArchivedAsync(Guid taskId, bool archived)
     {
+        using var historyGuard = ProtectTaskHistory(taskId);
         if (queuePumping || closeRequested) throw new IOException("正在核对启动，请稍后再归档。");
         using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
         var ledger = await Task.Run(TaskRecoveryReader.ReadLedger);
@@ -123,8 +158,22 @@ public partial class MainWindow
     private async Task ShowTaskHistoryAsync(Guid? taskId)
     {
         var snapshot = await Task.Run(() => TaskHistoryReader.Load(taskStore, taskId));
-        var window = new TaskHistoryWindow(this, snapshot, ArchiveTaskHistoryAsync);
+        var window = new TaskHistoryWindow(this, snapshot, ArchiveTaskHistoryAsync, CopyHistoricalTaskAsync);
         window.Show();
+    }
+
+    private async Task CopyHistoricalTaskAsync(TaskCard source)
+    {
+        await MaintainTaskCapacityAsync(1);
+        if (!await UpdateTasksAsync(book =>
+        {
+            TaskBookOps.EnsureTaskCapacity(book, 1);
+            if (!Agents.IsSupported(source.AgentId)) throw new InvalidDataException("原 Agent 已不受支持，请新建任务选择本机 Agent。");
+            var copy = source.Copy(); copy.Id = Guid.NewGuid(); copy.Revision = 1; copy.Archived = false;
+            copy.DependsOn = []; copy.QuickLaunch = null; copy.UpdatedAt = DateTimeOffset.UtcNow;
+            foreach (var acceptance in copy.Acceptance) { acceptance.Id = Guid.NewGuid().ToString("N"); acceptance.Checked = false; }
+            book.Tasks.Add(copy);
+        }, "历史任务复制失败")) throw new IOException(ErrorText.Text);
     }
 
     private async void TaskRecoveryClick(object sender, RoutedEventArgs e) => await GuardAsync(() => ShowTaskRecoveryAsync(null));

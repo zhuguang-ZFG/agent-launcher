@@ -104,16 +104,16 @@ public partial class MainWindow
                     && idleFill is { } idleColor && !PaleFill(idleColor)));
 
             var readyCount = config.Draft.Slots.Count(IsSlotReady);
-            check("seven ready chips are available before the cap click", readyCount == 7 && CountReadySelected() == WorkbenchLayout.MaxPanes);
+            check("seven ready chips are available beyond the old six-pane limit", readyCount == 7 && CountReadySelected() == 6);
             TrySelectOverCapReadyAgent();
-            check("seventh ready agent stays unselected and explains the cap",
-                CountReadySelected() == WorkbenchLayout.MaxPanes
-                && !config.Draft.Slots[6].Enabled
-                && LaunchHint.Text.Contains(StartPageSurface.CapDenied));
+            check("seventh ready agent can now be selected",
+                CountReadySelected() == 7
+                && config.Draft.Slots[6].Enabled
+                && !LaunchHint.Text.Contains(StartPageSurface.CapDenied));
             UpdateLaunch();
-            check("cap denial stays visible after a later refresh",
-                CountReadySelected() == WorkbenchLayout.MaxPanes
-                && LaunchHint.Text.Contains(StartPageSurface.CapDenied));
+            check("expanded selection stays available after a later refresh",
+                CountReadySelected() == 7
+                && !LaunchHint.Text.Contains(StartPageSurface.CapDenied));
 
             var chips = ReviewFind<ToggleButton>(AgentChipPanel).Where(chip => chip.Tag is Guid).ToArray();
             var projectRows = AgentChipPanel.Children.OfType<FrameworkElement>().ToArray();
@@ -147,8 +147,8 @@ public partial class MainWindow
             await FocusElementForChecksAsync(ChipFor(seventhId));
             var spaceSeventh = RaiseWindowPreviewKeyDownForChecks(Key.Space, ModifierKeys.None);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("window PreviewKeyDown Space does not select the seventh ready agent",
-                spaceSeventh.Handled && !SlotFor(seventhId).Enabled && ChipFor(seventhId).IsChecked != true && CountReadySelected() == WorkbenchLayout.MaxPanes);
+            check("window PreviewKeyDown Space deselects the seventh ready agent",
+                spaceSeventh.Handled && !SlotFor(seventhId).Enabled && ChipFor(seventhId).IsChecked != true && CountReadySelected() == 6);
 
             await commandCheckTask;
             await saveTask;
@@ -375,7 +375,7 @@ public partial class MainWindow
             EnterWorkbench(capPlans);
             SetWorkbenchPaneStatusForChecks(capPlans[0].Id, WorkbenchPaneStatus.Exited, "已退出");
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("AddPaneButton is disabled when six panes including an exited unclosed tile are present",
+            check("AddPaneButton is disabled at the pane limit including an exited unclosed tile",
                 VisibleHostTiles() == WorkbenchLayout.MaxPanes
                 && !AddPaneButton.IsEnabled
                 && ((AddPaneButton.ToolTip as string) ?? "").Contains(StartPageSurface.CapDenied));
@@ -466,17 +466,17 @@ public partial class MainWindow
             var fullTarget = workbenchPanes.Single(item => item.Id == fullPlans[0].Id);
             var fullRoot = fullTarget.Root;
             var fullReplacement = FakePlan(10, "重开满新");
-            var sixRestartThrew = false;
+            var fullRestartThrew = false;
             try
             {
                 OpenEmbeddedForSubmit(fullReplacement, fullTarget, connect: false);
                 PresentSubmittedPanes([fullReplacement], fullTarget);
                 RelayoutWorkbench();
             }
-            catch (ArgumentOutOfRangeException) { sixRestartThrew = true; }
+            catch (ArgumentOutOfRangeException) { fullRestartThrew = true; }
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("restarting one of six panes keeps six tiles and does not overflow the layout",
-                !sixRestartThrew
+            check("restarting at the pane limit preserves every tile without layout overflow",
+                !fullRestartThrew
                 && windowMode == MainWindowMode.Workbench
                 && workbenchPanes.Count == WorkbenchLayout.MaxPanes
                 && VisibleHostTiles() == WorkbenchLayout.MaxPanes

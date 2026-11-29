@@ -80,6 +80,8 @@ public partial class MainWindow
             }
             finally { TestConfirm = priorConfirm; }
 
+            await CheckTaskEditorMaintenanceAsync(check, fixture);
+
             var full = taskStore.Load(); var task = full.Tasks.Single();
             TaskBookOps.Enqueue(full, task.Id, new CommandSpec(fixture, task.Profile.Arguments, "exe"), new string('A', 64));
             for (var i = 0; i < TaskSchema.MaxAttempts; i++) full.Attempts.Add(new TaskRun { TaskId = task.Id, AttemptId = Guid.NewGuid(), BatchId = Guid.NewGuid(), State = "Completed", WorkspaceKey = "capacity-fixture" });
@@ -96,6 +98,46 @@ public partial class MainWindow
         {
             config.Draft = priorDraft; Store.Save(taskStore.FilePath, prior); await LoadTasksAsync(); ErrorText.Text = "";
         }
+    }
+
+    private async Task CheckTaskEditorMaintenanceAsync(Action<string, bool> check, string fixture)
+    {
+        var prior = taskStore.Load();
+        try
+        {
+            var book = new TaskBook();
+            TaskCard CreateCard(string name) => TaskBookOps.Create(book, name, Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            var task = CreateCard("编辑期间保留完成任务");
+            var command = new CommandSpec(fixture, [], "exe");
+            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, Store.Root, PhysicalDirectory.Workspace(Store.Root), true, command,
+                ResourcePolicy.AgentBudget, SourceSlotId: task.Id);
+            book.Attempts.Add(new TaskRun { TaskId = task.Id, TaskRevision = task.Revision, AttemptId = plan.Id, BatchId = plan.BatchId,
+                State = "Review", At = DateTimeOffset.UtcNow, WorkspaceKey = plan.Workspace.Key, ProgramFingerprint = AgentProbe.Fingerprint(command) });
+            TaskBookOps.Complete(book, task.Id);
+            var evidence = new ControlEntry { Plan = plan, Digest = Store.Digest(plan), State = "Settled" };
+            Store.Save(Path.Combine(Store.Root, "attempts", plan.Id.ToString("N"), "outcome.json"), new ArchivedAttempt(1, plan.Id, evidence.Digest, evidence));
+            while (book.Tasks.Count < TaskSchema.MaxTasks - ResourcePolicy.MaxSlots) CreateCard("活动任务 " + book.Tasks.Count);
+            Store.Save(taskStore.FilePath, book); await LoadTasksAsync();
+            var exercise = Dispatcher.InvokeAsync(async () =>
+            {
+                var form = OwnedWindows.OfType<FormWindow>().Single(window => window.Title == "任务 · " + task.Name);
+                try
+                {
+                    form.SetValue("description", "归档检查期间仍可保存的新输入");
+                    await MaintainTaskCapacityAsync();
+                    check("UX12 open task editor protects a completed card from automatic history maintenance", taskHistoryGuards.ContainsKey(task.Id)
+                        && taskStore.Load().Tasks.Any(card => card.Id == task.Id) && taskStore.Load().Attempts.Any(run => run.AttemptId == plan.Id));
+                    ReviewFind<Button>(form).Single(button => button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    for (var i = 0; i < 100 && form.IsVisible; i++) await Task.Delay(20);
+                    check("UX12 editor saves draft after concurrent history maintenance without stale missing-card failure", !form.IsVisible
+                        && taskStore.Load().Tasks.Single(card => card.Id == task.Id).Description == "归档检查期间仍可保存的新输入");
+                }
+                finally { if (form.IsVisible) form.Close(); }
+            });
+            await EditTaskAsync(task.Id); await exercise.Task.Unwrap();
+            check("UX12 closing task editor releases maintenance protection", !taskHistoryGuards.ContainsKey(task.Id));
+        }
+        finally { Store.Save(taskStore.FilePath, prior); await LoadTasksAsync(); }
     }
 
     private static async Task CheckOrdinaryTaskWorktreesAsync(Action<string, bool> check, string fixture)

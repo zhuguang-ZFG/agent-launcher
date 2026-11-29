@@ -80,7 +80,7 @@ internal static class TaskChecks
 
         test("ACC-B03 runs respect the concurrency limit and resume needs a settled matching session", () =>
         {
-            var book = new TaskBook();
+            var book = new TaskBook { MaxRunning = 1 };
             var task = TaskBookOps.Create(book, "续接", temp, "omp", new AgentProfile(), "", [], "isolated", null, 0);
             var entry = TaskBookOps.Enqueue(book, task.Id, new CommandSpec("C:\\tools\\omp.exe", [], "exe"), new string('B', 64));
             var workspace = "volume:abc";
@@ -251,7 +251,7 @@ internal static class TaskChecks
 
         test("ACC-B11 quick launch freezes resolved raw argv and one task per enabled draft slot in order", () =>
         {
-            var book = new TaskBook();
+            var book = new TaskBook { MaxRunning = 7 };
             var first = QuickSlot("omp", "说明一", "--model", "a b");
             var second = QuickSlot("codex", "说明二", "--sandbox", "workspace-write");
             var draft = QuickDraft("shared", first, new Slot { Enabled = false, AgentId = "claude" }, second);
@@ -273,7 +273,7 @@ internal static class TaskChecks
             var entry = book.Queue[0];
             Assert(entry.QuickLaunch == book.Tasks[0].QuickLaunch && entry.Command.Executable == "C:\\resolved\\omp.exe" && entry.Command.Arguments.SequenceEqual(new[] { "--flag", "literal value" }), "queue entry lost the resolved command or frozen metadata");
             Assert(entry.QuickLaunch!.Key.Length == 64 && entry.QuickLaunch!.Key.All(Uri.IsHexDigit), "quick launch key is not 64 hex characters");
-            Assert(entry.Sequence == 1 && book.Queue[1].Sequence == 2 && book.NextSequence == 2 && book.MaxRunning == 1, "quick launch did not keep FIFO order or reset the limit");
+            Assert(entry.Sequence == 1 && book.Queue[1].Sequence == 2 && book.NextSequence == 2 && book.MaxRunning == 7, "quick launch did not keep FIFO order or configured concurrency");
             Assert(book.Attempts.Count == 0 && book.Tasks.All(task => task.DependsOn.Count == 0), "quick launch created an attempt or dependency");
             Assert(JsonSerializer.Serialize(draft, Store.Json) == draftBefore && JsonSerializer.Serialize(items, Store.Json) == itemsBefore, "quick launch mutated its inputs");
             book.Validate();

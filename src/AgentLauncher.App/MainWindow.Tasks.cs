@@ -94,14 +94,15 @@ public partial class MainWindow
         }
         var book = taskBook;
         TaskHeading.Text = $"任务队列 · {book.Tasks.Count(task => !task.Archived)} 张 · 待执行 {book.Queue.Count} · 归档 {book.Tasks.Count(task => task.Archived)}";
-        if (book.Attempts.Count >= 900) TaskHeading.Text += $" · 尝试记录 {book.Attempts.Count}/{TaskSchema.MaxAttempts}，可从历史与诊断迁移";
+        if (book.HistoryArchives.Count > 0) TaskHeading.Text += $" · 历史 {book.HistoryArchives.Sum(archive => archive.Count)} 条";
+        if (taskMaintenanceNotice.Length > 0) TaskHeading.Text += " · " + taskMaintenanceNotice;
         TaskEmptyText.Text = "还没有任务。新建任务后加入队列，启动器会按优先级依次交给 Terminal。";
         TaskEmptyText.Visibility = book.Tasks.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var hold = TaskUsability.OrderedQueue(book).FirstOrDefault(entry => InQueueScope(entry.TaskId) && !entry.Deferred && entry.Detail.Length > 0);
         QueueStatusText.Text = queueEnabled ? hold is null ? $"队列运行中 · 每 {TaskPollSeconds} 秒检查一次" : $"队列等待：{hold.Detail}" : "队列已暂停";
         QueueToggleButton.Content = queueEnabled ? "暂停队列" : "执行队列";
         QueueToggleButton.IsEnabled = !closeRequested && !quickQueueImporting && !queueEditing;
-        TaskConcurrency.SelectedIndex = Math.Clamp(book.MaxRunning - 1, 0, 3);
+        TaskConcurrency.SelectedIndex = Math.Clamp(book.MaxRunning - 1, 0, ResourcePolicy.MaxSlots - 1);
         TaskConcurrency.IsEnabled = !closeRequested && !quickQueueImporting;
         RenderQueueEntries(book);
         if (!queueEnabled && book.Queue.Count > 0)
@@ -112,7 +113,7 @@ public partial class MainWindow
                 : $"上次批次还有 {selected} 项等待，其他 {book.Queue.Count - selected} 项保持暂停。本次勾选项用下方启动按钮。";
             QueueResumeButton.IsEnabled = selected > 0;
         }
-        if (queueEnabled && queueScopeTaskIds is not null) QueueStatusText.Text = "仅执行本批次 · 并发 1；其他等待项保持原状。" + (hold is null ? "" : " " + hold.Detail);
+        if (queueEnabled && queueScopeTaskIds is not null) QueueStatusText.Text = $"仅执行本批次 · 并发 {book.MaxRunning}；其他等待项保持原状。" + (hold is null ? "" : " " + hold.Detail);
         var search = TaskSearch.Text.Trim();
         var visible = book.Tasks.Where(task => (TaskFilter.SelectedIndex == 2 || task.Archived == (TaskFilter.SelectedIndex == 1))
         && (search.Length == 0 || task.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Project.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Note.Contains(search, StringComparison.OrdinalIgnoreCase) || Agents.Get(task.AgentId).Name.Contains(search, StringComparison.OrdinalIgnoreCase))).ToArray();
@@ -236,7 +237,7 @@ public partial class MainWindow
     {
         if (renderingTasks || taskBook is null) return;
         var value = TaskConcurrency.SelectedIndex + 1;
-        if (value < 1 || value > 4 || value == taskBook.MaxRunning) return;
+        if (value < 1 || value > ResourcePolicy.MaxSlots || value == taskBook.MaxRunning) return;
         if (await UpdateTasksAsync(book => book.MaxRunning = value, "并发设置保存失败"))
             QueueStatusText.Text = $"并发上限已设为 {value}。";
         else RenderTasks();
@@ -270,7 +271,8 @@ public partial class MainWindow
     private async Task NewTaskAsync()
     {
         if (taskBook is null) { ErrorText.Text = taskLoadError; return; }
-        if (taskBook.Tasks.Count(task => !task.Archived) >= TaskSchema.MaxTasks) { ErrorText.Text = "活动任务已达 200 张，请用任务卡片的「归档」释放名额；历史会保留。"; return; }
+        await MaintainTaskCapacityAsync(1);
+        if (taskBook!.Tasks.Count(task => !task.Archived) >= TaskSchema.MaxTasks) { ErrorText.Text = "活动任务已达 200 张，请用任务卡片的「归档」释放名额；历史会保留。"; return; }
         var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "omp";
         await EditTaskFormAsync(null, agent, ConfiguredTaskProfile(agent));
     }
@@ -320,6 +322,7 @@ public partial class MainWindow
             var name = form.Values["name"].Trim(); var agent = form.Values["agent"]; var mode = form.Values["mode"];
             var description = form.Values["description"]; var delivery = form.Values["delivery"];
             if (!Agents.IsSupported(agent)) throw new InvalidDataException("请选择受支持的 Agent。");
+            if (task is null) await MaintainTaskCapacityAsync(1);
             var saved = await UpdateTasksAsync(book =>
             {
                 if (task is null)
@@ -344,6 +347,7 @@ public partial class MainWindow
             else QueueStatusText.Text = task is null ? $"已创建任务：{name}。加入队列后才会启动。" : "任务修改已保存。";
             return saved;
         };
+        using var historyGuard = task is null ? null : ProtectTaskHistory(task.Id);
         dialog.ShowDialog();
         return Task.CompletedTask;
     }
@@ -371,7 +375,7 @@ public partial class MainWindow
             return;
         }
         if (!await UpdateTasksAsync(book => TaskBookOps.Enqueue(book, id, command, fingerprint), "入队失败")) return;
-        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；关闭启动器会结束运行任务，等待项保留并暂停。";
+        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；普通关闭窗口后队列继续后台执行；「结束任务并退出」才会停止运行并暂停等待项。";
         if (queueEnabled) await PumpQueueAsync();
     }
 
@@ -406,7 +410,14 @@ public partial class MainWindow
             if (PauseEmptyQueue()) return;
             using var gate = taskStore.TryAcquireQueueGate();
             if (gate is null) { QueueStatusText.Text = "另一个窗口正在执行队列，本窗口等待。"; return; }
-            await DispatchNextAsync(cancellation.Token);
+            // Fill available slots in one bounded pass; a blocked or unchanged queue waits for the next tick.
+            for (var dispatched = 0; dispatched < ResourcePolicy.MaxSlots && queueEnabled; dispatched++)
+            {
+                cancellation.Token.ThrowIfCancellationRequested();
+                var queued = taskBook!.Queue.Count;
+                await DispatchNextAsync(cancellation.Token);
+                if (taskBook.Queue.Count >= queued) break;
+            }
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
@@ -464,6 +475,7 @@ public partial class MainWindow
 
     private async Task DispatchNextAsync(CancellationToken cancellationToken = default)
     {
+        await MaintainTaskCapacityAsync();
         var book = taskBook!;
         if (book.Queue.Count == 0) { QueueStatusText.Text = "队列为空。"; return; }
         if (book.Attempts.Count >= TaskSchema.MaxAttempts) { QueueStatusText.Text = TaskBookOps.AttemptCapacityMessage; queueEnabled = false; taskTimer.Stop(); return; }
@@ -484,7 +496,6 @@ public partial class MainWindow
             QueueStatusText.Text = "队列为空。";
             return;
         }
-        if (queueScopeTaskIds is not null && book.Attempts.Any(run => !run.Terminal && InQueueScope(run.TaskId))) { QueueStatusText.Text = "本批次已有一项执行中，等待结束后再启动下一项。"; return; }
         var candidates = book.Queue.Where(entry => InQueueScope(entry.TaskId)).Select(entry => new QueueCandidate(entry.Id, entry.TaskId, entry.TaskRevision, entry.Priority, entry.Sequence, entry.EnqueuedAt, [.. entry.DependsOn], entry.Deferred)).ToArray();
         var decision = QueuePolicy.Decide(candidates, book.Attempts.Count(run => !run.Terminal), book.MaxRunning,
             id => book.Attempts.Any(run => run.TaskId == id && run.State == "Completed"));
@@ -681,17 +692,55 @@ public partial class MainWindow
         }
     }
 
+    private string taskMaintenanceNotice = "";
+    private readonly Dictionary<Guid, int> taskHistoryGuards = [];
+    private IDisposable ProtectTaskHistory(Guid id)
+    {
+        if (queueEditing) throw new IOException("正在维护或修改队列，请稍后再编辑此任务。");
+        taskHistoryGuards[id] = taskHistoryGuards.GetValueOrDefault(id) + 1;
+        return new TaskHistoryGuard(this, id);
+    }
+    private sealed class TaskHistoryGuard(MainWindow owner, Guid id) : IDisposable
+    {
+        public void Dispose()
+        {
+            if (owner.taskHistoryGuards[id] == 1) owner.taskHistoryGuards.Remove(id);
+            else owner.taskHistoryGuards[id]--;
+        }
+    }
+
+    private async Task MaintainTaskCapacityAsync(int additionalTasks = 0, bool force = false, Guid? protectedTaskId = null)
+    {
+        if (taskBook is null || !force && !TaskStore.NeedsMaintenance(taskBook, additionalTasks)) return;
+        var alreadyEditing = queueEditing;
+        queueEditing = true;
+        try
+        {
+            using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后维护历史。");
+            var fresh = await Task.Run(taskStore.Load);
+            var ledger = await Task.Run(TaskRecoveryReader.ReadLedger);
+            var protectedIds = taskHistoryGuards.Keys.ToHashSet();
+            bool CanArchive(TaskCard task) => task.Id != protectedTaskId && !protectedIds.Contains(task.Id) && ledger?.Entries.Any(entry =>
+                (entry.Plan.SourceSlotId == task.Id || task.QuickLaunch is { } source && entry.Plan.SourceSlotId == source.SlotId)
+                && !Store.IsTerminal(entry)) != true;
+            taskBook = await Task.Run(() => force
+                ? taskStore.ArchiveHistory(fresh.Revision, id => TaskRecoveryReader.ReadAttempt(id, ledger), CanArchive)
+                : taskStore.MaintainCapacity(fresh.Revision, id => TaskRecoveryReader.ReadAttempt(id, ledger), CanArchive));
+            var cards = fresh.Tasks.Count - taskBook.Tasks.Count;
+            var attempts = fresh.Attempts.Count - taskBook.Attempts.Count;
+            if (cards > 0 || attempts > 0) taskMaintenanceNotice = $"已维护历史：{cards} 张任务 / {attempts} 条尝试，可在历史中搜索";
+        }
+        finally { queueEditing = alreadyEditing; }
+    }
+
     private async Task ArchiveTaskHistoryAsync()
     {
-        if (queuePumping || queueEditing || closeRequested) throw new IOException("正在核对派发，请稍后再迁移历史。");
-        using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
+        if (queuePumping || queueEditing || closeRequested) throw new IOException("正在核对派发，请稍后再维护历史。");
         queueEnabled = false; taskTimer.Stop(); queueEditing = true;
         try
         {
-            var fresh = await Task.Run(taskStore.Load);
-            var ledger = await Task.Run(TaskRecoveryReader.ReadLedger);
-            taskBook = await Task.Run(() => taskStore.ArchiveHistory(fresh.Revision, id => TaskRecoveryReader.ReadAttempt(id, ledger)));
-            QueueStatusText.Text = $"已迁移 {fresh.Attempts.Count - taskBook.Attempts.Count} 条已结束历史，当前活动尝试 {taskBook.Attempts.Count}/{TaskSchema.MaxAttempts}。历史仍可搜索与验收，队列保持暂停。";
+            await MaintainTaskCapacityAsync(force: true);
+            QueueStatusText.Text = taskMaintenanceNotice + "；队列保持暂停。";
         }
         finally { queueEditing = false; RenderTasks(); }
     }
@@ -798,6 +847,7 @@ public partial class MainWindow
     /// <summary>Registers or updates the session of the last terminal attempt; the dialog value is read on the UI thread.</summary>
     private async Task RegisterSessionAsync(Guid id)
     {
+        using var historyGuard = ProtectTaskHistory(id);
         if (taskBook is null) return;
         var task = taskBook.Tasks.SingleOrDefault(candidate => candidate.Id == id);
         var run = TaskBookOps.LastRun(taskBook, id);
@@ -844,6 +894,7 @@ public partial class MainWindow
 
     private async Task ResumeTaskAsync(Guid id)
     {
+        using var historyGuard = ProtectTaskHistory(id);
         if (taskBook is null) return;
         var task = taskBook.Tasks.SingleOrDefault(candidate => candidate.Id == id);
         var previous = TaskBookOps.LastRun(taskBook, id);

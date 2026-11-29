@@ -43,7 +43,7 @@ public partial class MainWindow
                     && config.Draft.Slots.Single(slot => slot.Id == active.Id).Enabled);
             }
             status = new(true, "external-ui", [new() { Plan = plan, State = "Started" }], ReviewSample());
-            check("ACC-U07 remaining capacity subtracts live projects from the six-project limit", RemainingCapacity(1) is { } room && room <= 4);
+            check("ACC-U07 remaining capacity subtracts live projects from the configured project capacity", RemainingCapacity(1) is { } room && room <= WorkbenchLayout.MaxPanes - 2);
             chipStatus[active.Id] = (true, "ready");chipStatus[available.Id] = (true, "ready");
             FrameworkElement ProjectControl(string name) => FindLogical(AgentChipPanel).OfType<FrameworkElement>()
                 .Concat(FindLogical(AgentChipPanel).OfType<Button>().Where(button => button.ContextMenu is not null)

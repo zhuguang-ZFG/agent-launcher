@@ -454,7 +454,7 @@ internal static class RemoteExecutionChecks
             assert(!ControlEntryStates.IsTerminal(entry), "断开未释放时仍占窗格名额");
             entry.State = "Started";
             assert(!ControlEntryStates.IsTerminal(entry), "重新挂上之后仍占原来的一个名额");
-            assert(ResourcePolicy.MaxConcurrentAgents == 6, "重新挂接不得改 6 窗格上限");
+            assert(ResourcePolicy.MaxConcurrentAgents == 16, "重新挂接不得改 16 窗格上限");
             assert(TaskUsability.StateLabel("Reattaching") == "正在重新挂接（占用保留）", "重新挂接状态文案不对");
         });
     }

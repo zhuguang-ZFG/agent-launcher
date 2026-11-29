@@ -11,50 +11,116 @@ namespace AgentLauncher.App;
 public partial class MainWindow
 {
     private Func<Guid?,Task>? stopTasksForChecks;
+    private bool backgroundFixtureForChecks;
+    private Action? showBackgroundIconForChecks;
+
+    private async Task CheckBackgroundAsync(string report)
+    {
+        Directory.CreateDirectory(Store.Root);
+        var checks=new List<string>();
+        void Check(string name,bool passed)
+        {
+            if(!passed){Store.Save(report,new{Passed=false,Checks=checks,Failed=name});throw new IOException("UI regression: "+name);}
+            checks.Add(name);
+        }
+        await RunWorkbenchLifecycleUiChecksAsync(Check);
+        await RunTaskStopUiChecksAsync(Check);
+        Store.Save(report,new{Passed=true,Checks=checks});
+    }
 
     private async Task RunTaskStopUiChecksAsync(Action<string,bool> check)
     {
         MainWindow Fixture() => new([])
         {
             loading=false,
+            backgroundFixtureForChecks=true,
+            showBackgroundIconForChecks=()=>{},
             config=new(){Draft=new(){Project=Store.Root}},
             status=new(true,"stop lifecycle fixture",[],ReviewSample()),
             resourceRefreshTask=Task.CompletedTask
         };
         var fixture=Fixture();
+        var calls=0;
+        fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
+        fixture.queueEnabled=true;fixture.busy=true;
+        using var preparation=new CancellationTokenSource();fixture.launchCancellation=preparation;
+        fixture.timer.Interval=TimeSpan.FromHours(1);fixture.taskTimer.Interval=TimeSpan.FromHours(1);
+        fixture.timer.Start();fixture.taskTimer.Start();
+        try
+        {
+            fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);
+            fixture.Close();
+            check("ACC-U11 ordinary window close hides without stopping tasks queue or preparation",!fixture.IsVisible&&calls==0
+                &&!fixture.closeRequested&&!fixture.closing&&fixture.queueEnabled&&fixture.taskTimer.IsEnabled&&fixture.timer.IsEnabled
+                &&fixture.backgroundTimer.IsEnabled&&!preparation.IsCancellationRequested&&fixture.IsEnabled);
+            fixture.RestoreBackground();
+            check("ACC-U11 background restore retains a usable window and running queue",fixture.IsVisible&&fixture.IsEnabled
+                &&fixture.queueEnabled&&fixture.taskTimer.IsEnabled&&!fixture.backgroundTimer.IsEnabled&&calls==0);
+            fixture.Close();
+            check("ACC-U11 repeated ordinary close stays in background without stop intent",!fixture.IsVisible&&calls==0&&!fixture.closeRequested);
+        }
+        finally { fixture.timer.Stop();fixture.taskTimer.Stop();fixture.closing=true;fixture.Close(); }
+
+        fixture=Fixture();calls=0;
+        fixture.showBackgroundIconForChecks=()=>throw new Win32Exception("tray registration unavailable");
+        fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
+        try
+        {
+            fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);fixture.Close();
+            var exit=fixture.BuildQuickActions().Single(action=>action.Id=="stop-and-exit");
+            check("ACC-U11 tray failure preserves a visible usable window and explicit exit",fixture.IsVisible&&fixture.IsEnabled
+                &&!fixture.closeRequested&&!fixture.closing&&!fixture.backgroundTimer.IsEnabled&&calls==0
+                &&fixture.ErrorText.Text.Contains("tray registration unavailable")&&exit.Enabled&&exit.Title=="结束任务并退出");
+            await exit.Run();
+            check("ACC-U11 explicit exit remains available when tray registration fails",fixture.closing&&calls==1);
+        }
+        finally { fixture.closing=true;fixture.Close(); }
+
+        fixture=Fixture();calls=0;
+        fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
+        fixture.sessionEnding=true;
+        try
+        {
+            var args=new CancelEventArgs();fixture.ClosingWindow(fixture,args);
+            check("ACC-U11 session shutdown is not converted to a background or managed stop request",!args.Cancel
+                &&!fixture.backgroundTimer.IsEnabled&&!fixture.closeRequested&&calls==0);
+        }
+        finally { fixture.closing=true;fixture.Close(); }
+
+        fixture=Fixture();
         var requested=new TaskCompletionSource<Guid?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var calls=0;
+        calls=0;
         fixture.stopTasksForChecks=id=>{calls++;requested.TrySetResult(id);return stopped.Task;};
         fixture.Closed+=(_,_)=>closed.TrySetResult();
         try
         {
-            var args=new CancelEventArgs();fixture.ClosingWindow(fixture,args);
+            var exit=fixture.StopAndExitAsync();
             await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Background);
-            check("ACC-U11 main window close requests stop-all and waits for completion",args.Cancel&&requested.Task.IsCompleted
+            check("ACC-U11 explicit exit requests stop-all and waits for completion",!exit.IsCompleted&&requested.Task.IsCompleted
                 &&requested.Task.Result is null&&fixture.closeRequested&&!fixture.closing&&!closed.Task.IsCompleted&&!fixture.IsEnabled);
-            fixture.ClosingWindow(fixture,new CancelEventArgs());
+            fixture.ClosingWindow(fixture,new CancelEventArgs());await fixture.StopAndExitAsync();
             var revision=fixture.config.Draft.Revision;
             check("ACC-U11 repeated close and edits cannot bypass pending task termination",calls==1
                 &&!fixture.Edit(draft=>draft.Project="changed")&&fixture.config.Draft.Revision==revision);
-            stopped.TrySetResult();await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            stopped.TrySetResult();await exit.WaitAsync(TimeSpan.FromSeconds(3));await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
             check("ACC-U11 window exits only after task termination completes",fixture.closing&&calls==1);
         }
         finally { stopped.TrySetResult();fixture.closing=true;fixture.Close(); }
 
         fixture=Fixture();calls=0;
-        fixture.stopTasksForChecks=_=>{calls++;return Task.FromException(new IOException("remote stop could not be verified"));};
+        fixture.stopTasksForChecks=_=>{calls++;return Task.FromException(new IOException("local stop could not be verified"));};
         try
         {
-            fixture.ClosingWindow(fixture,new CancelEventArgs());
+            await fixture.StopAndExitAsync();
             await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Background);
             check("ACC-U11 failed task termination keeps the window usable and reports the reason",calls==1
-                &&!fixture.closeRequested&&!fixture.closing&&fixture.IsEnabled&&fixture.ErrorText.Text.Contains("remote stop could not be verified"));
+                &&!fixture.closeRequested&&!fixture.closing&&fixture.IsEnabled&&fixture.ErrorText.Text.Contains("local stop could not be verified"));
             var retried=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             fixture.Closed+=(_,_)=>retried.TrySetResult();
             fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
-            fixture.ClosingWindow(fixture,new CancelEventArgs());await retried.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await fixture.StopAndExitAsync();await retried.Task.WaitAsync(TimeSpan.FromSeconds(3));
             check("ACC-U11 a failed close can be retried after task termination recovers",calls==2&&fixture.closing);
         }
         finally { fixture.closing=true;fixture.Close(); }

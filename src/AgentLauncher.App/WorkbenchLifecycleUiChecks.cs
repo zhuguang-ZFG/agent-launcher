@@ -43,13 +43,13 @@ public partial class MainWindow
             check("R33 workbench launch preparation rejects competing start paths",preparationCalls==1&&ReferenceEquals(owner,fixture.launchCancellation)
                 &&ReferenceEquals(launch,fixture.launchTask));
             TestConfirm=(_,_,_)=>MessageBoxResult.Yes;
-            var closingArgs=new CancelEventArgs();fixture.ClosingWindow(fixture,closingArgs);
+            var exit=fixture.StopAndExitAsync();
             await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Background);
-            check("R33 closing waits for workbench preparation and requests its cancellation",closingArgs.Cancel&&fixture.closeRequested
+            check("R33 explicit exit waits for workbench preparation and requests its cancellation",!exit.IsCompleted&&fixture.closeRequested
                 &&token.IsCancellationRequested&&!fixture.closing&&!closed.Task.IsCompleted&&!launch.IsCompleted);
             preparationRelease.TrySetResult();
             var cancelled=false;try{await launch;}catch(OperationCanceledException){cancelled=true;}
-            await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await exit.WaitAsync(TimeSpan.FromSeconds(3));await closed.Task.WaitAsync(TimeSpan.FromSeconds(3));
             check("R33 a late workbench preparation result cannot submit after close",cancelled&&fixture.closing
                 &&fixture.launchCancellation is null&&!fixture.busy&&!fixture.launchFinalizing&&fixture.submittedAttempts.Length==0);
         }

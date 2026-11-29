@@ -8,7 +8,7 @@ internal static class WorkbenchLayoutChecks
     {
         void Assert(bool value, string message) { if (!value) throw new Exception(message); }
 
-        Test("workbench grid maps 1-6 panes and rejects 7", () =>
+        Test("workbench grid maps up to 16 panes and rejects overflow", () =>
         {
             Assert(WorkbenchLayout.GridFor(0) == (0, 0), "empty");
             Assert(WorkbenchLayout.GridFor(1) == (1, 1), "1");
@@ -17,7 +17,12 @@ internal static class WorkbenchLayoutChecks
             Assert(WorkbenchLayout.GridFor(4) == (2, 2), "4");
             Assert(WorkbenchLayout.GridFor(5) == (2, 3), "5");
             Assert(WorkbenchLayout.GridFor(6) == (2, 3), "6");
-            try { WorkbenchLayout.GridFor(7); throw new Exception("7 should throw"); }
+            Assert(WorkbenchLayout.GridFor(7) == (2, 4), "7 panes");
+            Assert(WorkbenchLayout.GridFor(16) == (2, 8), "16 panes");
+            var full=WorkbenchLayout.Layout(1200,800,16);
+            Assert(full.Tiles.Count==16 && full.Tiles.Select(tile=>tile.Y).Distinct().Count()==8
+                && full.Tiles.All(tile=>tile.Height>=WorkbenchLayout.MinPaneHeight),"full layout overlaps or truncates panes");
+            try { WorkbenchLayout.GridFor(17); throw new Exception("17 should throw"); }
             catch (ArgumentOutOfRangeException) { }
             try { WorkbenchLayout.GridFor(-1); throw new Exception("-1 should throw"); }
             catch (ArgumentOutOfRangeException) { }

@@ -7,7 +7,7 @@ public sealed class ResourceSettings
     public ulong PlanningBytes { get; set; } = ResourcePolicy.DefaultPlanningBytes;
     public ulong? PhysicalFloorOverride { get; set; }
     public ulong? CommitFloorOverride { get; set; }
-    public int CpuRate { get; set; } = ResourcePolicy.DefaultCpuRate;
+    public int CpuRate { get; set; } = ResourcePolicy.UnlimitedCpuRate;
     public string Pool { get; set; } = ResourcePolicy.PoolIndependent;
     public ulong? PoolMemoryLimit { get; set; }
     public ResourceSettings Copy() => new()
@@ -55,7 +55,7 @@ public sealed record AdmissionDecision(
 
 public static class ConfigurationCompatibility
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 4;
 
     public static Configuration Accept(Configuration config)
     {
@@ -101,6 +101,7 @@ public static class ConfigurationCompatibility
 
     private static void Upgrade(Draft draft)
     {
+        var hadCustomCpu=draft.Resource?.Mode=="custom";
         if (draft.SchemaVersion < 2)
         {
             draft.Resource ??= new ResourceSettings();
@@ -114,7 +115,12 @@ public static class ConfigurationCompatibility
             // Validate the old document before migration; malformed old data is not silently repaired.
             // Only editable configuration changes. Frozen task/attempt policies keep their original semantics.
             draft.Validate();
-            draft.Resource.Mode = ResourcePolicy.UnlimitedMode;
+            draft.Resource!.Mode = ResourcePolicy.UnlimitedMode;
+        }
+        if (draft.SchemaVersion < 4)
+        {
+            draft.Validate();
+            if (!hadCustomCpu && draft.Resource!.CpuRate == ResourcePolicy.DefaultCpuRate) draft.Resource.CpuRate = ResourcePolicy.UnlimitedCpuRate;
         }
         draft.SchemaVersion = CurrentSchemaVersion;
     }
@@ -122,7 +128,7 @@ public static class ConfigurationCompatibility
 
 public static class LedgerMigration
 {
-    public const int CurrentSchemaVersion = 5;
+    public const int CurrentSchemaVersion = 6;
     public const int MaxTaskClaims = TaskSchema.MaxAttempts + TaskSchema.MaxQueueEntries;
 
     // Version 1 had no pool records: every entry was independently launched, which is still a valid reading.
@@ -200,15 +206,18 @@ public static class ResourcePolicy
     public const ulong GitJobMemoryLimit = GiB;
     public const ulong DefaultGitPlanningBytes = 256 * MiB;
     public const int DefaultCpuRate = 3500;
+    public const int UnlimitedCpuRate = 0;
     public const int MinCpuRate = 1500;
-    public const int MaxCpuRate = 8000;
+    public const int MaxCpuRate = 10000;
+    public static bool IsValidCpuRate(int rate) => rate == UnlimitedCpuRate || rate is >= MinCpuRate and <= MaxCpuRate;
+    public static string CpuText(int rate) => rate == UnlimitedCpuRate ? "不限制" : $"{rate / 100.0:0.##}%";
     public const int CpuBusyPercent = 80;
     public const int SampleTtlSeconds = 3;
     public const int IdleTimeoutSeconds = 15;
     public const int CommandLineLimit = 24000;
     public const int MaxSlots = 16;
     // Concurrency and CPU controls are independent of optional legacy memory limits.
-    public const int MaxConcurrentAgents = 6;
+    public const int MaxConcurrentAgents = MaxSlots;
     public const string PoolIndependent = "independent";
     public const string PoolShared = "shared";
     public const ulong AgentBudget = 2 * GiB;
@@ -238,14 +247,14 @@ public static class ResourcePolicy
     {
         settings ??= new ResourceSettings();
         if (settings.Mode == UnlimitedMode)
-            return new(UnlimitedMode, 0, 0, 0, 0, settings.CpuRate, GitJobMemoryLimit, DefaultGitPlanningBytes, PoolIndependent, 0);
+            return new(UnlimitedMode, 0, 0, 0, 0, settings.CpuRate, 0, 0, PoolIndependent, 0);
         return new(
             settings.Mode,
             settings.JobMemoryLimit,
             settings.PlanningBytes,
             settings.PhysicalFloorOverride ?? DefaultPhysicalFloor(totalPhysical),
             settings.CommitFloorOverride ?? DefaultCommitFloor(commitLimit),
-            settings.CpuRate,
+            settings.Mode == "custom" ? settings.CpuRate : DefaultCpuRate,
             GitJobMemoryLimit,
             DefaultGitPlanningBytes,
             PoolModeOf(settings),
@@ -396,9 +405,10 @@ public static class ResourcePolicy
             throw new InvalidDataException("资源配置不完整或不支持。");
         if (policy.Mode == UnlimitedMode)
         {
-            if (policy.CpuRate < MinCpuRate || policy.CpuRate > MaxCpuRate)
-                throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
-            if (policy.GitJobMemoryLimit != GitJobMemoryLimit || policy.GitPlanningBytes != DefaultGitPlanningBytes)
+            if (!IsValidCpuRate(policy.CpuRate))
+                throw new InvalidDataException("CPU 上限应为 0（不限制）或 15% 到 100%。");
+            if ((policy.GitJobMemoryLimit != 0 || policy.GitPlanningBytes != 0)
+                && (policy.GitJobMemoryLimit != GitJobMemoryLimit || policy.GitPlanningBytes != DefaultGitPlanningBytes))
                 throw new InvalidDataException("Git 资源上限不可自定义。");
             if (policy.JobMemoryLimit != 0 || policy.PlanningBytes != 0 || policy.PhysicalFloor != 0 || policy.CommitFloor != 0
                 || policy.PoolMode != PoolIndependent || policy.PoolMemoryLimit != 0)
@@ -412,8 +422,8 @@ public static class ResourcePolicy
             throw new InvalidDataException("Job 内存上限不能超过 8 GiB。");
         if (policy.PlanningBytes < MinPlanningBytes || policy.PlanningBytes > policy.JobMemoryLimit)
             throw new InvalidDataException("规划估算必须在允许范围内且不超过 Job 上限。");
-        if (policy.CpuRate < MinCpuRate || policy.CpuRate > MaxCpuRate)
-            throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+        if (!IsValidCpuRate(policy.CpuRate))
+            throw new InvalidDataException("CPU 上限应为 0（不限制）或 15% 到 100%。");
         if (policy.GitJobMemoryLimit != GitJobMemoryLimit || policy.GitPlanningBytes != DefaultGitPlanningBytes)
             throw new InvalidDataException("Git 资源上限不可自定义。");
         if (policy.PoolMode is not (PoolIndependent or PoolShared))
@@ -450,8 +460,8 @@ public static class ResourcePolicy
             throw new InvalidDataException("资源配置不完整或不支持。");
         if (settings.Mode == UnlimitedMode)
         {
-            if (settings.CpuRate < MinCpuRate || settings.CpuRate > MaxCpuRate)
-                throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+            if (!IsValidCpuRate(settings.CpuRate))
+                throw new InvalidDataException("CPU 上限应为 0（不限制）或 15% 到 100%。");
             return;
         }
         var maxJob = totalPhysical < MaxJobMemoryLimit ? totalPhysical : MaxJobMemoryLimit;
@@ -461,8 +471,8 @@ public static class ResourcePolicy
             throw new InvalidDataException("Job 内存上限不能超过 8 GiB。");
         if (settings.PlanningBytes < MinPlanningBytes || settings.PlanningBytes > settings.JobMemoryLimit)
             throw new InvalidDataException("规划估算必须在允许范围内且不超过 Job 上限。");
-        if (settings.CpuRate < MinCpuRate || settings.CpuRate > MaxCpuRate)
-            throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+        if (!IsValidCpuRate(settings.CpuRate))
+            throw new InvalidDataException("CPU 上限应为 0（不限制）或 15% 到 100%。");
         if (PoolModeOf(settings) is not (PoolIndependent or PoolShared))
             throw new InvalidDataException("资源池模式不支持。");
         if (PoolModeOf(settings) == PoolShared)
@@ -515,8 +525,14 @@ public static class ResourcePolicy
         }
         if (item.Kind == "git")
         {
-            if (item.Budget != GitJobMemoryLimit)
+            if (item.Budget != policy.GitJobMemoryLimit || item.PoolId is not null)
                 throw new InvalidDataException("执行计划不支持。");
+            if (policy.GitJobMemoryLimit == 0)
+            {
+                if (item.ResourceMode != UnlimitedMode || item.PlanningBytes != 0)
+                    throw new InvalidDataException("不限制内存的 Git 准备必须使用明确的零预算策略。");
+                return;
+            }
             if (item.PlanningBytes is { } gitPlanning && gitPlanning != 0 && gitPlanning != DefaultGitPlanningBytes)
                 throw new InvalidDataException("规划估算必须在允许范围内且不超过 Job 上限。");
             return;
@@ -551,7 +567,7 @@ public static class ResourcePolicy
     public static BudgetItem BudgetOf(LaunchItem plan, ulong? poolLimit = null)
     {
         if (plan.RemoteExecution is not null) return new(plan.Id, "agent", 0, 0, Remote: true);
-        if (plan.Kind != "git" && plan.ResourceMode == UnlimitedMode && plan.Budget == 0 && plan.PlanningBytes == 0 && plan.PoolId is null)
+        if (plan.ResourceMode == UnlimitedMode && plan.Budget == 0 && plan.PlanningBytes == 0 && plan.PoolId is null)
             return new(plan.Id, plan.Kind ?? "agent", 0, 0, Unlimited: true);
         var git = plan.Kind == "git";
         return new(
@@ -580,10 +596,10 @@ public static class ResourcePolicy
             .Select(e => BudgetOf(e.Plan, e.PoolMemoryLimit)).ToArray();
 
     static ulong PlanningOf(ResourcePolicySnapshot policy, BudgetItem item) =>
-        item.Remote ? 0 : item.Kind == "git" ? policy.GitPlanningBytes : item.Unlimited ? 0 : item.PlanningBytes == 0 ? DefaultPlanningBytes : item.PlanningBytes;
+        item.Remote || item.Unlimited ? 0 : item.PlanningBytes == 0 ? item.Kind == "git" ? DefaultGitPlanningBytes : DefaultPlanningBytes : item.PlanningBytes;
 
     static ulong CapOf(ResourcePolicySnapshot policy, BudgetItem item) =>
-        item.Remote ? 0 : item.Kind == "git" ? policy.GitJobMemoryLimit : item.Unlimited ? 0 : item.JobMemoryLimit == 0 ? DefaultJobMemoryLimit : item.JobMemoryLimit;
+        item.Remote || item.Unlimited ? 0 : item.JobMemoryLimit == 0 ? item.Kind == "git" ? GitJobMemoryLimit : DefaultJobMemoryLimit : item.JobMemoryLimit;
 
     static ulong SumPlanning(ResourcePolicySnapshot policy, IReadOnlyList<BudgetItem> items)
     {

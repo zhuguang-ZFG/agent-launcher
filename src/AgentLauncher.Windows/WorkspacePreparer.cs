@@ -11,7 +11,14 @@ public static class ControlledCommand
     public static async Task<CommandResult> RunAsync(CommandSpec command,string cwd,CancellationToken ct=default,Action<string>? outputLine=null,ResourceSettings? resource=null,long? draftRevision=null)
     {
         ct.ThrowIfCancellationRequested();
-        var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"Git 准备",cwd,PhysicalDirectory.Workspace(cwd),false,command,ResourcePolicy.GitJobMemoryLimit,"git",PlanningBytes:ResourcePolicy.DefaultGitPlanningBytes,ResourceMode:resource?.Mode??"practical");
+        // Preparation is a new launcher operation even when the eventual Agent has a frozen policy.
+        var configurationPath=Store.FilePath("configuration.json");
+        var configuration=Store.Read<Configuration>(configurationPath);
+        if(configuration==null&&File.Exists(configurationPath+".bak"))throw new IOException("主配置丢失但存在备份，已停止 Git 准备；请先恢复配置。");
+        if(configuration!=null)configuration=ConfigurationCompatibility.Accept(configuration);
+        var effective=ResourcePolicy.SnapshotFor(configuration?.Draft.Resource??new ResourceSettings(),0,0);
+        draftRevision=configuration?.Draft.Revision??0;
+        var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"Git 准备",cwd,PhysicalDirectory.Workspace(cwd),false,command,effective.GitJobMemoryLimit,"git",PlanningBytes:effective.GitPlanningBytes,ResourceMode:effective.Mode);
         var reserve=await Ipc.ReserveWithCleanupAsync([item],ct,draftRevision:draftRevision,planDigest:ResourcePolicy.PlanDigest([item]));
         if(!reserve.Ok)throw new IOException(reserve.Message);
         Process? process=null;
@@ -28,7 +35,7 @@ public static class ControlledCommand
             var after=await Ipc.SendAsync(new("status",Guid.NewGuid()));
             if(after.Entries?.Any(e=>e.Plan.Id==item.Id&&e.State=="Pending")==true)
             {
-                // The Runner exited while the reservation is still Pending: begin was rejected and the command never ran. Release the global Git slot instead of returning a fake exit code.
+                // The Runner exited while the reservation is still Pending: begin was rejected and the command never ran. Release the Git reservation instead of returning a fake exit code.
                 try{await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:item.Id));}catch(IOException){}catch(TimeoutException){}
                 throw new IOException("准备命令未运行："+(result.Error.Trim().Length>0?result.Error.Trim():"启动授权未领取。"));
             }
@@ -81,8 +88,6 @@ public sealed class WorkspacePreparer
 {
     private readonly string git=Commands.FindExe("git.exe")??"";
     private readonly string? destinationRoot;
-    private ResourceSettings resourceSettings=new();
-    private long draftRevision;
     public WorkspacePreparer(string? destinationRoot=null){this.destinationRoot=string.IsNullOrWhiteSpace(destinationRoot)?null:destinationRoot;}
     private static bool StructurallyValid(PreparationRecord record,IReadOnlyList<LaunchItem> expected)
     {
@@ -123,8 +128,7 @@ public sealed class WorkspacePreparer
     private static bool AbsolutePath(string? value)=>ValidText(value)&&Path.IsPathFullyQualified(value!);
     public async Task<List<LaunchItem>> PrepareAsync(Draft draft,Action<string> progress,Func<string,Task<bool>> confirmHead,CancellationToken ct,IReadOnlyList<WorkspaceIdentity>? activeWorkspaces=null,bool forceIsolated=false,string? expectedWorkspaceKey=null,Configuration? configuration=null)
     {
-        resourceSettings=draft.Resource??new ResourceSettings();
-        draftRevision=draft.Revision;
+        var resourceSettings=(draft.Resource??new ResourceSettings()).Copy();
         draft.Validate();
         var active=draft.Slots.Where(s=>s.Enabled).ToArray();if(active.Length==0)throw new IOException("先勾选本次启动项。");
         if(active.Any(slot=>slot.RemoteHostId is not null))throw new IOException(ExecutionSupport.LocalOnlyMessage);
@@ -134,7 +138,6 @@ public sealed class WorkspacePreparer
         if(forceIsolated&&draft.DirectoryMode!="isolated")throw new IOException("强制独立目录只能用于“独立工作目录”模式。");
         if(expectedWorkspaceKey!=null&&active.Length!=1)throw new IOException("核对源工作区身份时一次只能准备一个启动项。");
         Directory.CreateDirectory(Store.Root);
-        await using var preparationLock=new FileStream(Store.FilePath("preparation.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);
         if(active.Any(s=>s.RequiresDirectory&&string.IsNullOrWhiteSpace(s.Directory)))throw new IOException("通用组合中有需要单独指定的工作目录，请先在对应 Agent 详情中选择文件夹。");
         var batch=Guid.NewGuid();var plans=new List<LaunchItem>();
         // One shared pool per prepared batch: every agent item joins it, Git preparation stays independently billed.
@@ -219,6 +222,7 @@ public sealed class WorkspacePreparer
             ?JsonSerializer.SerializeToUtf8Bytes(new{Draft=canonical,WorktreeRoot=(nondefaultRoot?worktreeRoot:defaultRoot).ToUpperInvariant(),ForceIsolated=true},Store.Json)
             :!nondefaultRoot?JsonSerializer.SerializeToUtf8Bytes(canonical,Store.Json):JsonSerializer.SerializeToUtf8Bytes(new{Draft=canonical,WorktreeRoot=worktreeRoot.ToUpperInvariant()},Store.Json)));
         var preparationPath=Store.FilePath("preparations/"+digest+".json");
+        using var preparationLock=await PreparationLocks.AcquireAsync(plans.Select(plan=>plan.Workspace),digest,ct);
         var record=Store.Read<PreparationRecord>(preparationPath);List<LaunchItem>? effective=null;
         if(record!=null)
         {
@@ -255,12 +259,12 @@ public sealed class WorkspacePreparer
             if(record.Baselines.TryGetValue(group.Key,out var fixedOid))oid=fixedOid;
             else{record.Baselines[group.Key]=oid;Store.Save(preparationPath,record);}
             if((await Git(root,["ls-tree",oid,".gitmodules"],ct)).Length>0)throw new IOException("首版不自动准备含子模块的仓库，请先自行准备独立目录。");
-            var sparse=await ControlledCommand.RunAsync(new(git,["config","--bool","core.sparseCheckout"],"exe"),root,ct,resource:resourceSettings,draftRevision:draftRevision);
+            var sparse=await ControlledCommand.RunAsync(new(git,["config","--bool","core.sparseCheckout"],"exe"),root,ct);
             if(sparse.Code is not (0 or 1)||sparse.Output.Trim()=="true")throw new IOException("稀疏检出尚未验证，请使用已准备目录。");
             var dirty=(await Git(root,["status","--porcelain","--untracked-files=normal"],ct)).Length>0;
             if(dirty&&!await confirmHead($"原项目有未提交修改。独立目录只包含已提交版本 {oid[..8]}，不复制未提交文件、依赖或 .env。继续使用这个版本？"))throw new OperationCanceledException("已取消目录准备。");
             ulong estimated=0;
-            var sizeResult=await ControlledCommand.RunAsync(new(git,["ls-tree","-r","--format=%(objectsize)",oid],"exe"),root,ct,line=>{if(ulong.TryParse(line,out var bytes))estimated=checked(estimated+bytes);else if(line!="-")throw new IOException("Git 文件大小格式无效。");},resource:resourceSettings,draftRevision:draftRevision);
+            var sizeResult=await ControlledCommand.RunAsync(new(git,["ls-tree","-r","--format=%(objectsize)",oid],"exe"),root,ct,line=>{if(ulong.TryParse(line,out var bytes))estimated=checked(estimated+bytes);else if(line!="-")throw new IOException("Git 文件大小格式无效。");});
             if(sizeResult.Code!=0)throw new IOException("无法估算检出大小："+sizeResult.Error);
             foreach(var plan in group)
             {
@@ -304,6 +308,7 @@ public sealed class WorkspacePreparer
             if(remote?.WorkspaceSync is {} sync)remote=remote with{WorkspaceSync=sync with{LocalPath=p.Cwd}};
             return p with{Id=Guid.NewGuid(),BatchId=launchBatch,RemoteExecution=remote,PoolId=remote is null&&p.Kind!="git"?launchPool:null};
         }).ToList();
+
     }
     private static void EnsureBatchTargetsDistinct(IReadOnlyList<LaunchItem> plans,Guid batch,string worktreeRoot,string mode,IReadOnlyList<WorkspaceIdentity>? activeWorkspaces,bool forceIsolated=false)
     {
@@ -438,7 +443,7 @@ public sealed class WorkspacePreparer
     }
     private async Task<string> Git(string cwd,string[] args,CancellationToken ct)
     {
-        var result=await ControlledCommand.RunAsync(new(git,args,"exe"),cwd,ct,resource:resourceSettings,draftRevision:draftRevision);
+        var result=await ControlledCommand.RunAsync(new(git,args,"exe"),cwd,ct);
         if(result.Code!=0)throw new IOException($"Git 准备失败（{result.Code}）：{result.Error.Trim()}");return result.Output;
     }
 }
