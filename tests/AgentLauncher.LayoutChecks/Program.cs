@@ -74,7 +74,7 @@ internal static class LayoutChecks
         {
             var ready = Path.Combine(Store.Root, $"layout-ready-{n}.json");
             return (Item: new LaunchItem(Guid.NewGuid(), batch, n, $"{token} {n}", cwd, PhysicalDirectory.Workspace(cwd), true,
-                new CommandSpec(Environment.ProcessPath!, ["--pane-ready", ready, release, $"中文 & ; 参数{n}"], "exe"), ResourcePolicy.AgentBudget), Ready: ready);
+                new CommandSpec(Environment.ProcessPath!, ["--pane-ready", ready, release, $"中文 & ; 参数{n}"], "exe"), ResourcePolicy.AgentBudget, AgentId: "codex"), Ready: ready);
         }).ToArray();
         var plans = entries.Select(entry => entry.Item).ToArray();
         var firstIndex = PaneLayout.Map(paneCount, "vertical").First(cell => cell.CreationOrder == 0).EnabledIndex;

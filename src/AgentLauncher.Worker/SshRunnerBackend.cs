@@ -17,6 +17,7 @@ public sealed class SshRunnerBackend : IDisposable
     private bool _disposed;
     private bool _started;
     private bool _aborted;
+    private bool _completionConfirmed;
     private Task? _consoleInput;
     private long _creationTime;  // Start 后才有值
 
@@ -37,6 +38,7 @@ public sealed class SshRunnerBackend : IDisposable
         // trap '' HUP 让远程前台在本地 SSH 断开后仍可留存（SIG_IGN 会随 exec 继承）。断开仍不能当作进程已退出的证明。
         var attemptPrefix = attemptId is Guid attempt ? $"export {RemoteReattach.AttemptToken(attempt)}; " : "";
         var innerCmd = $"{attemptPrefix}trap '' HUP; export NODE_OPTIONS=--max-old-space-size=1024; cd {RemoteWorkspaceMappingHelper.ShellDirectory(spec.RemoteWorkingDirectory)} && {agentCmd}";
+        if(attemptId is {} ownedAttempt)innerCmd=RemoteTaskStop.WrapLaunch(ownedAttempt,innerCmd);
         // 远程内存上限（规格 2026-11-19）：systemd transient scope 包裹内层命令，agent 及其后代落入同一 cgroup。
         // 守卫先确认远程有 systemd-run，缺失即以可读错误退出（fail-closed）；无上限时与从前完全一致。
         // 关键：scope 内不能用 su -——pam_systemd 会把进程迁到独立 session scope，使 MemoryMax 失效（实测 agent cgroup memory.max=max）。
@@ -56,9 +58,23 @@ public sealed class SshRunnerBackend : IDisposable
     // 内存上限不参与重新挂接：存活进程保持启动时的限制，交互 shell 不新建 cgroup。
     public static SshRunnerBackend CreateAttachment(RemoteExecutionSpec spec, Guid attemptId)
     {
-        var attachCmd = RemoteReattach.AttachShell(attemptId, spec.RemoteWorkingDirectory);
+        var attachCmd = RemoteTaskStop.WrapLaunch(attemptId,RemoteReattach.AttachShell(attemptId, spec.RemoteWorkingDirectory),Guid.NewGuid());
         var remoteCmd = spec.AgentUser==spec.SshUser ? attachCmd : SshRemoteCommand.WrapSu(spec.AgentUser, attachCmd);
         return new SshRunnerBackend { Spec = spec, StartInfo = CreateStartInfo(spec, remoteCmd) };
+    }
+
+    public async Task<string?> ConfirmCompletionAsync(Guid attempt)
+    {
+        try
+        {
+            var shell=RemoteTaskStop.CompletionShell(attempt);
+            var wrapped=Spec.SshUser==Spec.AgentUser?shell:SshRemoteCommand.WrapSu(Spec.AgentUser,shell);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var result=await SshRemoteCommand.RunAsync(SshRemoteCommand.CreateStartInfo(Spec.Host,Spec.SshPort,Spec.SshUser,Spec.SshKeyPath,wrapped),TimeSpan.FromSeconds(20),timeout.Token);
+            _completionConfirmed=RemoteTaskStop.ConfirmsCompletion(attempt,result.ExitCode,result.TimedOut,result.StdOut);
+            return _completionConfirmed?null:"远程监督进程未提供身份匹配的全部后代排空证据；SSH 退出不能证明任务已结束。";
+        }
+        catch(Exception error)when(error is not OutOfMemoryException){return "远程结束证据核对失败："+error.Message;}
     }
 
     private static ProcessStartInfo CreateStartInfo(RemoteExecutionSpec spec, string remoteCmd)
@@ -191,7 +207,7 @@ public sealed class SshRunnerBackend : IDisposable
         var canFinishSync = !_started;
         if (_started && !_aborted)
         {
-            try { canFinishSync = Process.HasExited && Process.ExitCode != 255; }
+            try { canFinishSync = Process.HasExited && _completionConfirmed; }
             catch (Exception ex) when (ex is not OutOfMemoryException) { canFinishSync = false; }
         }
         if (!canFinishSync) SyncSession = null;

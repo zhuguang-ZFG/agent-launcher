@@ -6,16 +6,21 @@ public static class AttemptIdentity
     // Check durable claims and legacy task/run evidence along the whole retry chain. Missing ancestry is not proof of a quick launch.
     public static bool CanRetryOutsideQueue(LaunchItem plan, IEnumerable<LaunchItem> history, TaskBook book, IEnumerable<TaskReservationClaim>? claims = null)
     {
-        var plans = history.ToDictionary(item => item.Id);
         var claimed = (claims ?? []).Select(claim => claim.AttemptId).ToHashSet();
+        return CanRetryOutsideQueue(plan, history, book, claimed.Contains);
+    }
+
+    public static bool CanRetryOutsideQueue(LaunchItem plan, IEnumerable<LaunchItem> history, TaskBook book, Func<Guid, bool> isClaimed)
+    {
+        var plans = history.ToDictionary(item => item.Id);
         var seen = new HashSet<Guid>();
         var current = plan;
         while (seen.Add(current.Id))
         {
-            if (claimed.Contains(current.Id) || book.Attempts.Any(run => run.AttemptId == current.Id)
+            if (isClaimed(current.Id) || book.Attempts.Any(run => run.AttemptId == current.Id)
                 || book.Tasks.Any(task => task.Id == current.SourceSlotId)) return false;
             if (current.RetryOf is not { } parent) return true;
-            if (claimed.Contains(parent) || book.Attempts.Any(run => run.AttemptId == parent)) return false;
+            if (isClaimed(parent) || book.Attempts.Any(run => run.AttemptId == parent)) return false;
             if (!plans.TryGetValue(parent, out var ancestor)) return false;
             current = ancestor;
         }

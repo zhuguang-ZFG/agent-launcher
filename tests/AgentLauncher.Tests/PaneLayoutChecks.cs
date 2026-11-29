@@ -94,7 +94,7 @@ internal static class PaneLayoutChecks
         });
         Test("ACC-T01 every pane receives its Agent color and old names retain their color",()=>
         {
-            var colors=new Dictionary<string,string>{{"omp","#D19A66"},{"codex","#E5C07B"},{"claude","#C678DD"}};
+            var colors=new Dictionary<string,string>{{"omp","#D19A66"},{"codex","#E5C07B"},{"claude","#C678DD"},{"agy","#56B6C2"}};
             var items=Items(Agents.All.Length);
             for(var i=0;i<items.Length;i++)items[i]=items[i] with{AgentId=Agents.All[i].Id,Name="Codex"};
             CheckColors(items,colors);

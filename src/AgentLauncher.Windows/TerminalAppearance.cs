@@ -62,7 +62,7 @@ public static class TerminalAppearance
         }
         return id switch
         {
-            "codex"=>"#E5C07B","claude"=>"#C678DD","omp"=>"#D19A66",_=>"#ABB2BF"
+            "codex"=>"#E5C07B","claude"=>"#C678DD","omp"=>"#D19A66","agy"=>"#56B6C2",_=>"#ABB2BF"
         };
     }
 

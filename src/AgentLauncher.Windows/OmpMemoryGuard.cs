@@ -91,7 +91,7 @@ public sealed class OmpMemoryGuard : IDisposable
                     }
                     else if (length == 1 && request[0] == 1)
                     {
-                        Admission decision;
+                        ToolMemoryDecision decision;
                         try
                         {
                             var memory = new Native.MemoryStatus { Length = (uint)Marshal.SizeOf<Native.MemoryStatus>() };
@@ -108,10 +108,11 @@ public sealed class OmpMemoryGuard : IDisposable
                         }
                         catch (Exception error) when (error is not OutOfMemoryException)
                         {
-                            decision = new(false, "内存保护暂不可用，暂停新增工具；已有工作继续运行。");
+                            decision = new(false, "内存保护暂不可用，暂停新增工具；已有工作继续运行。", ToolMemoryStatus.GuardUnavailable);
                         }
-                        Volatile.Write(ref lastDecision, decision);
-                        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { allowed = decision.Allowed, reason = decision.Reason }) + "\n");
+                        Volatile.Write(ref lastDecision, new Admission(decision.Allowed, decision.Reason));
+                        var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { allowed = decision.Allowed, reason = decision.Reason,
+                            code = decision.Status.ToString(), retryable = decision.Retryable }) + "\n");
                         await pipe.WriteAsync(bytes, deadline.Token);
                         await pipe.FlushAsync(deadline.Token);
                     }

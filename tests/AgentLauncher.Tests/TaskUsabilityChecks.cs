@@ -56,7 +56,9 @@ internal static class TaskUsabilityChecks
         test("UX03 close warning states pending count pause and explicit resume", () =>
         {
             var text = TaskUsability.CloseQueueNotice(7, false);
-            Assert(text.Contains("7") && text.Contains("暂停") && text.Contains("继续执行") && text.Contains("继续运行"), "idle waiting queue close had no actionable warning");
+            Assert(text.Contains("7") && text.Contains("暂停") && text.Contains("继续执行") && text.Contains("结束已运行的 Agent 和工具进程")
+                && !text.Contains("Agent 会继续运行"), "queue close must explain that running tasks end and waiting tasks remain paused");
+            Assert(TaskUsability.CloseQueueNotice(0, true).Contains("结束已运行的 Agent 和工具进程"), "closing during launch did not explain task termination");
             Assert(TaskUsability.CloseQueueNotice(0, false) == "", "idle window asks an unnecessary question");
         });
         test("UX06 deferral dispatches the next eligible task and rejects a stale dispatch", () =>

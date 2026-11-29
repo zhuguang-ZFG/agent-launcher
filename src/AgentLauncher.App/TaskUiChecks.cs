@@ -379,6 +379,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
         var revoked = await Ipc.SendAsync(new("revoke", Guid.NewGuid(), Attempt: plan.Id));
         if (!revoked.Ok) throw new IOException(revoked.Message);
         status = await Ipc.SendAsync(new("status", Guid.NewGuid()));
+        await RefreshRetryableAttemptsAsync();
         RenderSessionsNow();
         check("CR-N03 ordinary unstarted quick launch retains its retry action", ReviewFind<Button>(Sessions)
             .Any(button => AutomationProperties.GetName(button) == "仅重试此项 任务重试门禁"));

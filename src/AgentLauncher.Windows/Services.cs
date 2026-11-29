@@ -311,7 +311,7 @@ public static partial class Commands
     }
     public static CommandSpec Resolve(string agentId,AgentProfile profile)
     {
-        if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var agent=Agents.Get(agentId);
         var input=string.IsNullOrWhiteSpace(profile.Executable)?agent.Command:profile.Executable;
         var path=FindExe(input)??throw new FileNotFoundException($"未找到 {agent.Name} 命令，请选择程序位置。");

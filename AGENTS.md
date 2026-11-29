@@ -2,7 +2,11 @@
 
 ## Project Overview
 
-**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that configures and launches AI CLI agents (Pi, Codex, Claude, etc.) into Windows Terminal split panes, with per-item Git worktree isolation, resource budgets (Win32 Job Objects), and fail-closed admission control. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
+**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that launches supported local agents (including Omp, Codex, and Claude Code) into at most six local terminal panes, with per-item Git worktree isolation, resource budgets (Win32 Job Objects), and fail-closed admission control. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
+
+**Current scope (2026-11-29 user decision): local agents only.** VPS host management, maintenance/upgrades, sync, remote polling, new remote dispatch and remote reattach are retired. Keep old remote configuration and unknown history read-only; never convert them into local tasks, mark them ended, contact remote hosts automatically, or include them in local stop-all. Historical remote specs/tests remain evidence, not active release blockers. Validate the boundary with `LocalExecutionChecks` and `LocalOnlyUiChecks`.
+
+The repository and desktop launch entries share `artifacts/current-preview.json`, bound to the selected package's distribution manifest hash. Fall back to `artifacts/preview` only when no selection exists; invalid selections fail closed. `control.json` schema 5 stores a constant-size claim archive head; hot claims remain bounded at 1,200, lifetime claims persist in immutable segments. Active task attempts remain capped at 1,000 and use explicit history archival.
 
 Status discipline: this is a technical preview, **not** a stable release. `docs/CONTRACTS.md` is the target contract; `docs/IMPLEMENTATION.md` records what is actually implemented and measured. Never claim a partially tested scenario passes; never present spec signatures as compiled behavior.
 
@@ -23,7 +27,7 @@ Data flow: App reads config → spawns Worker `monitor` via `Ipc.EnsureMonitorAs
 Key invariants:
 - **Fail-closed**: lost Job handle, boot-id change, or unexpected processes in the root Job block all new launches.
 - **Atomic persistence**: temp file + flush + `File.Replace` with `.bak`, serialized by per-path named mutex. Corrupted/future-schema config blocks overwrite and new launches.
-- **No kill-on-close, no auto-merge, no auto worktree cleanup.**
+- **Normal launcher close stops all managed Agent attempts; explicit project-terminal close stops that attempt.** Await authoritative completion; failures keep the launcher usable. Minimize, explicit background mode, navigation and accidental pipe disconnects preserve tasks. Do not use handle loss/crash as stop intent. No auto-merge or auto worktree cleanup.
 - Resource numbers: agent budget 2 GiB, git 1 GiB, total CPU 35%, deny at CPU ≥ 80%, samples stale after 3 s.
 
 ## Key Directories

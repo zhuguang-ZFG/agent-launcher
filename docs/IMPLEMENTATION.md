@@ -1661,3 +1661,107 @@ powershell -NoProfile -File scripts/test.ps1
 验证（本机，INTEGRATION_TESTS 构建，独立运行目录 `artifacts/test-runtime-ui-polish`，脚本 `artifacts/ui-polish-check.ps1`）：完整 WPF 检查 **541/0、退出 0**（新增「expander header text follows theme ink」），embedded 检查退出 0、`Passed=true`；证据与截图在 `artifacts/ui-polish/`、`artifacts/ui-polish-embedded.json`。已人工查看浅/深 1040、浅 650、深 16 项、快捷操作 150%、任务表单截图。
 
 限制：未运行 `scripts/test.ps1` 的模型、集成、原型与浏览器阶段（本次未改这些代码）；新增检查未在旧样式上做过失败对照；菜单弹出态、输入框提示文字没有截图或自动断言；高对比度主题未实测。CI 结果以推送后的 `gate` 为准。
+
+## 106. 明确项目文件夹选择入口（2026-11-28，Asia/Shanghai）
+
+- 用户反馈起步页看不出在哪里选择项目。原入口始终是小字号「更换」，现在在首页上方独立展示「项目文件夹」区域；空状态用主色、至少 44 高的「选择项目文件夹」按钮，并说明选择存放项目文件的文件夹，也可以拖入窗口。
+- 已选状态显示项目短名和可换行的完整路径，按钮改为「更换项目文件夹」。沿用原文件夹选择、拖入、Ctrl+O、自动化 ID 和 Tab 顺序；只改 App 的布局与展示，不改启动、资源策略或持久化格式。
+- 本机配套 `INTEGRATION_TESTS` 发布通过。首次 UI 运行使用仓库内的隔离目录，导致「non-git worktree reports a readable change-summary error」夹具被外层 Git 仓库干扰而失败；证据保留于 `artifacts/project-picker-20261128/ui/`。改用与正式脚本一致的独立临时目录后，完整 WPF 检查 **589/0、退出 0、59.75 秒**，没有修改测试断言；清理结果 `Passed=true / stopped-after-empty-root`。
+- 复验报告与截图：`artifacts/project-picker-20261128/ui-isolated/`。另用全新隔离根执行既有 `--screenshot`，得到 `project-picker-empty.png`，实际 `920×760 / 120 DPI`、启动禁用、无错误；人工查看空状态、深色已选项目及大字号截图，现有检查覆盖 650px 和 150% 下的入口横向可达性。
+- 验证范围：执行了现有门禁的 WPF 阶段，没有运行完整 `scripts/test.ps1`、独立 embedded、模型、集成或浏览器阶段；没有新增测试，也没有模拟原生文件夹对话框点击。证据只支持本次界面展示和现有 WPF 回归，不代表完整发布门禁。
+- 交付：原 `artifacts/preview` 中的 DLL 被仍在运行的 Worker 占用，构建脚本在覆盖前拒绝操作。改用 `& .\scripts\build.ps1 -Output artifacts/preview-project-picker-20261128` 成功生成独立生产包，配套文件哈希、.NET 8 Desktop Runtime x64 和测试钩子排除检查通过；清单如实记录 `SourceDirty=true`。新版入口为该目录的 `Start-AgentLauncher.cmd`；原根入口、桌面快捷方式及后台任务未改动。没有自动打开生产程序。
+
+## 107. 按项目组织并行启动（2026-11-28，Asia/Shanghai）
+
+- 用户明确日常目标为「操作简单，并行运行几个项目」。起步页改为项目列表：顶端「添加项目文件夹」支持多选，每行显示自己的目录、Agent 下拉、更换文件夹和移除；默认空槽不再占据列表，既有自定义配置仍保留。新增项目自动勾选，主按钮「一起启动 N 个」固定在滚动区外。项目添加后收起首次使用说明，保留列表空间。
+- `ProjectLaunchList` 是不访问磁盘的 Core 辅助类；App 先校验全部物理目录，再复核配置修订，一次性应用。新项目优先复用空白项，已有启用但未指定目录的本地配置只补目录、保留 Agent 与所有参数；新行深拷贝匹配类型的本地 profile。重复目录不重复追加，超出六个启用项或保存槽位上限时整批拒绝。配置 schema、资源阈值和 Worker 合同保持原状。
+- 顶层拖入追加项目；一行上拖入单目录只替换该行，多目录仍追加。普通启动继续执行既有命令校验、原子保存、资源准入、工作区准备、预约与进程回执。各行目录足够时不再要求隐藏的全局项目。不同项目分别按自己的 cwd 启动；同仓库的目录仍遵守原 worktree 与占用策略。
+- 工作台顶栏显示项目数，窗格标题显示「项目名 · Agent」；「＋」支持添加项目并启动。已结束且关闭窗格的项目，只有账本全部为已知终态时才让出保存的勾选名额，未知/活动/缺失证据均保留。删除最后一个旧继承项目会清除无用的全局回退；「撤销移除」在共享状态区直接可见，保存被移除项目的实际继承目录，能恢复原身份和参数。
+- 键盘：保持选择项的空格与启动按钮的 Enter；Agent 下拉框的 Enter 提交高亮选择并消费事件，避免 WPF 默认按钮随后误启动。按稳定项目身份过滤选择器，测试不再把下拉模板里的 ToggleButton 当成项目。
+- 模型验证：9 项项目列表检查通过，其中「自定义启用空目录项先补目录」先在旧逻辑 **8/1** 失败，再在修复后 **9/0**；证据 `artifacts/project-list-model-check/configured-placeholder-{red,green}.log`。本机完整原生阶段 **323/0**，包括该模型检查。
+- WPF：首次项目行版本 **593/0、59.92 秒**；截图发现列表增高会把启动按钮挤出窄窗口，随后固定按钮、补删除/撤销/名额回收检查，复验 **605/0、53.53 秒**。最终补 Enter 消费和收紧已配置标题区后，**606/0、退出 0、52.47 秒**；证据 `artifacts/multi-project-20261128/ui-verified/`，清理 `Passed=true / stopped-after-empty-root`。
+- 真实并行证据：通过实际主按钮启动两个 `Tests --pane-ready` 受控子进程，释放标记创建前两者同时存活，分别报告「前端项目」「接口项目」的实际 cwd 和精确 argv，SourceSlotId 与两个工作台窗格一致；随后均取得 Finished/0 且旧队列不变。报告 `ui-verified/parallel-projects.json`、起步页/工作台截图 `parallel-projects-{start,running}.png`，650×700、150% 下固定按钮截图 `parallel-projects-start-650-150.png`。此证据不等同于真实 CLI 登录、模型推理或长稳测试。
+- 生产交付：`& .\scripts\build.ps1 -Output artifacts/preview-projects` 通过，配套文件哈希、运行时及无测试钩子检查通过，清单记录 `SourceDirty=true`。入口 `artifacts/preview-projects/Start-AgentLauncher.cmd`。原预览仍有 Worker 使用，故没有覆盖原包、停止生产任务或改写真实用户配置。
+- 完整门禁：`scripts/test.ps1 -RuntimeDirectory artifacts/multi-project-gate-20261128` 无 Skip、退出 **0**；终端模型 **20/0**、ManualRelay **16/0**、原生 **323/0**、同步评审 **6/0**、修复 **36/0**，准入/队列/真实六窗格/本机集成/远程夹具均无失败，同步可靠性 **12/0**；门禁 WPF **596/0**、embedded `Passed=true`、原型 **5/0**、Omp 守卫 **6/0**、浏览器五项 PASS。日志 `artifacts/multi-project-20261128/gate.log`，独立证据副本 `gate-evidence/`。该门禁在其开始时冻结的配套运行目录上执行；之后新增的九项撤销/名额回收断言，以及最后的 Enter 与标题区调整，另由上面的最终 **606/0** WPF 覆盖，没有将早期门禁数字当作最终 App 的全门禁结果。没有执行真实 VPS 网络、CLI 登录推理、长稳或混合 DPI 硬件验收；未提交或推送 CI。
+
+
+## 108. 外部终端与内存争用实用性复核（2026-11-28，Asia/Shanghai）
+
+- 用户确认改用独立 Windows Terminal。恢复本机启动、单项追加、重试、队列与远程挂接的统一外部路由；成功后留在项目列表，按原 attempt 打开已存在的终端，缺失窗口不以重启代替恢复。设置恢复模式/Terminal 路径选择；新配置默认外部，既有偏好保留，可用一次性 `--external-terminal` 启动参数保存本次用户选择。桌面新包另行验证，不覆盖占用中的旧包。
+- 两路独立审查确认并修复：假停止（只断管道却显示退出）、非终态映射为退出、运行记录入口隐藏、子集启动被无关坏配置阻挡、本地残留 RemoteDirectory 绕过去重与 profile 继承。运行列表对 Unknown/Disconnected/Exited/Reattaching 保留占用；内嵌按钮改为发送 Ctrl+C 的「中断」，不伪造终态。已运行槽位从批量/单项候选中排除，目录/Agent/profile 修改在中央编辑边界原子拒绝。
+- 只读现场核对：生产账本 6 个 Started 均按 PID+ProcessTime 确认真存活。六组当时私有物理内存合计约 1156 MiB、commit 3079 MiB；15.19 GiB 机器可用 RAM 从 3.02 GiB 降至 1.19 GiB，后续 0.63 GiB。BMS-Z/Omp 最近工具拒绝明确来自整机可用内存不足，该组历史峰值 938 MiB/2048 MiB；不能归因于单项 2 GiB 上限，也不能声称关掉 Agent 就能消除全机压力。未终止真实进程、未调整运行中 Job、未读取提示或对话。
+- 内存修复：保留每项/池剩余量及物理/提交保底；系统增长余量固定 512 MiB，消除提高 Job 上限反而提高整机工具门槛的耦合。Core 提供稳定压力分类，IPC 即时返回；Omp 扩展仅对真实压力每约 500ms 新查询，单次最多 8 秒，并发调用共享等待、超时后 8 秒冷却。读数/IPC 不明立即拒绝，`wait` 工具豁免，agent_end/session_shutdown 清理 socket/计时器，新 generation 拒绝旧结果。
+- 边界：短等吸收瞬时争用，不是跨工具执行期的内存预约；不能保证整个任意大小批次总等待不超过 8 秒。持续低于系统保底仍拒绝。新规则只随新启动的完整配套包加载，既有会话不会热升级。用户须释放其他程序占用，或把更多任务放到另一台有空闲资源的机器，不能靠取消保护制造可用内存。
+- 参考：Windows Terminal 官方命令/窗格身份文档；Omp v18.20.0 扩展生命周期与 emitToolCall 取消机制；p-queue 的有界并发/取消模式。没有引入第三方包。
+- 最终组合验证：原生 **326/0**、同步评审 **6/0**、修复 **36/0**；准入、启动队列、真实六窗格、完整本机集成、远程执行/启动夹具均无失败，同步可靠性 **12/0**。原始 `scripts/test.ps1` 在 WPF 阶段因旧夹具未从实际打开的管理页返回首页而失败，没有记为 full gate 退出 0。修正夹具使用可见返回按钮、各套件保存恢复页面状态后，用最终 App 配套运行目录 `artifacts/terminal-memory-verified-runtime` 重跑 WPF **644/0、55.313 秒、退出 0**；未放宽 30 秒无进度/90 秒总限。独立 embedded **Passed=true**（同标签恢复、中文 ACK、历史搜索/复制、退出后回看/缩放、宿主退出）。Node **17/0**（原型 5、内存守护 12），浏览器 **5 项通过**。证据均在 `artifacts/terminal-memory-20261128/`：`gate.log`、`ui-final/`、`final-ui.log`、`embedded-final.json`、`node.log`、`browser.log`。未验证真实 CLI 模型登录、长期运行或真实 VPS。
+- 生产交付：`scripts/build.ps1 -Output artifacts/preview-terminal-memory` 通过，20 个配套文件哈希、.NET 8 Desktop Runtime 与生产无测试钩子验证通过；旧包保留。桌面 `多 Agent 启动器.lnk` 已经由 `use-validated-preview.ps1` 验证并替换到该目录。启动新 App 通过 `--external-terminal` 保存用户偏好，核对 `EmbeddedTerminal=false` 且 Draft JSON 完全保持，证据 `delivery.json`。没有停止用户已有任务，新资源等待规则不热升级旧会话。
+- 独立复核：代码通道 **APPROVE**；架构 **WATCH**，剩余边界为采样不是执行期内存预约、已有会话不能热升级、持续整机低内存仍须释放占用。合并评审结论 **COMMENT**。未提交或推送源码。
+
+## 109. 连续操作与故障恢复复核（2026-11-28，Asia/Shanghai）
+
+- 连续启动：启动中刷新曾把项目行子控件的 `IsEnabled` 固定为 false，完成后只解锁父容器。现在忙碌状态切换会重新计算行操作，空闲项目恢复目录、Agent、高级设置、启动与移除；运行项目保留身份锁与原终端入口。
+- 监控故障：错误响应或不完整快照不能证明缺失尝试已经结束。保留上次已知非终态条目并阻止新启动，仍显示其运行占用和禁止编辑；响应中明确给出的终态可以释放对应项目。完整快照恢复后正常更新。
+- 文件夹选择：添加去重与「添加并启动」采用相同本地路径比较规则，兼容大小写、正反斜杠与末尾斜杠。已有项目复用原 ID/参数，不再被误报成已在运行或漏掉待启动项。
+- 内存提示：Worker 的失败采样不能证明 Omp 的八秒等待已结束。新收据明确是内存检查结果；兼容旧标记，首页和管理页统一提供「复制核对提示」。提示要求先核对原终端，禁止重发仍在等待中的步骤；只对明确执行前被拒绝且尚未执行的步骤允许一次串行重试。点击前再次核对尝试与监控状态，已恢复或已结束时撤回旧操作。没有新增自动重放，也没有放宽内存保护。
+- 混合终端：从管理页打开既有内嵌终端会恢复可见工作台并复用原连接。外部重新挂接的工作 Shell 不复用旧标签页/窗格编号；持久化引用绑定 attempt、batch 和计划摘要，定位批次窗口后提示手选工作 Shell 标签页。旧内嵌缓存和宿主记录不遮挡新的外部挂接；不把工作 Shell 描述成恢复原 Agent 对话。
+- 挂接确认：监控器授权后移走旧 claim，外部提交最多等待八秒取得新的 Worker claim，才更新引用和清理旧视图。已有 claim 禁止再次提交；非零退出、超时或引用保存失败保留旧记录，不自动重放。反向切回内嵌模式须匹配新宿主 PID、启动时间及存活状态才撤销外部引用。未确认时提示先核对现有终端，避免误导用户重复提交。
+- 完整回归：`scripts/test.ps1` 不带 Skip 在冻结运行目录 `artifacts/stability-usability-runtime-20261128` 完整返回；原生 **332/0**、修复 **36/0**、同步评审 **6/0**、终端模型 **20/0**、ManualRelay **16/0**。准入、队列、真实 Terminal 六窗格、本机集成、远程执行/启动夹具均无失败，同步可靠性 **12/0**；WPF **667/0、53.799 秒**，embedded `Passed=true`，Node **17/0**、浏览器五项 PASS。证据 `artifacts/stability-usability-20261128/gate.log`、`gate-result.json`、`ui/`、`embedded-ui.json`。
+- 最终差异补验：完整门禁开始后将外部挂接的进程退出判断改为新 claim 确认，并修正未确认时的提示；与冻结源码的四文件差异保存在 `final-source-delta.json`，未将早期门禁冒充最终源码全门禁。最终配套运行目录 `artifacts/stability-usability-final-runtime` 的挂接成功/拒绝/保存失败/超时 **4/0**、远程执行夹具 **6/0**、WPF **667/0、63.915 秒、退出 0**、embedded **Passed=true**。UI 清理为 `stopped-after-empty-root`，管理页返回保留原客户端、中文 ACK、历史回看与退出宿主均通过；证据 `final-runtime.log`、`final-remote.json`、`final-ui.log`、`ui-final/`、`embedded-final.json`。没有放宽 30 秒无进度或 90 秒总时限。
+- 交付与边界：生产包 `artifacts/preview-stability-20261128` 的 20 个配套文件、哈希、.NET 8 Desktop Runtime 和无测试钩子检查通过，桌面「多 Agent 启动器」已替换到该包，读回验证在 `delivery.json`；`SourceDirty=true` 如实记录未提交源码。测试前后正式 configuration/tasks/control 六个主/备份路径的存在状态和哈希一致。独立代码复核 **APPROVE**，架构 **WATCH**：采样不是跨客户端资源预约，持续整机低内存仍会拒绝新增工具，旧会话不会热升级。本轮没有真实 CLI 登录推理、长稳或真实 VPS 验收；独立 WT 进程退出探针受环境拒绝访问限制，不作为已通过证据，实际新领取策略不再依赖该退出行为。未提交或推送源码。
+
+## 110. 首页入口收敛与启动生命周期复核（2026-11-28，Asia/Shanghai）
+
+- 用户明确反馈「页面入口太多，不知道该点哪里」。首页合并为一个项目卡片，顶端「＋ 添加项目」，项目行保留勾选标记与 Agent 选择；更换目录、程序参数、移除收进「⋯」项目设置。删除每行的竞争启动按钮，统一用固定底栏「启动所选 N 个项目」。待启动项目在上，运行中的项目单独在下，运行项只提供打开原终端和必要的故障核对入口。
+- 队列与普通启动：队列的计划身份是 TaskId，原项目身份来自冻结 TaskRun.SourceSlotId。现在通过完整 AttemptIdentity 匹配控制记录，禁止重复启动或编辑正在运行的原项目；提交中四个启动入口互斥。刚提交但快照尚未到达、失败或不完整快照时，冻结的非终态 TaskRun 保留占用。完整成功快照中身份匹配的明确终态可立即解锁，无须执行暂停队列；其他批次终态不能解锁。快速入队只捕获待启动子集，隐藏运行项的旧 CLI 路径失效不再阻止健康项目入队。
+- 生命周期：远程续接从帮助探测开始、工作台追加/重启从准备开始，均由唯一 launchTask/CTS 跟踪；首次异步继续前登记所有权。关闭会取消并等待收尾，延迟返回不能重新打开对话框或提交新进程。聚焦 Windows Terminal 仅恢复最小化窗口，已最大化窗口保持布局。
+- Worker 身份：pane、embedded-pane 和重新挂接仅在成功取得独占 claim 后写 runner-entered.json，重复 Worker 不再覆盖原宿主身份。新记录包含 PID 与创建时间，检测 PID 复用，同时兼容旧记录。回归验证重复领取不覆盖回执和身份、重新挂接保留原身份。
+- 内嵌协议：尺寸字段必须为可表示为 Int32 的 JSON 数字，拒绝字符串、对象、数组、null、布尔、分数和溢出数；连接级异常不终止宿主监听。模型覆盖 14 个非法尺寸，真实命名管道检查发送非法 resize 后由原视图重连原宿主和原 Agent，并验证输入 ACK。内置 UI 正常发送合法尺寸，这项是异常连接恢复修复。
+- 原生与集成验证：`scripts/test.ps1` 在冻结运行目录 `artifacts/stability-home-runtime-20261128` 上执行，终端模型 **21/0**（其中一项涵盖 14 个非法尺寸）、ManualRelay **16/0**、原生 **332/0**、同步评审 **6/0**、修复 **37/0**；准入、队列、真实 Terminal 六窗格、本机集成、远程执行/启动夹具均无失败，同步可靠性 **12/0**。门禁在 WPF 新夹具等待探测时失败，没有记为 full gate 成功。原因是夹具使用当前不支持远程续接 flags 的 Codex，被产品正确提前拒绝；改用受支持的 Claude，并保留原三秒等待边界。失败报告 `artifacts/stability-home-20261128/ui/ui-exception.json` 和 `gate-result.json`，该目录旧 `ui-checks.json` 不是本次成功证据。
+- 最终界面验证：冻结门禁后四个 App 文件差异记录于 `final-source-delta.json`，包括暂停队列终态解锁及测试夹具调整。最终配套运行目录 `artifacts/stability-home-final-runtime` 上完整 WPF **692/0、退出 0、57.072 秒**；30 秒无进度/90 秒总限未变。真实双项目经主按钮同时启动，cwd/argv/结束回执正确，检查运行项不重复出现在待启动列表。embedded **Passed=true**，含 `MalformedResizeRecovery=true`、原宿主/Agent 身份、中文 ACK、回看/搜索/复制及退出宿主；此阶段总限仍为 60 秒。Node **17/0**、浏览器五项 PASS。证据 `final-ui.log`、`final-result.json`、`ui-final/`、`embedded-final.json`、`node.log`、`browser.log`；人工查看双项目启动/运行及 650×700、150% 字号截图。
+- 独立复核：代码通道 **APPROVE**、架构 **CLEAR（本轮范围）**。内存采样仍不是跨工具执行期预约，持续整机低内存仍会阻止新增工具；本轮没有真实 CLI 登录推理、长稳或真实 VPS 验收，没有旧版失败对照运行。旧会话不热升级，未提交或推送源码。
+- 交付：`scripts/build.ps1 -Output artifacts/preview-simple-stable-20261128` 通过，20 个配套文件哈希、.NET 8 Desktop Runtime x64 与生产无测试钩子检查通过；桌面「多 Agent 启动器」已替换至该目录的 `Start-AgentLauncher.cmd`，读回目标/工作目录/参数一致。`delivery.json` 记录 `SourceDirty=true`、最终受测源码差异为零，正式 configuration/tasks/control 六个主/备份路径存在状态及哈希均未变化。没有自动打开生产 App 或停止已有任务。
+- 测试清理：最终 WPF 自带清理通过；首次异常退出遗留的隔离 custody，经核对 test root、BootId、PID/创建时间与本轮测试 Worker 路径，并持有空 root Job 句柄再次核验后停止。证据 `failed-ui-cleanup.json`；两个测试运行目录的相关进程复查为零（`test-processes-after.json`），未结束任何生产进程。
+
+## 111. 项目操作与状态反馈改进（2026-11-28，Asia/Shanghai）
+
+- 勾选数量：原主按钮以“就绪且勾选”的数量显示，但启动条件要求所有勾选项就绪。两个项目已勾选、其中一个程序失效时会显示「启动所选 1 个」却不能启动；现在数量始终对应全部待启动勾选项，单独显示需处理的项目数及原因。正在运行的项目仍排除在本次启动之外，启动保护和程序校验不变。
+- 状态可见：已保存的队列尝试在监控记录尚未到达或暂不可用时，原项目因保留占用被隐藏，运行区又没有记录，导致首页看不到该项目。现补「状态待确认」项目行，保留原占用，提供既有「原因与恢复」入口；不提供虚构的终端操作、不派发新任务。活动记录到达后替换占位，完整且身份匹配的明确终态恢复待启动行。
+- 操作连续性：命令检查结束会重新生成项目行，原先编辑后的同步焦点恢复会被第二次异步重绘抹掉。现由项目行自身捕获并恢复控件身份；用户已转去添加项目等外部控件时不抢回焦点。Tab 采用每行局部导航，按勾选、Agent、项目设置、下一项目移动，避免先跳到底部启动按钮。
+- 文件夹与版面：首页单文件夹落到项目行上曾替换目录，落到空白处却追加。现首页拖入统一添加，更换目录从明确的项目设置操作进入。待启动、运行和待确认项目的长路径均单行省略并保留完整提示；已配置时收起重复步骤说明，保留项目与主启动按钮的空间。
+- 验证：本轮仅修改 App 交互与反馈。第一轮 WPF 在旧 TabIndex 静态断言失败，旧断言把所有勾选框放在下拉框前，已更新为每行局部导航；新增实际 `MoveFocus` 检查仍保持真实操作。第二轮在已有的原生窗口缩放检查失败：请求 650×700，实际仍为 1040×800。未改该检查或两秒时限，同一配套构建另用全新隔离根复跑，完整 WPF **708/0、退出 0、69.955 秒**（90 秒总限及 30 秒无进度限保持）；embedded **Passed=true**，含原会话重连、中文 ACK、坏帧恢复、回看与退出宿主。新增 16 项 UI 断言覆盖焦点、真实 Tab 移动、计数、待确认占位、恢复入口不派发与身份确认后替换。人工查看普通及 650×700/150% 字号截图。
+- 证据与范围：最终配套运行目录 `artifacts/usability-flow-verified-runtime`；报告 `artifacts/usability-flow-20261128/ui-final-verified/`、`embedded-final.json`、`final-result.json`。前两次失败分别保留在 `ui-first-tab-order/` 和 `ui-verified/`，不记为通过；第二次原生尺寸时序问题仅记录为单次未重现，没有声称已修复。未重跑完整原生/集成/浏览器门禁，也没有实际鼠标拖放自动化或下拉弹出期间的重绘验收；首页拖入事件统一接到既有批量添加流程，已有真实双项目启动和添加保护回归通过。未验证真实 CLI 登录推理、真实 VPS 或长稳。
+- 交付与清理：生产包 `artifacts/preview-usability-flow-20261128` 构建及 20 个配套文件哈希、.NET 8 Desktop Runtime、无测试钩子检查通过；桌面快捷方式已替换并读回。`delivery.json` 记录生产 configuration/tasks/control 六个主/备份路径存在状态与哈希一致、最终受测源码差异为零，`SourceDirty=true` 如实保留。首次失败测试遗留 custody 在核对隔离根、启动身份、Worker 路径并证明 root Job 无成员后停止，证据 `failed-ui-cleanup.json`；最终两个测试运行目录相关进程数为零。没有停止生产任务、自动打开生产 App、提交或推送代码。
+
+## 112. 项目弹出菜单稳定性与现场任务停止（2026-11-28，Asia/Shanghai）
+
+- 修复后台程序检查完成时重建项目行，导致已打开的 Agent 下拉框和项目设置菜单消失。仅当草稿引用、行身份、可编辑状态保持一致时延迟普通重绘；弹出关闭后调度重绘。目录失效、忙碌、只读和运行占用变化仍立即更新保护，旧弹出不构成启动授权。
+- 先在 `artifacts/project-popup-20261128/ui-red/` 复现：517 项后在保持下拉框断言失败。新增九项检查覆盖下拉/菜单存活、刷新后的选择、目录删除立即禁启动、关闭后重绘与焦点、移除和编辑保护。最终 WPF **717/0，退出 0，56.900 秒**，embedded **Passed=true**。证据 `ui-final/`、`embedded-final.json`、`final-result.json` 与源码哈希；本段是关闭规则变更前的独立证据。
+- 当时交付 `artifacts/preview-project-popup-20261128`，20 个配套文件哈希、生产无测试钩子、运行时和桌面快捷方式读回通过，受测源码无漂移。
+- 用户随后明确要求不再保留运行任务。现场五个本机 Codex/Claude/Omp 尝试已按各自受管 Job 停止，事前核对 BootId、PID/创建时间与任务/root Job 归属，保持句柄直至排空。`artifacts/project-popup-20261128/stop-result.json` 记录 **Stopped=5、全部 Settled/Finished、退出码 130、任务与 root Job 均无成员**。没有按程序名批量结束进程；项目文件、worktree、configuration/tasks 主备份未改。control 主备份因授权停止而正常更新。
+
+## 113. 关闭启动器结束全部任务、关闭终端结束该任务（2026-11-28，Asia/Shanghai）
+
+- 用户明确确认两种关闭都应停止任务，替代旧版“关闭配置窗口保留运行”的约定。主窗口 X / Alt+F4 / 托盘退出先停止队列派发、取消并等待准备收尾，再请求全部 Agent 停止，核实后退出；项目终端的明确关闭只停止对应尝试。停止失败保留可操作窗口与原因。最小化、显式后台、导航、管道断连不触发停止。文件、worktree、配置、等待项和历史保留。
+- Worker 持久化停止意图后核对 Job / attempt 身份，等待创建事务与全部后代结束；Pending 撤销，迟到 begin/resume/reattach 拒绝，重复停止幂等。账本升级 schema 4，旧监控器能力不匹配时不声称成功。外置终端的已领取 Runner 先写绑定 attempt/digest 的收件记录，监控器故障后仍可继续核对；Ctrl+C 仍只中断。API 默认 30 秒期限，无法确认保留停止意图与占用。
+- 远端要求 Linux Python 3 的 pidfd 与 child-subreaper 支持，缺少能力先拒绝启动。启动与停止墓碑使用同一锁；监督器绑定 attempt、PID、创建 ticks 与 boot_id，保持监督直到包括清空环境和孤儿工具在内的所有后代排空，原子发布回收证据。正常 SSH 退出和显式停止都必须获得回收证据后才终结/清理同步；SSH 非 255 也不自动代表完成。旧协议、断网、监督器丢失、身份不符均拒绝虚构终态。重新挂接不能匹配新 Shell 自身。
+- 界面先红后绿：停止等待断言在红测 497 项后失败；绿测 WPF **729/0，59.647 秒，退出 0**，embedded **Passed=true**。真实 `--embedded-stage close-window` 验证 App 退出 0、原 PID/创建身份已退出、Finished 回执、Settled 账本。证据 `artifacts/close-stops-20261128/ui-red/`、`ui-green/`、`embedded-final.json`、`close-ui-green.json`。原 30 秒无进度 / 90 秒总限、60 秒 embedded 限未变。
+- 独立复核第一轮发现并修复三处问题：普通远端完成路径绕过回收证据、坏停止收件阻塞其他尝试、挂接探活匹配自身。补 Windows 实际孤儿进程与同步调用回归、坏收件先停止另一项、Linux 无原任务/探活后消失拒挂接。修正后定向 **停止 11/0、远程执行 6/0、远程启动 7/0、同步可靠性 12/0**；实际 WSL Ubuntu / Python 3.12.3 协议 **11/0**，包含 clean-env、孤儿进程、Ctrl+C、boot 不符、监督器异常和 20 次并发启动/停止。WSL 直接执行生成的协议，不等于真实 SSH / su / systemd / VPS 验收。
+- 中间完整门禁退出 1：679.123 秒，原生/修复/停止/准入/队列/六窗格已通过，集成仅 UX12 custody 恢复失败。失败尝试无停止意图/收件，原夹具 4500 ms 自然结束会与重启采样竞争。改用明确 release 闸门，保留占用断言并增加创建身份仍存活检查；新全门禁负责覆盖。`gate.log`、`gate-result.json`、`gate-failed-integration/` 保留失败证据，不计最终通过。另一次定向测试受 Win32 1455 影响，串行重跑 11/11；未改系统配置。
+- 第一轮修正复核 I1/I2/I3 全部 ADDRESSED，无新增问题。下一轮完整门禁在原生 **331/1、172.219 秒** 停止，R24 旧测试仍期待未核实的 SSH 退出触发同步清理；生产路径已先核实。仅更新该测试，覆盖未核实/证据匹配/证据缺失等六种清理情形，保留未知保护；`gate-final.log` 和 `gate-final-result.json` 记录此失败且源码无漂移。该单项修正后原生 **332/0**，定向及整体复核均 Approved。后续 `gate-final2` 仍在原生 **331/1、177.826 秒** 停止：ACC-R07 实时内存保护端点在预期 Ready 时拒绝，原失败消息未记录返回码，不能确定失败瞬间根因；后续只读采样可用物理内存最低约 90 MiB（低于该守卫所需 512 MiB），另一次约 301 MiB，说明实时系统压力显著波动。同源码刚在单独原生通过。本轮未改保护阈值或测试断言，保留日志并用同源码复跑完整门禁。同源码完整复跑 `gate-final3` 的原始 `scripts/test.ps1` **退出 0，872.789 秒**，未跳过阶段：原生 **332/0**、同步评审 **6/0**、修复 **37/0**、停止 **11/0**，准入/队列/真实 Terminal 六窗格/本机集成/远程执行与启动全部通过，同步可靠性 **12/0**；WPF **729/0、57.646 秒**，embedded 与真实 close-window 均 Passed=true（原 PID 消失、Finished/Settled、App exit0），Node **5+12/0**、浏览器五项 PASS。测试期间另一路修改 `MainWindow.Simple.cs` 与测试 `Program.cs`，所以 `gate-final3-result.json` 如实标记源码漂移，不能代表当前工作区整体通过；原始测试退出码仍为 0。工作区修改保留，交付使用 `artifacts/close-stops-20261128/frozen-source`，其中 **179 个生产/构建文件**与测试开始哈希完全一致，运行时文件另有哈希快照。`verified-snapshot-result.json` 记录受测快照通过，`gate-final3-ui/`、`gate-final3-embedded-ui.json`、`gate-final3-close-ui.json` 保留本轮证据。
+- 交付：从上述受测生产快照运行原 `scripts/build.ps1`，生成 `artifacts/preview-close-stops-20261128`。20 个配套文件哈希、.NET 8 Desktop Runtime x64、生产无测试钩子检查通过；`D:\Desktop\多 Agent 启动器.lnk` 已更新为该包 `Start-AgentLauncher.cmd`，目标/目录/空参数读回一致。`delivery.json` 记录 `ChangedFrozenProductionSources=0`、`ConcurrentWorkspaceChanges=2`、`SourceDirty=true`；授权停止后的 production configuration/tasks/control 六个主备份状态/哈希保持一致。未自动启动生产 App。
+- 收尾：最终 WPF custody 在持有空 root Job、核对启动身份后清理，`gate-final3-ui/ui-fixture-cleanup.json` Passed=true；红测残留也经身份核对清理，`failed-ui-cleanup.json`。本轮 close-stops/stop-backend 运行目录进程读回无残留。独立 App、后端两轮修正与最终整体复核均 Approved，报告归档 `artifacts/close-stops-20261128/review/`。旧 monitor/调用方取消/30 秒期限缺少专门模拟用例，作为已披露覆盖限制保留。
+- 边界：未执行真实 CLI 登录推理、真实 VPS、长稳或远端 CI；本轮不宣称稳定发布。独立 `scripts/test-lifecycle.ps1` 仅同步 CLOSE 预期，未执行整份旧脚本；真实关闭、重连与故障保护由新专项及完整门禁覆盖。未提交或推送源码。
+
+### 114. 本机范围与剩余问题收尾（2026-11-29，验证进行中）
+
+- 用户明确移除 VPS Agent：删除远程管理、同步、维护升级、位置选择、重新挂接及相关后台轮询。旧远程配置和未知历史保留为只读，不能转换为本机任务，不能由停止全部操作触发远端请求。历史 VPS 验收退出当前范围，不计为通过或新阻塞。
+- 领取记录改为 schema 5：账本内最多 1200 条热记录，完整重复执行防线保存在每段最多 200 条／128 KiB 的不可变哈希链；先发布归档，再原子提交账本头和新预约，保存失败回滚内存。实际任务尝试仍有 1000 条活动存储上限，需显式归档已结束历史。专项 12/0，包含文件共享锁造成的真实保存失败、重启、损坏链、旧任务快照不能重放。证据 `artifacts/remaining-20261129/claims-final.log`；最终源码整体结果另记。
+- 停止协议补齐真实管道中的旧能力、请求前后取消、返回丢失、身份不符、停止失败及总计 30 秒期限。新增仅本机协议 `managed-stop-local-v2`／`stop-local`，旧监控器即使在能力握手后替换也不能理解成旧的全范围停止。外置关闭回调先核对本机身份再写意图。旧 v1 回归先红 9/2，随后初轮绿 13/0（30,002 ms）；加入监控器替换案例后的最终 14 项待完整门禁验证。真实 Runner 另在授予权限时拒绝旧远程计划，保留旧未知回执。
+- 启动入口统一读取绑定清单哈希的 `artifacts/current-preview.json`，首次迁移／更新中断时留下持久 pending 标记，根入口拒绝静默退回旧包；重新完成选择才解除。快捷方式原始备份和失败回滚保留。真实 PowerShell／快捷方式专项共 7 项通过，覆盖进程硬退出、再次硬退出、失败重试与文件共享锁使回滚失败；证据 `entry-crash-green.log`、`entry-crash-recovery.log`。尚未修改真实桌面入口。
+- 原始 revision 18／13 项任务文件仍未找到。已检查 1380 个候选文件、731 个任务本、18 份会话归档和 6 个 ZIP；无可证明对应原始身份的数据。VSS 查询因非管理员访问受阻，不能据此断言没有快照；生产文件未改写。见 `RECOVERY-20261127.md` 与 `artifacts/remaining-20261129/recovery/`。
+- 主分支 run 46099963547 的五个生命周期失败定位为测试使用写互斥读取观测和定时退出夹具竞态，已改为明确 ready/release 和精确身份清理，原五项在本次集成通过。独立生命周期脚本进一步用保留句柄的内核映像查询替代可能为空的 MainModule；20 次实测出现 1 次 MainModule 空、内核查询 20/20 正确。完整 INT/DRAIN/CLOSE/WPF-CRASH/REOPEN/WORKER-EXIT 6/6、退出 0，五份清理记录均通过；证据 `lifecycle-native-image-final.log`，保留精确路径与创建时间核验。
+- 当前实际 CLI 能力检查通过：Omp 19.2.1、Codex 0.172.0、Claude 2.1.332。Omp 根会话与真实子 Agent 的无网络工具守卫均通过压力拒绝、恢复只执行一次、并发上限 1 和存储设置不变。脚本允许显式期望版本，默认 18.20.0 仍拒绝新版；未把版本字符串替换当作兼容证据。见 `local-capabilities.json`、`omp-19.2.1-validation.json`。
+- 初次完整门禁 340/1：仅当前新增 Antigravity 与旧三项目录断言不一致；保留该工作区新增并同步颜色与目录验证。后续 WPF 已通过 11 条本机退役检查、3 条持久身份重试显示检查和窗口位置／托盘检查，接着因更多菜单分组后旧测试只遍历一级菜单失败；已改为遍历真实可见子菜单，保留命令与窗口打开断言，等待整体复验。
+- 第一次 Omp 20 秒校准在真实资源判定 Allow 后因测试 driver 未传 AgentId 被拒绝（未启动负载，清理通过）；测试厂补齐真实 Omp 身份，不改资源门限、轮次或时间。尚不能宣称当前版本三轮 30 分钟长稳通过。
+- 当前 shell 访问 GitHub API 报 socket 权限拒绝，远端 CI 未验证。物理多屏 DPI、Narrator 和中文输入法人机验收仍未执行，不能由自动检查推导通过。生产包／真实入口交付与最终源码门禁结果待本节补录。
+- 后续复验：`stable-ui/ui-checks.json` 完整 WPF **656/0，退出 0，54.160 秒**，包括窗口位置／托盘和本机工作流；`local-final.log` 本机边界 **7/0**，包含新旧监控器拒绝均不覆盖原远程回执；`gate2.log` 停止 API **14/0**。修正 Soak 身份后双 driver 的 20 秒校准已通过，`AgentLauncher-tests-calibration-6bbcb6b1feb3404c8c78c5257325997e/soak-output-20261129-001754-a0594e/soak-result.json` 为 calibration-completed、cleanup.verified=true；不计为长稳通过。上述证据目录均位于 `artifacts/remaining-20261129/`。

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import memoryGuard, { checkMemory, restrictConcurrency } from "../src/AgentLauncher.Windows/omp-memory-guard.mjs";
+import memoryGuard, { checkMemory, createMemoryGate, restrictConcurrency } from "../src/AgentLauncher.Windows/omp-memory-guard.mjs";
 
 const pipe = "AgentLauncher-memory-" + "a".repeat(32);
 function transport(send) {
@@ -33,7 +33,14 @@ test("ACC-R07 missing endpoint, closed peer, malformed and oversized responses b
 });
 test("ACC-R07 a silent endpoint has a bounded wait", async () => {
     const start = Date.now();
-    assert.equal((await checkMemory(pipe, transport(() => {}))).allowed, false);
+    let destroyed = false;
+    const connect = transport(() => {});
+    assert.equal((await checkMemory(pipe, () => {
+        const socket = connect();
+        socket.destroy = () => { destroyed = true; };
+        return socket;
+    })).allowed, false);
+    assert.equal(destroyed, true, "timed-out socket remained open");
     assert.ok(Date.now() - start < 3000);
 });
 test("ACC-R07 scheduler cap preserves a user's lower concurrency and does not touch async jobs", () => {
@@ -72,8 +79,8 @@ test("ACC-R07 extension load announces a 0x02 hello before tool_call registratio
             queueMicrotask(() => socket.emit("connect"));
             return socket;
         });
-        assert.deepEqual(registered.map(entry => entry.name), ["tool_call"]);
-        assert.equal(typeof registered[0].handler, "function");
+        assert.deepEqual(registered.map(entry => entry.name), ["agent_start", "agent_end", "session_shutdown", "tool_call"]);
+        assert.equal(typeof registered.find(entry => entry.name === "tool_call").handler, "function");
         await new Promise(resolve => setTimeout(resolve, 20));
         assert.deepEqual(requests, [Buffer.from([2])]);
     } finally {
@@ -96,11 +103,145 @@ test("ACC-R07 a failed 0x02 hello retries once and never blocks tool_call regist
             queueMicrotask(() => socket.emit("connect"));
             return socket;
         });
-        assert.deepEqual(registered, ["tool_call"]);
+        assert.deepEqual(registered, ["agent_start", "agent_end", "session_shutdown", "tool_call"]);
         await new Promise(resolve => setTimeout(resolve, 20));
         assert.ok(attempts >= 1 && attempts <= 2, `hello attempted ${attempts} times`);
     } finally {
         if (previous === undefined) delete process.env.AGENT_LAUNCHER_MEMORY_PIPE;
         else process.env.AGENT_LAUNCHER_MEMORY_PIPE = previous;
     }
+});
+
+const pressure = { allowed: false, reason: "等待内存余量", code: "SystemPressure", retryable: true };
+const ready = { allowed: true, reason: "内存余量充足", code: "Ready", retryable: false };
+
+test("ACC-R07 temporary pressure rechecks current memory and permits recovery", async () => {
+    let queries = 0;
+    const gate = createMemoryGate(pipe, transport(socket => {
+        queries++;
+        socket.emit("data", JSON.stringify(queries < 3 ? pressure : ready) + "\n");
+    }));
+    const start = performance.now();
+    assert.deepEqual(await gate(), ready);
+    assert.equal(queries, 3);
+    assert.ok(performance.now() - start >= 900, "pressure rechecks were not spaced apart");
+});
+
+test("ACC-R07 persistent pressure shares one deadline and later batch tools do not each wait again", async () => {
+    let queries = 0;
+    let healthy = false;
+    const gate = createMemoryGate(pipe, transport(socket => {
+        queries++;
+        socket.emit("data", JSON.stringify(healthy ? ready : pressure) + "\n");
+    }));
+    const start = performance.now();
+    const first = gate();
+    assert.equal(gate(), first, "concurrent tools did not share the pressure wait");
+    assert.deepEqual(await first, pressure);
+    const elapsed = performance.now() - start;
+    assert.ok(elapsed >= 7800 && elapsed < 9500, `bounded wait took ${elapsed}ms`);
+    assert.ok(queries >= 2 && queries <= 17, `unexpected polling frequency: ${queries}`);
+    const before = queries;
+    for (let i = 0; i < 5; i++) assert.deepEqual(await gate(), pressure);
+    assert.equal(queries, before + 5, "later tools retried during the failure cooldown");
+    healthy = true;
+    assert.deepEqual(await gate(), ready, "cooldown hid fresh recovery");
+});
+
+test("ACC-R07 unavailable IPC and unclassified or unknown readings do not retry", async () => {
+    for (const reply of [undefined, {}, { allowed: false, reason: "old endpoint" },
+        { allowed: false, reason: "unknown reading", code: "ReadingsUnavailable", retryable: false },
+        { allowed: false, reason: "unknown classification", code: "FutureStatus", retryable: true },
+        { allowed: false, reason: "invalid retry type", code: "SystemPressure", retryable: "true" }]) {
+        let queries = 0;
+        const gate = createMemoryGate(pipe, transport(socket => {
+            queries++;
+            if (reply === undefined) socket.emit("error", new Error("endpoint gone"));
+            else socket.emit("data", JSON.stringify(reply) + "\n");
+        }));
+        assert.equal((await gate()).allowed, false);
+        assert.equal(queries, 1, "unavailable or unclassified response was retried");
+    }
+    assert.equal((await createMemoryGate(undefined)()).retryable, false);
+});
+
+function extensionHarness(send, loadRegistry = async () => ({ lookup: () => ({ get: () => 1 }) })) {
+    const previous = process.env.AGENT_LAUNCHER_MEMORY_PIPE;
+    process.env.AGENT_LAUNCHER_MEMORY_PIPE = pipe;
+    const handlers = new Map();
+    const sockets = [];
+    const requests = [];
+    try {
+        memoryGuard({ pi: { settings: {} }, on: (name, handler) => handlers.set(name, handler) }, () => {
+            const socket = new EventEmitter();
+            socket.destroyed = false;
+            socket.destroy = () => { socket.destroyed = true; };
+            socket.setEncoding = () => {};
+            socket.write = request => {
+                requests.push(request[0]);
+                queueMicrotask(() => {
+                    if (request[0] === 2) socket.emit("data", JSON.stringify(ready) + "\n");
+                    else send(socket);
+                });
+            };
+            sockets.push(socket);
+            queueMicrotask(() => socket.emit("connect"));
+            return socket;
+        }, loadRegistry);
+    } finally {
+        if (previous === undefined) delete process.env.AGENT_LAUNCHER_MEMORY_PIPE;
+        else process.env.AGENT_LAUNCHER_MEMORY_PIPE = previous;
+    }
+    return { handlers, sockets, requests };
+}
+
+test("ACC-R07 wait remains available without registry or memory access", async () => {
+    let loaded = 0;
+    const harness = extensionHarness(() => assert.fail("wait queried memory"), () => { loaded++; throw new Error("unsupported host"); });
+    assert.equal(await harness.handlers.get("tool_call")({ toolName: "wait" }), undefined);
+    assert.equal(loaded, 0);
+    assert.ok(!harness.requests.includes(1));
+    harness.handlers.get("session_shutdown")();
+});
+
+test("ACC-R07 agent end cancels polling and a fresh generation can recover", async () => {
+    let notifyQuery;
+    const queried = new Promise(resolve => { notifyQuery = resolve; });
+    let healthy = false;
+    let queries = 0;
+    const harness = extensionHarness(socket => {
+        queries++;
+        socket.emit("data", JSON.stringify(healthy ? ready : pressure) + "\n");
+        notifyQuery();
+    });
+    const first = harness.handlers.get("tool_call")({ toolName: "bash" });
+    await queried;
+    // Let the response enter its delayed retry, then cancel the agent turn.
+    await new Promise(resolve => setTimeout(resolve, 20));
+    harness.handlers.get("agent_end")();
+    healthy = true;
+    harness.handlers.get("agent_start")();
+    assert.deepEqual(await first, { block: true, reason: "本轮工具等待已取消。" });
+    await new Promise(resolve => setTimeout(resolve, 550));
+    assert.equal(queries, 1, "cancelled generation continued polling");
+    assert.equal(await harness.handlers.get("tool_call")({ toolName: "bash" }), undefined);
+    assert.equal(queries, 2, "new generation did not query current memory");
+    assert.ok(harness.sockets.every(socket => socket.destroyed), "completed sockets remain open");
+    harness.handlers.get("session_shutdown")();
+});
+
+test("ACC-R07 shutdown destroys an in-flight socket and rejects a late allow", async () => {
+    let notifyQuery;
+    const queried = new Promise(resolve => { notifyQuery = resolve; });
+    let waiting;
+    const harness = extensionHarness(socket => { waiting = socket; notifyQuery(); });
+    const result = harness.handlers.get("tool_call")({ toolName: "bash" });
+    await queried;
+    harness.handlers.get("session_shutdown")();
+    assert.equal(waiting.destroyed, true, "cancelled socket was not destroyed");
+    waiting.emit("data", JSON.stringify(ready) + "\n");
+    assert.deepEqual(await result, { block: true, reason: "本轮工具等待已取消。" });
+    harness.handlers.get("agent_start")();
+    assert.equal((await harness.handlers.get("tool_call")({ toolName: "bash" })).block, true);
+    assert.equal(harness.requests.filter(value => value === 1).length, 1, "shutdown allowed a later query");
 });

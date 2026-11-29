@@ -27,7 +27,7 @@ public partial class MainWindow
                 {
                     var menu=new ContextMenu{Placement=PlacementMode.MousePoint};
                     var restore=new MenuItem{Header="打开启动器"};restore.Click+=(_,_)=>RestoreBackground();menu.Items.Add(restore);
-                    var exit=new MenuItem{Header="退出并暂停队列"};exit.Click+=(_,_)=>{RestoreBackground();Close();};menu.Items.Add(exit);menu.IsOpen=true;
+                    var exit=new MenuItem{Header="结束任务并退出"};exit.Click+=(_,_)=>{RestoreBackground();Close();};menu.Items.Add(exit);menu.IsOpen=true;
                 });
                 backgroundTimer.Tick+=(_,_)=>{if(showRequest?.WaitOne(0)==true)RestoreBackground();};
                 Closed+=(_,_)=>{backgroundTimer.Stop();backgroundIcon?.Dispose();showRequest?.Dispose();};

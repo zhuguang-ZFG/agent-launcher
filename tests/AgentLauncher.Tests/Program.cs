@@ -4,7 +4,7 @@ using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
-if(args.Length==0||args.Length>0&&args[0] is "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
+if(args.Length==0||args.Length>0&&args[0] is "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--terminal-reattach-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
 {
     try{AgentLauncher.Tests.TestIsolation.Require();}
     catch(Exception error)when(error is not OutOfMemoryException){Console.Error.WriteLine("REFUSED: "+error.Message);return 78;}
@@ -56,7 +56,24 @@ if(args is ["--omp-handshake-checks"])
     void HandshakeTest(string name,Action action){try{action();Console.WriteLine("PASS "+name);}catch(Exception error){handshakeFailures++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
     MemoryAdmissionChecks.RunHandshakeChecks(HandshakeTest,handshakeRoot);return handshakeFailures==0?0:1;
 }
+if(args is ["--terminal-reattach-checks"])
+{
+    var reattachPassed=0;var reattachFailed=0;
+    void ReattachTest(string name,Action action){try{action();reattachPassed++;Console.WriteLine("PASS "+name);}catch(Exception error){reattachFailed++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
+    AgentLauncher.Tests.TerminalReattachChecks.Run(ReattachTest);
+    Console.WriteLine($"RESULT {reattachPassed} passed, {reattachFailed} failed.");return reattachFailed==0?0:1;
+}
 if(args is ["--repair-checks"]) return RepairChecks.Run();
+if(args is ["--task-stop-checks"]) return await TaskStopChecks.RunAsync();
+if(args is ["--local-execution-checks"]) return await AgentLauncher.Tests.LocalExecutionChecks.RunAsync();
+if(args is ["--managed-stop-api-checks"]) return await AgentLauncher.Tests.ManagedStopApiChecks.RunAsync();
+if(args is ["--task-claim-archive-checks"])
+{
+    var archiveFailures=0;
+    AgentLauncher.Tests.TaskClaimArchiveChecks.Run((name,body)=>{try{body();Console.WriteLine("PASS "+name);}catch(Exception error){archiveFailures++;Console.WriteLine("FAIL "+name+": "+error);}},Store.Root);
+    AgentLauncher.Tests.TaskClaimArchiveChecks.RunWorker((name,body)=>{try{body();Console.WriteLine("PASS "+name);}catch(Exception error){archiveFailures++;Console.WriteLine("FAIL "+name+": "+error);}},Store.Root);
+    return archiveFailures==0?0:1;
+}
 if(args is ["--live-startup",var startupAgent]) return await LiveStartupChecks.RunAsync(startupAgent);
 if(args is ["--integration"]) return await Integration.RunAsync();
 if(args is ["--terminal-batch-checks"]) return await Integration.RunAsync(terminalOnly:true);
@@ -102,7 +119,9 @@ if(args.Length>1&&args[0]=="-w"&&Environment.GetEnvironmentVariable("AGENT_LAUNC
     var pane=Array.IndexOf(args,"pane");if(pane<0||pane+1>=args.Length)return 2;
     var attempt=Guid.Parse(args[pane+1]);Directory.CreateDirectory(captureRoot);
     using(var capture=new FileStream(Path.Combine(captureRoot,attempt.ToString("N")+".json"),FileMode.CreateNew))JsonSerializer.Serialize(capture,args);
-    var watch=Stopwatch.StartNew();while(!File.Exists(Path.Combine(captureRoot,attempt.ToString("N")+".release"))){if(watch.Elapsed>TimeSpan.FromSeconds(15))return 3;Thread.Sleep(20);}
+    var immediateExit=int.TryParse(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE_EXIT"),out var terminalFixtureExit);
+    if(immediateExit&&terminalFixtureExit!=0)return terminalFixtureExit;
+    if(!immediateExit){var watch=Stopwatch.StartNew();while(!File.Exists(Path.Combine(captureRoot,attempt.ToString("N")+".release"))){if(watch.Elapsed>TimeSpan.FromSeconds(15))return 3;Thread.Sleep(20);}}
     var claim=Path.Combine(Store.Root,"attempts",attempt.ToString("N"),"claim");Directory.CreateDirectory(Path.GetDirectoryName(claim)!);
     using(var file=new FileStream(claim,FileMode.CreateNew))file.WriteByte(1);
     return 0;
@@ -233,7 +252,7 @@ Test("P01 pagination rejects an admission-state flip between frames",()=>{
 });
 Test("F15 profile switching",()=>{var c=new Configuration();c.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="omp.exe",Arguments=["--omp"]});c.Edit(d=>d.Slots[0].AgentId="codex");Assert(c.Draft.Slots[0].Current.Executable=="","stale executable");c.Edit(d=>d.Slots[0].AgentId="omp");Assert(c.Draft.Slots[0].Current.Arguments[0]=="--omp","lost profile");});
 Test("Agent catalog and pane cap match the supported product surface",()=>{
- Assert(Agents.All.Select(a=>a.Id).SequenceEqual(new[]{"omp","codex","claude"}),"unsupported Agent preset remained selectable");
+ Assert(Agents.All.Select(a=>a.Id).SequenceEqual(new[]{"omp","codex","claude","agy"}),"supported Agent catalog changed unexpectedly");
  Assert(ResourcePolicy.MaxConcurrentAgents==6,"running pane cap changed");
  foreach(var id in new[]{"pi","qoder","kimi","gemini","opencode","hermes","custom"})Assert(Agents.IsKnown(id)&&!Agents.IsSupported(id),"retired identity was not preserved as read-only: "+id);
 });
@@ -370,7 +389,10 @@ Test("ACC-A02 version parsing and bounded probe leave no descendant",()=>{
 });
 Test("G1 Job survives monitor handle close while runner retains ownership",()=>{
  var name=@"Local\AL-survive-"+Guid.NewGuid();using var root=new Job(@"Local\AL-survive-root-"+Guid.NewGuid(),root:true);var job=new Job(name,128*1024*1024);using var runnerHandle=new Job(name,openOnly:true);
- using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--hold","1200"],"exe"),temp,root,job);p.Resume();job.Dispose();using var reopened=new Job(name,openOnly:true);Assert(reopened.Members().Contains(p.Process.Id),"Job lost after monitor close");Assert(p.Process.WaitForExit(4000),"child timeout");
+ var ready=Path.Combine(temp,"survive.ready");var release=Path.Combine(temp,"survive.release");
+ using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--pane-ready",ready,release],"exe"),temp,root,job);p.Resume();
+ try{Assert(SpinWait.SpinUntil(()=>File.Exists(ready),4000),"child readiness timeout");job.Dispose();using var reopened=new Job(name,openOnly:true);Assert(!p.Process.HasExited&&reopened.Members().Contains(p.Process.Id),"Job lost after monitor close");}
+ finally{File.WriteAllText(release,"release");job.Dispose();Assert(p.Process.WaitForExit(4000),"child timeout");}
 });
 Test("G1 CPU cap configured at aggregate root",()=>{using var root=new Job(@"Local\AL-cap-"+Guid.NewGuid(),root:true);var size=Marshal.SizeOf<Native.CpuRate>();var buffer=Marshal.AllocHGlobal(size);try{Native.Check(Native.QueryInformationJobObject(root.Handle,15,buffer,(uint)size,IntPtr.Zero));var rate=Marshal.PtrToStructure<Native.CpuRate>(buffer);Assert(rate.Rate==3500&&(rate.Flags&4)!=0,"CPU cap not configured");}finally{Marshal.FreeHGlobal(buffer);}});
 Test("ACC-R05 reopening an existing root Job does not change CPU limits",()=>{
@@ -435,6 +457,7 @@ Test("F12 portable templates inherit new project without weakening directory pol
  var restored=JsonSerializer.Deserialize<Configuration>(JsonSerializer.Serialize(c,Store.Json),Store.Json)!;Assert(restored.Templates["portable"].IsPortableTemplate&&restored.Draft.Slots[3].RequiresDirectory,"directory binding lost during persistence");
 });
 ResourcePolicyChecks.RunMigration(Test,temp);
+AgentLauncher.Tests.TaskClaimArchiveChecks.Run(Test,temp);
 ResourcePolicyChecks.RunReviewFixes(Test,temp);
 ResourcePolicyChecks.RunDecisions(Test);
 MemoryAdmissionChecks.Run(Test,temp);
@@ -444,8 +467,10 @@ ResourcePolicyChecks.RunPoolAccounting(Test);
 ResourcePolicyChecks.RunAuthorityFixes(Test);
 ConfigurationReviewChecks.Run(Test,temp);
 AgentLauncher.Tests.PaneLayoutChecks.Run(Test);
+AgentLauncher.Tests.TerminalReattachChecks.Run(Test);
 AgentLauncher.Tests.WorkbenchLayoutChecks.Run(Test);
 AgentLauncher.Tests.StartPageSurfaceChecks.Run(Test);
+AgentLauncher.Tests.ProjectLaunchListChecks.Run(Test);
 AgentLauncher.Tests.ThemeTokensChecks.Run(Test);
 AgentLauncher.Tests.TaskChecks.Run(Test,temp);
 AgentLauncher.Tests.TaskUsabilityChecks.Run(Test,temp);

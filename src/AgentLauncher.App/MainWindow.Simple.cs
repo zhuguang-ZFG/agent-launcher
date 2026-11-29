@@ -11,8 +11,9 @@ public partial class MainWindow
 
     private void ChooseSlotDirectory(Guid id)
     {
-        if (busy || readOnly || loading || closeRequested) return;
+        if (!CanEditSlot(id)) return;
         var slot = config.Draft.Slots.Single(s => s.Id == id);
+        if(IsRemoteSlot(slot)){ErrorText.Text=LocalOnlyMessage;return;}
         var picker = new Microsoft.Win32.OpenFolderDialog { Title = "选择此 Agent 的工作目录" };
         var current = string.IsNullOrWhiteSpace(slot.Directory) ? config.Draft.Project : slot.Directory;
         if (Directory.Exists(current)) picker.InitialDirectory = current;
@@ -21,7 +22,8 @@ public partial class MainWindow
 
     private bool SetSlotDirectory(Guid id, string directory)
     {
-        if (busy || readOnly || loading || closeRequested) return false;
+        if (!CanEditSlot(id)) return false;
+        if(IsRemoteSlot(config.Draft.Slots.Single(slot=>slot.Id==id))){ErrorText.Text=LocalOnlyMessage;return false;}
         return Edit(draft => { var slot = draft.Slots.Single(s => s.Id == id); slot.Directory = directory; slot.RequiresDirectory = false; });
     }
 
@@ -59,7 +61,7 @@ public partial class MainWindow
 
     private void DirectoryModeClick(object sender, RoutedEventArgs e)
     {
-        if (busy || readOnly || loading || closeRequested) return;
+        if (!CanEditSlots) return;
         var dialog = CreateDirectoryModeDialog();
         if (dialog.ShowDialog() == true && dialog.Values.TryGetValue("mode", out var mode) && !string.IsNullOrWhiteSpace(mode))
             Edit(draft => draft.DirectoryMode = mode);

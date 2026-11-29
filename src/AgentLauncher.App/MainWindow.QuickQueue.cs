@@ -14,10 +14,11 @@ public partial class MainWindow
     private bool CanQueueQuickLaunch() => !loading && !closeRequested && !busy && !quickQueueImporting && !queuePumping
         && !launchFinalizing && launchCancellation is null && cancelTask.IsCompleted && !readOnly && !commandsChecking
         && taskBook is not null && SaveHealthy && submittedAttempts.Length == 0 && submittedRevision != config.Draft.Revision
-        && validationError.Length == 0 && string.Equals(ProjectPath.Text.Trim(), config.Draft.Project, StringComparison.Ordinal)
-        && config.Draft.Slots.Any(slot => slot.Enabled)
-        && !config.Draft.Slots.Any(slot => slot.Enabled && slot.RemoteHostId.HasValue)
-        && config.Draft.Slots.Where(slot => slot.Enabled).All(slot => (!slot.RequiresDirectory || !string.IsNullOrWhiteSpace(slot.Directory))
+        && config.Draft.Slots.Where(slot => slot.Enabled && !SlotIsRunning(slot.Id)).All(IsSlotReady)
+        && string.Equals(ProjectPath.Text.Trim(), config.Draft.Project, StringComparison.Ordinal)
+        && config.Draft.Slots.Any(slot => slot.Enabled && !SlotIsRunning(slot.Id))
+        && !config.Draft.Slots.Any(slot => slot.Enabled && !SlotIsRunning(slot.Id) && IsRemoteSlot(slot))
+        && config.Draft.Slots.Where(slot => slot.Enabled && !SlotIsRunning(slot.Id)).All(slot => (!slot.RequiresDirectory || !string.IsNullOrWhiteSpace(slot.Directory))
             && (!string.IsNullOrWhiteSpace(slot.Directory) || !string.IsNullOrWhiteSpace(config.Draft.Project)));
 
     private void UpdateQuickQueueButton()
@@ -25,13 +26,13 @@ public partial class MainWindow
         var canQueue = CanQueueQuickLaunch();
         QueueQuickButton.IsEnabled = canQueue;
         var waitingForResources = canQueue && status?.Ok == true
-            && !IsPreviewStale && DecideAdmission(config.Draft, status.Memory, status.Entries, budgets: status.Budgets).Kind == AdmissionKind.Deny;
+            && !IsPreviewStale && DecideAdmission(SelectedLaunchDraft(), status.Memory, status.Entries, budgets: status.Budgets).Kind == AdmissionKind.Deny;
         QueueQuickButton.Content = quickQueueImporting ? "正在加入队列…" : waitingForResources ? "等待资源后启动" : "按资源依次启动";
         QueueQuickButton.Style = (Style)FindResource(waitingForResources ? "PrimaryButton" : "QuietButton");
         QueueQuickButton.ToolTip = QueueQuickButton.IsEnabled ? "将勾选项保存为任务；默认只执行本批次，按并发 1 等待资源。" : taskBook is null ? "任务文件无法读取，请打开「恢复与诊断」。" : LaunchHint.Text;
-        if(config.Draft.Slots.Any(slot=>slot.Enabled&&slot.RemoteHostId.HasValue))
+        if(config.Draft.Slots.Any(slot=>slot.Enabled&&!SlotIsRunning(slot.Id)&&IsRemoteSlot(slot)))
         {
-            QueueQuickButton.ToolTip="队列只支持本机任务。含 VPS 的批次请使用「启动」。";
+            QueueQuickButton.ToolTip=LocalOnlyMessage;
             ToolTipService.SetShowOnDisabled(QueueQuickButton,true);
         }
     }
@@ -45,7 +46,8 @@ public partial class MainWindow
 
     private async Task QueueQuickLaunchAsync()
     {
-        var snapshot = config.Draft.Copy();
+        var snapshot = SelectedLaunchDraft();
+        foreach(var slot in snapshot.Slots.Where(slot=>slot.Enabled))RequireLocalSlot(slot);
         var worktreeRoot = config.WorktreeDirectory;
         quickQueueImporting = true;
         SetBusy(true);
@@ -69,7 +71,7 @@ public partial class MainWindow
                 $"本次勾选 {items.Count} 项：\n{names}\n\n"
                 + $"默认仅执行这 {items.Count} 项，本批次并发为 1；已有 {pending} 个等待项不会由本窗口派发，原并发设置保留。\n\n"
                 + "选择「整个队列」才会同时执行已有等待项，并把全局并发改成 1。\n"
-                + "资源不足会等待。关闭窗口会暂停后续派发，重开后需点「继续执行」。\n"
+                + "资源不足会等待。关闭窗口会结束运行任务并暂停后续派发，重开后需点「继续执行」。\n"
                 + "任务说明需复制到对应终端；程序、参数、目录与资源按当前设置保存。同仓库独立目录仍会创建 worktree。",
                 choices: new() { ["scope"] = [("batch", $"仅本批次 · {items.Count} 项（推荐）"), ("all", $"整个队列 · 新增 {items.Count} 项 + 已有 {pending} 项；全局并发改为 1")] },
                 applyLabel: "确认范围并启动");

@@ -63,7 +63,6 @@ public partial class MainWindow : Window
     {
         public string Key=>HostId==null?"local:"+Id:HostId+":"+Id;
     }
-    private sealed record PlaceChoice(string Key,string Label,Guid? HostId);
     private enum TemplateAction { LastEdited }
     public MainWindow(string[] args)
     {
@@ -100,7 +99,9 @@ public partial class MainWindow : Window
         catch(Exception e)when(e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException)
         {readOnly=true;config=new Configuration();ErrorText.Text="配置无法读取，已禁止覆盖和启动。请在设置中检查配置文件及 .bak 备份。\n"+e.Message;}
         if(configMissing){readOnly=true;ErrorText.Text="配置文件丢失，检测到 .bak 备份。请核对后使用「恢复备份」；当前不会写入配置。";}
-        loading=false;RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();_=GuardAsync(DiscoverCatalogAsync);await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
+        loading=false;
+        if(arguments.Contains("--external-terminal")&&!readOnly&&config.EmbeddedTerminal){config.EmbeddedTerminal=false;QueueSave();await saveTask;}
+        RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();_=GuardAsync(DiscoverCatalogAsync);await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
 #if INTEGRATION_TESTS
         if(arguments is ["--idle-check",var reportPath])
         {
@@ -169,7 +170,10 @@ public partial class MainWindow : Window
         if(rendering||loading||busy||closeRequested)return false;
         if(readOnly){Render();return false;}
         var focusName=Keyboard.FocusedElement is DependencyObject focused&&(Within(focused,SlotList)||Within(focused,RailSlots)||Within(focused,AgentChipPanel))?AutomationProperties.GetName(focused):null;
-        var before=config.Draft;config.Edit(change);TrackMultipaneSlotEdits(before,config.Draft);validationError="";ErrorText.Text="";QueueSave();
+        var before=config.Draft;var changedRunning=false;
+        try{config.Edit(next=>{change(next);changedRunning=RunningProjectIdentityChanged(before,next);if(changedRunning)throw new InvalidOperationException();});}
+        catch(InvalidOperationException)when(changedRunning){ErrorText.Text="项目正在运行，请先结束当前任务，或另加项目；运行配置未更改。";Render();return false;}
+        TrackMultipaneSlotEdits(before,config.Draft);validationError="";ErrorText.Text="";QueueSave();
         // Keeps the rail selection on the edited slot: Render falls back to the first item only for a wholesale draft replacement (template/backup/reload).
         draftEditedByApp=true;Render();
         if(focusName is {Length:>0}&&FindLogical(SlotList).Concat(FindLogical(RailSlots)).Concat(FindLogical(AgentChipPanel)).FirstOrDefault(el=>AutomationProperties.GetName(el)==focusName) is IInputElement target)Keyboard.Focus(target);
@@ -250,7 +254,7 @@ public partial class MainWindow : Window
         rendering=true;
         try
         {
-            ProjectPath.Text=config.Draft.Project;var noProject=string.IsNullOrWhiteSpace(config.Draft.Project);ProjectTitle.Text=MiddleEllipsis(noProject?"还没有选择项目":System.IO.Path.GetFileName(config.Draft.Project.TrimEnd('\\','/')) is {Length:>0} title?title:config.Draft.Project);ProjectTitle.ToolTip=noProject?null:config.Draft.Project;
+            ProjectPath.Text=config.Draft.Project;var noProject=string.IsNullOrWhiteSpace(config.Draft.Project);
             ProjectSwitchText.Text=noProject?"选择项目…":ProjectName(config.Draft.Project);ProjectSwitchButton.ToolTip=noProject?"选择项目或最近项目":config.Draft.Project+"\n点击切换最近项目";
             var ownDirectories=config.Draft.Slots.Count(s=>s.Enabled&&!string.IsNullOrWhiteSpace(s.Directory));
             ProjectGuide.Text=ownDirectories>0?$"已勾选的 {ownDirectories} 项使用下方各自的工作目录；修改此处不会改变它们。":noProject?"从上方选择项目，或把文件夹拖进窗口；本机 CLI 可点「补齐本机 Agent」。":"未单独指定目录的 Agent 使用此项目";
@@ -276,7 +280,7 @@ public partial class MainWindow : Window
             var selectedSlot=selectedSlotId.HasValue?slots.FirstOrDefault(s=>s.Id==selectedSlotId.Value):null;
             selectedSlot??=slots.FirstOrDefault(s=>s.Enabled)??slots.FirstOrDefault();
             selectedSlotId=selectedSlot?.Id;
-            SlotList.Children.Clear();commandLabels.Clear();syncBadges.Clear();
+            SlotList.Children.Clear();commandLabels.Clear();
             if(selectedSlot is {} detailSlot)AddSlot(detailSlot);
             if(selectedSlot is {} shown)DetailTitle.Text=$"{slots.IndexOf(shown)+1:00} · {shown.DisplayName}";else DetailTitle.Text="要一起启动的 Agent";
             RailSlots.Children.Clear();railLabels.Clear();railNames.Clear();railDots.Clear();railSources.Clear();
@@ -352,18 +356,11 @@ public partial class MainWindow : Window
     private AgentChoice[] AgentChoices()=>Agents.All.OrderBy(a=>config.RecentAgents.Contains(a.Id)?0:discoveredInstalls.GetValueOrDefault(a.Id)?.Length>0?1:2).ThenBy(a=>config.RecentAgents.Contains(a.Id)?config.RecentAgents.IndexOf(a.Id):int.MaxValue).Select(a=>new AgentChoice(a.Id,a.Name,a.Name+(discoveredInstalls.TryGetValue(a.Id,out var paths)?paths.Length>0?" · 找到命令":" · 未找到":""))).ToArray();
     private AgentChoice[] ChoicesForSlot(Slot slot)
     {
-        // 运行位置单独选择。Agent 下拉只列当前位置的程序，避免把云端主机混进 CLI 名称。
-        if(slot.RemoteHostId is Guid hostId&&config.RemoteHosts.FirstOrDefault(h=>h.Id==hostId) is {} host)
-        {
-            var ids=host.AvailableAgents.Where(Agents.IsSupported).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            if(!ids.Contains(slot.AgentId))ids.Insert(0,slot.AgentId);
-            return ids.Select(id=>{var agent=Agents.Get(id);var label=Agents.IsSupported(id)?agent.Name:agent.Name+"（已移除，不能启动）";return new AgentChoice(id,agent.Name,label,host.Id);}).ToArray();
-        }
         var choices=AgentChoices().ToList();
         if(!Agents.IsSupported(slot.AgentId))choices.Insert(0,new( slot.AgentId,Agents.Get(slot.AgentId).Name,Agents.Get(slot.AgentId).Name+"（已移除，不能启动）"));
         return choices.ToArray();
     }
-    private static string SelectedKey(Slot slot)=>slot.RemoteHostId is Guid host?host+":"+slot.AgentId:"local:"+slot.AgentId;
+    private static string SelectedKey(Slot slot)=>"local:"+slot.AgentId;
     private AgentChoice[] FilterChoices(IEnumerable<AgentChoice> choices,string? selected)=>choices.Where(a=>a.Key==selected||a.Name.Contains(AgentSearch.Text.Trim(),StringComparison.OrdinalIgnoreCase)).ToArray();
     private void RefreshAgentChoices()
     {
@@ -380,14 +377,9 @@ public partial class MainWindow : Window
         var enabled=CreateSlotToggle(slot,position,false);enabled.Margin=new(16,0,8,0);enabled.MinWidth=28;row.Children.Add(enabled);
         var number=new TextBlock{Text=$"{position:00}",Foreground=(Brush)FindResource("Muted"),FontFamily=new FontFamily("Consolas"),VerticalAlignment=VerticalAlignment.Center,Margin=new(0,0,12,0)};Grid.SetColumn(number,1);row.Children.Add(number);
         var choices=FilterChoices(ChoicesForSlot(slot),SelectedKey(slot));
-        var choice=new ComboBox{ItemsSource=choices,Tag=slot.Id,DisplayMemberPath="Label",SelectedValuePath="Key",SelectedValue=SelectedKey(slot),VerticalAlignment=VerticalAlignment.Center,MinWidth=140,MaxWidth=220,MinHeight=36};AutomationProperties.SetName(choice,$"第 {position} 项 Agent");TextSearch.SetTextPath(choice,"Name");
-        choice.SelectionChanged+=(_,_)=>{if(rendering||choice.SelectedItem is not AgentChoice picked)return;var before=SelectedKey(slot);if(Edit(d=>{var target=d.Slots.Single(s=>s.Id==slot.Id);target.AgentId=picked.Id;})){config.RecentAgents.Remove(picked.Id);config.RecentAgents.Insert(0,picked.Id);config.RecentAgents=config.RecentAgents.Take(9).ToList();QueueSave();RefreshAgentChoices();}else{rendering=true;choice.SelectedValue=before;rendering=false;}};
-        var places=new List<PlaceChoice>{new("local","本机",null)};
-        foreach(var host in config.RemoteHosts)places.Add(new(host.Id.ToString(),"☁ "+host.Name,host.Id));
-        if(slot.RemoteHostId is Guid bound&&places.All(p=>p.HostId!=bound))places.Add(new(bound.ToString(),"云端",bound));
-        var place=new ComboBox{ItemsSource=places,DisplayMemberPath="Label",SelectedValuePath="Key",SelectedValue=slot.RemoteHostId?.ToString()??"local",VerticalAlignment=VerticalAlignment.Center,MinWidth=88,MaxWidth=150,MinHeight=36,Margin=new(0,0,8,0)};
-        AutomationProperties.SetName(place,$"第 {position} 项运行位置");
-        place.SelectionChanged+=(_,_)=>{if(rendering||place.SelectedItem is not PlaceChoice picked)return;var before=slot.RemoteHostId?.ToString()??"local";if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==slot.Id);target.RemoteHostId=picked.HostId;if(picked.HostId is Guid hostId){if(string.IsNullOrEmpty(target.RemoteDirectory))target.RemoteDirectory=RemoteWorkspaceMappingHelper.DeriveRemoteDirectory(target.Directory is {Length:>0} local?local:d.Project);var known=config.RemoteHosts.FirstOrDefault(h=>h.Id==hostId);var ids=known?.AvailableAgents.Where(Agents.IsSupported).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()??[];if(ids.Length>0&&!ids.Contains(target.AgentId))target.AgentId=ids[0];}else target.RemoteDirectory=null;})){rendering=true;place.SelectedValue=before;rendering=false;}};
+        var choice=new ComboBox{ItemsSource=choices,Tag=slot.Id,IsEnabled=!IsRemoteSlot(slot),DisplayMemberPath="Label",SelectedValuePath="Key",SelectedValue=SelectedKey(slot),VerticalAlignment=VerticalAlignment.Center,MinWidth=140,MaxWidth=220,MinHeight=36};AutomationProperties.SetName(choice,$"第 {position} 项 Agent");TextSearch.SetTextPath(choice,"Name");
+        choice.SelectionChanged+=(_,_)=>{if(rendering||IsRemoteSlot(slot)||choice.SelectedItem is not AgentChoice picked)return;var before=SelectedKey(slot);if(Edit(d=>{var target=d.Slots.Single(s=>s.Id==slot.Id);target.AgentId=picked.Id;})){config.RecentAgents.Remove(picked.Id);config.RecentAgents.Insert(0,picked.Id);config.RecentAgents=config.RecentAgents.Take(9).ToList();QueueSave();RefreshAgentChoices();}else{rendering=true;choice.SelectedValue=before;rendering=false;}};
+        var place=new TextBlock{Text=IsRemoteSlot(slot)?"已停用":"本机",VerticalAlignment=VerticalAlignment.Center,MinWidth=56,Margin=new(0,0,8,0)};
         var placeRow=new DockPanel{LastChildFill=true};DockPanel.SetDock(place,Dock.Left);placeRow.Children.Add(place);placeRow.Children.Add(choice);Grid.SetColumn(placeRow,2);row.Children.Add(placeRow);
         var command=new TextBlock{Text=slot.Enabled?"正在检查…":"未勾选 · 不启动、不预约",Foreground=(Brush)FindResource("Muted"),FontSize=12,Margin=new(16,4,12,0),TextWrapping=TextWrapping.Wrap};commandLabels[slot.Id]=command;Grid.SetColumnSpan(command,6);Grid.SetRow(command,1);row.Children.Add(command);
         command.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
@@ -402,7 +394,7 @@ public partial class MainWindow : Window
         var inherit=new MenuItem{Header="使用上方默认项目"};inherit.Click+=(_,_)=>SetSlotDirectory(slot.Id,"");directoryButton.ContextMenu=new ContextMenu{Items={inherit}};
         Grid.SetColumn(directoryButton,3);row.Children.Add(directoryButton);
         row.RowDefinitions.Add(new(){Height=GridLength.Auto});
-        var source=CreateSourceBadge(slot);source.Margin=new(16,2,0,0);var sourceRow=WrapSlotSource(slot,source);Grid.SetRow(sourceRow,3);Grid.SetColumnSpan(sourceRow,6);row.Children.Add(sourceRow);
+        var source=CreateSourceBadge(slot);source.Margin=new(16,2,0,0);var sourceRow=source;Grid.SetRow(sourceRow,3);Grid.SetColumnSpan(sourceRow,6);row.Children.Add(sourceRow);
         // Base the breakpoint on the window, not the row that this handler rearranges: long folder labels in
         // Auto columns can otherwise push the row across its own breakpoint repeatedly at larger text scales.
         // At compact widths each selector gets the full content row. Header Auto columns otherwise leave
@@ -432,11 +424,11 @@ public partial class MainWindow : Window
         var dot=new Ellipse{Width=12,Height=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(2,0,0,0)};ApplyRailDot(dot,slot);Grid.SetRowSpan(dot,2);row.Children.Add(dot);
         var number=new TextBlock{Text=$"{position:00}",FontFamily=new FontFamily("Consolas"),FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(6,0,6,0),TextWrapping=TextWrapping.NoWrap};number.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(number,1);Grid.SetRowSpan(number,2);row.Children.Add(number);
         var name=new TextBlock{Text=slot.DisplayName,FontSize=13,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};name.SetResourceReference(TextBlock.ForegroundProperty,"Ink");Grid.SetColumn(name,2);row.Children.Add(name);
-        var retired=!Agents.IsSupported(slot.AgentId);
-        var status=new TextBlock{Text=retired?"已移除 · 不可启动":slot.Enabled?"正在检查…":"未勾选",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,2,0,0),TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName};status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(status,2);Grid.SetRow(status,1);row.Children.Add(status);
+        var retired=IsRemoteSlot(slot)||!Agents.IsSupported(slot.AgentId);
+        var status=new TextBlock{Text=IsRemoteSlot(slot)?"远程已停用 · 不可启动":retired?"已移除 · 不可启动":slot.Enabled?"正在检查…":"未勾选",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,2,0,0),TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName};status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(status,2);Grid.SetRow(status,1);row.Children.Add(status);
         railLabels[slot.Id]=status;railNames[slot.Id]=name;railDots[slot.Id]=dot;
         var source=CreateSourceBadge(slot);source.Margin=new(6,0,2,0);Grid.SetColumn(source,3);Grid.SetRowSpan(source,2);row.Children.Add(source);railSources[slot.Id]=source;
-        var button=new Button{Content=row,Tag=slot.Id,Padding=new(6,7,6,7),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Brushes.Transparent,BorderThickness=new(0),ToolTip=retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName+" · "+Agents.Get(slot.AgentId).Name+(position<=9?$" · Alt+{position}":"")};
+        var button=new Button{Content=row,Tag=slot.Id,Padding=new(6,7,6,7),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Brushes.Transparent,BorderThickness=new(0),ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName+" · "+Agents.Get(slot.AgentId).Name+(position<=9?$" · Alt+{position}":"")};
         AutomationProperties.SetName(button,$"第 {position} 项 Agent 行");
         if(selectedSlotId==slot.Id)button.SetResourceReference(Button.BackgroundProperty,"Selected");
         button.Click+=(_,_)=>NavigateToSlot(slot.Id);
@@ -449,15 +441,15 @@ public partial class MainWindow : Window
         var missing=railLabels.TryGetValue(slot.Id,out var text)&&text.Text.Contains("未找到");
         dot.SetResourceReference(Ellipse.FillProperty,!slot.Enabled?"StatusOff":missing?"StatusBad":"StatusOk");
     }
-    // 来源徽标：本机（中性 Muted）vs VPS（云形 + 主机名，按 agent 颜色着色）。
+    // Remote metadata is retained for history but never presented as a launch destination.
     private static string AgentColorKey(string agentId)=>agentId switch{"codex"=>"AgentCodex","omp"=>"AgentOmp",_=>"Accent"};
     private void SetAgentColorReference(FrameworkElement element,DependencyProperty property,string agentId){var key=AgentColorKey(agentId);element.SetResourceReference(property,TryFindResource(key)!=null?key:"Accent");}
     private TextBlock CreateSourceBadge(Slot slot)
     {
         var badge=new TextBlock{FontSize=11,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
         var host=RemoteHostForSlot(slot);
-        if(host==null){badge.Text="🖥 本机";badge.SetResourceReference(TextBlock.ForegroundProperty,"Muted");badge.ToolTip="在本机启动此 Agent";AutomationProperties.SetName(badge,"来源：本机");}
-        else{badge.Text="☁ VPS · "+host.Name;SetAgentColorReference(badge,TextBlock.ForegroundProperty,slot.AgentId);badge.ToolTip=$"通过免密 SSH 在远程主机 {host.Name}（{host.Address}）上启动";AutomationProperties.SetName(badge,"来源：VPS "+host.Name);}
+        if(!IsRemoteSlot(slot)){badge.Text="🖥 本机";badge.SetResourceReference(TextBlock.ForegroundProperty,"Muted");badge.ToolTip="在本机启动此 Agent";AutomationProperties.SetName(badge,"来源：本机");}
+        else{badge.Text="远程配置已停用";badge.SetResourceReference(TextBlock.ForegroundProperty,"WarningInk");badge.ToolTip=LocalOnlyMessage+(host is null?"":"\n原主机："+host.Name);AutomationProperties.SetName(badge,"来源：远程配置已停用");}
         return badge;
     }
     private sealed class MenuButton : ContentControl
@@ -470,23 +462,13 @@ public partial class MainWindow : Window
             AutomationProperties.SetName(button,$"第 {position} 项更多操作");
             var items=new List<(MenuItem Item,Func<bool> Enabled)>();
             Menu("上移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>0)(d.Slots[i-1],d.Slots[i])=(d.Slots[i],d.Slots[i-1]);}),()=>position>1);Menu("下移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>=0&&i<d.Slots.Count-1)(d.Slots[i+1],d.Slots[i])=(d.Slots[i],d.Slots[i+1]);}),()=>position<Owner.config.Draft.Slots.Count);Menu("移除",()=>{var owner=Owner;var index=owner.config.Draft.Slots.FindIndex(s=>s.Id==slot.Id);if(index<0)return;var removed=owner.config.Draft.Slots[index];if(!owner.Edit(d=>d.Slots.RemoveAll(s=>s.Id==removed.Id)))return;owner.ProgressText.Text="已移除配置，不影响现有会话。";owner.SessionExpander.IsExpanded=true;owner.RememberRemoval(removed,index);},()=>Owner.config.Draft.Slots.Count>1);
-            Menu("将此项 Agent 应用到后续窗格",()=>Owner.ApplyAgentToSlots(slot.Id,false),()=>Agents.IsSupported(slot.AgentId)&&position<Owner.config.Draft.Slots.Count);
-            Menu("将此项 Agent 应用到全部窗格",()=>Owner.ApplyAgentToSlots(slot.Id,true),()=>Agents.IsSupported(slot.AgentId)&&Owner.config.Draft.Slots.Count>1);
+            Menu("将此项 Agent 应用到后续窗格",()=>Owner.ApplyAgentToSlots(slot.Id,false),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId)&&position<Owner.config.Draft.Slots.Count);
+            Menu("将此项 Agent 应用到全部窗格",()=>Owner.ApplyAgentToSlots(slot.Id,true),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId)&&Owner.config.Draft.Slots.Count>1);
             menu.Items.Add(new Separator());
-            Menu("复制此项配置",()=>Owner.DuplicateSlot(slot.Id),()=>Owner.CanAddSlot&&Owner.CanEditSlot(slot.Id));
+            Menu("复制此项配置",()=>Owner.DuplicateSlot(slot.Id),()=>!IsRemoteSlot(slot)&&Owner.CanAddSlot&&Owner.CanEditSlot(slot.Id));
             Menu("重命名…",()=>Owner.RenameSlot(slot.Id),()=>Owner.CanEditSlot(slot.Id));
-            // 远程维护入口只对绑定了 VPS 主机的槽位启用；追加在末尾，不影响既有菜单项索引。
-            bool Remote()=>Owner.config.Draft.Slots.FirstOrDefault(s=>s.Id==slot.Id) is {} current&&Owner.RemoteHostForSlot(current)!=null;
-            menu.Items.Add(new Separator());
-            Menu("测试远程免密连接",()=>_=Owner.GuardAsync(()=>Owner.RunSlotRemoteMaintenanceAsync(slot.Id,"test")),Remote);
-            Menu("检查远程版本",()=>_=Owner.GuardAsync(()=>Owner.RunSlotRemoteMaintenanceAsync(slot.Id,"version")),Remote);
-            Menu("升级远程 Agent",()=>_=Owner.GuardAsync(()=>Owner.RunSlotRemoteMaintenanceAsync(slot.Id,"upgrade")),Remote);
-            Menu("续接上次远程会话…",()=>_=Owner.GuardAsync(()=>Owner.ResumeRemoteSessionAsync(slot.Id)),()=>Owner.config.Draft.Slots.FirstOrDefault(s=>s.Id==slot.Id) is {} current&&Owner.CanResumeRemoteSlot(current));
-            // 实用追加（末尾追加，既有菜单项索引不变）：工作区改动查看 + VPS 同步健康刷新。
             menu.Items.Add(new Separator());
             Menu("查看改动",()=>_=Owner.GuardAsync(()=>Owner.ShowSlotChangesAsync(slot.Id)),()=>true);
-            Menu("刷新同步状态",()=>_=Owner.GuardAsync(()=>Owner.RefreshSlotSyncHealthAsync(slot.Id)),Remote);
-            Menu("同步详情…",()=>Owner.ShowSyncDetails(slot.Id),Remote);
             button.Click+=(_,_)=>{foreach(var (item,enabled) in items)item.IsEnabled=Owner.CanEditSlot(slot.Id)&&enabled();menu.PlacementTarget=button;menu.IsOpen=true;};
             Content=button;
             void Menu(string text,Action action,Func<bool> enabled){var item=new MenuItem{Header=text};item.Click+=(_,_)=>action();menu.Items.Add(item);items.Add((item,enabled));}
@@ -571,32 +553,37 @@ public partial class MainWindow : Window
     }
     private string? PlaceLabel(Slot slot)
     {
-        if(slot.RemoteHostId is not Guid id)return null;
+        if(!IsRemoteSlot(slot))return null;
+        if(slot.RemoteHostId is not Guid id)return "远程配置已停用";
         var name=config.RemoteHosts.FirstOrDefault(h=>h.Id==id)?.Name;
-        return string.IsNullOrWhiteSpace(name)?"云端·"+id.ToString("N")[..4]:name;
+        return "远程已停用"+(string.IsNullOrWhiteSpace(name)?"":" · "+name);
     }
     private void UpdateLaunch()
     {
-        var count=CountReadySelected();
-        var places=config.Draft.Slots.Where(s=>s.Enabled).Select(PlaceLabel).ToArray();
-        var admission=DecideAdmission(config.Draft,status?.Memory,status?.Entries,budgets:status?.Budgets);
+        var launchDraft=SelectedLaunchDraft();
+        var selected=launchDraft.Slots.Where(slot=>slot.Enabled).ToArray();
+        var count=selected.Length;
+        var notReady=selected.Where(slot=>!IsSlotReady(slot)).ToArray();
+        var places=launchDraft.Slots.Where(s=>s.Enabled).Select(PlaceLabel).ToArray();
+        var admission=DecideAdmission(launchDraft,status?.Memory,status?.Entries,budgets:status?.Budgets);
         var admissionBlockedReason=status?.AdmissionHardBlockedReason;var admissionBlocked=!string.IsNullOrWhiteSpace(admissionBlockedReason);
         var admissionPressureBlocked=status?.AdmissionPressure==true&&LaunchesConservatively;
-        var explicitDirectoryMissing=config.Draft.Slots.Any(s=>s.Enabled&&s.RequiresDirectory&&string.IsNullOrWhiteSpace(s.Directory));
-        var missing=explicitDirectoryMissing||config.Draft.Slots.Where(s=>s.Enabled).Any(s=>string.IsNullOrWhiteSpace(s.Directory)&&string.IsNullOrWhiteSpace(config.Draft.Project));
+        var explicitDirectoryMissing=launchDraft.Slots.Any(s=>s.Enabled&&s.RequiresDirectory&&string.IsNullOrWhiteSpace(s.Directory));
+        var missing=explicitDirectoryMissing||launchDraft.Slots.Where(s=>s.Enabled).Any(s=>string.IsNullOrWhiteSpace(s.Directory)&&string.IsNullOrWhiteSpace(launchDraft.Project));
         var pendingProject=!string.Equals(ProjectPath.Text.Trim(),config.Draft.Project,StringComparison.Ordinal);
-        var concurrencyBlocked=ConcurrencyBlocked(config.Draft.Slots.Count(s=>s.Enabled));
+        var concurrencyBlocked=ConcurrencyBlocked(launchDraft.Slots.Count(s=>s.Enabled));
+        var selectionReady=notReady.Length==0;
         var starting=busy||checkingLaunch||launchCancellation!=null;
         LaunchButton.Content=StartPageSurface.LaunchButtonText(count,starting);
         var targetTip=LaunchSurface.TargetTooltip(places);
         LaunchButton.ToolTip=targetTip.Length>0?targetTip:"Ctrl+Enter · 启动已勾选项";
-        LaunchButton.IsEnabled=!closeRequested&&!busy&&!launchFinalizing&&launchCancellation==null&&cancelTask.IsCompleted&&!readOnly&&!commandsChecking&&count>0&&!missing&&!pendingProject&&(admission.Launchable||IsPreviewStale)&&!admissionBlocked&&!admissionPressureBlocked&&!concurrencyBlocked&&status?.Ok==true&&validationError.Length==0&&submittedRevision!=config.Draft.Revision&&submittedAttempts.Length==0&&SaveHealthy;
+        LaunchButton.IsEnabled=!closeRequested&&!busy&&!queuePumping&&!launchFinalizing&&launchCancellation==null&&cancelTask.IsCompleted&&!readOnly&&!commandsChecking&&count>0&&!missing&&!pendingProject&&(admission.Launchable||IsPreviewStale)&&!admissionBlocked&&!admissionPressureBlocked&&!concurrencyBlocked&&status?.Ok==true&&selectionReady&&submittedRevision!=config.Draft.Revision&&submittedAttempts.Length==0&&SaveHealthy;
         if(windowMode==MainWindowMode.StartPage)
         {
-            var hasProject=!string.IsNullOrWhiteSpace(config.Draft.Project);
+            var hasProject=ProjectLaunchList.VisibleSlots(config.Draft).Any(slot=>!string.IsNullOrWhiteSpace(ProjectDirectory(config.Draft,slot)));
             var parts=new List<string>();
             var disabled=StartPageSurface.DisabledReason(hasProject,count);
-            if(disabled.Length>0)parts.Add(disabled);
+            if(disabled.Length>0)parts.Add(count==0&&config.Draft.Slots.Any(s=>s.Enabled&&SlotIsRunning(s.Id))?"已选项目仍有运行占用，请查看下方状态":disabled);
             parts.Add(StartPageSurface.SelectionLine(count));
             if(commandsChecking&&status?.Memory is null)parts.Add(StartPageSurface.CheckingCapacity);
             else parts.Add(StartPageSurface.CapacityLine(RemainingCapacity(count)));
@@ -607,8 +594,10 @@ public partial class MainWindow : Window
             else if(admissionBlocked)parts.Add(admissionBlockedReason!);
             else if(admissionPressureBlocked)parts.Add(PressureMessage);
             else if(concurrencyBlocked)parts.Add(ConcurrencyLimitMessage);
+            else if(queuePumping)parts.Add("队列正在提交项目，请稍候");
             else if(!SaveHealthy)parts.Add(saveError!=null?"配置尚未保存："+saveError:"正在保存配置…");
-            else if(validationError.Length>0)parts.Add(validationError);
+            else if(commandsChecking)parts.Add("正在检查所选项目的程序和目录…");
+            else if(!selectionReady)parts.Add($"其中 {notReady.Length} 个项目需处理："+string.Join("；",notReady.Select(slot=>ProjectName(ProjectDirectory(config.Draft,slot))+"："+SlotChipReason(slot))));
             else if(status?.Ok!=true)parts.Add("正在等待后台检查就绪，暂时不能启动");
             else if(admission is {Launchable:false})parts.Add(admission.Reason);
             else if(admission is {Advisory:true})parts.Add(admission.Reason);
@@ -621,7 +610,7 @@ public partial class MainWindow : Window
         }
         ReconcileButton.Visibility=status?.ReconcileOffered==true&&!busy?Visibility.Visible:Visibility.Collapsed;
         UpdateQuickQueueButton();
-        UpdateMultipaneSummary();UpdateSimpleStatus();UpdatePollingInterval();
+        UpdateMultipaneSummary();UpdateSimpleStatus();UpdatePollingInterval();RenderRunningProjects();
     }
     // Text and foreground resource key for LaunchHint. Blocking states get WarningInk, running states Muted, a launchable
     // configuration Ink, and a practical-mode advisory stays WarningInk because the monitor may still refuse the plan.
@@ -670,13 +659,13 @@ public partial class MainWindow : Window
         if(memory is null)return new(AdmissionKind.Deny,"等待资源检测",0,0,0,0,0,0,0,false);
         var settings=draft.Resource??new ResourceSettings();
         var policy=ResourcePolicy.SnapshotFor(settings,memory.Total,memory.CommitLimit);
-        var reserved=budgets?.ToList()??(entries??[]).Where(e=>!Store.IsTerminal(e)&&e.Plan.RemoteExecution is null).Select(e=>ResourcePolicy.BudgetOf(e.Plan,e.PoolMemoryLimit)).ToList();
+        var reserved=budgets?.ToList()??(entries??[]).Where(e=>!Store.IsTerminal(e)&&!IsRemotePlan(e.Plan)).Select(e=>ResourcePolicy.BudgetOf(e.Plan,e.PoolMemoryLimit)).ToList();
         // One prepared batch shares one pool, exactly as WorkspacePreparer builds it; charging every slot on its own would bill a
         // shared pool once per slot and disable the launch button the monitor would allow.
         var poolId=ResourcePolicy.PoolModeOf(settings)==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
         var poolLimit=poolId is null?(ulong?)null:ResourcePolicy.PoolLimitOf(settings);
-        // 远程槽位不参与本地 admission（远程进程不受本地内存限制）
-        var localSlots=draft.Slots.Where(s=>s.Enabled&&s.RemoteHostId is null).ToList();
+        // Retained remote configuration cannot consume a local launch budget.
+        var localSlots=draft.Slots.Where(s=>s.Enabled&&!IsRemoteSlot(s)).ToList();
         var requested=localSlots.Select(s=>new BudgetItem(s.Id,"agent",settings.PlanningBytes,settings.JobMemoryLimit,poolId,poolLimit)).ToList();
         if(includeGitPreparation)
         {
@@ -697,11 +686,13 @@ public partial class MainWindow : Window
     private void RenderMonitorStatus(){SyncWorkbenchPanesFromStatus();RenderSessions();RenderRail();UpdateLaunch();SessionNotifier.For(this).Observe(status?.Entries,config.NotifyOnSessionEventsEnabled);}
     private void RenderSessions()
     {
+        UndoProjectRemovalButton.Visibility=undoRemovals.Count>0?Visibility.Visible:Visibility.Collapsed;
+        UndoProjectRemovalButton.IsEnabled=CanEditSlots;
         var entries=status?.Entries??[];var signature=string.Join("|",entries.Select(e=>$"{e.Plan.Id}:{e.State}:{e.Detail}:{(e.State=="Pending"&&DateTimeOffset.UtcNow-e.Created>TimeSpan.FromSeconds(10))}:{(e.State=="Settled"&&e.Plan.Kind=="agent"&&FindLinkedRun(e.Plan.Id)!=null)}"));
         var blockedTools=entries.Count(ToolRecovery.CanOffer);
-        SessionHeading.Text=blockedTools>0?$"运行记录 · {blockedTools} 项工具曾被内存拦截":"运行记录";
+        SessionHeading.Text=blockedTools>0?$"运行记录 · {blockedTools} 项内存检查待核对":"运行记录";
         var retryable=taskBook is null?[]:entries.Where(e=>e.State is "FailedBeforeStart" or "Revoked")
-            .Where(e=>AttemptIdentity.CanRetryOutsideQueue(e.Plan,entries.Select(entry=>entry.Plan),taskBook)).Select(e=>e.Plan.Id).ToHashSet();
+            .Where(e=>retryableAttempts.Contains(e.Plan.Id)&&AttemptIdentity.CanRetryOutsideQueue(e.Plan,entries.Select(entry=>entry.Plan),taskBook)).Select(e=>e.Plan.Id).ToHashSet();
         signature+="|retry:"+string.Join(",",retryable);
         if(signature==sessionSignature&&(Sessions.Children.Count>0||ActiveSessions.Children.Count>0))return;sessionSignature=signature;Sessions.Children.Clear();ActiveSessions.Children.Clear();
         var agents=entries.Where(e=>e.Plan.Kind=="agent").OrderByDescending(e=>e.Created).ToArray();
@@ -710,10 +701,10 @@ public partial class MainWindow : Window
         var live=visible.Where(e=>!Store.IsTerminal(e)).ToArray();
         ActiveNow.Visibility=live.Length>0?Visibility.Visible:Visibility.Collapsed;
         ActiveNowHint.Text=live.Any(e=>e.Plan.RemoteExecution!=null)
-            ?"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。"+LaunchSurface.RemoteConnection+" "+LaunchSurface.ReattachIsNewPane
-            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭本窗口不会结束已运行的 Agent。";
-        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭配置窗口不会结束已运行的 Agent。",Foreground=(Brush)FindResource("Muted")});
-        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭配置窗口不会结束已运行的 Agent。",Foreground=(Brush)FindResource("Muted")});
+            ?"旧远程记录保留原状态，请在原主机手动核对。新任务仅在本机运行，退出启动器只停止本机任务。"
+            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭启动器会结束全部任务；最小化或后台运行会继续任务。";
+        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭启动器会结束运行任务，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
+        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭启动器会结束运行任务，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
         foreach(var e in visible)
         {
             var row=new StackPanel{Tag=e.Plan.Id,Focusable=true,Margin=new(0,0,0,8)};
@@ -721,13 +712,14 @@ public partial class MainWindow : Window
             var detail=e.State=="Pending"&&DateTimeOffset.UtcNow-e.Created>TimeSpan.FromSeconds(10)?"结果未确认；可撤销尚未领取的请求":e.Detail;
             row.Children.Add(new TextBlock{Text=$"{e.Plan.Position} {e.Plan.Name} · {detail}",FontWeight=FontWeights.SemiBold,TextWrapping=TextWrapping.Wrap});
             var path=new TextBox{Text=e.Plan.Cwd,IsReadOnly=true,FontSize=12,MinHeight=28};row.Children.Add(path);
-            if(ToolRecovery.CanOffer(e))
+            if(!IsRemotePlan(e.Plan)&&ToolRecovery.CanOffer(e))
             {
-                var copy=new Button{Content="复制继续提示",HorizontalAlignment=HorizontalAlignment.Left,ToolTip="等待已有工具结束或释放内存后，粘贴到原 Agent 终端。每次工具调用都会重新检查内存。"};
-                AutomationProperties.SetName(copy,$"复制继续提示 {e.Plan.Name}");
-                copy.Click+=(_,_)=>{try{Clipboard.SetText(ToolRecovery.ContinuePrompt);ProgressText.Text="已复制。等待内存释放后，粘贴到该任务原终端继续；不会新建会话。";}catch(System.Runtime.InteropServices.COMException){ProgressText.Text="剪贴板正忙，请稍后再点「复制继续提示」。";}};row.Children.Add(copy);
+                row.Children.Add(new TextBlock{Text="工具可能仍在等待或已恢复，请先查看原终端，避免重复提交。",TextWrapping=TextWrapping.Wrap,Foreground=(Brush)FindResource("WarningInk")});
+                var copy=new Button{Content="复制核对提示",HorizontalAlignment=HorizontalAlignment.Left,ToolTip="先核对原终端的执行结果。仍在等待或执行的步骤不要重新提交。"};
+                AutomationProperties.SetName(copy,$"复制核对提示 {e.Plan.Name}");
+                copy.Click+=(_,_)=>CopyRunningProjectContinuePrompt(e.Plan.Id);row.Children.Add(copy);
             }
-            if(e.State=="Started"&&e.Plan.Kind=="agent")
+            if(e.State=="Started"&&e.Plan.Kind=="agent"&&!IsRemotePlan(e.Plan))
             {
                 var focus=new Button{Content="聚焦终端",HorizontalAlignment=HorizontalAlignment.Left,Style=(Style)FindResource("QuietButton"),Margin=new(0,4,0,0),ToolTip="把本次启动所在的分屏终端窗口切到前台；找不到说明窗口已关闭。"};
                 AutomationProperties.SetName(focus,$"聚焦终端 {e.Plan.Name}");
@@ -735,28 +727,16 @@ public partial class MainWindow : Window
                 row.Children.Add(focus);
             }
             AddChangeActions(row,e);
-            if(e.State=="Pending"){var revoke=new Button{Content="撤销未启动项",HorizontalAlignment=HorizontalAlignment.Left};AutomationProperties.SetName(revoke,$"撤销未启动项 {e.Plan.Name}");revoke.Click+=async(_,_)=>await GuardAsync(async()=>{var result=await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:e.Plan.Id));ProgressText.Text=result.Message;await RefreshAsync();});row.Children.Add(revoke);}
+            if(e.State=="Pending"&&!IsRemotePlan(e.Plan)){var revoke=new Button{Content="撤销未启动项",HorizontalAlignment=HorizontalAlignment.Left};AutomationProperties.SetName(revoke,$"撤销未启动项 {e.Plan.Name}");revoke.Click+=async(_,_)=>await GuardAsync(async()=>{var result=await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:e.Plan.Id));ProgressText.Text=result.Message;await RefreshAsync();});row.Children.Add(revoke);}
             if(e.State is "Disconnected" or "Reattaching")
             {
                 // 断开与重新挂接都保持非终态。两块分开：释放不挂接，挂接不释放。不会自动重连。
-                var warning=new TextBlock{Text=e.State=="Reattaching"?"正在重新挂接，占用仍保留。若窗格没有出现，可再次确认挂接；若远程进程已不在，请核对并确认释放。不会自动重连。":"SSH 连接已断开，远程进程可能仍在运行。名额仍占用。不会自动重连。",Foreground=(Brush)FindResource("WarningInk"),TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,0)};
+                var warning=new TextBlock{Text=e.State=="Reattaching"?"正在重新挂接，占用仍保留。远程功能已停用；请在原主机手动核对旧会话。":"旧远程连接已断开，进程状态未知，占用仍保留。远程功能已停用，请手动核对。",Foreground=(Brush)FindResource("WarningInk"),TextWrapping=TextWrapping.Wrap,Margin=new(0,4,0,0)};
                 row.Children.Add(warning);
-                var reattachNote=new TextBlock{Text=LaunchSurface.ReattachEffect+" "+LaunchSurface.ReattachIsNewPane,TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0)};
-                AutomationProperties.SetName(reattachNote,"重新挂接的效果 "+e.Plan.Name);row.Children.Add(reattachNote);
-                var reattach=new Button{Content="打开远程工作 Shell…",HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,4,0,0),ToolTip=LaunchSurface.ReattachEffect};
-                AutomationProperties.SetName(reattach,$"核对并确认重新挂接 {e.Plan.Name}");
-                reattach.Click+=async(_,_)=>await GuardAsync(()=>ConfirmRemoteReattachAsync(e));
-                row.Children.Add(reattach);
-                var releaseNote=new TextBlock{Text=LaunchSurface.ReleaseEffect,TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,0),Foreground=(Brush)FindResource("WarningInk")};
-                AutomationProperties.SetName(releaseNote,"释放名额的效果 "+e.Plan.Name);row.Children.Add(releaseNote);
-                var release=new Button{Content="核对并确认释放",HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,4,0,0),ToolTip=LaunchSurface.ReleaseEffect};
-                AutomationProperties.SetName(release,$"核对并确认释放 {e.Plan.Name}");
-                release.Click+=async(_,_)=>await GuardAsync(()=>ConfirmRemoteReleaseAsync(e));
-                row.Children.Add(release);
             }
-            if(e.State is "FailedBeforeStart" or "Revoked"&&!entries.Any(next=>next.Plan.RetryOf==e.Plan.Id))
+            if(!IsRemotePlan(e.Plan)&&(e.State is "FailedBeforeStart" or "Revoked")&&!entries.Any(next=>next.Plan.RetryOf==e.Plan.Id))
             {
-                if(retryable.Contains(e.Plan.Id))
+                if(!IsRemotePlan(e.Plan)&&retryable.Contains(e.Plan.Id))
                 {
                     var retry=new Button{Content="仅重试此项",HorizontalAlignment=HorizontalAlignment.Left};AutomationProperties.SetName(retry,$"仅重试此项 {e.Plan.Name}");retry.Click+=async(_,_)=>await GuardAsync(()=>RetrySessionAsync(e.Plan.Id));row.Children.Add(retry);
                 }
@@ -784,7 +764,9 @@ public partial class MainWindow : Window
     {
         ProjectPath.IsEnabled=!locked;Recent.IsEnabled=!locked;Templates.IsEnabled=!locked;AgentSearch.IsEnabled=!locked;SlotList.IsEnabled=!locked;DirectoryMode.IsEnabled=!locked;
         foreach(var toggle in FindLogical(RailSlots).OfType<CheckBox>()){var slot=toggle.Tag is Guid id?config.Draft.Slots.FirstOrDefault(s=>s.Id==id):null;toggle.IsEnabled=!locked&&CanEditSlots&&slot!=null&&Agents.IsSupported(slot.AgentId);}
-        ChooseProjectButton.IsEnabled=!locked;SaveTemplateButton.IsEnabled=!locked;DiscoverButton.IsEnabled=!locked&&!discovering;AddButton.IsEnabled=!locked&&CanAddSlot;InstalledAgentsButton.IsEnabled=!locked&&CanEditSlots;Layout.IsEnabled=!locked&&!config.EmbeddedTerminal&&config.Draft.Slots.Count(s=>s.Enabled)==2;
+        ChooseProjectButton.IsEnabled=!locked;AgentChipPanel.IsEnabled=!locked;SaveTemplateButton.IsEnabled=!locked;DiscoverButton.IsEnabled=!locked&&!discovering;AddButton.IsEnabled=!locked&&CanAddSlot;InstalledAgentsButton.IsEnabled=!locked&&CanEditSlots;Layout.IsEnabled=!locked&&!config.EmbeddedTerminal&&config.Draft.Slots.Count(s=>s.Enabled)==2;
+        // A monitor refresh can rebuild rows while busy. Refresh their own enabled state when the launch lock changes.
+        RenderAgentChips();
     }
     private void SetBusy(bool value){busy=value;CancelButton.IsEnabled=value&&launchCancellation!=null;SetConfigLocked(value);UpdateLaunch();}
     private void UnlockForCleanup()
@@ -862,7 +844,7 @@ public partial class MainWindow : Window
     }
     private Task RetrySessionAsync(Guid id)
     {
-        if(closeRequested||busy||launchFinalizing||launchCancellation!=null||!cancelTask.IsCompleted||readOnly||submittedAttempts.Length>0)return Task.CompletedTask;
+        if(closeRequested||busy||queuePumping||launchFinalizing||launchCancellation!=null||!cancelTask.IsCompleted||readOnly||submittedAttempts.Length>0)return Task.CompletedTask;
         return launchTask=RetrySessionCoreAsync(id);
     }
     private async Task RetrySessionCoreAsync(Guid id)
@@ -871,11 +853,18 @@ public partial class MainWindow : Window
         try
         {
             await saveTask;if(!SaveHealthy)throw new IOException("请先解决配置保存失败或等待保存完成。");
+            var terminal=await ResolveLaunchTerminalAsync(launchCancellation.Token);
             var current=await Ipc.SendAsync(new("status",Guid.NewGuid()));if(!current.Ok)throw new IOException(current.Message);
             var previous=current.Entries?.SingleOrDefault(e=>e.Plan.Id==id)??throw new IOException("记录已变化，请重新核对。");
             if(previous.State is not ("FailedBeforeStart" or "Revoked"))throw new IOException("不能证明此项未运行，已阻止重复提交。");
             var retryBook=await Task.Run(taskStore.Load);
-            if(!AttemptIdentity.CanRetryOutsideQueue(previous.Plan,current.Entries!.Select(entry=>entry.Plan),retryBook))
+            var retryAllowed=await Task.Run(()=>
+            {
+                var retryLedger=TaskRecoveryReader.ReadLedger();
+                return AttemptIdentity.CanRetryOutsideQueue(previous.Plan,current.Entries!.Select(entry=>entry.Plan),retryBook,
+                    attempt=>retryLedger is not null&&TaskRecoveryReader.FindAttemptClaim(retryLedger,attempt) is not null);
+            });
+            if(!retryAllowed)
                 throw new IOException("该记录来自任务队列或来源尚待核对，请从任务卡重新入队，保留并发限制与尝试记录。");
             var retry=previous.Plan with{Id=Guid.NewGuid(),BatchId=Guid.NewGuid(),RetryOf=previous.Plan.Id};
             await AuthorizePlansAsync([retry]);
@@ -883,7 +872,7 @@ public partial class MainWindow : Window
             var reserve=await Ipc.ReserveWithCleanupAsync([retry],launchCancellation.Token,UnlockForCleanup,retryBindings.Policy,retryBindings.Revision,retryBindings.Hash,retryBindings.Digest,retryBindings.Slots);if(!reserve.Ok)throw new IOException(reserve.Message);
             submittedRevision=config.Draft.Revision;submittedAttempts=[retry.Id];submissionGeneration++;
             if(launchCancellation.Token.IsCancellationRequested)return;
-            try{await SubmitPanesAsync("",[retry],"vertical");}
+            try{await SubmitPanesAsync(terminal,[retry],"vertical",launchCancellation.Token);}
             catch{ProgressText.Text="Terminal 提交结果未确认。请核对记录或撤销未领取项，不要重复提交。";throw;}
             if(launchCancellation.Token.IsCancellationRequested)return;
             ProgressText.Text="只提交了这一项的新尝试；已有会话保持不变，正在等待回执。";
@@ -896,7 +885,7 @@ public partial class MainWindow : Window
         startPageLaunchClicksForChecks++;
         if (suppressLaunchForChecks) return;
 #endif
-        if(closeRequested||busy||launchFinalizing||launchCancellation!=null||!cancelTask.IsCompleted||readOnly||submittedAttempts.Length>0)return;
+        if(closeRequested||busy||queuePumping||launchFinalizing||launchCancellation!=null||!cancelTask.IsCompleted||readOnly||submittedAttempts.Length>0)return;
         launchTask=LaunchAsync();
         await GuardAsync(()=>launchTask);
     }
@@ -906,15 +895,18 @@ public partial class MainWindow : Window
         launchCancellation=new();SetBusy(true);ErrorText.Text="";
         try
         {
-            await LaunchPreparedDraftAsync(config.Draft.Copy(),config.Draft.Slots.Count(slot=>slot.Enabled));
+            var draft=SelectedLaunchDraft();
+            if(!draft.Slots.Any(slot=>slot.Enabled)){ProgressText.Text="已选项目正在运行，请点击「打开终端」。";return;}
+            await LaunchPreparedDraftAsync(draft,draft.Slots.Count(slot=>slot.Enabled));
         }
         finally{await FinishLaunchAsync();}
     }
     private async Task LaunchPreparedDraftAsync(Draft draft,int requested,WorkbenchPaneView? replace=null)
     {
             var cancel=launchCancellation??throw new InvalidOperationException("尚未开始启动。");
-            await CheckFreshCommandsAsync();if(validationError.Length>0)throw new IOException(validationError);
+            await CheckFreshCommandsAsync(draft,cancel.Token);
             await saveTask;if(!SaveHealthy)throw new IOException(saveError!=null?"先解决配置保存失败，再启动。":"正在保存配置，请稍候。");
+            var terminal=await ResolveLaunchTerminalAsync(cancel.Token);
             await RefreshAsync();
             if(status?.Ok!=true)throw new IOException(status?.Message??"监控状态不可用");
             var admissionBlocked=status?.AdmissionHardBlockedReason;if(!string.IsNullOrWhiteSpace(admissionBlocked))throw new IOException(admissionBlocked);
@@ -923,7 +915,7 @@ public partial class MainWindow : Window
             var admission=DecideAdmission(draft,status?.Memory??throw new IOException("资源不可用"),status?.Entries,includeGitPreparation:true,budgets:status?.Budgets);if(admission.Kind==AdmissionKind.Deny)throw new IOException(admission.Reason);
             ProgressText.Text="正在核对命令和工作目录…";
             // Active agent workspaces are the monitor's own reserve precondition; checking them here keeps an occupied destination from leaving a worktree and branch behind.
-            var activeWorkspaces=status?.Entries?.Where(x=>!Store.IsTerminal(x)&&x.Plan.Kind=="agent").Select(x=>x.Plan.Workspace).ToArray()??[];
+            var activeWorkspaces=status?.Entries?.Where(x=>!Store.IsTerminal(x)&&x.Plan.Kind=="agent"&&!IsRemotePlan(x.Plan)).Select(x=>x.Plan.Workspace).ToArray()??[];
             var plans=await Task.Run(()=>new WorkspacePreparer(config.WorktreeDirectory).PrepareAsync(draft,text=>Dispatcher.Invoke(()=>ProgressText.Text=text),text=>Dispatcher.InvokeAsync(()=>Task.FromResult(MessageBox.Show(this,text,"独立目录基线",MessageBoxButton.YesNo,MessageBoxImage.Question)==MessageBoxResult.Yes)).Task.Unwrap(),cancel.Token,activeWorkspaces,configuration:config));
             cancel.Token.ThrowIfCancellationRequested();
             var planned=plans.ToArray();
@@ -933,10 +925,9 @@ public partial class MainWindow : Window
             submittedRevision=draft.Revision;submittedAttempts=plans.Select(p=>p.Id).ToArray();submissionGeneration++;
             if(cancel.Token.IsCancellationRequested)return;
             var started=new List<LaunchItem>();
-            try{await SubmitPanesAsync("",plans,draft.Layout,cancel.Token,replace:replace);started.AddRange(plans);}
+            try{await SubmitPanesAsync(terminal,plans,draft.Layout,cancel.Token,replace:replace,submitted:started);}
             catch
             {
-                started.AddRange(plans.Where(plan=>embeddedViews.ContainsKey(plan.Id)));
                 ProgressText.Text="Terminal 提交结果未确认。请核对记录或撤销未领取项，不要重复提交。";
                 CompleteLaunchSurface(started,requested,admission.Reason);
                 throw;
@@ -968,7 +959,7 @@ public partial class MainWindow : Window
         if(ProjectPath.Text.Trim()!=config.Draft.Project)SelectProject(ProjectPath.Text.Trim());
         await CheckCommandsAsync();
     }
-    private void ChooseClick(object sender,RoutedEventArgs e){if(busy||readOnly)return;var picker=new OpenFolderDialog{Title="选择项目文件夹"};if(picker.ShowDialog(this)==true)SelectProject(picker.FolderName);}
+    private async void ChooseClick(object sender,RoutedEventArgs e)=>await GuardAsync(()=>ChooseProjectFoldersAsync());
     private async void RecentChanged(object sender,SelectionChangedEventArgs e){if(!rendering&&Recent.SelectedItem is string path)await (recentProjectTask=GuardAsync(()=>SwitchRecentProjectAsync(path)));}
     private void AddClick(object sender,RoutedEventArgs e)=>AddAgentSlot();
     private async void InstalledAgentsClick(object sender,RoutedEventArgs e)=>await GuardAsync(()=>AddInstalledAgentsAsync());
@@ -977,7 +968,14 @@ public partial class MainWindow : Window
     private void TemplateChanged(object sender,SelectionChangedEventArgs e)
     {
         if(rendering||busy||readOnly||Templates.SelectedItem is not ComboBoxItem{Tag:{} selection})return;
-        try{config.Restore(selection is TemplateAction.LastEdited?config.LastEdited??throw new InvalidOperationException("尚无上次组合"):config.Templates[(string)selection]);QueueSave();validationError="";ErrorText.Text="";undoRemovals.Clear();Render();RenderSessionsNow();}catch(Exception ex)when(ex is not OutOfMemoryException){ErrorText.Text=ex.Message;}
+        try
+        {
+            var saved=selection is TemplateAction.LastEdited?config.LastEdited??throw new InvalidOperationException("尚无上次组合"):config.Templates[(string)selection];
+            var candidate=new Configuration{Draft=config.Draft.Copy()};candidate.Restore(saved);
+            if(RunningProjectIdentityChanged(config.Draft,candidate.Draft))throw new InvalidOperationException("组合会修改正在运行的项目，请先结束对应任务，或另加项目。");
+            config.Restore(saved);QueueSave();validationError="";ErrorText.Text="";undoRemovals.Clear();Render();RenderSessionsNow();
+        }
+        catch(Exception ex)when(ex is not OutOfMemoryException){ErrorText.Text=ex.Message;}
     }
     private void SaveTemplateClick(object sender,RoutedEventArgs e)
     {
@@ -995,46 +993,25 @@ public partial class MainWindow : Window
         editingSlot=true;
         try
         {
-            var slot=config.Draft.Slots.Single(s=>s.Id==id);var revision=config.Draft.Revision;var profile=slot.Current;
+            var slot=config.Draft.Slots.Single(s=>s.Id==id);
+            if(IsRemoteSlot(slot)){ErrorText.Text=LocalOnlyMessage;return;}
+            var revision=config.Draft.Revision;var profile=slot.Current;
             using var probeCancellation=new CancellationTokenSource();
             IReadOnlyList<ArgumentPreset> presets=[];var probedPath="";string[] probedArguments=[];var probing=false;Task probeTask=Task.CompletedTask;
-            var discovered=(discoveredInstalls.GetValueOrDefault(slot.AgentId)??[]).Concat(config.Draft.Slots.Select(s=>s.Profiles.GetValueOrDefault(slot.AgentId)?.Executable??"")).Append(profile.Executable).Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var discovered=(discoveredInstalls.GetValueOrDefault(slot.AgentId)??[]).Concat(config.Draft.Slots.Where(s=>!IsRemoteSlot(s)).Select(s=>s.Profiles.GetValueOrDefault(slot.AgentId)?.Executable??"")).Append(profile.Executable).Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var fields=new List<(string Key,string Label,string Value,bool Multiline)>();
             fields.Add(("name","分工名称（留空使用 Agent 名称）",slot.CustomName??"",false));
             fields.AddRange([("exe","程序路径（留空自动查找）",profile.Executable,false),("args","启动参数","",false),("cwd","覆盖工作目录（留空继承项目）",slot.Directory,false),("note","分工备注（不会自动发给 Agent）",slot.Note,true)]);
-            
-            // 远程执行字段（可选）
-            var remoteHosts=config.RemoteHosts;
-            if(remoteHosts.Count>0)
-            {
-                fields.Add(("remoteHost","远程主机（留空本地执行）",slot.RemoteHostId?.ToString()??"",false));
-                fields.Add(("remoteDir","远程工作目录（如 /home/agent/work）",slot.RemoteDirectory??"",false));
-            }
-            // B2 VPS 槽位详情也显示一行远端资源（只读展示，保存时忽略该字段；30 秒节流共享主机卡片缓存）。
-            var detailHost=slot.RemoteHostId is {} detailHostId?remoteHosts.FirstOrDefault(h=>h.Id==detailHostId):null;
-            if(detailHost!=null)fields.Add(("remoteResources","远端资源（只读，自动刷新）",remoteResourceCache.TryGetValue(detailHost.Id,out var cachedResources)&&cachedResources.Sample.IsCompletedSuccessfully?RemoteResourceText(cachedResources.Sample.Result):"远端资源：读取中…",false));
             
             var actions=new Dictionary<string,Action<Window>>();
             actions["重新检查版本"]=window=>probeTask=ProbeAsync((FormWindow)window);
             actions["套用预设…"]=window=>{var form=(FormWindow)window;if(form.ReadValue("exe").Trim()!=probedPath||!form.ReadArguments("args").SequenceEqual(probedArguments)){form.SetNote("程序路径或参数已改变，请先重新检查版本。");return;}if(presets.Count>0)ApplyPreset(window,presets);};
             var choices=new Dictionary<string,(string Id,string Label)[]>();
-            if(remoteHosts.Count>0)
-            {
-                choices["remoteHost"]=[("", "本地执行"),..remoteHosts.Select(h=>(h.Id.ToString(),h.Name))];
-            }
             var dialog=new FormWindow(this,$"{Agents.Get(slot.AgentId).Name} · 参数与目录",fields.ToArray(),"可以直接编辑和保存。正在后台检查版本，取消不修改配置。",suggestions:new(){["exe"]=[..discovered]},argumentLists:new(){["args"]=profile.Arguments},actions:actions,choices:choices);
             dialog.SetActionEnabled("套用预设…",false);
             dialog.Loaded+=(_,_)=>probeTask=ProbeAsync(dialog);
             dialog.Closed+=(_,_)=>probeCancellation.Cancel();
-            if(detailHost!=null)_=FillRemoteResourcesAsync(dialog,detailHost);
             dialog.ApplyAsync=async form=>{if(revision!=config.Draft.Revision)throw new IOException("配置已改变，请核对新配置后重试；当前输入保留。");var original=config.Draft.Copy();var manuallyEdited=config.ManuallyEdited;var originalPresetEdits=presetEditedSlots.ToHashSet();if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==id);target.Profiles[target.AgentId]=new(){Executable=form.Values["exe"].Trim(),Arguments=form.ArgumentValues["args"]};target.CustomName=string.IsNullOrWhiteSpace(form.Values["name"])?null:form.Values["name"].Trim();target.Directory=form.Values["cwd"].Trim();if(form.Values.GetValueOrDefault("inheritDirectory")=="true")target.RequiresDirectory=false;target.Note=form.Values["note"];
-                // 远程执行字段
-                if(remoteHosts.Count>0)
-                {
-                    var remoteHostValue=dialog.Values.GetValueOrDefault("remoteHost")?.Trim();
-                    target.RemoteHostId=string.IsNullOrWhiteSpace(remoteHostValue)?null:Guid.Parse(remoteHostValue);
-                    target.RemoteDirectory=dialog.Values.GetValueOrDefault("remoteDir")?.Trim();
-                }
             }))throw new IOException(ErrorText.Text.Length>0?ErrorText.Text:"配置当前不可保存。");revision=config.Draft.Revision;await SaveFormConfigurationAsync(()=>{RestoreDraftAfterFailedForm(original,manuallyEdited,originalPresetEdits);revision=config.Draft.Revision;});return true;};
             dialog.ShowDialog();
             await probeTask;
@@ -1060,11 +1037,6 @@ public partial class MainWindow : Window
                 catch(Exception ex)when(ex is not OutOfMemoryException){if(!probeCancellation.IsCancellationRequested)form.SetNote("版本检查未完成："+ex.Message+"。仍可编辑和保存。");}
                 finally{probing=false;if(!probeCancellation.IsCancellationRequested)form.SetActionEnabled("重新检查版本",true);}
             }
-            async Task FillRemoteResourcesAsync(FormWindow form,RemoteHost resourceHost)
-            {
-                var text=RemoteResourceText(await SampleRemoteResourcesThrottledAsync(resourceHost));
-                if(!probeCancellation.IsCancellationRequested)form.SetValue("remoteResources",text);
-            }
         }
         finally{editingSlot=false;}
     }
@@ -1084,7 +1056,7 @@ public partial class MainWindow : Window
     }
     private static string[] PresetArguments(AgentProfile profile,string[] preset)=>[..profile.Arguments.Take(Commands.ProfileProgramArgumentCount(profile)),..preset];
     private async void ResourceClick(object sender,RoutedEventArgs e)=>await GuardAsync(ShowResourceSettingsAsync);
-    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates,["管理远程主机"]=ManageRemoteHosts});
+    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("terminal","终端窗口",config.EmbeddedTerminal?"embedded":"external",false),("terminalPath","Windows Terminal 路径（留空自动查找）",config.TerminalPath,false),("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["terminal"]=[("external","Windows Terminal（推荐）"),("embedded","启动器内")],["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates});
     private async void SettingsClick(object sender,RoutedEventArgs e)=>await GuardAsync(()=>
     {
         if(applyingSettings)return Task.CompletedTask;applyingSettings=true;
@@ -1092,9 +1064,9 @@ public partial class MainWindow : Window
         {
             var dialog=CreateSettingsDialog();dialog.ApplyAsync=async form=>{
             if(readOnly||busy)throw new IOException("当前配置不可编辑，设置未保存。");
-            if(!new[]{"system","light","dark"}.Contains(dialog.Values["theme"])||!bool.TryParse(dialog.Values["minimize"],out var minimize)||!bool.TryParse(dialog.Values["notify"],out var notify)||!int.TryParse(dialog.Values["scale"],out var scale)||scale is not (100 or 125 or 150))throw new IOException("设置值无效，未应用。");
+            if(!new[]{"external","embedded"}.Contains(dialog.Values["terminal"])||!new[]{"system","light","dark"}.Contains(dialog.Values["theme"])||!bool.TryParse(dialog.Values["minimize"],out var minimize)||!bool.TryParse(dialog.Values["notify"],out var notify)||!int.TryParse(dialog.Values["scale"],out var scale)||scale is not (100 or 125 or 150))throw new IOException("设置值无效，未应用。");
             var destination=dialog.Values["worktree"].Trim();if(destination.Length>0)destination=await Task.Run(()=>PhysicalDirectory.Resolve(destination).Path);
-            if(readOnly||busy)throw new IOException("当前配置不可编辑，设置未保存。");var original=(config.EmbeddedTerminal,config.WorktreeDirectory,config.Theme,config.TextScalePercent,config.MinimizeAfterLaunch,config.NotifyOnSessionEvents);config.EmbeddedTerminal=true;config.WorktreeDirectory=destination;config.Theme=dialog.Values["theme"];config.TextScalePercent=scale;config.MinimizeAfterLaunch=minimize;config.NotifyOnSessionEvents=notify;await SaveFormConfigurationAsync(()=>(config.EmbeddedTerminal,config.WorktreeDirectory,config.Theme,config.TextScalePercent,config.MinimizeAfterLaunch,config.NotifyOnSessionEvents)=original);ApplyTheme();Render();return true;};dialog.ShowDialog();
+            if(readOnly||busy)throw new IOException("当前配置不可编辑，设置未保存。");var original=(config.EmbeddedTerminal,config.TerminalPath,config.WorktreeDirectory,config.Theme,config.TextScalePercent,config.MinimizeAfterLaunch,config.NotifyOnSessionEvents);config.EmbeddedTerminal=dialog.Values["terminal"]=="embedded";config.TerminalPath=dialog.Values["terminalPath"].Trim();config.WorktreeDirectory=destination;config.Theme=dialog.Values["theme"];config.TextScalePercent=scale;config.MinimizeAfterLaunch=minimize;config.NotifyOnSessionEvents=notify;await SaveFormConfigurationAsync(()=>(config.EmbeddedTerminal,config.TerminalPath,config.WorktreeDirectory,config.Theme,config.TextScalePercent,config.MinimizeAfterLaunch,config.NotifyOnSessionEvents)=original);ApplyTheme();Render();return true;};dialog.ShowDialog();
         }
         finally{applyingSettings=false;}
         return Task.CompletedTask;
@@ -1113,195 +1085,6 @@ public partial class MainWindow : Window
         await Task.Run(()=>{if(File.Exists(configPath))File.Copy(configPath,configPath+".corrupt-"+DateTime.UtcNow.ToString("yyyyMMddHHmmss"));Store.Save(configPath,recovered);});
         config=recovered;readOnly=false;RestoreBackupButton.Visibility=Visibility.Collapsed;ErrorText.Text="";SaveStatus.Text="已从备份恢复";ApplyTheme();Render();
     });
-    
-    private void RemoteHostsClick(object sender,RoutedEventArgs e)
-    {
-        if(busy||readOnly){ErrorText.Text="当前配置不可编辑，未打开远程主机管理。";return;}
-        ManageRemoteHosts(this);
-    }
-    
-    // 远程主机管理：添加/编辑/删除 VPS 配置（immutable snapshot 模式，确认后才 commit）
-    private void ManageRemoteHosts(Window owner)
-    {
-        if(busy||readOnly){ErrorText.Text="当前配置不可编辑，未打开远程主机管理。";return;}
-        // 创建 immutable snapshot（取消不修改原配置）
-        var snapshot=config.RemoteHosts.ToList();
-        var window=new Window{Owner=owner,Title="管理远程主机（VPS）",Width=Math.Min(720,SystemParameters.WorkArea.Width-32),Height=Math.Min(650,SystemParameters.WorkArea.Height-32),WindowStartupLocation=WindowStartupLocation.CenterOwner};
-        window.Style=(Style)Application.Current.Resources[typeof(Window)];
-        var panel=new StackPanel{Margin=new(24)};
-        var savingHosts=false;var hostSaveError=new TextBlock{TextWrapping=TextWrapping.Wrap,Visibility=Visibility.Collapsed,Margin=new(0,8,0,0)};
-        AutomationProperties.SetName(hostSaveError,"远程主机保存错误");
-        window.Closing+=(_,e)=>{if(savingHosts)e.Cancel=true;};
-        // 同步模式用下拉选择而不是自由文本，避免拼写错误静默回退成另一种同步策略。
-        var syncChoices=new Dictionary<string,(string Value,string Label)[]>
-        {
-            ["syncMode"]=[("mutagen","mutagen（双向同步本地项目）"),("sshfs","sshfs（挂载远程目录，不上传本地项目）"),("none","none（不同步，不能启动）")]
-        };
-        
-        void Build()
-        {
-            panel.Children.Clear();
-            panel.Children.Add(new TextBlock{Text="远程主机是通过 SSH 访问的 VPS，上面装有 agent CLI。添加后，可在槽位配置中选择远程主机启动 agent。",Margin=new(0,0,0,16),TextWrapping=TextWrapping.Wrap});
-            
-            var addButton=new Button{Content="添加远程主机",HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,0,0,16)};
-            AutomationProperties.SetName(addButton,"添加远程主机");
-            addButton.Click+=(_,_)=>EditHost(null);
-            panel.Children.Add(addButton);
-            
-            if(snapshot.Count==0)
-            {
-                panel.Children.Add(new TextBlock{Text="尚无远程主机配置。点击「添加远程主机」开始。",Foreground=(Brush)FindResource("Muted")});
-            }
-            else
-            {
-                foreach(var host in snapshot)
-                {
-                    var card=new Border{Style=(Style)FindResource("Card"),Padding=new(12),Margin=new(0,0,0,8)};
-                    var stack=new StackPanel();
-                    stack.Children.Add(new TextBlock{Text=host.Name,FontWeight=FontWeights.SemiBold});
-                    stack.Children.Add(new TextBlock{Text=$"{host.SshUser}@{host.Address}:{host.SshPort} · agent 用户：{host.AgentUser}",FontSize=12,Foreground=(Brush)FindResource("Muted"),Margin=new(0,4,0,0)});
-                    stack.Children.Add(new TextBlock{Text=$"可用 agent：{string.Join(", ",host.AvailableAgents)} · 同步：{RemoteHostEditor.SyncModeText(host.WorkspaceSyncMode)}",FontSize=12,Foreground=(Brush)FindResource("Muted"),Margin=new(0,4,0,0)});
-                    if(!string.IsNullOrEmpty(host.SshKeyPath))stack.Children.Add(new TextBlock{Text=$"SSH 密钥：{host.SshKeyPath}",FontSize=12,Foreground=(Brush)FindResource("Muted"),Margin=new(0,4,0,0)});
-                    
-                    var buttons=new WrapPanel{Margin=new(0,8,0,0)};
-                    var editButton=new Button{Content="编辑",Margin=new(0,0,8,0)};
-                    AutomationProperties.SetName(editButton,"编辑远程主机 "+host.Name);
-                    editButton.Click+=(_,_)=>EditHost(host);
-                    var deleteButton=new Button{Content="删除"};
-                    AutomationProperties.SetName(deleteButton,"删除远程主机 "+host.Name);
-                    deleteButton.Click+=(_,_)=>DeleteRemoteHost(host.Id);
-                    buttons.Children.Add(editButton);buttons.Children.Add(deleteButton);
-                    stack.Children.Add(buttons);
-                    // 远程维护：免密自检 / 检查版本 / 升级 Agent / 远端资源（短命令、有界超时，结果显示在卡片内）。
-                    var remoteActions=CreateRemoteHostActions(window,host);
-                    stack.Children.Add(remoteActions.Buttons);stack.Children.Add(remoteActions.Status);stack.Children.Add(remoteActions.Resources);
-                    card.Child=stack;
-                    panel.Children.Add(card);
-                }
-            }
-            
-            var buttons2=new DockPanel{Margin=new(0,16,0,0)};
-            var applyButton=new Button{Content="应用",Width=80,Margin=new(0,0,8,0)};
-            AutomationProperties.SetName(applyButton,"应用远程主机更改");
-            applyButton.Click+=async(_,_)=>
-            {
-                if(savingHosts)return;savingHosts=true;panel.IsEnabled=false;hostSaveError.Visibility=Visibility.Collapsed;var saved=false;
-                try{await CommitAsync();saved=true;}
-                catch(Exception error)when(error is not OutOfMemoryException){hostSaveError.Text=error.Message;hostSaveError.Visibility=Visibility.Visible;}
-                finally{savingHosts=false;panel.IsEnabled=true;}
-                if(saved)window.DialogResult=true;
-            };
-            var cancelButton=new Button{Content="取消",Width=80};
-            AutomationProperties.SetName(cancelButton,"取消远程主机更改");
-            cancelButton.Click+=(_,_)=>window.DialogResult=false;
-            DockPanel.SetDock(applyButton,Dock.Right);
-            DockPanel.SetDock(cancelButton,Dock.Right);
-            buttons2.Children.Add(applyButton);
-            panel.Children.Add(hostSaveError);
-            buttons2.Children.Add(cancelButton);
-            panel.Children.Add(buttons2);
-        }
-        
-        void EditHost(RemoteHost? host)
-        {
-            var isNew=host is null;
-            var fields=new (string Key,string Label,string Value,bool Multiline)[]
-            {
-                ("name","显示名称（如：京东云 VPS）",host?.Name??"",false),
-                ("address","IP 或域名（如：100.85.114.65）",host?.Address??"",false),
-                ("port","SSH 端口（默认 22）",host?.SshPort.ToString()??"22",false),
-                ("sshUser","SSH 登录用户（如：root）",host?.SshUser??"",false),
-                ("agentUser","agent 运行用户（如：agent）",host?.AgentUser??"",false),
-                ("agents","可用 agent 类型（逗号分隔，如：omp,codex,claude）",isNew?"omp":string.Join(",",host!.AvailableAgents),false),
-                ("keyPath","SSH 私钥路径（可选，留空用 ssh-agent/SSH config，全程免密）",host?.SshKeyPath??"",false),
-                ("syncMode","工作区同步模式",RemoteHostEditor.SyncModeText(host?.WorkspaceSyncMode??WorkspaceSyncMode.Mutagen),false),
-                ("memoryLimit","远程内存上限 MiB（留空 = 不限制）",host?.MemoryLimitMib?.ToString()??"",false),
-                ("upgradeOverrides","Agent 升级命令覆盖（每行 agent=命令，留空用默认）",RemoteHostEditor.UpgradeOverridesText(host?.AgentUpgradeCommands),true)
-            };
-            var caption=isNew?"添加远程主机":"编辑远程主机";
-var dialog=new FormWindow(window,caption,fields,"修改后，使用此主机的槽位会应用新配置。\n同步在远程启动时生效：mutagen 为实时双向同步；同步模式不能选 none（三台同权）。\n内存上限在启动时经 systemd 生效：远程主机需有 systemd-run（root 登录）；缺失时该次启动拒绝。",choices:syncChoices);
-            dialog.ApplyAsync=form=>{
-            var name=dialog.Values["name"].Trim();
-            var address=dialog.Values["address"].Trim();
-            var syncMode=RemoteHostEditor.ParseSyncMode(dialog.Values["syncMode"],host?.WorkspaceSyncMode??WorkspaceSyncMode.Mutagen);
-            var error=RemoteHostEditor.Validate(name,address,dialog.Values["port"],dialog.Values["agents"]);
-            error??=RemoteHostEditor.Duplicate(snapshot,name,address,host?.Id);
-            var overrides=RemoteHostEditor.ParseUpgradeOverrides(dialog.Values["upgradeOverrides"],out var overrideError);
-            error??=overrideError;
-            var memoryLimitText=dialog.Values["memoryLimit"].Trim();
-            int? memoryLimitMib=null;string? memoryLimitError=null;
-            if(memoryLimitText.Length>0)
-            {
-                if(int.TryParse(memoryLimitText,out var parsedMib))memoryLimitMib=parsedMib;
-                else memoryLimitError="远程内存上限必须是整数 MiB；留空表示不限制。";
-            }
-            error??=memoryLimitError??RemoteHost.ValidateMemoryLimitMib(memoryLimitMib);
-            // 三台同权（2026-11-18 产品决定）：不同步的远程主机不构成同权，保存时拒收并说明改法。
-            if(syncMode==WorkspaceSyncMode.None)error=RemoteHostEditor.ValidateSyncMode(syncMode)!;
-            if(error is not null)throw new InvalidDataException(error);
-            var updated=new RemoteHost(
-                Id:host?.Id??Guid.NewGuid(),
-                Name:name,
-                Address:address,
-                SshPort:int.Parse(dialog.Values["port"]),
-                SshUser:dialog.Values["sshUser"].Trim(),
-                AgentUser:dialog.Values["agentUser"].Trim(),
-                AvailableAgents:RemoteHostEditor.ParseAgents(dialog.Values["agents"]),
-                SshKeyPath:string.IsNullOrWhiteSpace(dialog.Values["keyPath"])?null:dialog.Values["keyPath"].Trim(),
-                WorkspaceSyncMode:syncMode,
-                MemoryLimitMib:memoryLimitMib,
-                AgentUpgradeCommands:overrides);
-            if(isNew)snapshot.Add(updated);
-            else snapshot[snapshot.FindIndex(h=>h.Id==host!.Id)]=updated;
-            Build();
-            return Task.FromResult(true);};
-            dialog.ShowDialog();
-        }
-        
-        void DeleteRemoteHost(Guid id)
-        {
-            var host=snapshot.FirstOrDefault(h=>h.Id==id);
-            if(host==null)return;
-            
-            // 检查是否有槽位引用此主机（包括当前草稿和所有模板）
-            var referencedSlots=config.Draft.Slots.Where(s=>s.RemoteHostId==id).Select(s=>s.DisplayName).ToArray();
-            var referencedTemplates=config.Templates.Where(t=>t.Value.Slots.Any(s=>s.RemoteHostId==id)).Select(t=>t.Key).ToArray();
-            
-            if(referencedSlots.Length>0||referencedTemplates.Length>0)
-            {
-                var message="无法删除远程主机「"+host.Name+"」，因为以下配置正在使用：\n\n";
-                if(referencedSlots.Length>0)message+="当前草稿槽位："+string.Join("、",referencedSlots)+"\n";
-                if(referencedTemplates.Length>0)message+="模板："+string.Join("、",referencedTemplates)+"\n";
-                message+="\n请先将这些槽位改为本地执行或选择其他主机。";
-                MessageBox.Show(window,message,"删除远程主机",MessageBoxButton.OK,MessageBoxImage.Warning);
-                return;
-            }
-            
-#if INTEGRATION_TESTS
-            var confirm=TestConfirm?.Invoke($"确定删除远程主机「{host.Name}」吗？","删除远程主机",MessageBoxButton.YesNo)??MessageBox.Show(window,$"确定删除远程主机「{host.Name}」吗？","删除远程主机",MessageBoxButton.YesNo,MessageBoxImage.Question);
-#else
-            var confirm=MessageBox.Show(window,$"确定删除远程主机「{host.Name}」吗？","删除远程主机",MessageBoxButton.YesNo,MessageBoxImage.Question);
-#endif
-            if(confirm!=MessageBoxResult.Yes)return;
-            snapshot.RemoveAll(h=>h.Id==id);
-            Build();
-        }
-        
-        async Task CommitAsync()
-        {
-            // readOnly/busy 保护（与普通 Settings 保存一致）
-            if(busy||readOnly)throw new IOException("当前配置不可编辑，远程主机更改未保存。");
-            var original=config.RemoteHosts;config.RemoteHosts=[..snapshot];
-            await SaveFormConfigurationAsync(()=>config.RemoteHosts=original);
-            Render();
-        }
-        
-        Build();
-        window.Content=new ScrollViewer{Content=panel};
-        UiScale.Apply(window);
-        window.ShowDialog();
-    }
-    
     
     private async void WorkspacesClick(object sender,RoutedEventArgs e)=>await GuardAsync(async()=>
     {
@@ -1427,7 +1210,7 @@ var dialog=new FormWindow(window,caption,fields,"修改后，使用此主机的�
     private async void OnDrop(object sender,DragEventArgs e)
     {
         if(e.Data.GetData(DataFormats.FileDrop) is not string[] paths)return;e.Handled=true;
-        await GuardAsync(()=>ApplyDroppedDirectoriesAsync(paths,null,config.Draft.Revision));
+        await GuardAsync(()=>AddProjectFoldersAsync(paths));
     }
     private async void ClosingWindow(object? sender,CancelEventArgs e)
     {
@@ -1437,9 +1220,9 @@ var dialog=new FormWindow(window,caption,fields,"修改后，使用此主机的�
         if(closeNote.Length>0)
         {
 #if INTEGRATION_TESTS
-            var answer=TestConfirm?.Invoke(closeNote,"关闭并暂停队列",MessageBoxButton.YesNo)??MessageBox.Show(this,closeNote,"关闭并暂停队列",MessageBoxButton.YesNo,MessageBoxImage.Question);
+            var answer=TestConfirm?.Invoke(closeNote,"结束任务并关闭",MessageBoxButton.YesNo)??MessageBox.Show(this,closeNote,"结束任务并关闭",MessageBoxButton.YesNo,MessageBoxImage.Question);
 #else
-            var answer=MessageBox.Show(this,closeNote,"关闭并暂停队列",MessageBoxButton.YesNo,MessageBoxImage.Question);
+            var answer=MessageBox.Show(this,closeNote,"结束任务并关闭",MessageBoxButton.YesNo,MessageBoxImage.Question);
 #endif
             if(answer!=MessageBoxResult.Yes)return;
         }
@@ -1453,7 +1236,15 @@ var dialog=new FormWindow(window,caption,fields,"修改后，使用此主机的�
             await GuardAsync(()=>quickQueueTask);await GuardAsync(()=>queuePumpTask);
             await commandCheckTask;await saveTask;
             if(saveError!=null&&MessageBox.Show(this,"配置尚未保存："+saveError+"\n仍要关闭？","保存失败",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
+            ProgressText.Text="正在结束全部项目及其工具进程，完成后关闭…";
+            await StopManagedTasksAsync();
+            await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
             closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
+        }
+        catch(Exception error)when(error is not OutOfMemoryException)
+        {
+            ErrorText.Text="关闭未完成："+error.Message;
+            ProgressText.Text="窗口已保留，请核对运行状态后重试关闭。";
         }
         finally
         {

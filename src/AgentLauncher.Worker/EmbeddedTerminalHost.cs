@@ -104,7 +104,8 @@ internal sealed class EmbeddedTerminalHost
                 await Task.WhenAny(input,output);
                 connected.Cancel();pipe.Dispose();
                 try { await Task.WhenAll(input,output); }
-                catch(Exception e) when(e is IOException or ObjectDisposedException or OperationCanceledException or System.ComponentModel.Win32Exception) { }
+                // A malformed/disconnected view must not stop the listener for the running Agent.
+                catch(Exception e) when(e is IOException or InvalidOperationException or ObjectDisposedException or OperationCanceledException or System.ComponentModel.Win32Exception) { }
             }
             finally{Volatile.Write(ref connectedView,0);}
         }

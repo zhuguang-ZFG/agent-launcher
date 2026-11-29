@@ -226,6 +226,23 @@ Check("CODEC", "快照编解码、帧和上限", () =>
     return (ok, $"roundTrip={roundTrip} worstCase={worstPayload.Length}/{TerminalWire.MaxPayload} frame={frame.Length} input={input?.Input?.Length}");
 });
 
+Check("ET12", "拒绝非数字尺寸而不抛出异常", () =>
+{
+    var rejected=0;
+    foreach(var invalid in new[]{"\"80\"","{}","[]","null","true","1.5","2147483648"})
+    {
+        foreach(var field in new[]{"Columns","Rows"})
+        {
+            var columns=field=="Columns"?invalid:"80";
+            var rows=field=="Rows"?invalid:"24";
+            var payload=Encoding.UTF8.GetBytes($"{{\"Kind\":\"resize\",\"Columns\":{columns},\"Rows\":{rows}}}");
+            if(TerminalWire.Decode(payload) is null)rejected++;
+        }
+    }
+    var valid=TerminalWire.Decode(TerminalWire.EncodeResize(80,24));
+    return (rejected==14&&valid is {Kind:TerminalWire.ResizeKind,Columns:80,Rows:24},$"rejected={rejected}/14 valid={valid?.Columns}x{valid?.Rows}");
+});
+
 Check("ET01", "中文横纵缩放保留完整宽字符并清除截断半格", () =>
 {
     var screen = new TerminalScreen(20, 4);screen.Feed("中文Ag");

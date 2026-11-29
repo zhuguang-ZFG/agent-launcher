@@ -73,6 +73,7 @@ public static class TerminalWire
                     return new TerminalMessage(InputKind, null, bytes);
                 case ResizeKind:
                     if (!root.TryGetProperty("Columns", out var columns) || !root.TryGetProperty("Rows", out var rows)) return null;
+                    if (columns.ValueKind != JsonValueKind.Number || rows.ValueKind != JsonValueKind.Number) return null;
                     if (!columns.TryGetInt32(out var columnCount) || !rows.TryGetInt32(out var rowCount)) return null;
                     return new TerminalMessage(ResizeKind, null, null, columnCount, rowCount);
                 default:

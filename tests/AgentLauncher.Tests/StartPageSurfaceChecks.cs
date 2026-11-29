@@ -8,10 +8,10 @@ internal static class StartPageSurfaceChecks
     {
         void Assert(bool value, string message) { if (!value) throw new Exception(message); }
 
-        Test("start page button is 启动 N 个 or 正在启动…", () =>
+        Test("start page button is 启动所选 N 个项目 or 正在启动…", () =>
         {
-            Assert(StartPageSurface.LaunchButtonText(3, false) == "启动 3 个", "idle");
-            Assert(StartPageSurface.LaunchButtonText(0, false) == "启动 0 个", "zero still reports the count");
+            Assert(StartPageSurface.LaunchButtonText(3, false) == "启动所选 3 个项目", "idle");
+            Assert(StartPageSurface.LaunchButtonText(0, false) == "启动所选 0 个项目", "zero still reports the count");
             Assert(StartPageSurface.LaunchButtonText(6, true) == "正在启动…", "starting");
         });
 
@@ -27,7 +27,7 @@ internal static class StartPageSurfaceChecks
         Test("disabled and capacity lines stay factual", () =>
         {
             Assert(StartPageSurface.DisabledReason(false, 0) == "还没有选项目", "project");
-            Assert(StartPageSurface.DisabledReason(true, 0) == "还没有选 Agent", "agents");
+            Assert(StartPageSurface.DisabledReason(true, 0) == "勾选要运行的项目", "agents");
             Assert(StartPageSurface.DisabledReason(true, 2) == "", "ready");
             Assert(StartPageSurface.SelectionLine(3) == "已选 3 / 最多 " + WorkbenchLayout.MaxPanes, "selection");
             Assert(StartPageSurface.CapacityLine(2) == "按当前测量，大约还可再开 2 个", "remaining");

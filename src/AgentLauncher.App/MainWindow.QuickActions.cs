@@ -41,7 +41,7 @@ public partial class MainWindow
         var actions = new List<QuickAction>();
         void Add(string id, string title, string detail, Action run, Func<bool>? available = null) =>
             actions.Add(new(id, title, detail, () => { run(); return Task.CompletedTask; }, available));
-        Add("project", "选择项目文件夹", "Ctrl+O · 更换默认项目，单独指定的目录保持原值", () => ChooseClick(this, new()), () => CanChangeProject);
+        Add("project", "添加项目文件夹", "Ctrl+O · 一次添加多个项目，每个项目选择自己的 Agent", () => ChooseClick(this, new()), () => CanChangeProject);
         Add("sessions", "查看运行记录", "查看活动会话、退出信息与恢复入口", () => JumpTo(SessionExpander));
         Add("tasks", "查找任务", "任务名称、Agent、备注或项目路径", () => { JumpTo(TaskExpander); TaskSearch.Focus(); TaskSearch.SelectAll(); });
         Add("background", "后台运行", "隐藏到通知区域，继续队列和会话通知；双击托盘图标返回", EnterBackground, () => !closeRequested);
@@ -64,7 +64,7 @@ public partial class MainWindow
             var position = config.Draft.Slots.IndexOf(slot) + 1;
             Add("slot:" + slot.Id, $"切换到 {position:00} · {slot.DisplayName}", $"{Agents.Get(slot.AgentId).Name} 配置 · {(slot.Enabled ? "已勾选" : "未勾选")}" + (position <= 9 ? $" · Alt+{position}" : ""), () => NavigateToSlot(slot.Id));
         }
-        foreach (var entry in (status?.Entries ?? []).Where(e => e.Plan.Kind == "agent" && !Store.IsTerminal(e)).OrderByDescending(e => e.Created))
+        foreach (var entry in (status?.Entries ?? []).Where(e => e.Plan.Kind == "agent" && !IsRemotePlan(e.Plan) && !Store.IsTerminal(e)).OrderByDescending(e => e.Created))
         {
             Add("session:" + entry.Plan.Id, "运行记录 · " + entry.Plan.Name, RailSessionState(entry) + " · " + entry.Plan.Cwd, () => NavigateToSession(entry.Plan.Id));
             if (entry.State is "Started" or "Running" or "Exited")
@@ -128,7 +128,7 @@ public partial class MainWindow
                 else button.Background = System.Windows.Media.Brushes.Transparent;
         }
         finally { rendering = false; }
-        JumpTo(ConfigurationPanel); _ = GuardAsync(CheckCommandsAsync);
+        RenderAgentChips(); JumpTo(ConfigurationPanel); _ = GuardAsync(CheckCommandsAsync);
     }
     private void NavigateToSession(Guid id)
     {
@@ -144,6 +144,7 @@ public partial class MainWindow
     }
     private void JumpToRecord(FrameworkElement section, Panel list, Guid id, string missing)
     {
+        ShowManagementSection(section);
         EmbeddedPanel.Visibility = Visibility.Collapsed;
         if (section is Expander expander) expander.IsExpanded = true;
         Dispatcher.BeginInvoke(new Action(() =>

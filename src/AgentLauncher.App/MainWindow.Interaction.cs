@@ -15,7 +15,9 @@ public partial class MainWindow
     private bool checkingDrop;
     private async Task ApplyDroppedDirectoriesAsync(string[] paths,Guid? slotId,long revision)
     {
-        if(busy||readOnly||checkingDrop)return;
+        if(busy||readOnly||checkingDrop||slotId is {} editing&&!CanEditSlot(editing))return;
+        if(slotId is {} targetId)RequireLocalSlot(config.Draft.Slots.Single(slot=>slot.Id==targetId));
+        else if(paths.Length>1&&config.Draft.Slots.Take(paths.Length).Any(IsRemoteSlot))throw new IOException(LocalOnlyMessage);
         if(paths.Length<1||paths.Length>ResourcePolicy.MaxSlots||slotId!=null&&paths.Length!=1)throw new IOException($"顶部最多接收 {ResourcePolicy.MaxSlots} 个文件夹；单项只能接收一个文件夹。当前配置未更改。");
         if(ProjectPath.Text!=config.Draft.Project)throw new IOException("项目路径正在编辑，请先完成输入再拖入目录；已保留输入。");
         var inputRevision=projectInputRevision;
@@ -23,6 +25,7 @@ public partial class MainWindow
         try
         {
             var verified=await Task.Run(()=>paths.Select(p=>PhysicalDirectory.Resolve(p).Path).ToArray());
+            if(slotId is {} current&&!CanEditSlot(current))throw new IOException("项目正在运行，请另加项目；没有更换运行中的目录。");
             if(revision!=config.Draft.Revision||inputRevision!=projectInputRevision)throw new IOException("检查目录期间配置或路径输入已改变，请重新拖入；没有覆盖新输入。");
             if(slotId is {} id)Edit(d=>{var slot=d.Slots.Single(s=>s.Id==id);slot.Directory=verified[0];slot.RequiresDirectory=false;});
             else if(verified.Length==1)SelectProject(verified[0]);

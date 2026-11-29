@@ -28,8 +28,8 @@ public static class TaskUsability
     }
 
     public static string CloseQueueNotice(int waiting, bool dispatching) => waiting > 0
-        ? $"还有 {waiting} 项等待执行。关闭窗口会暂停后续排队；重新打开后需要点「继续执行」。已运行的 Agent 会继续运行。\n如需继续派发，可取消关闭并点击「后台运行」。\n\n关闭并暂停队列？"
-        : dispatching ? "当前正在处理启动。关闭会停止后续准备，已运行的 Agent 会继续运行。\n\n关闭窗口？" : "";
+        ? $"还有 {waiting} 项等待执行。关闭窗口会暂停后续排队，并结束已运行的 Agent 和工具进程；项目文件与历史保留。重新打开后需要点「继续执行」。\n如需继续运行，可取消关闭并点击「后台运行」。\n\n结束任务并关闭？"
+        : dispatching ? "当前正在处理启动。关闭会停止后续准备，并结束已运行的 Agent 和工具进程；项目文件与历史保留。\n\n结束任务并关闭？" : "";
 
     public static string SessionGuide(string agentId) => agentId switch
     {

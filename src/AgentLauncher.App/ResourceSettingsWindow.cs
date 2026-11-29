@@ -47,7 +47,7 @@ public sealed class ResourceSettingsWindow : Window
         var modeLabel=new Label{Content="资源模式",Target=ModeChoice,Padding=new(0)};AutomationProperties.SetName(ModeChoice,"资源模式");
         ModeChoice.Items.Add(new ComboBoxItem{Content="保守",Tag="conservative"});ModeChoice.Items.Add(new ComboBoxItem{Content="实用（默认）",Tag="practical"});ModeChoice.Items.Add(new ComboBoxItem{Content="自定义",Tag="custom"});
         panel.Children.Add(modeLabel);panel.Children.Add(ModeChoice);
-        panel.Children.Add(new TextBlock{Text="保守按软预算严格准入；实用允许确认软预算超额；自定义可调整下方数值。所有模式均为任务后续增长预留提交额度，额度不足时等待。",Style=(Style)FindResource("Caption"),Margin=new(0,0,0,12)});
+        panel.Children.Add(new TextBlock{Text="保守模式在资源不足时等待；实用和自定义模式提示资源风险。每项内存上限仍由 Windows 强制执行，预计占用不等于实际已用内存。",Style=(Style)FindResource("Caption"),Margin=new(0,0,0,12)});
         var poolLabel=new Label{Content="内存并行方式",Target=PoolChoice,Padding=new(0)};AutomationProperties.SetName(PoolChoice,"内存并行方式");
         PoolChoice.Items.Add(new ComboBoxItem{Content="独立（每项各自上限）",Tag=ResourcePolicy.PoolIndependent});
         PoolChoice.Items.Add(new ComboBoxItem{Content="共享（同一池额度只计一次）",Tag=ResourcePolicy.PoolShared});
@@ -60,7 +60,7 @@ public sealed class ResourceSettingsWindow : Window
         Field(JobLimitGiB,$"每项 Job 内存上限（GiB；1～{GiB(maxJob)}）");
         Field(PoolLimitGiB,$"共享池内存上限（GiB；至少等于每项 Job 上限，最大 8 GiB）");
         panel.Children.Add(new TextBlock{Text="该上限由 Agent、MCP、浏览器和编译等全部工具子进程共享。多工具任务可为新批次提高上限，同时减少并行项；规划估算应反映实际工作负载。",Style=(Style)FindResource("Caption"),Margin=new(0,0,0,12)});
-        panel.Children.Add(new TextBlock{Text="Omp 新启动项会在工具执行前检查本项、共享池及整机内存；余量不足时暂停新增工具，并将每会话子任务并发限制为最多 2（已有更低值保留）。正在执行的单个工具仍受硬上限保护。",Style=(Style)FindResource("Caption"),Margin=new(0,0,0,12)});
+        panel.Children.Add(new TextBlock{Text="Omp 新任务在启动工具前检查内存。短暂不足时最多等待 8 秒并复查，持续不足时暂停新增工具；等待期间可取消。16 GiB 及以下电脑每会话最多 1 个子任务，其他电脑最多 2 个（已有更低值保留）。单个工具仍可能触及上限。",Style=(Style)FindResource("Caption"),Margin=new(0,0,0,12)});
         var presetBlock=PresetBlock();
         var multiToolPreset=new Button{Content="填入多工具任务预设：独立上限 4 GiB",HorizontalAlignment=HorizontalAlignment.Left,Margin=new(0,0,0,12),IsEnabled=presetBlock.Reason is null};
         // A disabled button never shows a tooltip on its own, so the reason must be enabled explicitly and exposed to automation.
@@ -70,7 +70,7 @@ public sealed class ResourceSettingsWindow : Window
         Field(PhysicalFloorGiB,$"物理临界余量（GiB；1.5～{GiB(maxPhysical)}；留空自动，当前默认 {GiB(ResourcePolicy.DefaultPhysicalFloor(sample.Total))}）");
         Field(CommitFloorGiB,$"提交临界余量（GiB；1～{GiB(maxCommit)}；留空自动，当前默认 {GiB(ResourcePolicy.DefaultCommitFloor(sample.CommitLimit))}）");
         Field(CpuPercent,"新根 Job CPU 封顶（整数百分比；15～80；默认 35）");
-        panel.Children.Add(new TextBlock{Text=$"Git 准备固定：规划 {ResourcePolicy.DefaultGitPlanningBytes/ResourcePolicy.MiB} MiB / Job 上限 1 GiB。CPU ≥ {ResourcePolicy.CpuBusyPercent}%、采样失效或硬保护余量不足时，任何模式都不能确认绕过。",Margin=new(0,8,0,12)});
+        panel.Children.Add(new TextBlock{Text=$"Git 准备固定：规划 {ResourcePolicy.DefaultGitPlanningBytes/ResourcePolicy.MiB} MiB / Job 上限 1 GiB。CPU ≥ {ResourcePolicy.CpuBusyPercent}% 时保守模式等待，其他模式提示风险。采样失效、占用不明和并发数量上限在所有模式下都禁止新启动。",Margin=new(0,8,0,12)});
         panel.Children.Add(new TextBlock{Text="运行中仍可能分配失败、CLI 退出或系统变卡。根 CPU 封顶是节流而非保证整机空闲；配置变更不会热改正在运行的 Job。切换离开自定义模式后，资源数值重置为默认值。",Margin=new(0,0,0,8)});
         var details=new Expander{IsExpanded=false,Margin=new(0,0,0,8)};details.SetResourceReference(Control.ForegroundProperty,"Ink");
         details.Header=new TextBlock{Text="单位与技术说明",FontWeight=FontWeights.SemiBold};

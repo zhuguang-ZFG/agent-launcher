@@ -256,7 +256,7 @@ public static class TaskBookOps
     public static TaskCard Create(TaskBook book, string name, string project, string agentId, AgentProfile profile, string description, IEnumerable<string> acceptance, string directoryMode, ResourceSettings? resource, int priority)
     {
         EnsureTaskCapacity(book,1);
-        if (!Agents.IsSupported(agentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(agentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var task = new TaskCard
         {
             Id = Guid.NewGuid(), Revision = 1, Name = (name ?? "").Trim(), Project = (project ?? "").Trim(), AgentId = agentId, Profile = profile.Copy(),
@@ -334,7 +334,7 @@ public static class TaskBookOps
     {
         var task = book.Tasks.SingleOrDefault(candidate => candidate.Id == taskId) ?? throw new InvalidDataException("任务不存在。");
         if (task.Archived) throw new InvalidDataException("请先从归档恢复任务，再加入队列。");
-        if (!Agents.IsSupported(task.AgentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(task.AgentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         if (!QueuePolicy.CanEnqueue(book.Queue, taskId)) throw new InvalidDataException("该任务已在队列中。");
         if (book.Queue.Count >= TaskSchema.MaxQueueEntries) throw new InvalidDataException("队列已满。");
         if (programFingerprint.Length != 64) throw new InvalidDataException("程序指纹无效，请重新检查 Agent。");
@@ -379,7 +379,7 @@ public static class TaskBookOps
         EnsureAttemptCapacity(book);
         if (book.Attempts.Count(run => !run.Terminal) >= book.MaxRunning) throw new InvalidDataException("并发上限已满，稍后再试。");
         if (book.Attempts.Any(run => run.AttemptId == attemptId)) throw new InvalidDataException("尝试身份重复。");
-        if (!Agents.IsSupported(entry.AgentId)) throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+        if (!Agents.IsSupported(entry.AgentId)) throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var queued = book.Queue.SingleOrDefault(candidate => candidate.Id == entry.Id) ?? throw new InvalidDataException("队列项已被移除，不能再次派发。");
         if (queued.Deferred) throw new InvalidDataException("该排队项已暂缓，不能派发。");
         if (!SameIntent(queued, entry)) throw new InvalidDataException("队列项已变化，请重新确认。");

@@ -3,13 +3,13 @@ using AgentLauncher.Core;
 
 namespace AgentLauncher.Windows;
 
-public sealed record TerminalPaneReference(Guid AttemptId,Guid BatchId,int PaneId);
+public sealed record TerminalPaneReference(Guid AttemptId,Guid BatchId,int PaneId,bool FocusWindowOnly=false,string? PlanDigest=null);
 
 public static partial class Commands
 {
     public static ProcessStartInfo TerminalFocusStartInfo(string terminal,TerminalPaneReference reference)
     {
-        if(reference.AttemptId==Guid.Empty||reference.BatchId==Guid.Empty||reference.PaneId is <0 or >=16)throw new IOException("窗格身份无效。");
+        if(reference.AttemptId==Guid.Empty||reference.BatchId==Guid.Empty||reference.FocusWindowOnly||reference.PaneId is <0 or >=16)throw new IOException("窗格身份无效。");
         return CreateTerminalStartInfo(terminal,["-w","agent-"+reference.BatchId.ToString("N"),"focus-tab","--target","0",";","focus-pane","--target",reference.PaneId.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
     }
     public static IReadOnlyList<string> ComposeTerminalArguments(IReadOnlyList<LaunchItem> items,string layout,bool useSystemColors=false,string? profile=null)
@@ -55,7 +55,22 @@ public static partial class Commands
         arguments.Add("pane");
         arguments.Add(item.Id.ToString("D"));
         arguments.Add("reattach");
+        var claim=Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim");
+        if(File.Exists(claim))throw new IOException("该重新挂接已有窗格领取记录，请核对已有窗口，不要重复提交。");
         using var process=Process.Start(CreateTerminalStartInfo(terminal,arguments))??throw new IOException("无法提交重新挂接窗格给 Windows Terminal。");
+        var deadline=Stopwatch.StartNew();
+        // The monitor removes the previous claim when granting reattach. Only a new
+        // Worker claim proves this pane arrived; wt.exe can exit before its GUI parses it.
+        while(!File.Exists(claim))
+        {
+            if(process.HasExited&&process.ExitCode!=0)throw new IOException($"Windows Terminal 拒绝重新挂接窗格（退出码 {process.ExitCode}），原终端记录保留。");
+            if(deadline.Elapsed>TimeSpan.FromSeconds(8))throw new IOException("Windows Terminal 可能已经收到提交，但新窗格尚未确认领取；原终端记录保留，请核对已有窗口，不要重复提交。");
+            Thread.Sleep(20);
+        }
+        // A new tab has no verified stable tab/pane index. Supersede the original
+        // attachment only after the new Worker claim, without reusing its tab-zero address.
+        Store.Save(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"terminal.json"),
+            new TerminalPaneReference(item.Id,item.BatchId,-1,FocusWindowOnly:true,PlanDigest:Store.Digest(item)));
     }
 
     public static void SubmitTerminal(string terminal,IReadOnlyList<LaunchItem> items,string layout,CancellationToken cancellationToken=default,string? profile=null)

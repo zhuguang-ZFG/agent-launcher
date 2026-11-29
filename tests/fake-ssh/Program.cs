@@ -14,6 +14,20 @@ class Program
     {
         // 重新挂接夹具：探针立即回答 ALIVE/GONE；挂接保持数秒后退出 0。不连接真实主机。
         var joined = string.Join(" ", args);
+        if(joined.Contains("agent-launcher-completion-v1:DRAINED:"))
+        {
+            if(joined.Contains("supervisor-failure")){Console.Error.WriteLine("fixture supervisor died; owned descendant still alive");return 1;}
+            Console.WriteLine(System.Text.RegularExpressions.Regex.Match(joined,"agent-launcher-completion-v1:DRAINED:[a-f0-9]{32}").Value);return 0;
+        }
+        if(joined.Contains("agent-launcher-stop-v1:GONE:"))
+        {
+            if(joined.Contains("supervisor-failure")){Console.Error.WriteLine("fixture missing supervisor drain evidence");return 1;}
+            if(joined.Contains("stop-unreachable")){Console.Error.WriteLine("fixture unreachable");return 255;}
+            if(joined.Contains("stop-unsupported")){Console.Error.WriteLine("fixture Python pidfd unsupported");return 97;}
+            if(joined.Contains("stop-partial")){Console.WriteLine("GONE");return 0;}
+            var match=System.Text.RegularExpressions.Regex.Match(joined,"agent-launcher-stop-v1:GONE:[a-f0-9]{32}");
+            Console.WriteLine(match.Value);return 0;
+        }
         if (joined.Contains("agent-launcher-reattach-probe"))
         {
             if(joined.Contains("slow-probe"))System.Threading.Thread.Sleep(9000);
@@ -66,7 +80,7 @@ class Program
         }
 
         if(joined.Contains("verify-stdin"))return Console.ReadLine()=="input test" ? 0 : 42;
-        Console.WriteLine("FAKE-SSH: " + string.Join(" ", args));
+        Console.WriteLine("FAKE-SSH: " + (joined.Length>1024?joined[..1024]+" [truncated]":joined));
         
         // 长驻进程（hold=<seconds>）
         var holdSeconds = 2;  // 默认 2 秒
@@ -90,7 +104,14 @@ class Program
         }
         
         Console.WriteLine($"FAKE-SSH: Holding for {holdSeconds} seconds");
+        if(joined.Contains("supervisor-failure")&&Environment.GetEnvironmentVariable("AGENT_LAUNCHER_SUPERVISOR_DESCENDANT") is {Length:>0} childRecord)
+        {
+            var start=new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe")){UseShellExecute=false,CreateNoWindow=true};
+            start.ArgumentList.Add("--hold");start.ArgumentList.Add("30000");using var child=System.Diagnostics.Process.Start(start)!;
+            System.IO.File.WriteAllText(childRecord,System.Text.Json.JsonSerializer.Serialize(new{Pid=child.Id,ProcessTime=child.StartTime.ToFileTimeUtc()}));
+        }
         System.Threading.Thread.Sleep(holdSeconds * 1000);
+        if(joined.Contains("supervisor-failure"))return 137;
         
         if (shouldDisconnect)
         {

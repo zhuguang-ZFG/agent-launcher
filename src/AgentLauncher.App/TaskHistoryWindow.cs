@@ -32,7 +32,7 @@ public sealed class TaskHistoryWindow : Window
         Style = (Style)Application.Current.Resources[typeof(Window)];
         var root = new DockPanel { Margin = new Thickness(20) };
         notice.Text = $"已保留 {snapshot.Items.Length} 条记录，可按任务名称、状态或尝试编号搜索。" + (snapshot.Notice.Length > 0 ? "\n" + snapshot.Notice : "");
-        notice.Text += $"\n每次最多迁移 200 条已结束旧尝试；最近尝试、验收中、续接引用及缺失证明会保留。领取记录另有 {LedgerMigration.MaxTaskClaims} 条上限，迁移历史不会降低该计数。";
+        notice.Text += "\n每次最多迁移 200 条已结束旧尝试；最近尝试、验收中、续接引用及缺失证明会保留。领取记录另行自动归档，去重证据始终保留，不会重新执行旧任务。";
         DockPanel.SetDock(notice, Dock.Top); root.Children.Add(notice);
         AutomationProperties.SetName(search, "搜索历史任务、状态或尝试编号"); DockPanel.SetDock(search, Dock.Top); search.Margin = new Thickness(0, 0, 0, 8); root.Children.Add(search);
         var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) }; DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);

@@ -46,7 +46,7 @@ public partial class MainWindow
             config.Draft.Slots[0]=remoteSlot;
             Render();
             await CheckFreshCommandsAsync();
-            check("R23 cloud slot validates without a local executable and blocks local queue dispatch",validationError.Length==0&&!QueueQuickButton.IsEnabled&&QueueQuickButton.ToolTip?.ToString()?.Contains("VPS")==true);
+            check("R42 legacy remote slot refuses command validation and local queue dispatch",validationError.Contains("本机")&&!QueueQuickButton.IsEnabled&&QueueQuickButton.ToolTip?.ToString()?.Contains("本机")==true);
             config.Draft.Slots[0]=localSlot;
             config.RemoteHosts.Remove(host);
             Render();

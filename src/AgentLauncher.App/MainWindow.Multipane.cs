@@ -120,13 +120,14 @@ public partial class MainWindow
     {
         if(busy||readOnly||loading||rendering||closeRequested)return;
         var source=config.Draft.Slots.FirstOrDefault(s=>s.Id==sourceId);if(source is null)return;
+        if(IsRemoteSlot(source)){ErrorText.Text=LocalOnlyMessage;return;}
         if(!Agents.IsSupported(source.AgentId)){ProgressText.Text="此 Agent 类型已移除，不能复制到其他窗格。";return;}
         var agentId=source.AgentId;var profile=source.Current.Copy();var sourceIndex=config.Draft.Slots.IndexOf(source);var copied=0;
         if(Edit(d=>
         {
             for(var i=all?0:sourceIndex+1;i<d.Slots.Count;i++)
             {
-                var target=d.Slots[i];if(target.Id==sourceId)continue;target.AgentId=agentId;target.Profiles[agentId]=profile.Copy();copied++;
+                var target=d.Slots[i];if(target.Id==sourceId||IsRemoteSlot(target))continue;target.AgentId=agentId;target.Profiles[agentId]=profile.Copy();copied++;
             }
         }))ProgressText.Text=$"已将第 {sourceIndex+1} 项的 Agent 与对应程序/参数复制到 {copied} 项；目录、备注、名称、ID 与勾选状态均保留。";
     }

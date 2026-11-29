@@ -127,6 +127,7 @@ public sealed class WorkspacePreparer
         draftRevision=draft.Revision;
         draft.Validate();
         var active=draft.Slots.Where(s=>s.Enabled).ToArray();if(active.Length==0)throw new IOException("先勾选本次启动项。");
+        if(active.Any(slot=>slot.RemoteHostId is not null))throw new IOException(ExecutionSupport.LocalOnlyMessage);
         // A single quick-launch input can demand a worktree even when it is the only item for its workspace.
         // Refuse anything else before the preparation lock or any record exists, so it can never fan out to other slots.
         if(forceIsolated&&active.Length!=1)throw new IOException("强制独立目录一次只能准备一个启动项。");

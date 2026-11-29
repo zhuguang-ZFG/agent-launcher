@@ -114,7 +114,7 @@ public static class ConfigurationCompatibility
 
 public static class LedgerMigration
 {
-    public const int CurrentSchemaVersion = 3;
+    public const int CurrentSchemaVersion = 5;
     public const int MaxTaskClaims = TaskSchema.MaxAttempts + TaskSchema.MaxQueueEntries;
 
     // Version 1 had no pool records: every entry was independently launched, which is still a valid reading.
@@ -133,6 +133,11 @@ public static class LedgerMigration
         // Bind presence to the version that introduced claims, not the current version, so a later schema bump cannot excuse a missing field.
         if (ledger.SchemaVersion >= 3 && ledger.TaskClaimsAbsentFromJson)
             throw new InvalidDataException("控制账本缺少队列领取记录，已停止启动与回收。");
+        if (ledger.SchemaVersion >= 5 && ledger.TaskClaimArchiveAbsentFromJson)
+            throw new InvalidDataException("控制账本缺少领取归档引用，已停止启动与回收。");
+        if (ledger.TaskClaimArchive is { } archive && (ledger.SchemaVersion < 5 || archive.Count <= 0
+            || archive.Hash is null || archive.Hash.Length != 64 || archive.Hash.Any(ch => ch is not (>= '0' and <= '9' or >= 'A' and <= 'F'))))
+            throw new InvalidDataException("领取归档引用损坏，已停止启动与回收。");
         if (ledger.TaskClaims.Count > MaxTaskClaims
             || ledger.TaskClaims.Any(claim => claim is null || claim.EntryId == Guid.Empty || claim.AttemptId == Guid.Empty)
             || ledger.TaskClaims.Select(claim => claim.EntryId).Distinct().Count() != ledger.TaskClaims.Count
@@ -453,14 +458,14 @@ public static class ResourcePolicy
         if (item is null) throw new InvalidDataException("执行计划不支持。");
         if (item.Kind is not (null or "agent" or "git"))
             throw new InvalidDataException("执行计划不支持。");
-        // Git 准备不是 Agent 窗格；其余计划必须携带三种可启动 Agent 之一，缺省 AgentId 不得绕过白名单。
+        // Git 准备不是 Agent 窗格；其余计划必须携带当前可启动的 Agent 身份，缺省 AgentId 不得绕过白名单。
         if (item.Kind != "git" && !Agents.IsSupported(item.AgentId))
             throw new InvalidDataException(item.AgentId is null
-                ? "执行计划缺少 Agent 身份，仅支持 Omp、Codex 和 Claude Code。"
-                : "Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+                ? "执行计划缺少 Agent 身份，请选择当前受支持的本机 Agent。"
+                : "Agent 类型已移除，请选择当前受支持的本机 Agent。");
         if (item.RemoteExecution is {} remote)
         {
-            if(!Agents.IsSupported(remote.AgentType))throw new InvalidDataException("Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。");
+            if(!Agents.IsSupported(remote.AgentType))throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
             if(!string.Equals(item.AgentId,remote.AgentType,StringComparison.Ordinal))throw new InvalidDataException("执行计划的 Agent 类型与远程执行身份不一致。");
             remote.Validate();
             if(remote.WorkspaceSync is {Mode:not WorkspaceSyncMode.None} sync&&

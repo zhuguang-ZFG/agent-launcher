@@ -695,7 +695,7 @@ internal static class ResourcePolicyChecks
             string? remoteTypeError = null;
             try { ResourcePolicy.ValidateLaunchItem(remote with { RemoteExecution = remote.RemoteExecution! with { AgentType = "pi" } }, policy, total); }
             catch (InvalidDataException e) { remoteTypeError = e.Message; }
-            if (remoteTypeError != "Agent 类型已移除，仅支持 Omp、Codex 和 Claude Code。") throw new Exception("retired remote Agent type did not hit its own guard: " + remoteTypeError);
+            if (remoteTypeError != "Agent 类型已移除，请选择当前受支持的本机 Agent。") throw new Exception("retired remote Agent type did not hit its own guard: " + remoteTypeError);
             string? mismatchError = null;
             try { ResourcePolicy.ValidateLaunchItem(remote with { AgentId = "codex" }, policy, total); }
             catch (InvalidDataException e) { mismatchError = e.Message; }

@@ -5,7 +5,7 @@ namespace AgentLauncher.Core;
 public sealed record AgentDefinition(string Id, string Name, string Command);
 public static class Agents
 {
-    public static readonly AgentDefinition[] All = [new("omp", "Omp", "omp"), new("codex", "Codex", "codex"), new("claude", "Claude Code", "claude")];
+    public static readonly AgentDefinition[] All = [new("omp", "Omp", "omp"), new("codex", "Codex", "codex"), new("claude", "Claude Code", "claude"), new("agy", "Antigravity", "agy")];
     // Retired identities remain readable for old configuration and task history; they are never launchable.
     public static readonly AgentDefinition[] Retired =
     [
@@ -96,7 +96,7 @@ public sealed class Configuration
     public Draft? LastEdited { get; set; }
     public bool ManuallyEdited { get; set; } = true;
     public Dictionary<string, Draft> Templates { get; set; } = [];
-    public bool EmbeddedTerminal { get; set; } = true;
+    public bool EmbeddedTerminal { get; set; }
     public string TerminalPath { get; set; } = "";
     public string WorktreeDirectory { get; set; } = "";
     public bool MinimizeAfterLaunch { get; set; }
@@ -140,6 +140,8 @@ public sealed class ControlEntry
     public string Digest { get; set; } = "";
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     public string Detail { get; set; } = "等待终端启动确认";
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public DateTimeOffset? StopRequestedAt { get; set; }
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? StopError { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public int? ExitCode { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? Mode { get; set; }
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public ulong? JobMemoryLimit { get; set; }
@@ -165,6 +167,7 @@ public sealed class PoolRecord
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
 }
 public sealed record TaskReservationClaim(Guid EntryId, Guid AttemptId);
+public sealed record TaskClaimArchiveHead([property:JsonRequired] string Hash, [property:JsonRequired] long Count);
 public sealed class Ledger : IJsonOnDeserialized
 {
     public int SchemaVersion { get; set; } = LedgerMigration.CurrentSchemaVersion;
@@ -180,14 +183,34 @@ public sealed class Ledger : IJsonOnDeserialized
     }
     // Schema 3 must carry the claims field; presence (not a null/empty default) distinguishes it from a legacy file.
     internal bool TaskClaimsAbsentFromJson { get; private set; }
-    void IJsonOnDeserialized.OnDeserialized() => TaskClaimsAbsentFromJson = !taskClaimsSpecified;
-    internal void ConfirmTaskClaimsMigrated() => TaskClaimsAbsentFromJson = false;
+    private TaskClaimArchiveHead? taskClaimArchive;
+    private bool taskClaimArchiveSpecified;
+    // Explicit null is required in schema 5: absence must not silently forget archived execution authority.
+    public TaskClaimArchiveHead? TaskClaimArchive
+    {
+        get => taskClaimArchive;
+        set { taskClaimArchive = value; taskClaimArchiveSpecified = true; }
+    }
+    internal bool TaskClaimArchiveAbsentFromJson { get; private set; }
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        TaskClaimsAbsentFromJson = !taskClaimsSpecified;
+        TaskClaimArchiveAbsentFromJson = !taskClaimArchiveSpecified;
+    }
+    internal void ConfirmTaskClaimsMigrated()
+    {
+        TaskClaimsAbsentFromJson = false;
+        TaskClaimArchiveAbsentFromJson = false;
+    }
 }
 public sealed record Receipt(string Phase, int Pid, long ProcessTime, int? ExitCode, string Detail, DateTimeOffset At, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JobMemoryEvidence? JobMemory = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JobMemoryEvidence? PoolMemory = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HandshakeAt = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? HandshakeWaitMs = null);
 public sealed record Request(string Operation, Guid RequestId, LaunchItem[]? Items = null, Guid? Attempt = null, string? Epoch = null, string? Digest = null, string? StatusEpoch = null, string? StatusSignature = null, long? DraftRevision = null, string? PolicyHash = null, string? PlanDigest = null, IReadOnlyList<Guid>? EnabledSlotIds = null, ResourcePolicySnapshot? Policy = null, Guid? TaskEntryId = null, OperatorRelease? Release = null, OperatorReattach? Reattach = null);
 public sealed record Response(bool Ok, string Message, ControlEntry[]? Entries = null, MemorySnapshot? Memory = null, string? Epoch = null, string? AdmissionBlockedReason = null, bool More = false, bool Unchanged = false, string? Decision = null, string? StatusSignature = null, int? RootCpuRate = null, bool? ReconcileOffered = null, PoolRecord[]? Pools = null, BudgetItem[]? Budgets = null, string? AdmissionHardBlockedReason = null, bool AdmissionPressure = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ReattachProbePending = false);
 
 public sealed record ArchivedAttempt(int SchemaVersion,Guid AttemptId,string Digest,ControlEntry Entry);
+public sealed record AttemptStopIntent(Guid AttemptId,string Digest,DateTimeOffset At);
+public sealed record RemoteStopProtocol(Guid AttemptId,string Digest,int Version=1);
+public sealed record RemoteCompletionEvidence(Guid AttemptId,string Digest,DateTimeOffset At,int Version=1);
 
 // R28 操作员核对释放：Judgment 取值 Running（仍在）/ Gone（已不在）/ Unknown（无法判断）。
 // 结束本地 SSH 不能证明远程进程已退出；只有 Gone + 释放原因 + Confirmed（二次确认）才允许释放 Disconnected 远程条目。

@@ -122,7 +122,6 @@ public partial class MainWindow
             for(var i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){var child=VisualTreeHelper.GetChild(root,i);if(child is T target)yield return target;foreach(var nested in Find<T>(child))yield return nested;}
         }
         ComboBox AgentCombo()=>Find<ComboBox>(SlotList).First(c=>AutomationProperties.GetName(c).Contains("项 Agent"));
-        ComboBox PlaceCombo()=>Find<ComboBox>(SlotList).First(c=>AutomationProperties.GetName(c).Contains("运行位置"));
         IEnumerable<T> FindLogical<T>(DependencyObject root) where T:DependencyObject
         {
             foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()){if(child is T target)yield return target;foreach(var nested in FindLogical<T>(child))yield return nested;}
@@ -133,6 +132,7 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
         }
         Check("config load is writable",!readOnly);
+        await RunLocalOnlyUiChecksAsync(Check);
         await CheckWindowPlacementRoundTripAsync();
         // F6/F8 regressions: null template values and unsupported LastEdited must fail closed. Both use the real configPath in the isolated test root.
         await saveTask;
@@ -176,41 +176,30 @@ public partial class MainWindow
         var exe=System.IO.Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
         foreach(var slot in config.Draft.Slots)slot.Profiles[slot.AgentId]=new(){Executable=exe};
         Render();await CheckCommandsAsync();
-        var first=Find<ToggleButton>(AgentChipPanel).First();Keyboard.Focus(first);var firstName=AutomationProperties.GetName(first);first.IsChecked=false;
+        var first=Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid);Keyboard.Focus(first);var firstName=AutomationProperties.GetName(first);first.IsChecked=false;
         Check("row edit restores keyboard focus",Keyboard.FocusedElement is ToggleButton focused&&AutomationProperties.GetName(focused)==firstName);
-        readOnly=true;Render();var roFirst=Find<ToggleButton>(AgentChipPanel).First();var enabledBefore=config.Draft.Slots[0].Enabled;roFirst.IsChecked=!enabledBefore;
-        Check("read-only reverts row edits",config.Draft.Slots[0].Enabled==enabledBefore&&Find<ToggleButton>(AgentChipPanel).First().IsChecked==enabledBefore);
+        readOnly=true;Render();var roFirst=Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid);var enabledBefore=config.Draft.Slots[0].Enabled;roFirst.IsChecked=!enabledBefore;
+        Check("read-only reverts row edits",config.Draft.Slots[0].Enabled==enabledBefore&&Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid).IsChecked==enabledBefore);
         // F10 regression: a readOnly-refused edit must re-render so display and model stay aligned.
         DirectoryMode.SelectedIndex=2;
         Check("read-only rejects and reverts mode change",config.Draft.DirectoryMode=="isolated"&&DirectoryMode.SelectedIndex==0);
         readOnly=false;Render();
         // Regression: UIA TogglePattern (Narrator/assistive tech) raises Checked/Unchecked without Click; both must drive Edit.
-        var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First());
+        var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
         Check("automation toggle updates Draft and summary",config.Draft.Slots[0].Enabled&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(1)));
-        toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First());
+        toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
         Check("automation toggle reverts cleanly",!config.Draft.Slots[0].Enabled&&config.Draft.Slots.All(slot=>!slot.Enabled));
-        var fourth=Find<ToggleButton>(AgentChipPanel).Last();fourth.IsChecked=true;
+        var fourth=Find<ToggleButton>(AgentChipPanel).Last(chip=>chip.Tag is Guid);fourth.IsChecked=true;
         Check("native checkbox updates Draft",config.Draft.Slots.Count(s=>s.Enabled)==1&&config.Draft.Slots[3].Enabled);
-        Check("preview keeps original slot numbers",!PreviewCard.IsVisible&&config.Draft.Slots[3].Enabled&&Find<ToggleButton>(AgentChipPanel).Count()==config.Draft.Slots.Count);
+        Check("preview keeps original slot numbers",!PreviewCard.IsVisible&&config.Draft.Slots[3].Enabled&&Find<ToggleButton>(AgentChipPanel).Count(chip=>chip.Tag is Guid)==config.Draft.Slots.Count);
         await SelectRailSlot(1);
         config.SaveTemplate("fourth");config.Edit(d=>d.DirectoryMode="shared");config.Restore(config.Templates["fourth"]);Render();
         Check("native mode restore renders isolated",DirectoryMode.SelectedIndex==0&&config.Draft.DirectoryMode=="isolated");
         var firstId=config.Draft.Slots[0].Id;config.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="C:\\Example\\omp.exe",Arguments=["--only-omp"]});Render();
         var select=AgentCombo();select.SelectedValue="local:codex";Check("native Agent selector separates profile",config.Draft.Slots.Single(s=>s.Id==firstId).Current.Executable=="");
         select=AgentCombo();select.SelectedValue="local:omp";Check("native Agent selector restores profile",config.Draft.Slots.Single(s=>s.Id==firstId).Current.Arguments.SequenceEqual(new[]{"--only-omp"}));
-        var cloudHost=new RemoteHost(Guid.NewGuid(),"候选云 VPS","choices.example.com",22,"root","agent",["omp"],null);
-        config.RemoteHosts=[cloudHost];Render();
-        await SelectRailSlot(2);
-        Check("UX14 agent list does not mix cloud hosts",AgentCombo().Items.OfType<AgentChoice>().All(c=>c.HostId==null));
-        var cloudPlace=PlaceCombo();
-        Check("UX14 unbound slot lists the cloud place separately",cloudPlace.Items.OfType<PlaceChoice>().Any(c=>c.HostId==cloudHost.Id));
-        cloudPlace.SelectedValue=cloudHost.Id.ToString();
-        var boundSlot=config.Draft.Slots[1];
-        Check("UX14 picking cloud place binds host and derives remote dir",boundSlot.RemoteHostId==cloudHost.Id&&boundSlot.AgentId=="omp"&&RemoteWorkspaceMappingHelper.IsValidRemoteDirectory(boundSlot.RemoteDirectory??"")&&boundSlot.RemoteDirectory!.StartsWith("~/work/"));
-        PlaceCombo().SelectedValue="local";
-        Check("UX14 picking local place unbinds host",config.Draft.Slots[1].RemoteHostId==null&&config.Draft.Slots[1].RemoteDirectory==null);
         Check("UX15 shared directory risk stays outside the collapsed options",!SharedDirectoryRisk.IsVisible&&!LaunchOptionsExpander.IsVisible);
         Edit(d=>d.DirectoryMode="shared");
         Window? directoryDialog=null;var sharedRiskVisible=false;
@@ -223,15 +212,7 @@ public partial class MainWindow
         DirectoryModeClick(this,new RoutedEventArgs());
         Check("UX15 shared directory risk is visible while options stay collapsed",directoryDialog is { }&&sharedRiskVisible&&!LaunchOptionsExpander.IsVisible);
         Edit(d=>d.DirectoryMode="isolated");
-        var otherHost=new RemoteHost(Guid.NewGuid(),"另一云","other.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.None);
-        config.RemoteHosts=[cloudHost,otherHost];
-        Edit(d=>{d.Slots[0].Enabled=true;d.Slots[0].RemoteHostId=cloudHost.Id;d.Slots[1].Enabled=true;d.Slots[1].RemoteHostId=otherHost.Id;d.Slots[1].RemoteDirectory="~/work/other";});
-        var mixedLabel=LaunchButton.Content as string??"";
-        Check("UX15 mixed hosts do not collapse to one target",mixedLabel==StartPageSurface.LaunchButtonText(CountReadySelected(),false)&&!mixedLabel.Contains(cloudHost.Name)&&!mixedLabel.Contains(otherHost.Name)&&LaunchSurface.TargetPhrase(new string?[]{cloudHost.Name,otherHost.Name})=="多个目标");
-        await SelectRailSlot(2);
-        var noneNote=Find<TextBlock>(SlotList).FirstOrDefault(t=>AutomationProperties.GetName(t)=="同步说明 "+config.Draft.Slots[1].DisplayName);
-        Check("UX15 none says this run is not peer and is refused",noneNote!=null&&noneNote.Text.Contains("这次不是同权")&&noneNote.Text.Contains("拒收")&&!noneNote.Text.Contains("仍可启动"));
-        config.RemoteHosts=[];Edit(d=>{foreach(var s in d.Slots){s.RemoteHostId=null;s.RemoteDirectory=null;s.Enabled=s==d.Slots[0];}});
+        Edit(d=>{foreach(var slot in d.Slots)slot.Enabled=slot==d.Slots[0];});
         await SelectRailSlot(1);
         config.Edit(d=>{d.Slots[0].Profiles.Clear();d.Slots.ForEach(s=>s.Enabled=true);});Render();
         var firstMenu=Find<MenuButton>(SlotList).First();((Button)firstMenu.Content).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -278,6 +259,8 @@ public partial class MainWindow
         config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();await saveTask;
         await Task.Delay(1000);
         using(var process=Process.GetCurrentProcess()){process.Refresh();Store.Save(System.IO.Path.Combine(folder,"ui-idle-memory.json"),new{PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64});}
+        if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check("return from management restores the project page",StartPagePanel.IsVisible&&!LegacyWorkspace.IsVisible);
         async Task ResizeForCheckAsync(double width,double height)
         {
             Width=width;Height=height;
@@ -286,7 +269,8 @@ public partial class MainWindow
             {
                 // A Render callback can run before the native WM_SIZE message. Drain input and layout before measuring.
                 await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
-                var ready=Math.Abs(ActualWidth-Width)<1&&Math.Abs(ActualHeight-Height)<1&&StartPagePanel.IsMeasureValid&&StartPagePanel.IsArrangeValid;
+                var surface=StartPagePanel.IsVisible?(FrameworkElement)StartPagePanel:WorkbenchPanel.IsVisible?WorkbenchPanel:LegacyWorkspace;
+                var ready=Math.Abs(ActualWidth-Width)<1&&Math.Abs(ActualHeight-Height)<1&&surface.IsMeasureValid&&surface.IsArrangeValid;
                 settled=ready?settled+1:0;
                 if(settled>=2)return;
                 await Task.Delay(25);
@@ -310,9 +294,9 @@ public partial class MainWindow
         }
         // F5 regression: the submission gate must hold only while attempts are still Pending; a confirmed running attempt must release it for the next batch.
         var moreCommand=FindLogical<Button>(this).FirstOrDefault(b=>b.Content as string=="更多"&&b.IsVisible);
-        var moreItems=(moreCommand?.ContextMenu as ContextMenu)?.Items.OfType<MenuItem>().Select(i=>i.Header as string).ToArray()??[];
-        Check("narrow overflow exposes rail commands",moreItems.Contains("工作目录")&&moreItems.Contains("资源设置")&&moreItems.Contains("远程主机（VPS）")&&moreItems.Contains("恢复与诊断")&&moreItems.Contains("运行历史与导出")&&moreItems.Contains("恢复备份"));
-        Check("remote host command reachable from more menu",moreItems.Contains("远程主机（VPS）"));
+        var moreItems=ReviewMenuItems(moreCommand?.ContextMenu).Select(item=>item.Header as string).ToArray();
+        Check("narrow overflow exposes rail commands",moreItems.Contains("工作目录")&&moreItems.Contains("资源设置")&&!moreItems.Contains("远程主机（VPS）")&&moreItems.Contains("恢复与诊断")&&moreItems.Contains("运行历史与导出")&&moreItems.Contains("恢复备份"));
+        Check("R42 more menu has no remote host management",!moreItems.Contains("远程主机（VPS）"));
         // Reserve admission depends on real free memory, which is environment-dependent; restart the monitor under the sanctioned FAKE_SAMPLE hook for determinism, then restore real sampling for the final health check.
         var realMonitor=Store.Read<int>(Store.FilePath("monitor-pid.json"));if(realMonitor>0){try{using var m=Process.GetProcessById(realMonitor);m.Kill();m.WaitForExit(5000);}catch(ArgumentException){}}
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");
@@ -372,7 +356,7 @@ public partial class MainWindow
             LaunchButton.BringIntoView();
             await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             var buttonPoint=LaunchButton.TranslatePoint(new Point(),this);Check($"launch remains reachable at {scale}% text scale",LaunchButton.IsVisible&&LaunchButton.ActualWidth>0&&buttonPoint.X>=0&&buttonPoint.Y>=0&&buttonPoint.X+LaunchButton.ActualWidth<=ActualWidth&&buttonPoint.Y+LaunchButton.ActualHeight<=ActualHeight);
-            foreach(var chip in Find<ToggleButton>(AgentChipPanel)){var chipOrigin=chip.TranslatePoint(new Point(),AgentChipPanel);Check($"detail combo stays inside the detail card at {scale}% text scale",chipOrigin.X>=-0.5&&chipOrigin.Y>=-0.5&&chipOrigin.X+chip.ActualWidth<=AgentChipPanel.ActualWidth+0.5&&chipOrigin.Y+chip.ActualHeight<=AgentChipPanel.ActualHeight+0.5);}
+            foreach(var chip in Find<ToggleButton>(AgentChipPanel).Where(chip=>chip.Tag is Guid)){var chipOrigin=chip.TranslatePoint(new Point(),AgentChipPanel);Check($"detail combo stays inside the detail card at {scale}% text scale",chipOrigin.X>=-0.5&&chipOrigin.Y>=-0.5&&chipOrigin.X+chip.ActualWidth<=AgentChipPanel.ActualWidth+0.5&&chipOrigin.Y+chip.ActualHeight<=AgentChipPanel.ActualHeight+0.5);}
             var dpi=VisualTreeHelper.GetDpi(this);var image=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);image.Render(this);var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));using var file=System.IO.File.Create(System.IO.Path.Combine(folder,$"native-text-{scale}.png"));encoder.Save(file);
         }
         config.TextScalePercent=100;ApplyTheme();
@@ -421,12 +405,22 @@ public partial class MainWindow
         ReviewUiChecks.Run(Check);
         await RunReviewUiChecksAsync(Check);
         await RunMultipaneChecksAsync(Check);
+        if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await RunWorkbenchUiChecksAsync(Check, ResizeForCheckAsync, folder);
         await RunSimpleUiChecksAsync(Check,folder);
+        await RunProjectLaunchUiChecksAsync(Check,folder);
+        await RunExternalProjectsUiChecksAsync(Check);
+        await RunMixedTerminalUiChecksAsync(Check);
+        await RunWorkbenchLifecycleUiChecksAsync(Check);
+        await RunTaskStopUiChecksAsync(Check);
+        await RunQueuedProjectIdentityChecksAsync(Check);
+        await RunProjectInteractionUiChecksAsync(Check);
+        await RunProjectFeedbackUiChecksAsync(Check);
+        await RunLaunchSubsetUiChecksAsync(Check);
         config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
         Check("rail index lists every slot with continuous names",Find<Button>(RailSlots).Count()==config.Draft.Slots.Count&&Find<Button>(RailSlots).Select(b=>AutomationProperties.GetName(b)).SequenceEqual(config.Draft.Slots.Select((_,i)=>$"第 {i+1} 项 Agent 行")));
         await SelectRailSlot(3);
-        Check("rail row selection drives the detail row",AutomationProperties.GetName(AgentCombo())=="第 3 项 Agent"&&AutomationProperties.GetName(PlaceCombo())=="第 3 项运行位置"&&SlotList.Children.Count==1);
+        Check("rail row selection drives the detail row",AutomationProperties.GetName(AgentCombo())=="第 3 项 Agent"&&SlotList.Children.Count==1);
         Render();
         Check("rail keeps exactly one detail row",SlotList.Children.Count==1);
         // Rail refresh seams: the polling/task fan-outs must update the rail without a full Render(). Probes must not weaken the final launch guard, so the real snapshot is restored via finally.
@@ -449,71 +443,18 @@ public partial class MainWindow
             var focusButton=Find<Button>(ActiveSessions).FirstOrDefault(b=>AutomationProperties.GetName(b)=="聚焦终端 rail-session-probe");
             Check("active session offers terminal window recall",focusButton!=null);
             if(focusButton!=null){ProgressText.Text="";focusButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));for(var i=0;i<50&&ProgressText.Text.Length==0;i++)await Task.Delay(100);Check("missing terminal window reports instead of failing",ProgressText.Text.Contains("未找到该批次"));}
-            // R28 operator-confirmed release: Disconnected remote entries expose judgment + reason + second confirm;
-            // non-Gone / missing reason / unconfirmed paths must never reach the release request (hermetic, no monitor IPC).
+            // Retired remote records remain read-only and unknown; no action launches or mutates a remote task.
             var releaseAttempt=Guid.NewGuid();
-            status=new(true,"remote release probe",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp",RemoteExecution:new RemoteExecutionSpec("release.example.com",22,"root","agent","omp","/home/agent/work",[],null,null)),State="Disconnected",Detail="SSH 连接断开（退出码 255）；远程进程可能仍在运行。"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
+            status=new(true,"legacy remote history",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp",RemoteExecution:new RemoteExecutionSpec("release.example.com",22,"root","agent","omp","/home/agent/work",[],null,null)),State="Disconnected",Detail="旧远程状态待人工核对"}]);
             RenderMonitorStatus();
-            var releaseButton=Find<Button>(ActiveSessions).FirstOrDefault(b=>AutomationProperties.GetName(b)=="核对并确认释放 remote-release-probe");
-            Check("disconnected remote session offers operator release entry",releaseButton!=null);
-            var releaseEntry=status.Entries!.Single(e=>e.Plan.Id==releaseAttempt);
-            var releaseDialog=CreateRemoteReleaseDialog(releaseEntry);
-            string? defaultJudgment=null;
-            releaseDialog.Loaded+=(_,_)=>Dispatcher.BeginInvoke(new Action(()=>{
-                var judgment=FindLogical<ComboBox>(releaseDialog).Single(c=>AutomationProperties.GetName(c)=="远程进程判断");
-                defaultJudgment=(judgment.SelectedItem as ComboBoxItem)?.Tag as string;
-                judgment.SelectedIndex=0;
-                FindLogical<TextBox>(releaseDialog).Single(t=>AutomationProperties.GetName(t)=="释放原因（必填）").Text="远程仍在运行";
-                FindLogical<Button>(releaseDialog).Single(b=>b.Content as string=="提交判断").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            }));
-            var releaseApplied=releaseDialog.ShowDialog();
-            var releaseNote=FindLogical<TextBlock>(releaseDialog).FirstOrDefault(t=>t.Text.Contains("release.example.com"));
-            Check("release dialog defaults to Unknown and records judgment and reason",releaseApplied==true&&defaultJudgment=="Unknown"&&releaseDialog.Values["judgment"]=="Running"&&releaseDialog.Values["reason"]=="远程仍在运行");
-            Check("release dialog names host and remote directory",releaseNote!=null&&releaseNote.Text.Contains("/home/agent/work"));
-            Check("release dialog keeps Enter apply and Esc cancel",FindLogical<Button>(releaseDialog).Single(b=>b.Content as string=="提交判断").IsDefault&&FindLogical<Button>(releaseDialog).Single(b=>b.Content as string=="取消").IsCancel);
-            var priorConfirm=TestConfirm;var releaseConfirms=0;var releasePrompt="";
-            try
-            {
-                TestConfirm=(text,_,_)=>{releaseConfirms++;releasePrompt=text;return MessageBoxResult.No;};
-                ProgressText.Text="";await SubmitRemoteReleaseAsync(releaseEntry,"Running","进程仍在运行");
-                Check("Running judgment never asks to release",releaseConfirms==0&&ProgressText.Text.Contains("不释放"));
-                ProgressText.Text="";await SubmitRemoteReleaseAsync(releaseEntry,"Unknown","无法判断");
-                Check("Unknown judgment never asks to release",releaseConfirms==0&&ProgressText.Text.Contains("不释放"));
-                ProgressText.Text="";await SubmitRemoteReleaseAsync(releaseEntry,"Gone","");
-                Check("missing reason refuses before second confirm",releaseConfirms==0&&ProgressText.Text.Contains("释放原因"));
-                ProgressText.Text="";await SubmitRemoteReleaseAsync(releaseEntry,"Gone",new string('x',2049));
-                Check("overlong reason refuses before second confirm",releaseConfirms==0&&ProgressText.Text.Contains("2048"));
-                ProgressText.Text="";await SubmitRemoteReleaseAsync(releaseEntry,"Gone","已核对，进程已退出");
-                Check("Gone judgment requires second confirm and No keeps the entry",releaseConfirms==1&&ProgressText.Text.Contains("已取消二次确认")&&releaseEntry.State=="Disconnected");
-                Check("second confirm names host and never ends remote processes",releasePrompt.Contains("release.example.com")&&releasePrompt.Contains("不会结束远程主机"));
-                Check("release confirm does not start reattach",releasePrompt.Contains("也不会重新挂接"));
-            }
-            finally{TestConfirm=priorConfirm;ProgressText.Text="";}
-            var reattachButton=Find<Button>(ActiveSessions).FirstOrDefault(b=>AutomationProperties.GetName(b)=="核对并确认重新挂接 remote-release-probe");
-            Check("disconnected remote session offers reattach beside release",reattachButton!=null&&releaseButton!=null&&(reattachButton.Content as string)!=(releaseButton.Content as string));
-            Check("UX15 reattach and release effects stay in separate sentences",Find<TextBlock>(ActiveSessions).Any(t=>t.Text.Contains("工作 Shell")&&t.Text.Contains("未恢复"))&&Find<TextBlock>(ActiveSessions).Any(t=>t.Text.Contains("不会结束远端进程")&&t.Text.Contains("也不会重新挂接")));
+            Check("R42 legacy remote history exposes no remote mutation",Find<Button>(ActiveSessions).All(button=>!AutomationProperties.GetName(button).Contains("释放")&&!AutomationProperties.GetName(button).Contains("重新挂接"))&&status.Entries![0].State=="Disconnected");
             var narrowWidth=Width;Width=650;
             for(var i=0;i<20&&ActualWidth>=900;i++){await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);await Task.Delay(25);}
-            var moreOnStart=FindLogical<Button>(this).First(b=>b.Content as string=="更多"&&b.IsVisible);
-            var moreOnStartHeaders=((moreOnStart.ContextMenu as ContextMenu)?.Items.OfType<MenuItem>().Select(item=>item.Header as string).ToArray())??[];
-            Check("UX15 disconnected actions stay reachable when the rail sessions hide",!Rail.IsVisible&&!RailSessionsSection.IsVisible&&releaseButton!=null&&reattachButton!=null&&moreOnStartHeaders.Contains("运行历史与导出")&&moreOnStartHeaders.Contains("恢复与诊断"));
+            if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var moreOnStart=FindLogical<Button>(this).First(button=>button.Content as string=="更多"&&button.IsVisible);
+            var moreOnStartHeaders=ReviewMenuItems(moreOnStart.ContextMenu).Select(item=>item.Header as string).ToArray();
+            Check("UX15 legacy history stays reachable when the rail hides",!Rail.IsVisible&&!RailSessionsSection.IsVisible&&moreOnStartHeaders.Contains("运行历史与导出")&&moreOnStartHeaders.Contains("恢复与诊断"));
             Width=narrowWidth;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
-            var reattachDialog=CreateRemoteReattachDialog(releaseEntry);
-            // 取消钮只标了 IsCancel；测试里直接 RaiseEvent(Click) 不会走 Button.OnClick，对话框关不上，整段 UI 会卡到 90 秒。
-            // 与释放对话框相同，点会设置 DialogResult 的「提交挂接」。二次确认取消仍由下面的 SubmitRemoteReattachAsync 覆盖。
-            reattachDialog.Loaded+=(_,_)=>Dispatcher.BeginInvoke(new Action(()=>FindLogical<Button>(reattachDialog).Single(b=>b.Content as string=="打开工作 Shell").RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
-            var reattachApplied=reattachDialog.ShowDialog();
-            var reattachNote=FindLogical<TextBlock>(reattachDialog).FirstOrDefault(t=>t.Text.Contains("release.example.com"));
-            Check("reattach dialog names host, directory, and refuses to pretend sync",reattachApplied==true&&reattachNote!=null&&reattachNote.Text.Contains("/home/agent/work")&&reattachNote.Text.Contains("没有启用文件同步")&&reattachNote.Text.Contains("不会自动重连")&&reattachNote.Text.Contains("未恢复"));
-            var reattachConfirms=0;var reattachPrompt="";
-            try
-            {
-                TestConfirm=(text,_,_)=>{reattachConfirms++;reattachPrompt=text;return MessageBoxResult.No;};
-                ProgressText.Text="";ErrorText.Text="";await SubmitRemoteReattachAsync(releaseEntry);
-                Check("reattach requires second confirm and No does not change the entry",reattachConfirms==1&&ProgressText.Text.Contains("已取消二次确认")&&releaseEntry.State=="Disconnected"&&ErrorText.Text.Length==0);
-                Check("reattach confirm is distinct from release",reattachPrompt.Contains("release.example.com")&&reattachPrompt.Contains("不释放占用")&&reattachPrompt.Contains("不会自动重连")&&!reattachPrompt.Contains("operator-release.json"));
-            }
-            finally{TestConfirm=priorConfirm;ProgressText.Text="";ErrorText.Text="";}
             // P2 session-card wiring: settled agent entries expose read-only change summary; review routing follows the linked run's terminal transition without any monitor-entry change.
             var settledAttempt=Guid.NewGuid();var settledTask=Guid.NewGuid();
             status=new(true,"settled probe",[new(){Plan=new LaunchItem(settledAttempt,Guid.NewGuid(),1,"settled-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"omp"),State="Settled"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
@@ -562,11 +503,12 @@ public partial class MainWindow
             taskBook=savedBook;RenderTasks();
             status=savedStatus;RenderMonitorStatus();
         }
+        if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await RunQuickActionsChecksAsync(folder,Check,ResizeForCheckAsync);
         await RunSlotConvenienceChecksAsync(folder,Check,ResizeForCheckAsync);
         await RunPracticalFixChecksAsync(folder,Check);
         await RunInstalledAgentsChecksAsync(folder, Check);
-        await RunSyncReviewUiChecksAsync(folder,Check);
+        await RunLocalChangesUiChecksAsync(folder,Check);
         // P1 session notifications: runtime transitions only, deduped, rate-limited and path-safe.
         var notifier = SessionNotifier.For(this);
         notifier.Reset(); notifier.TestMode = true;
@@ -608,17 +550,15 @@ public partial class MainWindow
         var pids=status?.Entries?.Where(e=>!Store.IsTerminal(e)).Count()??0;Check("UI checks do not launch agents",pids==0);
         await StopUiFixtureProcessesAsync(folder,fixtureStarted);
         Check("UI fixture custody exits only after its isolated root is empty",true);
-        Store.Save(System.IO.Path.Combine(folder,"ui-checks.json"),new{passed=checks,Dpi=VisualTreeHelper.GetDpi(this).PixelsPerInchX});Close();
+        // The close lifecycle has its own checks. Do not recreate a monitor after fixture cleanup.
+        Store.Save(System.IO.Path.Combine(folder,"ui-checks.json"),new{passed=checks,Dpi=VisualTreeHelper.GetDpi(this).PixelsPerInchX});closing=true;Close();
     }
 
-    // A1 同步徽章终态回退 / B3 会话名持久化恢复 / B1 逐文件只读 diff 审阅的 UI 回归。
-    // 不依赖 mutagen/VPS：list 失败或无匹配会话时徽章必须走 sync-final 回退链；git 夹具在隔离测试根内构造。
-    private async Task RunSyncReviewUiChecksAsync(string folder,Action<string,bool> check)
+    // 本机逐文件只读 diff 审阅；Git 夹具仅写入隔离测试根。
+    private async Task RunLocalChangesUiChecksAsync(string folder,Action<string,bool> check)
     {
         var originalConfig=config;var originalStatus=status;var polling=timer.IsEnabled;var memoryPolling=memoryTimer.IsEnabled;
         timer.Stop();memoryTimer.Stop();await saveTask;
-        for(var i=0;syncProbing&&i<600;i++)await Task.Delay(20);
-        check("R39 controlled sync fixtures start without an in-flight probe",!syncProbing);
         IEnumerable<T> FindLogical<T>(DependencyObject root) where T:DependencyObject
         {
             foreach(var child in LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()){if(child is T target)yield return target;foreach(var nested in FindLogical<T>(child))yield return nested;}
@@ -644,54 +584,10 @@ public partial class MainWindow
             await Git("-c","user.email=fixture@example.com","-c","user.name=fixture","commit","-qm","small");
             await System.IO.File.WriteAllTextAsync(small,"base\nchanged line\n");
             await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(repo,"新增.txt"),"untracked\n");
-            var host=new RemoteHost(Guid.NewGuid(),"同步审阅 VPS","sync-review.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen);
-            config=new Configuration();config.RemoteHosts=[host];
-            config.Edit(d=>{d.Project=repo;d.Slots.ForEach(s=>s.Enabled=false);d.Slots[0].Enabled=true;d.Slots[0].Directory=repo;d.Slots[0].RemoteHostId=host.Id;d.Slots[0].RemoteDirectory="/home/agent/work";});
-            Render();
-            var railButton=FindLogical<Button>(RailSlots).FirstOrDefault(b=>AutomationProperties.GetName(b)=="第 1 项 Agent 行");
-            railButton?.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
+            config=new Configuration();
+            config.Edit(d=>{d.Project=repo;d.Slots.ForEach(slot=>slot.Enabled=false);d.Slots[0].Enabled=true;d.Slots[0].Directory=repo;});
+            status=new(true,"local changes fixture",[]);Render();
             var slot=config.Draft.Slots[0];
-            var badge=FindLogical<TextBlock>(this).FirstOrDefault(t=>AutomationProperties.GetName(t)==$"同步状态 {slot.DisplayName}");
-            check("UX12 VPS slot renders sync badge",badge!=null);
-            var attempt=Guid.NewGuid();
-            var plan=new LaunchItem(attempt,Guid.NewGuid(),1,"sync-review",repo,PhysicalDirectory.Workspace(repo),false,new("omp",[],"remote"),0,SourceSlotId:slot.Id,AgentId:slot.AgentId,RemoteExecution:new RemoteExecutionSpec(host.Address,22,"root","agent",slot.AgentId,"/home/agent/work",[],null,null));
-            ControlEntry Entry(string state)=>new(){Plan=plan,Digest=Store.Digest(plan),State=state};
-            status=new(true,"sync review probe",[Entry("Settled")]);
-            Store.Save(Store.SyncFinalPath(attempt),new SyncFinalRecord(1,SyncFinalRecord.Synced,"Mutagen flush 成功，会话已终止。",DateTimeOffset.UtcNow));
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("UX12 A1 terminal synced attempt shows 已同步 badge",badge!.Text=="同步：已同步"&&badge.ToolTip!.ToString()!.Contains("sync-final"));
-            Store.Save(Store.SyncFinalPath(attempt),new SyncFinalRecord(1,SyncFinalRecord.Problem,"Mutagen flush 失败，会话已保留。",DateTimeOffset.UtcNow));
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("UX12 A1 terminal problem attempt shows 同步有问题 badge",badge.Text=="同步：同步有问题");
-            System.IO.File.Delete(Store.SyncFinalPath(attempt));
-            // 徽章文案的确定性断言显式投递 list 结果：真实探针依赖本机 mutagen，CI 未安装时按规格 fail-closed
-            // 显示 未知（R39 探针失败检查覆盖该路径），不能把环境差异当产品回归。探针本身仍在此处实跑一次，
-            // 只断言与安装状态无关的不变量：无 sync-final 记录时绝不宣称已同步。
-            await ProbeSyncHealthAsync(force:true);
-            check("UX12 A1 probe without record never claims 已同步",badge.Text!="同步：已同步");
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("UX12 A1 terminal attempt without record shows 未同步",badge.Text=="同步：未同步");
-            Store.Save(Store.SyncFinalPath(attempt),new SyncFinalRecord(1,SyncFinalRecord.Synced,"Mutagen flush 成功，会话已终止。",DateTimeOffset.UtcNow));
-            status=new(true,"sync review probe",[Entry("Disconnected")]);
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("UX12 A1 Disconnected stays live-evaluated and never claims 已同步",badge.Text=="同步：未同步");
-            status=new(true,"sync review probe",[Entry("Settled")]);
-            var sessionName="agent-launcher-"+Guid.NewGuid().ToString("N");
-            Store.Save(Store.SyncSessionPath(attempt),new SyncSessionRecord(1,sessionName,repo,"/home/agent/work",DateTimeOffset.UtcNow));
-            var listOutput=$"Name: {sessionName}\nConfiguration:\n\tSynchronization mode: Two Way Safe\nAlpha:\n\tURL: {repo}\n\tConnected: Yes\nBeta:\n\tURL: ssh://agent@{host.Address}:22/home/agent/work\n\tConnected: Yes\nStatus: Watching for changes\n";
-            await ApplySyncListToBadgesAsync(listOutput,true,"",DateTimeOffset.UtcNow);
-            check("UX12 B3 persisted session name recovers live health after restart",badge.Text=="同步：已收敛"&&badge.ToolTip!.ToString()!.Contains(sessionName));
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("UX12 B3 terminated session falls back to sync-final",badge.Text=="同步：已同步");
-            await ApplySyncListToBadgesAsync(listOutput.Replace("Two Way Safe","Two Way Resolved"),true,"",DateTimeOffset.UtcNow);
-            check("R39 terminal fallback never returns unchecked live readiness",badge.Text=="同步：未收敛");
-            config.Edit(d=>d.Slots[0].Directory=System.IO.Path.Combine(repo,"different-workspace"));
-            await ApplySyncListToBadgesAsync(listOutput,true,"",DateTimeOffset.UtcNow);
-            var oldLiveRejected=badge.Text=="同步：未同步";
-            await ApplySyncListToBadgesAsync("No sessions found",true,"",DateTimeOffset.UtcNow);
-            check("R39 old endpoint receipts never certify a changed workspace",oldLiveRejected&&badge.Text=="同步：未同步");
-            config.Edit(d=>d.Slots[0].Directory=repo);
             // B1：文件列表 + 只读 diff 对话框（未跟踪提示、已跟踪 diff、400 行截断）。
             var dialogSeen=false;
             var inspect=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
@@ -727,210 +623,6 @@ public partial class MainWindow
             try{await ShowSlotChangesAsync(slot.Id);}finally{inspect.Stop();}
             check("UX12 B1 changes dialog opened for inspection",dialogSeen);
             check("UX12 B1 review left worktree untouched",await System.IO.File.ReadAllTextAsync(tracked)==string.Join("\n",Enumerable.Range(1,500).Select(i=>"changed "+i))+"\n");
-            // ---- 同步可靠性 R34/R39/R40/R41/R36：链路徽章 + 上次观测 + 只读冲突清单 ----
-            var jyHost=new RemoteHost(Guid.NewGuid(),"京云夹具","jy.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen);
-            var alyHost=new RemoteHost(Guid.NewGuid(),"阿里云夹具","aly.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen);
-            var sshfsHost=new RemoteHost(Guid.NewGuid(),"SSHFS 夹具","sshfs.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.SshfsMount);
-            var noneHost=new RemoteHost(Guid.NewGuid(),"None 遗留","none.example.com",22,"root","agent",["omp"],null,WorkspaceSyncMode.None);
-            config=new Configuration();config.RemoteHosts=[jyHost,alyHost,sshfsHost,noneHost];
-            config.Edit(d=>{d.Project=repo;
-                d.Slots[0].Enabled=true;d.Slots[0].Directory=repo;d.Slots[0].RemoteHostId=jyHost.Id;d.Slots[0].RemoteDirectory="/home/agent/work";
-                d.Slots[1].Enabled=true;d.Slots[1].Directory=repo;d.Slots[1].RemoteHostId=alyHost.Id;d.Slots[1].RemoteDirectory="/home/agent/work";
-                d.Slots[2].Enabled=false;d.Slots[2].Directory=repo;d.Slots[2].RemoteHostId=sshfsHost.Id;d.Slots[2].RemoteDirectory="/home/agent/work";
-                d.Slots[3].Enabled=false;d.Slots[3].Directory=repo;d.Slots[3].RemoteHostId=noneHost.Id;d.Slots[3].RemoteDirectory="/home/agent/work";
-                foreach(var s in d.Slots.Skip(4))s.Enabled=false;});
-            Render();
-            await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
-            TextBlock Badge(int i)
-            {
-                FindLogical<Button>(RailSlots).Single(b=>AutomationProperties.GetName(b)==$"第 {i+1} 项 Agent 行").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                return FindLogical<TextBlock>(SlotList).Single(t=>AutomationProperties.GetName(t)==$"同步状态 {config.Draft.Slots[i].DisplayName}");
-            }
-            var renderedBadge=FindLogical<TextBlock>(SlotList).Single(t=>AutomationProperties.GetName(t)==$"同步状态 {config.Draft.Slots[0].DisplayName}");
-            check("R34 render retains registration for the visible sync badge",syncBadges.GetValueOrDefault(config.Draft.Slots[0].Id)==renderedBadge);
-            string RelSession(string name,string mode,string status,string betaConnected="Yes",string conflicts="",string lastError="")=>
-                "-------------------------------------------------------------------------------\n"+
-                $"Name: {name}\nIdentifier: sync_fake{name}\nConfiguration:\n\tSynchronization mode: {mode}\n"+
-                $"Alpha:\n\tURL: {repo}\n\tConnected: Yes\nBeta:\n\tURL: ssh://agent@jy.example.com:22/home/agent/work\n\tConnected: {betaConnected}\n"+
-                conflicts+(lastError.Length>0?$"Last error: {lastError}\n":"")+$"Status: {status}\n"+
-                "-------------------------------------------------------------------------------\n";
-            var jyAttempt=Guid.NewGuid();var alyAttempt=Guid.NewGuid();
-            var jyPlan=new LaunchItem(jyAttempt,Guid.NewGuid(),1,"r34-jy",repo,PhysicalDirectory.Workspace(repo),false,new("omp",[],"remote"),0,SourceSlotId:config.Draft.Slots[0].Id,AgentId:config.Draft.Slots[0].AgentId,RemoteExecution:new RemoteExecutionSpec(jyHost.Address,22,"root","agent",config.Draft.Slots[0].AgentId,"/home/agent/work",[],null,null));
-            var alyPlan=new LaunchItem(alyAttempt,Guid.NewGuid(),2,"r34-aly",repo,PhysicalDirectory.Workspace(repo),false,new("omp",[],"remote"),0,SourceSlotId:config.Draft.Slots[1].Id,AgentId:config.Draft.Slots[1].AgentId,RemoteExecution:new RemoteExecutionSpec(alyHost.Address,22,"root","agent",config.Draft.Slots[1].AgentId,"/home/agent/work",[],null,null));
-            status=new(true,"sync reliability probe",[new ControlEntry{Plan=jyPlan,State="Started"},new ControlEntry{Plan=alyPlan,State="Started"}]);
-            var jyName="agent-launcher-"+Guid.NewGuid().ToString("N");var alyName="agent-launcher-"+Guid.NewGuid().ToString("N");
-            Store.Save(Store.SyncSessionPath(jyAttempt),new SyncSessionRecord(1,jyName,repo,"/home/agent/work",DateTimeOffset.UtcNow));
-            Store.Save(Store.SyncSessionPath(alyAttempt),new SyncSessionRecord(1,alyName,repo,"/home/agent/work",DateTimeOffset.UtcNow));
-            // R34：两条链路都 Watching+two-way-safe → 各自已收敛，详情含上次观测；整体全部已收敛。
-            var bothOk=RelSession(jyName,"Two Way Safe","Watching for changes")+RelSession(alyName,"Two Way Safe","Watching for changes").Replace("jy.example.com","aly.example.com");
-            await ApplySyncListToBadgesAsync(bothOk,true,"",DateTimeOffset.UtcNow);
-            check("R34 both healthy links show 已收敛 with last observation",Badge(0).Text=="同步：已收敛"&&Badge(1).Text=="同步：已收敛"&&Badge(0).ToolTip!.ToString()!.Contains("上次观测"));
-            // 同步详情对话框：整体标签 + 逐链路 + 只读冲突清单（无处理按钮）。
-            var detailsSeen=false;Exception? detailsFailure=null;
-            var detailsInspect=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
-            detailsInspect.Tick+=(_,_)=>{
-                if(detailsSeen)return;
-                var window=OwnedWindows.OfType<Window>().FirstOrDefault(w=>w.Title=="同步详情");
-                if(window is null)return;
-                detailsSeen=true;detailsInspect.Stop();
-                _=Dispatcher.InvokeAsync(async()=>{
-                    try
-                    {
-                        var overall=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步整体标签");
-                        var links=FindLogical<ListBox>(window).Single(l=>AutomationProperties.GetName(l)=="同步链路列表");
-                        var conflicts=FindLogical<ListBox>(window).Single(l=>AutomationProperties.GetName(l)=="同步冲突清单");
-                        var remaining=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步冲突剩余计数");
-                        check("R34 details dialog shows overall 全部已收敛 and per-link observation",overall.Text=="全部已收敛"&&links.Items.Count>=2&&links.Items.OfType<ListBoxItem>().Any(i=>(i.Content is TextBlock text?text.Text:i.Content.ToString()!).Contains("上次观测")));
-                        check("R36 conflict list is read-only with no action buttons",conflicts.IsEnabled&&FindLogical<Button>(window).All(b=>(string)b.Content=="关闭"));
-                        check("R36 empty conflict list shows zero remainder",remaining.Text.Contains("0"));
-                        check("R34 sync detail lists follow the current theme",Equals(links.Background,FindResource("Surface"))&&Equals(links.Foreground,FindResource("Ink"))&&Equals(conflicts.Background,FindResource("Surface")));
-                        await Dispatcher.InvokeAsync(window.UpdateLayout,DispatcherPriority.ApplicationIdle);
-                        CaptureQuickActions(window,System.IO.Path.Combine(folder,"sync-details-converged.png"));
-                        syncLinkObservedAt[config.Draft.Slots[0].Id]=DateTimeOffset.UtcNow.AddSeconds(-31);
-                        for(var i=0;i<65&&overall.Text!="未知";i++)await Task.Delay(100);
-                        check("R39 open sync details expire without a new network probe",overall.Text=="未知");
-                        syncLinkObservedAt[config.Draft.Slots[0].Id]=DateTimeOffset.UtcNow;
-                        var close=FindLogical<Button>(window).Single(b=>(string)b.Content=="关闭");
-                        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    catch(Exception e){detailsFailure=e;window.Close();}
-                });
-            };
-            detailsInspect.Start();
-            try{ShowSyncDetails(config.Draft.Slots[0].Id);}finally{detailsInspect.Stop();}
-            if(detailsFailure!=null)throw detailsFailure;
-            check("R34 details dialog opened for inspection",detailsSeen);
-            check("R34 details dialog closes via DialogResult button",!OwnedWindows.OfType<Window>().Any(w=>w.Title=="同步详情"));
-            void CheckDetails(string expected,int expectedLinks,string? expectedConflict=null)
-            {
-                Exception? failure=null;var seen=false;
-                var inspectDetails=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(20)};
-                inspectDetails.Tick+=(_,_)=>{
-                    var window=OwnedWindows.OfType<Window>().FirstOrDefault(w=>w.Title=="同步详情");
-                    if(window==null)return;
-                    seen=true;inspectDetails.Stop();
-                    try
-                    {
-                        var overall=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步整体标签");
-                        var links=FindLogical<ListBox>(window).Single(l=>AutomationProperties.GetName(l)=="同步链路列表");
-                        check($"R34 scoped details show {expected} with {expectedLinks} links",overall.Text==expected&&links.Items.Count==expectedLinks);
-                        if(expectedConflict!=null)
-                        {
-                            var conflicts=FindLogical<ListBox>(window).Single(l=>AutomationProperties.GetName(l)=="同步冲突清单");
-                            var remaining=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步冲突剩余计数");
-                            check("R36 shared endpoint retains one conflict row per session",conflicts.Items.Count==1&&((string)((ListBoxItem)conflicts.Items[0]).Content).Contains(expectedConflict)&&remaining.Text.StartsWith("冲突清单：显示 1 行，剩余 0 条",StringComparison.Ordinal));
-                        }
-                    }
-                    catch(Exception e){failure=e;}
-                    finally{window.Close();}
-                };
-                inspectDetails.Start();
-                try{ShowSyncDetails(config.Draft.Slots[0].Id);}finally{inspectDetails.Stop();}
-                if(failure!=null)throw failure;
-                check("R34 scoped details opened",seen);
-            }
-            var savedStatus=status;
-            config.RemoteHosts=[jyHost,alyHost with{Address=jyHost.Address},sshfsHost,noneHost];
-            status=new(true,"duplicate endpoint fixture",[]);
-            await ApplySyncListToBadgesAsync(RelSession(jyName,"Two Way Safe","Watching for changes"),true,"",DateTimeOffset.UtcNow);
-            CheckDetails("单链路已收敛",1);
-            config.RemoteHosts=[jyHost,alyHost,sshfsHost,noneHost];
-            config.Edit(d=>d.Slots[1].RemoteHostId=jyHost.Id);
-            status=new(true,"shared endpoint sessions",[new ControlEntry{Plan=jyPlan,State="Started"},new ControlEntry{Plan=alyPlan with{RemoteExecution=jyPlan.RemoteExecution},State="Started"}]);
-            var sharedConflict="Conflicts:\n\t(alpha) shared.txt (<non-existent> -> File (aa))\n\t(beta) shared.txt (<non-existent> -> File (bb))\n";
-            await ApplySyncListToBadgesAsync(RelSession(jyName,"Two Way Safe","Watching for changes")+RelSession(alyName,"Two Way Safe","Watching for changes",conflicts:sharedConflict),true,"",DateTimeOffset.UtcNow);
-            check("R36 second session on a shared endpoint reports conflict",Badge(1).Text=="同步：冲突");
-            CheckDetails("冲突",1,"shared.txt");
-            var sharedStatus=status;status=new(true,"shared session aliases",[]);
-            await ApplySyncListToBadgesAsync(RelSession(jyName,"Two Way Safe","Watching for changes",conflicts:sharedConflict),true,"",DateTimeOffset.UtcNow);
-            CheckDetails("冲突",1,"shared.txt");
-            status=sharedStatus;
-            await ApplySyncListToBadgesAsync(RelSession(jyName,"Two Way Safe","Watching for changes")+RelSession(alyName,"Two Way Safe","Watching for changes"),true,"",DateTimeOffset.UtcNow);
-            CheckDetails("单链路已收敛",1);
-            syncLinkObservedAt[config.Draft.Slots[1].Id]=DateTimeOffset.UtcNow.AddSeconds(-31);
-            CheckDetails("未知",1);
-            await ApplySyncListToBadgesAsync(RelSession(jyName,"Two Way Safe","Watching for changes")+RelSession(alyName,"Two Way Safe","Halted due to root deletion"),true,"",DateTimeOffset.UtcNow);
-            CheckDetails("安全暂停",1);
-            config.Edit(d=>d.Slots[1].RemoteHostId=alyHost.Id);status=savedStatus;
-            await ApplySyncListToBadgesAsync(bothOk,true,"",DateTimeOffset.UtcNow);
-            config.Edit(d=>d.Slots[1].Directory=System.IO.Path.Combine(repo,"other-project"));
-            Render();CheckDetails("单链路已收敛",1);
-            check("R39 changed workspace never reuses an old healthy badge",Badge(1).Text!="同步：已收敛");
-            config.Edit(d=>{d.Slots[1].Directory=repo;d.Slots[1].RemoteHostId=jyHost.Id;});
-            Render();CheckDetails("未知",1);
-            await ApplySyncListToBadgesAsync(bothOk,true,"",DateTimeOffset.UtcNow);
-            CheckDetails("单链路已收敛",1);
-            config.Edit(d=>d.Slots[1].RemoteHostId=alyHost.Id);Render();
-            await ApplySyncListToBadgesAsync(bothOk.Replace("ssh://agent@jy.example.com:22/","ssh://other@jy.example.com:2222/"),true,"",DateTimeOffset.UtcNow);
-            check("R34 mismatched SSH user and port cannot claim convergence",Badge(0).Text=="同步：未知");
-            await ApplySyncListToBadgesAsync(bothOk,true,"",DateTimeOffset.UtcNow);
-            syncLinkObservedAt[config.Draft.Slots[0].Id]=DateTimeOffset.UtcNow.AddSeconds(-31);
-            check("R39 selecting a stale cached link immediately shows 未知",Badge(0).Text=="同步：未知");
-            // R39：观测超过 30 秒 → 未知并保留上次观测；探针失败 → 未知（非终态条目不回退 sync-final）。
-            await ApplySyncListToBadgesAsync(bothOk,true,"",DateTimeOffset.UtcNow.AddSeconds(-31));
-            check("R39 stale observation shows 未知 with last observation",Badge(0).Text=="同步：未知"&&Badge(0).ToolTip!.ToString()!.Contains("上次观测"));
-            await ApplySyncListToBadgesAsync(null,false,"mutagen sync list 超时（10 秒），已终止。",DateTimeOffset.UtcNow);
-            check("R39 probe failure shows 未知 not 未同步",Badge(0).Text=="同步：未知"&&Badge(1).Text=="同步：未知");
-            // R39：命名会话在输出里但无法匹配/解析 → fail-closed 未知，不回退成未同步。
-            await ApplySyncListToBadgesAsync($"Name: {jyName}\ngarbage\nName: {alyName}\ngarbage\n",true,"",DateTimeOffset.UtcNow);
-            check("R39 unparsable named sessions show 未知",Badge(0).Text=="同步：未知");
-            await ApplySyncListToBadgesAsync("",true,"",DateTimeOffset.UtcNow);
-            check("R39 empty successful output is still unknown",Badge(0).Text=="同步：未知");
-            await ApplySyncListToBadgesAsync("unexpected output",true,"",DateTimeOffset.UtcNow);
-            check("R39 unrecognized successful output is still unknown",Badge(0).Text=="同步：未知");
-            // R40：安全暂停徽章与原因文案。
-            var halted=RelSession(jyName,"Two Way Safe","Halted due to root deletion")+RelSession(alyName,"Two Way Safe","Watching for changes").Replace("jy.example.com","aly.example.com");
-            await ApplySyncListToBadgesAsync(halted,true,"",DateTimeOffset.UtcNow);
-            check("R40 root deletion shows 安全暂停 badge",Badge(0).Text=="同步：安全暂停"&&Badge(0).ToolTip!.ToString()!.Contains("根被删除"));
-            // R36：冲突徽章 + 详情清单 50 行截断与剩余计数（60 条冲突 → 50 行 + 剩余 10）。
-            var manyConflicts="Conflicts:\n"+string.Concat(Enumerable.Range(1,60).Select(i=>$"\t(alpha) f{i:D3}.txt (<non-existent> -> File (aa))\n\t(beta)  f{i:D3}.txt (<non-existent> -> File (bb))\n"));
-            var conflicted=RelSession(jyName,"Two Way Safe","Watching for changes",conflicts:manyConflicts)+RelSession(alyName,"Two Way Safe","Watching for changes").Replace("jy.example.com","aly.example.com");
-            await ApplySyncListToBadgesAsync(conflicted,true,"",DateTimeOffset.UtcNow);
-            check("R36 conflict shows 冲突 badge",Badge(0).Text=="同步：冲突");
-            var conflictSeen=false;
-            var conflictInspect=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(100)};
-            conflictInspect.Tick+=(_,_)=>{
-                if(conflictSeen)return;
-                var window=OwnedWindows.OfType<Window>().FirstOrDefault(w=>w.Title=="同步详情");
-                if(window is null)return;
-                conflictSeen=true;conflictInspect.Stop();
-                _=Dispatcher.InvokeAsync(async()=>{
-                    try
-                    {
-                        var overall=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步整体标签");
-                        var conflicts=FindLogical<ListBox>(window).Single(l=>AutomationProperties.GetName(l)=="同步冲突清单");
-                        var remaining=FindLogical<TextBlock>(window).Single(t=>AutomationProperties.GetName(t)=="同步冲突剩余计数");
-                        check("R36 conflict list caps at 50 rows with remaining 10 and overall 冲突",overall.Text=="冲突"&&conflicts.Items.Count==50&&remaining.Text.Contains("10"));
-                        check("R36 conflict rows carry relative path and link label",conflicts.Items.OfType<ListBoxItem>().All(i=>((string)i.Content).Contains("本机—京云")));
-                        await Dispatcher.InvokeAsync(window.UpdateLayout,DispatcherPriority.ApplicationIdle);
-                        CaptureQuickActions(window,System.IO.Path.Combine(folder,"sync-details-conflicts.png"));
-                        var close=FindLogical<Button>(window).Single(b=>(string)b.Content=="关闭");
-                        close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    }
-                    catch(Exception e){check("R36 conflict dialog inspection failed: "+e.Message,false);try{window.Close();}catch{}}
-                });
-            };
-            conflictInspect.Start();
-            try{ShowSyncDetails(config.Draft.Slots[0].Id);}finally{conflictInspect.Stop();}
-            check("R36 conflict details dialog opened for inspection",conflictSeen);
-            // R41：启用 SSHFS/None 槽位后按最近尝试状态显示挂载提示与拒收文案（都不是已收敛）。
-            var sshfsAttempt=Guid.NewGuid();var noneAttempt=Guid.NewGuid();
-            var sshfsPlan=new LaunchItem(sshfsAttempt,Guid.NewGuid(),3,"r41-sshfs",repo,PhysicalDirectory.Workspace(repo),false,new("omp",[],"remote"),0,SourceSlotId:config.Draft.Slots[2].Id,AgentId:config.Draft.Slots[2].AgentId,RemoteExecution:new RemoteExecutionSpec(sshfsHost.Address,22,"root","agent",config.Draft.Slots[2].AgentId,"/home/agent/work",[],null,null,new(WorkspaceSyncMode.SshfsMount,repo,"/home/agent/work",null,null)));
-            var nonePlan=new LaunchItem(noneAttempt,Guid.NewGuid(),4,"r41-none",repo,PhysicalDirectory.Workspace(repo),false,new("omp",[],"remote"),0,SourceSlotId:config.Draft.Slots[3].Id,AgentId:config.Draft.Slots[3].AgentId,RemoteExecution:new RemoteExecutionSpec(noneHost.Address,22,"root","agent",config.Draft.Slots[3].AgentId,"/home/agent/work",[],null,null));
-            status=new(true,"sync reliability probe",[new ControlEntry{Plan=jyPlan,State="Started"},new ControlEntry{Plan=alyPlan,State="Started"},new ControlEntry{Plan=sshfsPlan,State="Started"},new ControlEntry{Plan=nonePlan,State="FailedBeforeStart"}]);
-            config.Edit(d=>{d.Slots[2].Enabled=true;d.Slots[3].Enabled=true;});
-            Render();
-            await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
-            check("R41 SSHFS alive shows 已挂载 not convergence",Badge(2).Text=="同步：已挂载"&&Badge(2).ToolTip!.ToString()!.Contains("不是已收敛"));
-            check("R41 None shows rejection copy",Badge(3).Text=="同步：未同步"&&Badge(3).ToolTip!.ToString()!.Contains("拒收"));
-            config.Edit(d=>d.Slots[0].RemoteHostId=sshfsHost.Id);
-            check("R41 old Mutagen attempt cannot certify a new SSHFS mount",Badge(0).Text!="同步：已挂载");
-            config.Edit(d=>d.Slots[0].RemoteHostId=jyHost.Id);
-            // A1 回归：会话已终止（list 无该会话）时终态条目仍回退 sync-final，新状态机不吞掉旧回退链。
-            Store.Save(Store.SyncFinalPath(jyAttempt),new SyncFinalRecord(1,SyncFinalRecord.Synced,"Mutagen flush 成功，会话已终止。",DateTimeOffset.UtcNow));
-            status=new(true,"sync reliability probe",[new ControlEntry{Plan=jyPlan,State="Settled"},new ControlEntry{Plan=alyPlan,State="Started"},new ControlEntry{Plan=sshfsPlan,State="Started"},new ControlEntry{Plan=nonePlan,State="FailedBeforeStart"}]);
-            await ApplySyncListToBadgesAsync(RelSession(alyName,"Two Way Safe","Watching for changes").Replace("jy.example.com","aly.example.com"),true,"",DateTimeOffset.UtcNow);
-            check("A1 terminal fallback preserved under link badges",Badge(0).Text=="同步：已同步"&&Badge(1).Text=="同步：已收敛");
         }
         finally
         {

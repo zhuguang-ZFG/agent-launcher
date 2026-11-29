@@ -237,12 +237,29 @@ internal static class RepairChecks
             Assert(Get<Dictionary<Guid,JobMemoryWatch>>(monitor,"poolWatches").Count==0,"failed pool publication leaked an observer");
             Store.Save(Store.FilePath("configuration.json"),new Configuration());
         });
-        Test("F08 duplicate pane never overwrites the original attempt receipt",()=>
+        Test("F08 duplicate panes preserve the original receipt and runner identity",()=>
         {
-            var id=Guid.NewGuid();var path=Store.ReceiptPath(id);Store.Save(path,new Receipt("Started",123,456,null,"original owner",DateTimeOffset.UtcNow));File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!,"claim"),"1");var before=File.ReadAllBytes(path);
-            var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add("pane");start.ArgumentList.Add(id.ToString());
-            using var process=Process.Start(start)!;process.StandardInput.Close();Assert(process.WaitForExit(10000)&&process.ExitCode!=0,"duplicate pane accepted");
-            Assert(before.SequenceEqual(File.ReadAllBytes(path)),"duplicate pane overwrote its original owner's receipt");
+            foreach(var mode in new[]{"pane","embedded-pane"})
+            {
+                var id=Guid.NewGuid();var path=Store.ReceiptPath(id);Store.Save(path,new Receipt("Started",123,456,null,"original owner",DateTimeOffset.UtcNow));File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!,"claim"),"1");var before=File.ReadAllBytes(path);
+                var identity=Path.Combine(Path.GetDirectoryName(path)!,"runner-entered.json");Store.Save(identity,new{At=DateTimeOffset.UtcNow,Pid=123,ProcessTime=456L});var identityBefore=File.ReadAllBytes(identity);
+                var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add(mode);start.ArgumentList.Add(id.ToString());
+                using var process=Process.Start(start)!;process.StandardInput.Close();Assert(process.WaitForExit(10000)&&process.ExitCode!=0,"duplicate pane accepted");
+                Assert(before.SequenceEqual(File.ReadAllBytes(path)),"duplicate pane overwrote its original owner's receipt");
+                Assert(identityBefore.SequenceEqual(File.ReadAllBytes(identity)),"duplicate pane overwrote its original owner's recovery identity");
+            }
+        });
+        Test("F08 runner recovery detects reused PIDs and preserves legacy identity checks",()=>
+        {
+            var id=Guid.NewGuid();var path=Store.FilePath(Path.Combine("attempts",id.ToString("N"),"runner-entered.json"));
+            var gone=type.GetMethod("PaneWorkerGone",BindingFlags.Static|BindingFlags.NonPublic)!;
+            using var self=Process.GetCurrentProcess();var time=self.StartTime.ToUniversalTime().ToFileTimeUtc();
+            Store.Save(path,new{At=DateTimeOffset.UtcNow,Pid=self.Id,ProcessTime=time});
+            Assert(!(bool)gone.Invoke(null,[id])!,"matching live runner was reported gone");
+            Store.Save(path,new{At=DateTimeOffset.UtcNow,Pid=self.Id,ProcessTime=time-1});
+            Assert((bool)gone.Invoke(null,[id])!,"reused PID hid the original runner's exit");
+            Store.Save(path,new{At=DateTimeOffset.UtcNow,Pid=self.Id});
+            Assert(!(bool)gone.Invoke(null,[id])!,"legacy live PID was treated as proof of exit");
         });
         Test("R14 reconcile publication failure retains occupancy and freezes later grants",()=>
         {

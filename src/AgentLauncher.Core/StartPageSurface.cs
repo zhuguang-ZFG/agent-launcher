@@ -13,12 +13,12 @@ public static class StartPageSurface
         ready && alreadySelected < WorkbenchLayout.MaxPanes;
 
     public static string LaunchButtonText(int readyCount, bool starting) =>
-        starting ? StartingButton : "启动 " + readyCount + " 个";
+        starting ? StartingButton : "启动所选 " + readyCount + " 个项目";
 
     public static string DisabledReason(bool hasProject, int readySelectedCount)
     {
         if (!hasProject) return "还没有选项目";
-        if (readySelectedCount <= 0) return "还没有选 Agent";
+        if (readySelectedCount <= 0) return "勾选要运行的项目";
         return "";
     }
 

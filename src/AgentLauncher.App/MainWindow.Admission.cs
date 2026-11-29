@@ -10,7 +10,7 @@ public partial class MainWindow
     // Pinned wording shared by the queue pause, the per-entry hold and the launch hint so the three pressure gates never drift.
     private const string PressureMessage="资源压力尚未连续恢复，稍后重新检查。";
 
-    private int ActiveAgentCount()=>status?.Ok==true&&status.Entries is not null&&!status.More?status.Entries.Where(e=>e.Plan.Kind is null or "agent").Where(e=>!Store.IsTerminal(e)).DistinctBy(e=>e.Plan.Id).Count():0;
+    private int ActiveAgentCount()=>status?.Ok==true&&status.Entries is not null&&!status.More?status.Entries.Where(e=>e.Plan.Kind is null or "agent").Where(e=>!IsRemotePlan(e.Plan)&&!Store.IsTerminal(e)).DistinctBy(e=>e.Plan.Id).Count():0;
     private bool ConcurrencyBlocked(int requestedAgents)=>ActiveAgentCount()+requestedAgents>ResourcePolicy.MaxConcurrentAgents;
     // The pending launch's own mode: both the fresh launch and the retry path build their reservation policy from this same draft setting,
     // so a practical/custom launch is never stopped by a pressure latch the monitor does not apply to it.
@@ -18,6 +18,7 @@ public partial class MainWindow
 
     private async Task AuthorizePlansAsync(LaunchItem[] items)
     {
+        foreach(var item in items)ExecutionSupport.RequireLocal(item);
         await RefreshAsync();
         launchCancellation?.Token.ThrowIfCancellationRequested();
         if (status?.Ok != true || status.Memory == null) throw new IOException(status?.Message ?? "资源读数不可用。");

@@ -12,6 +12,7 @@ public partial class MainWindow
     private bool previewOnly;
     private long snapshotGeneration = -1;
     private Task? resourceRefreshTask;
+    private HashSet<Guid> retryableAttempts = [];
     private readonly Dictionary<(string Agent, string Path), (DateTimeOffset At, string Path)> commandLabelCache = [];
 
     private bool HasActiveEntries => status?.Entries?.Any(e => !Store.IsTerminal(e)) == true;
@@ -129,6 +130,7 @@ public partial class MainWindow
             }
             else
             {
+                response = PreserveUnconfirmedAttempts(response, previous);
                 status = response;
                 if (response.Ok && !response.More && response.Entries is {} entries)
                 {
@@ -144,6 +146,7 @@ public partial class MainWindow
             if (commError != null && ErrorText.Text == commError) ErrorText.Text = "";
             commError = response.Ok ? null : response.Message;
             if (commError != null) ErrorText.Text = commError;
+            await RefreshRetryableAttemptsAsync();
             RenderMonitorStatus();
         }
         catch (Exception e) when (e is IOException or OperationCanceledException or TimeoutException)
@@ -160,15 +163,46 @@ public partial class MainWindow
         finally { refreshing = false; }
     }
 
+    private async Task RefreshRetryableAttemptsAsync()
+    {
+        retryableAttempts = [];
+        var snapshot = status; var book = taskBook;
+        if (book is null || snapshot?.Entries is not { Length: > 0 } entries) return;
+        var copiedBook = book.Copy();
+        try
+        {
+            var allowed = await Task.Run(() =>
+            {
+                var ledger = TaskRecoveryReader.ReadLedger();
+                if (ledger is null) return new HashSet<Guid>();
+                var candidates = entries.Select(entry => entry.Plan.Id).Concat(entries.Where(entry => entry.Plan.RetryOf.HasValue).Select(entry => entry.Plan.RetryOf!.Value)).ToHashSet();
+                var claimed = TaskRecoveryReader.FindClaimedAttempts(ledger, candidates);
+                return entries.Where(entry => !IsRemotePlan(entry.Plan) && entry.State is "FailedBeforeStart" or "Revoked")
+                    .Where(entry => AttemptIdentity.CanRetryOutsideQueue(entry.Plan, entries.Select(item => item.Plan), copiedBook, claimed.Contains))
+                    .Select(entry => entry.Plan.Id).ToHashSet();
+            });
+            if (ReferenceEquals(status, snapshot) && ReferenceEquals(taskBook, book)) retryableAttempts = allowed;
+        }
+        catch (Exception error) when (error is IOException or JsonException or InvalidDataException or UnauthorizedAccessException)
+        {
+            // Unreadable durable provenance cannot authorize a generic retry. The click path rechecks independently.
+            retryableAttempts = [];
+        }
+    }
+
+    private static Response PreserveUnconfirmedAttempts(Response response, Response? previous)
+    {
+        if (response.Ok && !response.More && response.Entries is not null) return response;
+        var entries = (response.Entries ?? []).ToList();
+        var reported = entries.Select(entry => entry.Plan.Id).ToHashSet();
+        entries.AddRange((previous?.Entries ?? []).Where(entry => !Store.IsTerminal(entry) && !reported.Contains(entry.Plan.Id)));
+        // An error or partial snapshot cannot prove an omitted attempt ended. Explicit terminal entries still take precedence.
+        return response with { Ok = false, Entries = entries.ToArray(), Message = response.Ok ? "监控状态不完整，请重新检查。" : response.Message };
+    }
+
     private async Task<string> ResolveCommandLabelAsync(Slot slot)
     {
-        if(slot.RemoteHostId is not null)
-        {
-            var host=RemoteHostForSlot(slot)??throw new IOException("远程主机已移除，请重新选择。");
-            if(!host.Supports(slot.AgentId))throw new IOException($"远程主机「{host.Name}」未配置此 Agent。");
-            if(!RemoteWorkspaceMappingHelper.IsValidRemoteDirectory(slot.RemoteDirectory??""))throw new IOException("请先填写远程工作目录。");
-            return $"{host.Name} · {RemoteAgentMaintenance.AgentCommand(slot.AgentId)} · {slot.RemoteDirectory}";
-        }
+        RequireLocalSlot(slot);
         var key = (slot.AgentId, slot.Current.Executable);
         if (commandLabelCache.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.At < TimeSpan.FromSeconds(60)) return cached.Path;
         var command = await Task.Run(() => Commands.Resolve(slot.AgentId, slot.Current));
@@ -181,5 +215,32 @@ public partial class MainWindow
     {
         commandLabelCache.Clear();
         return CheckCommandsAsync();
+    }
+
+    private async Task CheckFreshCommandsAsync(Draft draft,CancellationToken ct=default)
+    {
+        draft.Validate();
+        var selected=draft.Slots.Where(slot=>slot.Enabled).ToArray();
+        if(selected.Length==0)throw new IOException("先选择本次启动的项目。");
+        var errors=new List<string>();
+        foreach(var slot in selected)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                RequireLocalSlot(slot);
+                if(slot.RequiresDirectory&&string.IsNullOrWhiteSpace(slot.Directory))throw new IOException("请先为此项选择工作目录。");
+                await Task.Run(()=>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    Commands.Resolve(slot.AgentId,slot.Current);
+                    PhysicalDirectory.Resolve(string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory);
+                },ct);
+            }
+            catch(Exception error)when(error is not OutOfMemoryException and not OperationCanceledException)
+            {errors.Add($"第 {draft.Slots.IndexOf(slot)+1} 项：{error.Message}");}
+        }
+        ct.ThrowIfCancellationRequested();
+        if(errors.Count>0)throw new IOException(string.Join(Environment.NewLine,errors));
     }
 }

@@ -67,13 +67,17 @@ public static class AgentPresets
         new("claude", "claude-continue", "续接最近的会话", "resume-last", ["--continue"], null, ClaudeVerifiedVersion),
         new("claude", "claude-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", ClaudeVerifiedVersion),
         new("claude", "claude-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称或别名", ClaudeVerifiedVersion),
+        new("agy", "agy-new", "新会话（无参数）", "new-session", [], null, "1.5.18"),
+        new("agy", "agy-continue", "续接上次会话", "resume-last", ["--continue"], null, "1.5.18"),
+        new("agy", "agy-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", "1.5.18"),
+        new("agy", "agy-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称", "1.5.18"),
     ];
 
-    public static IReadOnlyList<ArgumentPreset> All => all;
+    public static IReadOnlyList<ArgumentPreset> All => [.. all.Where(preset => Agents.IsSupported(preset.AgentId))];
 
     /// <summary>Presets are offered only for the exact verified version; unknown or upgraded versions return none.</summary>
     public static IReadOnlyList<ArgumentPreset> For(string agentId, string? version) =>
-        string.IsNullOrEmpty(version) ? [] : [.. all.Where(preset => preset.AgentId == agentId && string.Equals(preset.VerifiedVersion, version, StringComparison.Ordinal))];
+        !Agents.IsSupported(agentId) || string.IsNullOrEmpty(version) ? [] : [.. all.Where(preset => preset.AgentId == agentId && string.Equals(preset.VerifiedVersion, version, StringComparison.Ordinal))];
 
     public static bool StructurallyValid(ArgumentPreset preset) =>
         preset.AgentId.Length > 0 && preset.Id.Length > 0 && preset.Name.Length > 0 && preset.Semantic.Length > 0 &&

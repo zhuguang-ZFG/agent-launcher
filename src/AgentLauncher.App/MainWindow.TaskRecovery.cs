@@ -62,8 +62,8 @@ public partial class MainWindow
         try
         {
             var ledger = TaskRecoveryReader.ReadLedger();
-            text.AppendLine().AppendLine($"已保留的运行记录：{ledger?.Entries.Count ?? 0} 条；领取记录：{ledger?.TaskClaims.Count ?? 0} 条。");
-            text.AppendLine($"领取记录上限 {LedgerMigration.MaxTaskClaims} 条，迁移任务历史不降低此计数；达到后停止新增预约，需要维护者核对并迁移控制账本。");
+            text.AppendLine().AppendLine($"已保留的运行记录：{ledger?.Entries.Count ?? 0} 条；领取记录：{(ledger?.TaskClaims.Count ?? 0) + (ledger?.TaskClaimArchive?.Count ?? 0)} 条。");
+            text.AppendLine("旧领取记录会自动归档并保留去重证据，不因累计到 1200 条停止新增。归档缺失或损坏时暂停派发，请保留原文件并核对备份。");
             text.AppendLine("「核对占用」只会释放有完整退出证据的陈旧占用。未知记录保持占用，直到证据满足或重启后可核对。");
         }
         catch (Exception e) when (e is not OutOfMemoryException) { text.AppendLine().AppendLine("控制记录不可读取：" + e.Message).AppendLine("请复制此页诊断交给维护者核对原文件和备份。当前保留占用和历史。"); }
