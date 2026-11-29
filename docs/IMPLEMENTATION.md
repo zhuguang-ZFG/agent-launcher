@@ -1856,4 +1856,30 @@ PR #17 首次 CI（46254535673，源码 `80d3cd3`）原生 **369/1**：R39 复�
 
 最终复验 **退出0**：WPF **727/0，68.15秒**（包含新增6条工作台几何和9条目录操作检查），内嵌终端 Passed=true，普通关闭保留任务/明确退出结束任务 Passed=true；Node 原型5/0、兼容守卫15/0、浏览器5项通过。机器为 Windows x64 / .NET SDK 8.0.419、系统 DPI 120。证据 `gate-tail-result.json`、`gate-tail.log`、`final-ui/`、`embedded-ui.json`、`close-ui.json`、`prototype-browser-results.json`。截图已目视核对，560px / 150% 的全部顶部操作可见，终端使用纵向滚动；[窄工作台](images/ui-workbench-compact-20261129.png)、[宽工作台](images/ui-workbench-wide-20261129.png)。测试修正经独立复核通过。物理 DPI 切换、Narrator、实际 Explorer/剪贴板调用和长时间稳定性不在本轮验证范围。
 
-此前提交 `13ac914` 的 PR #18 完整 GitHub gate 已成功（run `46263725213`）；本轮最终提交的 CI 状态以 PR 对应 SHA 为准。桌面入口继续共用已验证包选择，交付时从干净提交构建新包并完成生产入口检查后切换。
+此前提交 `13ac914` 的 PR #18 完整 GitHub gate 已成功（run `46263725213`）。最终提交 `fa763f1` 的完整 gate（run `46266403008`）通过，合并后的 `main` `572afd2` gate（run `46268295588`）也通过。桌面入口共用已验证包 `artifacts/preview-ui-fa763f1`，其跟踪源码与合并后 main 一致；不是重新执行本节全部本机测试。
+
+## 119. 当前不限额策略的长稳工具修复（2026-11-29）
+
+审计在 `572afd2` 复现：`observe --admission-only` 使用当前 unlimited 策略，真实 monitor 报告 CPU=0；旧工具却要求 3500，退出 4，cleanup.verified=true。两项旧计划还保留 768 MiB 规划/2 GiB 上限，无法作为当前策略长稳证据。复现报告见 `artifacts/current-project-audit-20261129/soak-admission.json`；新增门禁脚本针对旧运行时再次得到同一失败。
+
+修复将计划与预约改为显式 unlimited（预算/规划 0、无共享内存池），核对内核根 Job CPU Flags/Rate=0 和内存上限 0；每次运行检查同时核对每项 Job 无内存上限，结束仍要求峰值大于零、进程零退出和 Job 排空。`scripts/test.ps1` 新增真实准入阶段：全新临时根、真实采样、两个实际预约及撤销核实，保留环境变量和失败诊断，不启动 Agent。普通准入及短校准不会获得长期稳定性结论。
+
+已通过单独准入检查与本机 Omp 19.3.0 的 20 秒双任务校准（退出 0，`calibration-completed`，stability.eligible=false，cleanup.verified=true），证据 `artifacts/soak-fix-20261129/calibration.json`。独立只读审查通过，无阻断发现。此时完整门禁与正式长稳尚未完成，最终结果见下文；原宿主 3.5 GiB 余量、时长、活动、身份和清理条件未放宽。文档统一当前 16 容量、默认不限额和普通关闭进入后台；旧历史报告不改写成当前版本通过。
+
+
+首轮完整门禁在 ACC-S3P07 失败，原生结果为 371 通过、1 失败：Worker 已零退出，但紧接着查询的池成员列表非空。随后 40 次及 200 次探针均未复现，具体时序原因尚未证实。测试改为退出后最多轮询 5 秒，仍须内核成员列表归零；进程尚挂起时验证非空 Job 不会通过，失败时终止该自有挂起进程。产品进程管理逻辑未改动。最终差异经独立只读复核通过。
+
+隔离副本第二次完整门禁通过原生 372/0（含 ACC-S3P07）、真实长稳准入、修复 37/0 和停止 API 14/0，随后不限额套件为 5/1：2180 MiB 分配夹具返回 37（VirtualAlloc 失败），未达到就绪；其 Job 上限为 0、记录峰值 2196 MiB。此时本机同时运行正式长稳，资源竞争是待核实因素，不据此认定产品上限复活。两次本机完整门禁均记录为失败，分别见 `artifacts/soak-fix-20261129/gate-result.json` 和该目录 `worktree/artifacts/soak-final-gate/gate-result.json`。最终精确提交的完整 CI 结果另行记录。
+
+真实 CLI 探测使用全新临时工作目录和简单验证消息，未提供仓库内容：Codex 状态为未登录；Antigravity 认证在 60 秒后超时；Claude 的安全/受限模式屏蔽现有认证，恢复用户配置并禁用 hooks/tools/MCP 后请求仍在 120 秒超时；Omp 按现有默认配置的新模型请求退出 0 并返回正确标记，同一会话续接在 90 秒超时。另一个隔离 Google 凭据探测先因变量名不匹配未找到密钥，子进程内正确映射后服务返回无效密钥，不能代表用户默认 Omp 配置。没有自动重放状态不明的请求。证据在 `artifacts/soak-fix-20261129/*live*.json`；这些是直接 CLI 探测，不能代替启动器交互、四 Agent 续接或两小时中文 CLI 验收。
+
+同一测试程序集在全新隔离根单独重测不限额套件 **6/0，退出 0**，包括 2180 MiB 持有、内核不限额、CPU 调整与准确停止；证据 `worktree/artifacts/soak-final-gate/unlimited-recheck.json`。未改额度或断言，也未自动重试运行中的业务任务。分项复验不改写第二次完整门禁的失败结果。
+
+精确提交 `90d27ffd27285f6f6d2d960804f62d6303441cb8` 的 GitHub 完整 gate **通过**（run `46272970276`，2026-11-29 14:43:28 UTC 完成）：真实长稳准入、原生 372/0、不限额 6/0、完整修复/停止/队列/并行/16 窗格/集成、WPF 727 项、内嵌与后台关闭、Node/浏览器、旧 Omp 守卫兼容、生产包和真实 Terminal F12/Enter 检查均通过。日志与下载诊断位于 `artifacts/soak-fix-20261129/ci-90d27ff.log`、`ci-90d27ff.json`、`ci-diagnostics/`。这项完整 CI 结论与此前两次本机门禁失败分别记录。
+
+
+本机正式长稳 **通过，监督脚本退出 0**：在干净提交 `dd2b06622ef461d9c23dc5222080eead78d0222a` 上执行 `scripts/run-soak.ps1`，Windows x64 / .NET SDK 8.0.419 / Omp 19.3.0，2026-11-29 14:04:57–15:37:19 UTC。宿主连续三次达到原 3.5 GiB 开测余量，20 秒双任务校准通过，之后三轮实际重叠分别为 **1800.073 / 1804.932 / 1804.083 秒**。双 driver 活动计数分别为 4060/4060、4625/4625、4680/4675；六个 Omp 与 Worker 全部退出 0，每项 Job 内存上限 0、峰值大于零、最终成员归零。根 Job CPU Flags/Rate=0、内存上限 0 持续核对通过。
+
+最终 `status=succeeded`、`stability.eligible=true`、`completedRounds=3`、`cleanup.verified=true`，无强制终止任务、无清理错误，monitorStopped=true、monitorLeftRunning=false，工具与运行时哈希在结束时复核未变。原始证据在 `artifacts/soak-current-dd2b066/`；汇总及完整报告为 `artifacts/soak-fix-20261129/formal-soak-summary.json`、`formal-soak-result.json`。`dd2b066` 与完整 CI 通过的 `90d27ff` 在 `src/`、`tests/AgentLauncher.Soak/`、`scripts/run-soak.ps1` 完全一致，后者仅增加共享池回归修正和验证记录；此后只补充文档，不将源码身份混写成同一提交。
+
+本次关闭的是当前不限额策略长稳工具失配、常规 CI 未实跑准入和当前说明冲突。仍未关闭：缺失的历史 revision18/13 项任务恢复（无可靠来源，见 RECOVERY-20261127）、真实四 Agent 推理与续接全流程、两小时中文交互 CLI、物理多屏/DPI/IME/Narrator 与独立人类验收。model-free 双任务长稳不证明 16 个真实模型任务同时长稳，也不证明账号/网络、模型质量或生产稳定发布。终端有界历史与 Git 特殊类型审阅边界继续按现行合同披露。

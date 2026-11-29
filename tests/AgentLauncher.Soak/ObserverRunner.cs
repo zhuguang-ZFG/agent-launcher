@@ -56,9 +56,17 @@ internal static class ObserverRunner
                 if (options.AdmissionOnly)
                 {
                     EnsureMonitor(genericPreflight);
-                    genericPreflight.MonitoredRootCpuRate = ReadMonitorRootCpuRate();
-                    genericPreflight.RootCpuMatches = genericPreflight.MonitoredRootCpuRate == 3500;
-                    if (!genericPreflight.RootCpuMatches) throw new ExecutionFailureException("监控器根 Job CPU 封顶不是 3500。");
+                    var items = new List<LaunchItem>();
+                    for (var position = 1; position <= 2; position++)
+                    {
+                        var directory = Path.Combine(options.OutputDirectory, $"preflight-{position}");
+                        Directory.CreateDirectory(directory);
+                        items.Add(BuildItem(position, directory, Path.Combine(directory, "state")).Item);
+                    }
+                    attemptIds.AddRange(items.Select(item => item.Id));
+                    result.PreflightReservation = Reserve(items,
+                        ResourcePolicy.SnapshotFor(settings, genericPreflight.Sample.Total, genericPreflight.Sample.CommitLimit), genericPreflight);
+                    if (!result.PreflightReservation.Ok) throw new AdmissionDeniedException(result.PreflightReservation.Message);
                     result.Status = "admission-allowed";
                     FinalizeStability();
                 }
@@ -279,15 +287,15 @@ internal static class ObserverRunner
                 PhysicalFloor = decision.PhysicalFloor,
                 CommitFloor = decision.CommitFloor,
                 SampleValid = decision.SampleValid,
-                ExpectedRootCpuRate = 3500,
+                ExpectedRootCpuRate = policy.CpuRate,
                 Blocker = decision.Kind == AdmissionKind.Allow ? null : decision.Reason
             };
         }
 
         private static List<BudgetItem> DefaultBudgets() =>
         [
-            new(Guid.NewGuid(), "agent", ResourcePolicy.DefaultPlanningBytes, ResourcePolicy.DefaultJobMemoryLimit),
-            new(Guid.NewGuid(), "agent", ResourcePolicy.DefaultPlanningBytes, ResourcePolicy.DefaultJobMemoryLimit)
+            new(Guid.NewGuid(), "agent", 0, 0, Unlimited: true),
+            new(Guid.NewGuid(), "agent", 0, 0, Unlimited: true)
         ];
 
         private static BudgetEvidence BudgetEvidenceOf(BudgetItem item) => new()
@@ -295,7 +303,8 @@ internal static class ObserverRunner
             Id = item.Id,
             Kind = item.Kind,
             PlanningBytes = item.PlanningBytes,
-            JobMemoryLimit = item.JobMemoryLimit
+            JobMemoryLimit = item.JobMemoryLimit,
+            Unlimited = item.Unlimited
         };
 
         private void EnsureMonitor(AdmissionEvidence admission)
@@ -319,10 +328,7 @@ internal static class ObserverRunner
                     var status = Ipc.SendAsync(new Request("status", Guid.NewGuid()), cts.Token).GetAwaiter().GetResult();
                     if (status.Ok)
                     {
-                        if (status.RootCpuRate != 3500)
-                            throw new ExecutionFailureException($"监控器根 Job CPU 封顶为 {status.RootCpuRate?.ToString(CultureInfo.InvariantCulture) ?? "不可读"}，不是 3500。");
-                        admission.MonitoredRootCpuRate = status.RootCpuRate;
-                        admission.RootCpuMatches = true;
+                        VerifyRootPolicy(admission, status.RootCpuRate);
                         return;
                     }
                     if (!string.IsNullOrWhiteSpace(status.AdmissionBlockedReason))
@@ -342,12 +348,27 @@ internal static class ObserverRunner
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                 var status = Ipc.SendAsync(new Request("status", Guid.NewGuid()), cts.Token).GetAwaiter().GetResult();
-                return status.RootCpuRate;
+                return status.Ok ? status.RootCpuRate : null;
             }
             catch (Exception e) when (e is IOException or TimeoutException or OperationCanceledException)
             {
                 return null;
             }
+        }
+
+        private static void VerifyRootPolicy(AdmissionEvidence admission, int? monitoredRate)
+        {
+            using var root = new Job(Store.RootJob, openOnly: true);
+            var cpu = root.QueryCpuRate();
+            var memory = root.QueryMemory();
+            admission.MonitoredRootCpuRate = monitoredRate;
+            admission.NativeRootCpuFlags = cpu?.Flags;
+            admission.NativeRootCpuRate = cpu?.Rate;
+            admission.NativeRootMemoryLimit = memory?.LimitBytes;
+            admission.RootCpuMatches = admission.ExpectedRootCpuRate == ResourcePolicy.UnlimitedCpuRate &&
+                monitoredRate == admission.ExpectedRootCpuRate && cpu is { Flags: 0, Rate: 0 };
+            if (!admission.RootCpuMatches || memory is not { LimitBytes: 0 })
+                throw new ExecutionFailureException("监控器或内核根 Job 未应用当前 CPU/内存不限额策略。");
         }
 
         private RoundEvidence RunRound(int index)
@@ -371,7 +392,7 @@ internal static class ObserverRunner
                     Directory.CreateDirectory(stateDirectory);
                     var fixture = FixtureBuilder.Create(options.Root, roundDirectory,
                         Path.Combine(roundDirectory, $"d{position}"), gitPath);
-                    plans.Add(BuildItem(position, fixture, stateDirectory));
+                    plans.Add(BuildItem(position, fixture.Directory, stateDirectory));
                 }
                 var items = plans.Select(plan => plan.Item).ToList();
                 var requested = items.Select(item => ResourcePolicy.BudgetOf(item)).ToList();
@@ -462,7 +483,7 @@ internal static class ObserverRunner
             }
         }
 
-        private PlannedItem BuildItem(int position, FixtureWorkspace fixture, string stateDirectory)
+        private PlannedItem BuildItem(int position, string directory, string stateDirectory)
         {
             var stopFile = Path.Combine(stateDirectory, "stop");
             var resultFile = Path.Combine(stateDirectory, "driver-result.json");
@@ -487,11 +508,11 @@ internal static class ObserverRunner
             Directory.CreateDirectory(Path.Combine(stateDirectory, "home"));
             var item = new LaunchItem(
                 Id: Guid.NewGuid(), BatchId: Guid.NewGuid(), Position: position,
-                Name: $"soak-driver-{position}", Cwd: fixture.Directory,
-                Workspace: PhysicalDirectory.Workspace(fixture.Directory), Shared: false,
+                Name: $"soak-driver-{position}", Cwd: directory,
+                Workspace: PhysicalDirectory.Workspace(directory), Shared: false,
                 Command: new CommandSpec(options.RunnerExecutable, arguments.ToArray(), "soak"),
-                Budget: ResourcePolicy.DefaultJobMemoryLimit, Kind: "agent",
-                PlanningBytes: ResourcePolicy.DefaultPlanningBytes, AgentId: "omp");
+                Budget: 0, Kind: "agent",
+                PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, AgentId: "omp");
             return new PlannedItem(item, stateDirectory, stopFile, resultFile);
         }
 
@@ -545,8 +566,9 @@ internal static class ObserverRunner
         private void CheckDuringRun(List<Runtime> runtimes)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (monitor is null || monitor.HasExited || ReadMonitorRootCpuRate() != 3500)
-                throw new ExecutionFailureException("监控器或根 CPU 上限无法持续核实。");
+            if (monitor is null || monitor.HasExited)
+                throw new ExecutionFailureException("监控器无法持续核实。");
+            VerifyRootPolicy(result.Preflight!, ReadMonitorRootCpuRate());
             foreach (var runtime in runtimes)
             {
                 runtime.Refresh();
@@ -559,6 +581,8 @@ internal static class ObserverRunner
                     throw new ExecutionFailureException($"Worker {runtime.Position} 在轮次结束前退出，退出码 {runtime.Worker.ExitCode}。");
                 if (runtime.MemberCount() <= 0)
                     throw new ExecutionFailureException($"Worker {runtime.Position} 的 Job 成员无法核实。");
+                if (runtime.Job?.QueryMemory() is not { LimitBytes: 0 })
+                    throw new ExecutionFailureException($"Worker {runtime.Position} 的 Job 内存不限额策略无法核实。");
                 runtime.Activity.Observe(progress.ActivityCount, runtime.Watch.Elapsed,
                     TimeSpan.FromSeconds(options.CommandTimeoutSeconds + options.SampleSeconds + 5) + TimeSpan.FromMilliseconds(options.CycleIntervalMilliseconds));
             }
@@ -685,10 +709,7 @@ internal static class ObserverRunner
                     if (response.Entries is { Length: > 0 }) Revoke(items.Select(item => item.Id));
                     return evidence;
                 }
-                admission.MonitoredRootCpuRate = evidence.RootCpuRate;
-                admission.RootCpuMatches = evidence.RootCpuRate == 3500;
-                if (!admission.RootCpuMatches)
-                    throw new ExecutionFailureException($"reserve 后实测根 Job CPU 封顶不是 3500：{evidence.RootCpuRate?.ToString(CultureInfo.InvariantCulture) ?? "不可读"}。");
+                VerifyRootPolicy(admission, evidence.RootCpuRate);
                 if (response.Entries is null || response.Entries.Length != items.Count)
                     throw new ExecutionFailureException("reserve 返回的启动项数量不正确。");
                 foreach (var item in items)
@@ -696,13 +717,13 @@ internal static class ObserverRunner
                     var entry = response.Entries.SingleOrDefault(candidate => candidate.Plan.Id == item.Id)
                         ?? throw new ExecutionFailureException("reserve 缺少启动项 " + item.Id.ToString());
                     if (entry.State != "Pending") throw new ExecutionFailureException("reserve 返回的启动项不是 Pending。");
-                    if (entry.Plan.Budget != ResourcePolicy.DefaultJobMemoryLimit || entry.Plan.PlanningBytes != ResourcePolicy.DefaultPlanningBytes)
+                    if (entry.Plan.Budget != 0 || entry.Plan.PlanningBytes != 0 || entry.Plan.ResourceMode != ResourcePolicy.UnlimitedMode || entry.Plan.PoolId is not null)
                         throw new ExecutionFailureException("reserve 返回的预算或规划估算不符。");
-                    if (entry.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit || entry.PlanningBytes != ResourcePolicy.DefaultPlanningBytes)
+                    if (entry.JobMemoryLimit != 0 || entry.PlanningBytes != 0)
                         throw new ExecutionFailureException("reserve 记录的 Job 上限或规划估算不符。");
-                    if (entry.Mode != "practical" || entry.Pool != ResourcePolicy.PoolIndependent)
+                    if (entry.Mode != ResourcePolicy.UnlimitedMode || entry.Pool != ResourcePolicy.PoolIndependent || entry.PoolMemoryLimit is not null)
                         throw new ExecutionFailureException("reserve 记录的资源模式或池模式不符。");
-                    if (entry.CpuRate != 3500) throw new ExecutionFailureException("reserve 记录的 CPU 封顶不是 3500。");
+                    if (entry.CpuRate != policy.CpuRate) throw new ExecutionFailureException("reserve 记录的 CPU 策略不符。");
                 }
                 return evidence;
             }
@@ -761,6 +782,21 @@ internal static class ObserverRunner
         {
             result.Cleanup.FilesPreserved = true;
             Revoke(attemptIds);
+            if (options.AdmissionOnly && attemptIds.Count > 0)
+            {
+                try
+                {
+                    foreach (var id in attemptIds)
+                    {
+                        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                        var response = Ipc.SendAsync(new Request("revoke", Guid.NewGuid(), Attempt: id), cts.Token).GetAwaiter().GetResult();
+                        if (!response.Ok || response.Entries is not { Length: 1 } || response.Entries[0].Plan.Id != id || response.Entries[0].State != "Revoked")
+                            throw new ExecutionFailureException("准入检查预约撤销未得到确认: " + id);
+                    }
+                    result.PreflightReservationsRevoked = true;
+                }
+                catch (Exception e) when (e is not OutOfMemoryException) { result.Cleanup.Errors.Add(e.Message); }
+            }
             foreach (var runtime in ownedRuntimes)
             {
                 try
@@ -894,7 +930,7 @@ internal static class ObserverRunner
                        !progress.OmpForcedTermination &&
                        progress.Cycles > 0 && progress.ActivityCount > 0 &&
                        !progress.ReplayAttempted &&
-                       Job?.QueryMemory() is { LimitBytes: ResourcePolicy.DefaultJobMemoryLimit, PeakBytes: > 0 } &&
+                       Job?.QueryMemory() is { LimitBytes: 0, PeakBytes: > 0 } &&
                        Worker.ExitCode == 0 &&
                        Receipt?.Phase == "Finished" && Receipt.ExitCode == 0;
             }

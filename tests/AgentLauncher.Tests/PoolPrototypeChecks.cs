@@ -167,13 +167,17 @@ internal static class PoolPrototypeChecks
             using var pool = new Job(poolName, openOnly: true);
             using var item = new Job(itemPrefix + "0", openOnly: true);
             using var worker = new ProtectedProcess(new(Environment.ProcessPath!, ["--hold", "2500"], "exe"), temp, [root, pool, item]);
+            try { Assert(!WaitForDrain(pool, TimeSpan.FromMilliseconds(100)), "suspended pool member was treated as drained"); }
+            catch { worker.AbortBeforeResume(); throw; }
             worker.Resume();
             setup.Process.Kill();
             Assert(setup.Process.WaitForExit(5000), "pool creator did not exit");
             Assert(!worker.Process.HasExited, "creator exit terminated its pool member");
             Assert(pool.Members().Contains(worker.Process.Id), "pool lost its member after the creator exited");
             Assert(worker.Process.WaitForExit(8000) && worker.Process.ExitCode == 0, "member did not finish under a pool whose creator exited");
-            Assert(pool.Members().Length == 0, "pool still listed a member after it exited");
+            // Process exit alone is not the Job-drain assertion: require the native member
+            // list to become empty within the bounded cleanup window.
+            Assert(WaitForDrain(pool, TimeSpan.FromSeconds(5)), "pool did not drain after its member exited; remaining PIDs: " + string.Join(",", pool.Members()));
         });
         Case("ACC-S3P08 a descendant spawned inside an item inherits the chain and survives its parent", () =>
         {
@@ -238,6 +242,17 @@ internal static class PoolPrototypeChecks
             Assert(watch.ElapsedMilliseconds < 10000, message);
             Thread.Sleep(50);
         }
+    }
+
+    private static bool WaitForDrain(Job job, TimeSpan timeout)
+    {
+        var watch = Stopwatch.StartNew();
+        while (job.Members().Length > 0)
+        {
+            if (watch.Elapsed >= timeout) return false;
+            Thread.Sleep(10);
+        }
+        return true;
     }
 
     private static void Assert(bool condition, string message)

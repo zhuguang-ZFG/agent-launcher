@@ -14,6 +14,7 @@ foreach($project in @('tests/AgentLauncher.Soak','tests/AgentLauncher.Tests','sr
   & dotnet publish (Join-Path $root "$project/$name.csproj") -c Release -p:DefineConstants=INTEGRATION_TESTS -o $runtime --nologo -m:1
   if($LASTEXITCODE -ne 0){throw "Test publish failed: $name"}
 }
+& (Join-Path $PSScriptRoot 'test-soak-preflight.ps1') -RuntimeDirectory $runtime
 $previousTestRoot=$env:AGENT_LAUNCHER_TEST_ROOT
 $previousFakeSample=$env:AGENT_LAUNCHER_FAKE_SAMPLE
 $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-native-'+[guid]::NewGuid().ToString('N'))
