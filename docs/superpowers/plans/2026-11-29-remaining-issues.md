@@ -10,7 +10,7 @@
 
 **Spec:** docs/CONTRACTS.md, docs/ACCEPTANCE.md and docs/superpowers/specs/2026-11-28-close-stops-tasks.md; user authorizes completion of the six issues enumerated in the preceding status report.
 
-**Scope correction:** The user explicitly removed VPS agents on 2026-11-29 to focus on local agents. Retire remote host UI, maintenance/upgrades, sync, polling, new dispatch and reattach. Preserve old remote configuration and unknown history read-only; do not convert them to local attempts or fabricate terminal state. Local stop-all excludes retired remote records. Remote live/sync acceptance is cancelled, not newly passed or an active blocker. The supported local catalog is being reconciled with concurrent user additions; preserve them until confirmed. The local pane ceiling remains six.
+**Scope correction:** The user explicitly removed VPS agents on 2026-11-29 to focus on local agents. Retire remote host UI, maintenance/upgrades, sync, polling, new dispatch and reattach. Preserve old remote configuration and unknown history read-only; do not convert them to local attempts or fabricate terminal state. Local stop-all excludes retired remote records. Remote live/sync acceptance is cancelled, not newly passed or an active blocker. The user confirmed Antigravity as the fourth supported local agent alongside Omp, Codex and Claude Code; verify its installed CLI and argument contracts. The local pane ceiling remains six.
 
 ## Constraints
 

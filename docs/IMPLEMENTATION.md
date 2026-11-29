@@ -1765,3 +1765,10 @@ powershell -NoProfile -File scripts/test.ps1
 - 第一次 Omp 20 秒校准在真实资源判定 Allow 后因测试 driver 未传 AgentId 被拒绝（未启动负载，清理通过）；测试厂补齐真实 Omp 身份，不改资源门限、轮次或时间。尚不能宣称当前版本三轮 30 分钟长稳通过。
 - 当前 shell 访问 GitHub API 报 socket 权限拒绝，远端 CI 未验证。物理多屏 DPI、Narrator 和中文输入法人机验收仍未执行，不能由自动检查推导通过。生产包／真实入口交付与最终源码门禁结果待本节补录。
 - 后续复验：`stable-ui/ui-checks.json` 完整 WPF **656/0，退出 0，54.160 秒**，包括窗口位置／托盘和本机工作流；`local-final.log` 本机边界 **7/0**，包含新旧监控器拒绝均不覆盖原远程回执；`gate2.log` 停止 API **14/0**。修正 Soak 身份后双 driver 的 20 秒校准已通过，`AgentLauncher-tests-calibration-6bbcb6b1feb3404c8c78c5257325997e/soak-output-20261129-001754-a0594e/soak-result.json` 为 calibration-completed、cleanup.verified=true；不计为长稳通过。上述证据目录均位于 `artifacts/remaining-20261129/`。
+- 用户随后明确保留 Antigravity 作为第四种本机 Agent，一起验证。`416de5f` 已提交推送，草稿 PR #16；其生产包 20 个文件清单、SourceDirty=false、运行时及无测试钩子校验通过，真实 Terminal F12／Enter 三种退出交互通过。Antigravity 自动任务传递的实机帮助核验及最终提交验证继续记录。
+- `gate2` 完整原始门禁退出 0、无跳过：原生 341/0、同步历史评审 6/0、停止 API 14/0、停止后台 9/0、领取归档 12/0、准入／启动队列／并行／真实 Terminal 六窗格／本机集成全通过，WPF 656/0、embedded 与实际关闭进程检查 Passed=true、Node 5+12+7/0、浏览器五项通过。但执行期间后续修复已变化，因此这次不能替代最终固定提交门禁；变更列表见 `gate2-summary.json`。
+- 最后核对发现生产 control 主／备文件在两次只读核对间新增 3 条 Omp 完成记录，最新仍为 schema 4（共 23 条、0 claims、无测试路径），因此不能沿用早期「六个文件哈希不变」结论。配置主备仍逐字节相同，tasks 主备仍缺失；未回滚或覆盖正常新增历史，最新只读元数据在 `recovery/production-ledger-latest-metadata.json`。
+- Antigravity 1.5.18 的实机七个版本／帮助参数探针均退出 0。它以 flag value 接收提示词，已实现自动 `--print <prompt>` 与交互 `--prompt-interactive <prompt>`；不套用位置参数。新增用例保留中文、换行、引号和参数边界，拒绝未确认模式、重复提示／会话入口、远程入口与超长参数。所有四种实际 CLI 的自动、交互及恢复参数能力检查通过（`four-agent-capabilities.json`），不等同于已认证模型推理或真实续接会话。
+- 再次检查时本机 Omp 已更新到 19.3.0，因此补跑该实际版本根／真实子 Agent 守卫检查，两者均通过压力拒绝与恢复，最终长稳使用 19.3.0。证据 `omp-19.3-root.log`、`omp-19.3-child.log`；不会沿用旧版本结果当作新版长稳。
+- PR #16 的首次 CI（run 46223599237，416de5f）原生和停止检查通过，随后本机边界测试因英文 Windows 默认代码页不能编码中文而失败。Worker 在入口即设置 UTF-8，测试按 UTF-8 捕获，仍要求精确中文拒绝信息；本机 7/0 复验通过（`utf8-local.log`）。最终远端 CI 待更新提交验证。
+- Antigravity 与 UTF-8 修复后的统一原生复验 **343/0，退出 0**（`agy-native.log`）；四种本机 Agent 能力 **4/0**，本机执行边界 **7/0**。独立只读复核未发现重要问题，任务交付合同已补齐 Antigravity 的 flag-value 规则。接下来在提交后的干净源码上执行最终完整门禁与长稳。

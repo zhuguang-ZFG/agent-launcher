@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that launches supported local agents (including Omp, Codex, and Claude Code) into at most six local terminal panes, with per-item Git worktree isolation, resource budgets (Win32 Job Objects), and fail-closed admission control. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
+**多 Agent 启动器 (Multi-Agent Launcher), technical preview v0.6.** A native Windows WPF app that launches supported local agents (Omp, Codex, Claude Code, and Antigravity) into at most six local terminal panes, with per-item Git worktree isolation, resource budgets (Win32 Job Objects), and fail-closed admission control. Default: one enabled agent; multi-item runs on the same project use independent worktrees or explicitly shared directories.
 
 **Current scope (2026-11-29 user decision): local agents only.** VPS host management, maintenance/upgrades, sync, remote polling, new remote dispatch and remote reattach are retired. Keep old remote configuration and unknown history read-only; never convert them into local tasks, mark them ended, contact remote hosts automatically, or include them in local stop-all. Historical remote specs/tests remain evidence, not active release blockers. Validate the boundary with `LocalExecutionChecks` and `LocalOnlyUiChecks`.
 

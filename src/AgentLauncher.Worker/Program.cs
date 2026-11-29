@@ -12,6 +12,8 @@ internal static class Program
     {
         try
         {
+            // Early refusal diagnostics precede pane setup and must retain Chinese on non-Chinese Windows hosts.
+            Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             if(args is ["terminal-host",_,"reattach"] or ["pane",_,"reattach"])throw new IOException(ExecutionSupport.LocalOnlyMessage);
             if(args is ["terminal-host",var hostId,var mode] && Guid.TryParse(hostId,out var hosted) && mode is "start" or "reattach")
                 return new EmbeddedTerminalHost().Run(hosted,mode=="reattach");

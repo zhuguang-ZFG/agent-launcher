@@ -70,7 +70,7 @@ internal static class LocalExecutionChecks
         Store.Save(Store.ReceiptPath(attempt),new Receipt("Disconnected",17,19,255,"retained remote evidence before begin refusal",DateTimeOffset.UtcNow));
         var receiptBytes=File.ReadAllBytes(Store.ReceiptPath(attempt));
         var before=Store.Read<Ledger>(Store.FilePath("control.json"))!.Entries.Single(entry=>entry.Plan.Id==attempt);
-        var outputEncoding=System.Text.CodePagesEncodingProvider.Instance.GetEncoding(0)??System.Text.Encoding.UTF8;
+        var outputEncoding=System.Text.Encoding.UTF8;
         var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
             StandardOutputEncoding=outputEncoding,StandardErrorEncoding=outputEncoding};
         start.ArgumentList.Add("run");start.ArgumentList.Add(attempt.ToString());
@@ -119,8 +119,8 @@ internal static class LocalExecutionChecks
                 }
             }
             var serving=Serve();
-            // A console-less Windows worker uses the active Windows code page for its early error output.
-            var outputEncoding=System.Text.CodePagesEncodingProvider.Instance.GetEncoding(0)??System.Text.Encoding.UTF8;
+            // Early refusals use UTF-8 even on Windows hosts whose legacy code page cannot represent Chinese.
+            var outputEncoding=System.Text.Encoding.UTF8;
             var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true,
                 StandardOutputEncoding=outputEncoding,StandardErrorEncoding=outputEncoding};
             start.ArgumentList.Add(mode);start.ArgumentList.Add(plan.Id.ToString());

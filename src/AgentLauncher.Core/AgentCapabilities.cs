@@ -44,6 +44,7 @@ public static class AgentPresets
     public const string OmpCurrentVerifiedVersion = "18.20.0";
     public const string CodexVerifiedVersion = "0.167.1";
     public const string ClaudeVerifiedVersion = "2.1.322";
+    public const string AgyVerifiedVersion = "1.5.18";
 
 
     private static readonly ArgumentPreset[] all =
@@ -67,10 +68,11 @@ public static class AgentPresets
         new("claude", "claude-continue", "续接最近的会话", "resume-last", ["--continue"], null, ClaudeVerifiedVersion),
         new("claude", "claude-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", ClaudeVerifiedVersion),
         new("claude", "claude-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称或别名", ClaudeVerifiedVersion),
-        new("agy", "agy-new", "新会话（无参数）", "new-session", [], null, "1.5.18"),
-        new("agy", "agy-continue", "续接上次会话", "resume-last", ["--continue"], null, "1.5.18"),
-        new("agy", "agy-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", "1.5.18"),
-        new("agy", "agy-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称", "1.5.18"),
+        // agy 1.5.18 (--version, --help and value-bearing help probes checked 2026-11-29).
+        new("agy", "agy-new", "新会话（无参数）", "new-session", [], null, AgyVerifiedVersion),
+        new("agy", "agy-continue", "续接上次会话", "resume-last", ["--continue"], null, AgyVerifiedVersion),
+        new("agy", "agy-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", AgyVerifiedVersion),
+        new("agy", "agy-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称", AgyVerifiedVersion),
     ];
 
     public static IReadOnlyList<ArgumentPreset> All => [.. all.Where(preset => Agents.IsSupported(preset.AgentId))];
