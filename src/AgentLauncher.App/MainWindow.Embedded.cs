@@ -153,32 +153,43 @@ public partial class MainWindow
         }
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         AutomationProperties.SetName(card,plan.Name+" 终端");
-        var statusText=new TextBlock{Text="正在连接…",Margin=new Thickness(10,3,10,3)};
+        var statusText=new TextBlock{Text="正在连接…",FontFamily=new System.Windows.Media.FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"),FontSize=11,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
+        statusText.SetBinding(ToolTipProperty,new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=statusText});
         statusText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        var dock=new DockPanel();dock.SetResourceReference(DockPanel.BackgroundProperty,"Surface");DockPanel.SetDock(statusText,Dock.Bottom);dock.Children.Add(statusText);
-        var toolbar=new WrapPanel{Margin=new Thickness(6,3,6,3)};DockPanel.SetDock(toolbar,Dock.Top);dock.Children.Add(toolbar);
+        var statusBar=new Border{BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(10,4,10,4),Child=statusText};
+        statusBar.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
+        statusBar.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        var dock=new DockPanel();dock.SetResourceReference(DockPanel.BackgroundProperty,"Surface");DockPanel.SetDock(statusBar,Dock.Bottom);dock.Children.Add(statusBar);
+        var toolbar=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
+        var toolbarChrome=new Border{BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(6,4,8,4),Child=toolbar};
+        toolbarChrome.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
+        toolbarChrome.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        DockPanel.SetDock(toolbarChrome,Dock.Top);dock.Children.Add(toolbarChrome);
         Button Tool(string title,string help,Action action)
         {
-            var button=new Button{Content=title,ToolTip=help,Margin=new Thickness(2),Padding=new Thickness(8,3,8,3)};
+            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("ToolbarButton"),MinHeight=25,FontSize=11.5,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
             AutomationProperties.SetName(button,title);button.Click+=(_,_)=>action();toolbar.Children.Add(button);return button;
         }
-        var searchBar=new DockPanel{Visibility=Visibility.Collapsed,Margin=new Thickness(8,2,8,5)};
-        DockPanel.SetDock(searchBar,Dock.Top);dock.Children.Add(searchBar);
-        var searchBox=new TextBox{MaxLength=256,MinWidth=100,ToolTip="搜索保留的输出（最多 2000 行 / 2 MiB），Enter 下一处，Shift+Enter 上一处"};
+        var searchBar=new DockPanel{Margin=new Thickness(0)};
+        var searchChrome=new Border{Visibility=Visibility.Collapsed,BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(8,4,8,4),Child=searchBar};
+        searchChrome.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
+        searchChrome.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        DockPanel.SetDock(searchChrome,Dock.Top);dock.Children.Add(searchChrome);
+        var searchBox=new TextBox{MaxLength=256,MinWidth=100,MinHeight=28,Padding=new Thickness(8,3,8,3),FontSize=12,ToolTip="搜索保留的输出（最多 2000 行 / 2 MiB），Enter 下一处，Shift+Enter 上一处"};
         AutomationProperties.SetName(searchBox,"搜索终端输出");
         foreach(var direction in new[]{-1,1})
         {
-            var next=new Button{Content=direction<0?"上一处":"下一处",Margin=new Thickness(3,0,0,0),Padding=new Thickness(7,2,7,2)};
+            var next=new Button{Content=direction<0?"上一处":"下一处",Style=(Style)FindResource("ToolbarButton"),MinHeight=26,Margin=new Thickness(4,0,0,0),Padding=new Thickness(8,2,8,2)};
             DockPanel.SetDock(next,Dock.Right);next.Click+=(_,_)=>card.Find(searchBox.Text,direction<0);searchBar.Children.Add(next);
         }
-        var closeSearch=new Button{Content="关闭搜索",Margin=new Thickness(3,0,0,0),Padding=new Thickness(7,2,7,2)};
-        DockPanel.SetDock(closeSearch,Dock.Right);closeSearch.Click+=(_,_)=>{searchBar.Visibility=Visibility.Collapsed;card.Focus();};searchBar.Children.Add(closeSearch);searchBar.Children.Add(searchBox);
+        var closeSearch=new Button{Content="关闭搜索",Style=(Style)FindResource("ToolbarButton"),MinHeight=26,Margin=new Thickness(4,0,0,0),Padding=new Thickness(8,2,8,2)};
+        DockPanel.SetDock(closeSearch,Dock.Right);closeSearch.Click+=(_,_)=>{searchChrome.Visibility=Visibility.Collapsed;card.Focus();};searchBar.Children.Add(closeSearch);searchBar.Children.Add(searchBox);
         searchBox.PreviewKeyDown+=(_,e)=>
         {
             if(e.Key==Key.Enter){e.Handled=true;card.Find(searchBox.Text,Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));}
-            else if(e.Key==Key.Escape){e.Handled=true;searchBar.Visibility=Visibility.Collapsed;card.Focus();}
+            else if(e.Key==Key.Escape){e.Handled=true;searchChrome.Visibility=Visibility.Collapsed;card.Focus();}
         };
-        void Search(){searchBar.Visibility=Visibility.Visible;searchBox.Focus();searchBox.SelectAll();}
+        void Search(){searchChrome.Visibility=Visibility.Visible;searchBox.Focus();searchBox.SelectAll();}
         void Copy()
         {
             try{if(card.HasSelection){Clipboard.SetText(card.SelectionText);statusText.Text="已复制所选输出。";}else statusText.Text="拖动选择输出，再按 Ctrl+C 或 Ctrl+Shift+C 复制。";}
@@ -207,8 +218,8 @@ public partial class MainWindow
         Tool("搜索","Ctrl+F 搜索保留的终端输出",Search);
         Tool("回到最新","Esc 返回最新输出；Shift+PageUp/PageDown 回看",()=>{card.ReturnToLive();card.Focus();});
         var reconnect=Tool("重新连接","重新连接已有终端，不会新建或停止 Agent",()=>OpenEmbedded(plan));reconnect.IsEnabled=false;
-        var historyText=new TextBlock{Margin=new Thickness(8,4,0,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
-        var scroll=new ScrollBar{Orientation=Orientation.Vertical,Width=14,Minimum=0,SmallChange=3};DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(card);
+        var historyText=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
+        var scroll=new ScrollBar{Orientation=Orientation.Vertical,Width=10,Minimum=0,SmallChange=3};DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(card);
         var updatingScroll=false;
         var searchStatusShown=false;
         card.ViewportChanged+=()=>

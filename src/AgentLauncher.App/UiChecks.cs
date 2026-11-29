@@ -409,6 +409,7 @@ public partial class MainWindow
         await RunWorkbenchUiChecksAsync(Check, ResizeForCheckAsync, folder);
         await RunSimpleUiChecksAsync(Check,folder);
         await RunProjectLaunchUiChecksAsync(Check,folder);
+        await RunDesignUiChecksAsync(Check,folder);
         await RunExternalProjectsUiChecksAsync(Check);
         await RunMixedTerminalUiChecksAsync(Check);
         await RunWorkbenchLifecycleUiChecksAsync(Check);

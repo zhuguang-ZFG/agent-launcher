@@ -107,6 +107,12 @@ public partial class MainWindow : Window
         if(arguments.Contains("--external-terminal")&&!readOnly&&config.EmbeddedTerminal){config.EmbeddedTerminal=false;QueueSave();await saveTask;}
         RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();_=GuardAsync(DiscoverCatalogAsync);await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
 #if INTEGRATION_TESTS
+        if(arguments is ["--design-check",var designFolder])
+        {
+            try{await RunDesignChecksOnlyAsync(designFolder);}
+            catch(Exception e)when(e is not OutOfMemoryException){Store.Save(System.IO.Path.Combine(designFolder,"design-exception.json"),new{Error=e.ToString()});Application.Current.Shutdown(1);}
+            return;
+        }
         if(arguments is ["--background-check",var backgroundReport])
         {
             try{await CheckBackgroundAsync(backgroundReport);closing=true;Close();}
@@ -328,6 +334,7 @@ public partial class MainWindow : Window
     }
     private void ArrangePanels()
     {
+        ArrangeWorkbenchHeader();
         if(windowMode==MainWindowMode.StartPage)
         {
             ApplyWindowMode();
@@ -1200,22 +1207,31 @@ public partial class MainWindow : Window
         Set("WarningInk",palette.StatusWait);
         Set("Raised",dark?"#232733":"#F0F3FA");
         Set("Selected",dark?"#1E2A3F":"#E7F0FE");
-        Set("ChipSelected",dark?"#152033":palette.Surface);
+        Set("ChipSelected",dark?"#152033":"#F3F8FF");
+        Set("SelectedBorder",dark?"#2A5CAA":"#94BDFA");
+        Set("SubtleLine",dark?"#21262D":"#EAEEF2");
         Set("InputLine",dark?"#3A4150":"#C0C8D8");
-        Set("WarningSurface",dark?"#3D3120":"#FFF5E5");
-        Set("AccentInk",dark?"#0B1220":"#FFFFFF");
-        Set("AccentSoft",dark?"#7CB8FC":"#60A5FA");
-        Set("AccentPressed",dark?"#3B82F6":"#2563EB");
+        Set("WarningSurface",dark?"#2D2418":"#FFF5E5");
+        Set("AccentInk","#FFFFFF");
+        Set("PrimaryFill","#1F6FEB");Set("PrimaryHover","#1D64D6");Set("PrimaryPressed","#1957BE");
+        Set("AccentSoft",dark?"#388BFD":"#4B91F7");
+        Set("AccentPressed",dark?"#1F6FEB":"#2563EB");
+        Set("StatusOkBg",dark?"#132A1C":"#E6F6EC");
+        Set("StatusWaitBg",dark?"#2E2414":"#FFF5E0");
+        Set("StatusOkInk",dark?"#7EE787":"#1A7F37");
+        Set("StatusWaitInk",dark?"#E3B341":"#7D4E00");
+        Set("StatusOffBg",dark?"#1E232B":"#EEF1F5");
         resources["SelectionInk"]=resources["Ink"];
         foreach(var (key,color) in new[]{("PreviewPage","#191B20"),("PreviewSurface","#0F1116"),("PreviewLine","#34373F"),("PreviewInk","#D7DBE2"),("PreviewMuted","#A5ABB6")})Set(key,color);
         Set("StatusOff",dark?"#6B7280":"#9AA3B2");
         Set("RailSurface",dark?"#171A21":"#EDF1F8");
         foreach(var (key,darkColor,lightColor) in new[]{("AgentPi","#60A5FA","#3B82F6"),("AgentKimi","#A78BFA","#8B5CF6"),("AgentQoder","#2DD4BF","#14B8A6"),("AgentCodex","#4ADE80","#22C55E"),("AgentOmp","#FBBF24","#F59E0B")})Set(key,dark?darkColor:lightColor);
-        var shadow=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=14,ShadowDepth=2,Opacity=dark?0.35:0.10,Color=(Color)ColorConverter.ConvertFromString(dark?"#000000":"#1F2937")};shadow.Freeze();resources["CardShadow"]=shadow;
+        var shadow=new System.Windows.Media.Effects.DropShadowEffect{BlurRadius=16,ShadowDepth=2,Opacity=dark?0.28:0.06,Color=(Color)ColorConverter.ConvertFromString(dark?"#000000":"#0F172A")};shadow.Freeze();resources["CardShadow"]=shadow;
         if(SystemParameters.HighContrast)
         {
-            foreach(var key in new[]{"Surface","Page","PreviewPage","PreviewSurface","WarningSurface","RailSurface","HeaderSurface","ChipSelected"})resources[key]=SystemColors.WindowBrush;
-            foreach(var key in new[]{"Ink","Muted","Line","InputLine","WarningInk","ErrorInk","PreviewInk","PreviewMuted","PreviewLine","StatusOk","StatusOff","StatusBad","StatusWait"})resources[key]=SystemColors.WindowTextBrush;
+            foreach(var key in new[]{"PrimaryFill","PrimaryHover","PrimaryPressed"})resources[key]=SystemColors.HighlightBrush;
+            foreach(var key in new[]{"Surface","Page","PreviewPage","PreviewSurface","WarningSurface","RailSurface","HeaderSurface","ChipSelected","StatusOkBg","StatusWaitBg","StatusOffBg"})resources[key]=SystemColors.WindowBrush;
+            foreach(var key in new[]{"Ink","Muted","Line","SubtleLine","SelectedBorder","InputLine","WarningInk","ErrorInk","PreviewInk","PreviewMuted","PreviewLine","StatusOk","StatusOkInk","StatusWaitInk","StatusOff","StatusBad","StatusWait"})resources[key]=SystemColors.WindowTextBrush;
             resources["Raised"]=SystemColors.ControlBrush;resources["Selected"]=SystemColors.HighlightBrush;resources["Accent"]=SystemColors.HighlightBrush;resources["AccentSoft"]=SystemColors.HighlightBrush;resources["AccentPressed"]=SystemColors.HighlightBrush;resources["AccentInk"]=SystemColors.HighlightTextBrush;resources["SelectionInk"]=SystemColors.HighlightTextBrush;
         }
         SetResourceReference(BackgroundProperty,"Page");SetResourceReference(ForegroundProperty,"Ink");ErrorText.SetResourceReference(TextBlock.ForegroundProperty,"ErrorInk");LaunchHint.SetResourceReference(TextBlock.ForegroundProperty,LaunchHintState().Key);

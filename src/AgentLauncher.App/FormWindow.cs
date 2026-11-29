@@ -15,12 +15,13 @@ public sealed class FormWindow : Window
     private readonly Dictionary<string,Action<string>> writers=[];
     private readonly Dictionary<string,Button> actionButtons=[];
     private TextBlock? noteBlock;
-    private readonly TextBlock errorBlock=new(){TextWrapping=TextWrapping.Wrap,Margin=new(0,8,0,8),Visibility=Visibility.Collapsed};
+    private readonly TextBlock errorBlock=new(){TextWrapping=TextWrapping.Wrap};
+    private readonly Border errorBanner=new(){CornerRadius=new(8),BorderThickness=new(1),Padding=new(12,8,12,8),Margin=new(0,10,0,0),Visibility=Visibility.Collapsed};
     private bool applying;
     /// <summary>Validates and persists the captured values before closing. False or an exception leaves the draft open.</summary>
     public Func<FormWindow,Task<bool>>? ApplyAsync { get; set; }
     public string ApplyError=>errorBlock.Text;
-    public void SetError(string text){errorBlock.Text=text;errorBlock.Visibility=string.IsNullOrWhiteSpace(text)?Visibility.Collapsed:Visibility.Visible;}
+    public void SetError(string text){errorBlock.Text=text;errorBanner.Visibility=string.IsNullOrWhiteSpace(text)?Visibility.Collapsed:Visibility.Visible;}
     public string ReadValue(string key)=>readers.TryGetValue(key,out var read)?read():Values.GetValueOrDefault(key)??"";
     public string[] ReadArguments(string key)=>argumentEditors.TryGetValue(key,out var editor)?editor.Arguments:[..ArgumentValues.GetValueOrDefault(key)??[]];
     public void SetNote(string text){if(noteBlock is not null)noteBlock.Text=text;}
@@ -37,14 +38,21 @@ public sealed class FormWindow : Window
         Owner=owner;Title=title;Width=Math.Min(660,SystemParameters.WorkArea.Width-32);Height=Math.Min(620,SystemParameters.WorkArea.Height-32);WindowStartupLocation=WindowStartupLocation.CenterOwner;
         // Implicit styles do not apply to derived Window classes; opt in explicitly or the dialog renders unthemed (white in dark mode).
         Style=(Style)Application.Current.Resources[typeof(Window)];
-        var root=new DockPanel{Margin=new(24)};
+        var root=new DockPanel{Margin=new(22,20,22,18)};
         // Actions are docked outside the scrolling form so Enter/Esc keep the same reachable buttons at large text scales.
-        var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,16,0,0)};DockPanel.SetDock(footer,Dock.Bottom);
-        var cancel=new Button{Content="取消",IsCancel=true,Margin=new(0,0,8,0),MinWidth=88};var apply=new Button{Content=applyLabel,IsDefault=true,MinWidth=88};footer.Children.Add(cancel);footer.Children.Add(apply);root.Children.Add(footer);
-        DockPanel.SetDock(errorBlock,Dock.Bottom);AutomationProperties.SetName(errorBlock,"表单保存错误");root.Children.Add(errorBlock);
-        var panel=new StackPanel();
-        noteBlock=new TextBlock{Text=note,TextWrapping=TextWrapping.Wrap,Margin=new(0,0,0,16),Foreground=(Brush)FindResource("Muted")};panel.Children.Add(noteBlock);
-        if(actions!=null){var actionRow=new WrapPanel{Margin=new(0,0,0,12)};foreach(var action in actions){var button=new Button{Content=action.Key,Margin=new(0,0,8,4)};button.Click+=(_,_)=>action.Value(this);actionButtons[action.Key]=button;actionRow.Children.Add(button);}panel.Children.Add(actionRow);}
+        var footerButtons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
+        var cancel=new Button{Content="取消",IsCancel=true,Margin=new(0,0,8,0),MinWidth=88,MinHeight=36};var apply=new Button{Content=applyLabel,Style=(Style)FindResource("PrimaryButton"),IsDefault=true,MinWidth=96,MinHeight=36,Padding=new(18,6,18,6)};footerButtons.Children.Add(cancel);footerButtons.Children.Add(apply);
+        var footer=new Border{BorderThickness=new(0,1,0,0),Padding=new(0,14,0,0),Margin=new(0,12,0,0),Child=footerButtons};
+        footer.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        DockPanel.SetDock(footer,Dock.Bottom);root.Children.Add(footer);
+        errorBlock.SetResourceReference(TextBlock.ForegroundProperty,"ErrorInk");AutomationProperties.SetName(errorBlock,"表单保存错误");
+        errorBanner.SetResourceReference(Border.BackgroundProperty,"WarningSurface");errorBanner.SetResourceReference(Border.BorderBrushProperty,"WarningInk");errorBanner.Child=errorBlock;
+        DockPanel.SetDock(errorBanner,Dock.Bottom);root.Children.Add(errorBanner);
+        var panel=new StackPanel{Margin=new(0,0,4,0)};
+        var noteCard=new Border{CornerRadius=new(8),BorderThickness=new(1),Padding=new(12,9,12,9),Margin=new(0,0,0,14),Visibility=string.IsNullOrWhiteSpace(note)?Visibility.Collapsed:Visibility.Visible};
+        noteCard.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");noteCard.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        noteBlock=new TextBlock{Text=note,FontSize=12.5,TextWrapping=TextWrapping.Wrap,Foreground=(Brush)FindResource("Muted")};noteCard.Child=noteBlock;panel.Children.Add(noteCard);
+        if(actions!=null){var actionRow=new WrapPanel{Margin=new(0,0,0,14)};foreach(var action in actions){var button=new Button{Content=action.Key,Style=(Style)FindResource("ChipButton"),Margin=new(0,0,8,6)};button.Click+=(_,_)=>action.Value(this);actionButtons[action.Key]=button;actionRow.Children.Add(button);}panel.Children.Add(actionRow);}
         Control? first=null;
         foreach(var f in fields)
         {

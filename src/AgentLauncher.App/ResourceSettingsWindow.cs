@@ -31,8 +31,10 @@ public sealed class ResourceSettingsWindow : Window
         hideEmpty.Setters.Add(new Setter(UIElement.VisibilityProperty,Visibility.Collapsed));
         var errorStyle=new Style(typeof(Border));errorStyle.Triggers.Add(hideEmpty);errorShell.Style=errorStyle;
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
-        var cancel=new Button{Content="取消",IsCancel=true,Margin=new(0,0,8,0),MinWidth=88};apply.MinWidth=100;
-        buttons.Children.Add(cancel);buttons.Children.Add(apply);footer.Children.Add(errorShell);footer.Children.Add(buttons);root.Children.Add(footer);
+        var cancel=new Button{Content="取消",IsCancel=true,Margin=new(0,0,8,0),MinWidth=88,MinHeight=36};
+        apply.Style=(Style)FindResource("PrimaryButton");apply.MinWidth=104;apply.MinHeight=36;apply.Padding=new(18,6,18,6);
+        var buttonsBar=new Border{BorderThickness=new(0,1,0,0),Padding=new(0,12,0,0),Child=buttons};buttonsBar.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
+        buttons.Children.Add(cancel);buttons.Children.Add(apply);footer.Children.Add(errorShell);footer.Children.Add(buttonsBar);root.Children.Add(footer);
 
         var panel=new StackPanel();
         AutomationProperties.SetName(MemoryStatus,"内存不限额");panel.Children.Add(MemoryStatus);

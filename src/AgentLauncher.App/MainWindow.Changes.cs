@@ -13,15 +13,15 @@ public partial class MainWindow
     private void AddChangeActions(StackPanel row, ControlEntry e)
     {
         if (e.State != "Settled" || e.Plan.Kind != "agent" || !System.IO.Directory.Exists(e.Plan.Cwd)) return;
-        var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-        var view = new Button { Content = "查看变更", Style = (Style)FindResource("QuietButton"), ToolTip = "查看该工作目录相对基线的变更统计；只读，不修改任何内容。" };
+        var actions = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var view = new Button { Content = "查看变更", Style = (Style)FindResource("ToolbarButton"), MinHeight = 28, Margin = new Thickness(0, 0, 8, 2), ToolTip = "查看该工作目录相对基线的变更统计；只读，不修改任何内容。" };
         AutomationProperties.SetName(view, $"查看变更 {e.Plan.Name}");
         view.Click += async (_, _) => await GuardAsync(() => ViewChangesAsync(e));
         actions.Children.Add(view);
         var linked = FindLinkedRun(e.Plan.Id);
         if (linked is not null)
         {
-            var review = new Button { Content = "审阅改动", Style = (Style)FindResource("QuietButton"), Margin = new Thickness(8, 0, 0, 0), ToolTip = "打开该任务的审阅窗口：核对变更、推送已核对内容并创建 PR。" };
+            var review = new Button { Content = "审阅改动", Style = (Style)FindResource("ToolbarButton"), MinHeight = 28, Margin = new Thickness(0, 0, 8, 2), ToolTip = "打开该任务的审阅窗口：核对变更、推送已核对内容并创建 PR。" };
             AutomationProperties.SetName(review, $"审阅改动 {e.Plan.Name}");
             review.Click += async (_, _) => await GuardAsync(() => { new TaskReviewWindow(this, linked.Value.Task, linked.Value.Run, status?.Entries).Show(); return Task.CompletedTask; });
             actions.Children.Add(review);

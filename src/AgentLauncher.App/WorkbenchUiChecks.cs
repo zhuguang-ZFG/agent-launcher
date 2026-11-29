@@ -620,6 +620,21 @@ public partial class MainWindow
                 && workbenchPanes.Take(3).All(pane => Canvas.GetLeft(pane.Root) == 0)
                 && Canvas.GetTop(workbenchPanes[0].Root) < Canvas.GetTop(workbenchPanes[1].Root)
                 && Canvas.GetTop(workbenchPanes[1].Root) < Canvas.GetTop(workbenchPanes[2].Root));
+            var originalTitle = WorkbenchProjectTitle.Text;
+            WorkbenchProjectTitle.Text = new string('长', 100);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var titleParent = (FrameworkElement)WorkbenchProjectTitle.Parent;
+            var titleAt = WorkbenchProjectTitle.TranslatePoint(new Point(), titleParent);
+            check("ACC-U07 long workbench title is measured inside its available width",
+                WorkbenchProjectTitle.ActualWidth > 0 && titleAt.X + WorkbenchProjectTitle.ActualWidth <= titleParent.ActualWidth + 1
+                && titleParent.ActualWidth <= ((FrameworkElement)titleParent.Parent).ActualWidth + 1);
+            WorkbenchProjectTitle.Text = originalTitle;
+            var terminalStatus = embeddedViews[narrowPlans[0].Id].Status;
+            var originalStatus = terminalStatus.Text;
+            terminalStatus.Text = new string('长', 100) + "：连接失败，请检查终端进程";
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.DataBind);
+            check("ACC-U07 truncated terminal status exposes the complete current detail", Equals(terminalStatus.ToolTip, terminalStatus.Text));
+            terminalStatus.Text = originalStatus;
             if (!string.IsNullOrWhiteSpace(folder))
             {
                 var dpi = VisualTreeHelper.GetDpi(this);
@@ -630,6 +645,41 @@ public partial class MainWindow
                 using var output = System.IO.File.Create(System.IO.Path.Combine(folder, "native-narrow-workbench.png"));
                 encoder.Save(output);
             }
+            foreach (var (width, scale) in new[] { (920d, 100), (650d, 150), (560d, 150) })
+            {
+                config.TextScalePercent = scale;ApplyTheme();await resize(width, 760);
+                WorkbenchProjectTitle.Text = new string('长', 100);
+                // Include the extra action shown after every pane exits.
+                BackToStartButton.Visibility = Visibility.Visible;
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                bool FitsHeader(FrameworkElement element)
+                {
+                    var at = element.TranslatePoint(new Point(), WorkbenchTopBar);
+                    return element.IsVisible && element.ActualWidth > 0 && element.ActualHeight > 0
+                        && at.X >= -1 && at.Y >= -1 && at.X + element.ActualWidth <= WorkbenchTopBar.ActualWidth + 1
+                        && at.Y + element.ActualHeight <= WorkbenchTopBar.ActualHeight + 1;
+                }
+                var actions = WorkbenchActions.Children.OfType<FrameworkElement>().Where(element => element.IsVisible).ToArray();
+                check($"ACC-U07 workbench actions and long summary fit {width}px at {scale}%",
+                    actions.Length == 5 && actions.All(FitsHeader) && FitsHeader(WorkbenchProjectTitle)
+                    && FitsHeader(WorkbenchResource) && WorkbenchScroll.ViewportHeight > 100);
+                var summaryBottom = WorkbenchSummary.TranslatePoint(new Point(0, WorkbenchSummary.ActualHeight),WorkbenchTopBar).Y;
+                check($"ACC-U07 workbench actions do not overlap summary at {width}px and {scale}%",
+                    width / (scale / 100d) >= 900 || actions.All(element => element.TranslatePoint(new Point(),WorkbenchTopBar).Y >= summaryBottom));
+                if (!string.IsNullOrWhiteSpace(folder))
+                {
+                    var screenshotError = ErrorText.Text;var screenshotProgress = ProgressText.Text;
+                    try
+                    {
+                        ErrorText.Text = "";ProgressText.Text = "";
+                        WorkbenchProjectTitle.Text = "客户管理与数据分析平台 · 前端、接口与自动化检查";
+                        WorkbenchScroll.ScrollToTop();await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                        CaptureQuickActions(this, System.IO.Path.Combine(folder,$"workbench-{width}-{scale}.png"));
+                    }
+                    finally { ErrorText.Text = screenshotError;ProgressText.Text = screenshotProgress; }
+                }
+            }
+            config.TextScalePercent = 100;ApplyTheme();await resize(700, 560);UpdateWorkbenchChrome();
             var narrowTitle = narrowRoot is null ? null : ReviewFind<FrameworkElement>(narrowRoot).FirstOrDefault(item => AutomationProperties.GetName(item) == "窄列1 标题");
             if (narrowTitle is not null)
             {

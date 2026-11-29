@@ -25,6 +25,7 @@ public partial class MainWindow
         var previousWidth = Width;var previousHeight = Height;var previousScroll = StartPageScroll.VerticalOffset;
         var previousTimer = timer.IsEnabled;var previousTaskTimer = taskTimer.IsEnabled;
         var previousPause = commandCheckPause;TaskCompletionSource? releaseCheck = null;
+        var previousOpen = openProjectDirectoryForChecks;var previousCopy = copyProjectDirectoryForChecks;
         timer.Stop();taskTimer.Stop();
         try
         {
@@ -35,7 +36,7 @@ public partial class MainWindow
                 Enabled = true, AgentId = "codex", Directory = Directory.CreateDirectory(Path.Combine(root,name)).FullName,
                 Profiles = new() { ["codex"] = new() { Executable = fixture }, ["claude"] = new() { Executable = fixture } }
             };
-            var first = Project("前端项目");var second = Project("接口项目");
+            var first = Project("前端项目 & 样例");var second = Project("接口项目");
             config = new() { Draft = new() { Project = "", Slots = [first,second] } };
             status = new(true,"project-keyboard-fixture",[],ReviewSample());taskBook = new();readOnly = false;
             windowMode = MainWindowMode.StartPage;showingManagement = false;Width = 1120;Height = 800;
@@ -102,6 +103,43 @@ public partial class MainWindow
             check("ACC-U09 background command checks preserve the open Agent dropdown",dropdownRetained);
             check("ACC-U09 background command checks preserve the open project settings menu",menuRetained);
 
+            var openedPaths = new List<string>();var copiedPaths = new List<string>();
+            openProjectDirectoryForChecks = openedPaths.Add;copyProjectDirectoryForChecks = copiedPaths.Add;
+            var unchanged = System.Text.Json.JsonSerializer.Serialize(config, Store.Json);
+            more = Menu(first.Id);more.Focus();more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));menu = more.ContextMenu!;
+            var openFolder = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"打开文件夹"));
+            var copyPath = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"复制完整路径"));
+            openFolder.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            copyPath.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen = false;
+            check("ACC-U09 project directory menu sends the full Unicode path unchanged to shell and clipboard",
+                openedPaths.SequenceEqual([first.Directory]) && copiedPaths.SequenceEqual([first.Directory])
+                && unchanged == System.Text.Json.JsonSerializer.Serialize(config, Store.Json));
+            var current = config.Draft.Slots.Single(slot => slot.Id == first.Id);
+            var currentDirectory = current.Directory;
+            current.Directory = second.Directory;
+            try
+            {
+                copyPath.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                check("ACC-U09 a stale directory menu resolves the current path by project identity",copiedPaths.Last() == second.Directory);
+                current.Directory = "";config.Draft.Project = currentDirectory;
+                check("ACC-U09 a project without its own directory copies the current shared project path",UseProjectDirectory(first.Id,true) && copiedPaths.Last() == currentDirectory);
+                current.RemoteHostId = Guid.NewGuid();RenderProjectRows();
+                var remoteOptions = Menu(first.Id).ContextMenu!.Items.OfType<MenuItem>().Take(2).ToArray();
+                var count = openedPaths.Count + copiedPaths.Count;
+                check("ACC-U09 legacy remote projects disable local directory actions and reject stale commands",
+                    remoteOptions.Length == 2 && remoteOptions.All(item => !item.IsEnabled)
+                    && !UseProjectDirectory(first.Id,false) && !UseProjectDirectory(first.Id,true)
+                    && openedPaths.Count + copiedPaths.Count == count && ErrorText.Text == LocalOnlyMessage);
+            }
+            finally { current.Directory = currentDirectory;current.RemoteHostId = null;config.Draft.Project = "";RenderProjectRows(); }
+            copyProjectDirectoryForChecks = _ => throw new System.Runtime.InteropServices.COMException("clipboard busy");
+            check("ACC-U09 clipboard contention reports a retry hint",!UseProjectDirectory(first.Id,true) && ErrorText.Text.Contains("稍后重试"));
+            copyProjectDirectoryForChecks = copiedPaths.Add;
+            openProjectDirectoryForChecks = _ => throw new System.ComponentModel.Win32Exception("shell unavailable");
+            check("ACC-U09 shell failures stay inside the project UI",!UseProjectDirectory(first.Id,false) && ErrorText.Text.StartsWith("无法打开项目文件夹"));
+            openProjectDirectoryForChecks = openedPaths.Add;
+            check("ACC-U09 a removed project cannot use a stale directory action",!UseProjectDirectory(Guid.NewGuid(),false) && !UseProjectDirectory(Guid.NewGuid(),true));
+
             agent = Agent(first.Id);agent.Focus();agent.IsDropDownOpen = true;
             await CheckCommandsAsync();
             agent.SelectedValue = "codex";
@@ -114,6 +152,10 @@ public partial class MainWindow
             Directory.Delete(first.Directory);
             try
             {
+                var openCount = openedPaths.Count;
+                check("ACC-U09 a missing directory reports repair guidance without opening the shell",
+                    !UseProjectDirectory(first.Id,false) && openedPaths.Count == openCount && ErrorText.Text.Contains("更换文件夹"));
+                check("ACC-U09 the missing directory path remains copyable for recovery",UseProjectDirectory(first.Id,true) && copiedPaths.Last() == currentDirectory);
                 await CheckCommandsAsync();
                 check("ACC-U09 a missing directory blocks launch immediately while its Agent dropdown remains open",
                     agent.IsDropDownOpen && !LaunchButton.IsEnabled && LaunchHint.Text.Contains("目录不可用"));
@@ -154,6 +196,7 @@ public partial class MainWindow
         }
         finally
         {
+            openProjectDirectoryForChecks = previousOpen;copyProjectDirectoryForChecks = previousCopy;
             busy = previousBusy;undoRemovals.Clear();undoRemovals.AddRange(previousRemovals);
             releaseCheck?.TrySetResult();await commandCheckTask;await saveTask;commandCheckPause = previousPause;
             config = previous;status = previousStatus;taskBook = previousBook;readOnly = previousReadOnly;

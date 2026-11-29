@@ -64,10 +64,35 @@ public partial class MainWindow
         ShowTerminalsButton.Visibility = Visibility.Collapsed;
         if (!workbench) ChooseProjectButton.Visibility = Visibility.Visible;
         if (LaunchButton is not null) LaunchButton.IsDefault = !workbench;
+        if (StartPageLaunchMessage is not null && LaunchButton is not null)
+        {
+            var compact = ActualWidth / UiScale.Value < 640;
+            Grid.SetRow(LaunchButton, compact ? 1 : 0);
+            Grid.SetColumn(LaunchButton, compact ? 0 : 1);
+            Grid.SetColumnSpan(LaunchButton, compact ? 2 : 1);
+            Grid.SetColumnSpan(StartPageLaunchMessage, compact ? 2 : 1);
+            LaunchButton.HorizontalAlignment = compact ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+            LaunchButton.Margin = new Thickness(0, compact ? 12 : 0, 0, 0);
+            StartPageLaunchMessage.Margin = new Thickness(0, 0, compact ? 0 : 16, 0);
+        }
+        ArrangeWorkbenchHeader();
         UpdateWorkbenchChrome();
         if (workbench) RelayoutWorkbench();
         RenderRunningProjects();
         if (showingManagement) ShowManagementSection(SessionExpander);
+    }
+
+    private void ArrangeWorkbenchHeader()
+    {
+        var compact = ActualWidth / UiScale.Value < 900;
+        Grid.SetRow(WorkbenchActions, compact ? 1 : 0);
+        Grid.SetColumn(WorkbenchActions, compact ? 0 : 1);
+        Grid.SetColumnSpan(WorkbenchActions, compact ? 2 : 1);
+        Grid.SetColumnSpan(WorkbenchSummary, compact ? 2 : 1);
+        WorkbenchActions.Margin = new Thickness(0, compact ? 8 : 0, 0, 0);
+        WorkbenchSummary.Margin = new Thickness(0, 0, compact ? 0 : 16, 0);
+        foreach (var action in WorkbenchActions.Children.OfType<FrameworkElement>())
+            action.Margin = new Thickness(0, compact ? 3 : 0, 8, compact ? 3 : 0);
     }
 
     private void PresentStartedPlans(IReadOnlyList<LaunchItem> started)
@@ -180,12 +205,14 @@ public partial class MainWindow
 
     private WorkbenchPaneView CreateWorkbenchPane(LaunchItem plan, PaneView view, WorkbenchPaneStatus status)
     {
+        var statusDot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var titleText = new TextBlock
         {
-            FontSize = 12,
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Margin = new Thickness(8, 0, 8, 0)
+            Margin = new Thickness(0, 0, 8, 0)
         };
         titleText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         var placeText = new TextBlock
@@ -195,37 +222,47 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 8, 0)
         };
         placeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var statusDot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 22, MinWidth = 24, FontSize = 12, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 24, MinWidth = 26, FontSize = 12, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
-        var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 22, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
         var titleDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 6, 0) };
+        DockPanel.SetDock(statusDot, Dock.Left);
         DockPanel.SetDock(stopButton, Dock.Right);
         DockPanel.SetDock(menuButton, Dock.Right);
-        DockPanel.SetDock(statusDot, Dock.Right);
         DockPanel.SetDock(placeText, Dock.Right);
+        titleDock.Children.Add(statusDot);
         titleDock.Children.Add(stopButton);
         titleDock.Children.Add(menuButton);
-        titleDock.Children.Add(statusDot);
         titleDock.Children.Add(placeText);
         titleDock.Children.Add(titleText);
-        var titleBar = new ContentControl { Height = 30, Content = titleDock, Focusable = false };
+        var titleChrome = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = titleDock };
+        titleChrome.SetResourceReference(Border.BackgroundProperty, "HeaderSurface");
+        titleChrome.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
+        var titleBar = new ContentControl { Height = 32, Content = titleChrome, Focusable = false };
         AutomationProperties.SetName(titleBar, plan.Name + " 标题");
-        titleBar.SetResourceReference(Control.BackgroundProperty, "HeaderSurface");
-        var exitReason = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+        var exitReason = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10) };
         exitReason.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
-        var restartButton = new Button { Content = StartPageSurface.RestartPane, Style = (Style)FindResource("QuietButton"), Padding = new Thickness(10, 4, 10, 4), HorizontalAlignment = HorizontalAlignment.Left };
+        var restartButton = new Button { Content = StartPageSurface.RestartPane, Style = (Style)FindResource("ChipButton"), MinHeight = 30, Padding = new Thickness(14, 4, 14, 4), HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(restartButton, plan.Name + " 重新启动");
-        var overlay = new StackPanel
+        var overlayStack = new StackPanel();
+        overlayStack.Children.Add(exitReason);
+        overlayStack.Children.Add(restartButton);
+        var overlay = new Border
         {
+            Child = overlayStack,
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(18, 14, 18, 14),
+            MaxWidth = 360,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Center,
             Margin = new Thickness(16),
             Visibility = Visibility.Collapsed
         };
-        overlay.Children.Add(exitReason);
-        overlay.Children.Add(restartButton);
+        overlay.SetResourceReference(Border.BackgroundProperty, "Surface");
+        overlay.SetResourceReference(Border.BorderBrushProperty, "Line");
+        overlay.SetResourceReference(UIElement.EffectProperty, "CardShadow");
         var body = new Grid();
         var content = TakeEmbeddedContent(view);
         if (content is not null) body.Children.Add(content);
