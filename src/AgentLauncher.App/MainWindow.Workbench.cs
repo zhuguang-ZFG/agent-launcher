@@ -75,10 +75,24 @@ public partial class MainWindow
             LaunchButton.Margin = new Thickness(0, compact ? 12 : 0, 0, 0);
             StartPageLaunchMessage.Margin = new Thickness(0, 0, compact ? 0 : 16, 0);
         }
+        ArrangeWorkbenchHeader();
         UpdateWorkbenchChrome();
         if (workbench) RelayoutWorkbench();
         RenderRunningProjects();
         if (showingManagement) ShowManagementSection(SessionExpander);
+    }
+
+    private void ArrangeWorkbenchHeader()
+    {
+        var compact = ActualWidth / UiScale.Value < 900;
+        Grid.SetRow(WorkbenchActions, compact ? 1 : 0);
+        Grid.SetColumn(WorkbenchActions, compact ? 0 : 1);
+        Grid.SetColumnSpan(WorkbenchActions, compact ? 2 : 1);
+        Grid.SetColumnSpan(WorkbenchSummary, compact ? 2 : 1);
+        WorkbenchActions.Margin = new Thickness(0, compact ? 8 : 0, 0, 0);
+        WorkbenchSummary.Margin = new Thickness(0, 0, compact ? 0 : 16, 0);
+        foreach (var action in WorkbenchActions.Children.OfType<FrameworkElement>())
+            action.Margin = new Thickness(0, compact ? 3 : 0, 8, compact ? 3 : 0);
     }
 
     private void PresentStartedPlans(IReadOnlyList<LaunchItem> started)

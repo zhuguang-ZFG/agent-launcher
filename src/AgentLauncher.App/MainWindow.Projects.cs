@@ -18,9 +18,53 @@ public partial class MainWindow
     private Draft? projectRowsDraft;
     private bool projectRowsRefreshPending;
     private bool projectRowsRefreshQueued;
+#if INTEGRATION_TESTS
+    private Action<string>? openProjectDirectoryForChecks;
+    private Action<string>? copyProjectDirectoryForChecks;
+#endif
 
     private static string ProjectDirectory(Draft draft, Slot slot) =>
         string.IsNullOrWhiteSpace(slot.Directory) ? draft.Project : slot.Directory;
+
+    private bool UseProjectDirectory(Guid id, bool copy)
+    {
+        if (!CanEditSlot(id)) return false;
+        var slot = config.Draft.Slots.Single(item => item.Id == id);
+        if (IsRemoteSlot(slot)) { ErrorText.Text = LocalOnlyMessage;return false; }
+        try
+        {
+            var directory = ProjectDirectory(config.Draft, slot);
+            if (!System.IO.Path.IsPathFullyQualified(directory)) throw new IOException("请先为项目选择完整的本机文件夹路径。");
+            directory = System.IO.Path.GetFullPath(directory);
+            if (copy)
+            {
+#if INTEGRATION_TESTS
+                if (copyProjectDirectoryForChecks is { } copyForChecks) copyForChecks(directory);
+                else
+#endif
+                Clipboard.SetText(directory);
+                ProgressText.Text = "已复制项目完整路径。";
+            }
+            else
+            {
+                if (!Directory.Exists(directory)) throw new IOException("项目文件夹不存在或无法访问，请通过「更换文件夹」重新选择。");
+#if INTEGRATION_TESTS
+                if (openProjectDirectoryForChecks is { } openForChecks) openForChecks(directory);
+                else
+#endif
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose();
+                ProgressText.Text = "已打开项目文件夹。";
+            }
+            ErrorText.Text = "";
+            return true;
+        }
+        catch (System.Runtime.InteropServices.COMException) { ErrorText.Text = "剪贴板正被占用，请稍后重试复制路径。"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException or NotSupportedException)
+        {
+            ErrorText.Text = (copy ? "无法复制项目路径：" : "无法打开项目文件夹：") + ex.Message;
+        }
+        return false;
+    }
 
     private string PreferredProjectAgent()
     {
@@ -244,17 +288,20 @@ public partial class MainWindow
                 agent.SelectionChanged += (_, _) => { if (!rendering && agent.SelectedValue is string selected) SetProjectAgent(id, selected); };
                 agent.DropDownClosed += (_, _) => QueueProjectRowsRefresh();
                 footerBar.Children.Add(agent);
-                var more = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：更换文件夹、程序参数、移除" };
+                var more = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：打开文件夹、复制路径、更换文件夹、程序参数、移除" };
                 AutomationProperties.SetName(more, "项目设置 " + id);
                 KeyboardNavigation.SetTabIndex(more, 3);
                 var menu = new ContextMenu();
                 menu.Closed += (_, _) => QueueProjectRowsRefresh();
-                void Option(string label, string automation, Action action)
+                void Option(string label, string automation, Action action, bool available = true)
                 {
-                    var option = new MenuItem { Header = label, IsEnabled = CanEditSlot(id) };
+                    var option = new MenuItem { Header = label, IsEnabled = CanEditSlot(id) && available };
                     AutomationProperties.SetName(option, automation + id);
                     option.Click += (_, _) => action();menu.Items.Add(option);
                 }
+                Option("打开文件夹", "打开项目文件夹 ", () => UseProjectDirectory(id, false), !remote && directory.Length > 0);
+                Option("复制完整路径", "复制项目路径 ", () => UseProjectDirectory(id, true), !remote && directory.Length > 0);
+                menu.Items.Add(new Separator());
                 Option("更换文件夹…", "项目文件夹 ", () => ChooseSlotDirectory(id));
                 Option("程序与参数…", "项目高级设置 ", () => EditSlot(id));
                 Option("移除项目", "移除项目 ", () => RemoveProjectRow(id));

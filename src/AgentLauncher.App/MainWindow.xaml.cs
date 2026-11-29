@@ -334,6 +334,7 @@ public partial class MainWindow : Window
     }
     private void ArrangePanels()
     {
+        ArrangeWorkbenchHeader();
         if(windowMode==MainWindowMode.StartPage)
         {
             ApplyWindowMode();

@@ -109,8 +109,10 @@
   </DockPanel>
   <DockPanel x:Name="WorkbenchPanel" Visibility="Collapsed">
    <Border DockPanel.Dock="Top" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="16,8">
-    <DockPanel x:Name="WorkbenchTopBar">
-     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+    <Grid x:Name="WorkbenchTopBar">
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <WrapPanel x:Name="WorkbenchActions" Grid.Column="1" VerticalAlignment="Center">
       <Button Content="返回项目" Click="ReturnToProjectsFromWorkbenchClick" Style="{StaticResource ToolbarButton}" ToolTip="回到项目列表，当前任务继续运行" Margin="0,0,8,0"/>
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="11" Padding="10,3" Margin="0,0,8,0" VerticalAlignment="Center">
        <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" FontSize="11.5" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextWrapping="NoWrap"/>
@@ -118,8 +120,8 @@
       <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource ToolbarButton}" Padding="8,2" MinHeight="26" MinWidth="30" Margin="0,0,6,0" ToolTip="添加窗格" AutomationProperties.Name="添加窗格" FontSize="14" FontWeight="SemiBold" Click="AddPaneClick"/>
       <Button Content="设置" Style="{StaticResource ToolbarButton}" Click="SettingsClick" AutomationProperties.AutomationId="WorkbenchSettings" Padding="10,3" MinHeight="26" FontSize="12"/>
       <Button x:Name="BackToStartButton" Content="回到起步页" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" Margin="6,0,0,0" Visibility="Collapsed" FontSize="12" Click="BackToStartClick"/>
-     </StackPanel>
-     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+     </WrapPanel>
+     <StackPanel x:Name="WorkbenchSummary" VerticalAlignment="Center" Margin="0,0,16,0">
       <DockPanel VerticalAlignment="Center">
        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="{DynamicResource StatusOk}" Margin="0,0,8,0" VerticalAlignment="Center"/>
        <TextBlock x:Name="WorkbenchProjectTitle" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
@@ -127,7 +129,7 @@
       <TextBlock x:Name="WorkbenchResource" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="16,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="WorkbenchNotice" Style="{StaticResource Caption}" Margin="16,3,0,0" TextWrapping="Wrap"/>
      </StackPanel>
-    </DockPanel>
+    </Grid>
    </Border>
    <ScrollViewer x:Name="WorkbenchScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="12,10,12,8" SizeChanged="WorkbenchHostSizeChanged">
     <Canvas x:Name="WorkbenchHost"/>
