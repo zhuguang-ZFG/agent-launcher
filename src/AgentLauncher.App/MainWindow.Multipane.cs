@@ -133,7 +133,7 @@ public partial class MainWindow
     }
     private string SlotCostText(Slot slot)
     {
-        var settings=config.Draft.Resource??new ResourceSettings();var cost=$"预计占用约 {ResourceMiB(settings.PlanningBytes)} MiB（估算），保护上限 {ResourceGiB(settings.JobMemoryLimit)} GiB";
+        var settings=config.Draft.Resource??new ResourceSettings();var cost=settings.Mode==ResourcePolicy.UnlimitedMode?"内存不限额":$"预计占用约 {ResourceMiB(settings.PlanningBytes)} MiB（估算），保护上限 {ResourceGiB(settings.JobMemoryLimit)} GiB";
         if(!slot.Enabled)return "未勾选：不启动";
         var active=config.Draft.Slots.Where(s=>s.Enabled).ToArray();
         var worktree=config.Draft.DirectoryMode switch
@@ -151,16 +151,16 @@ public partial class MainWindow
         if(showingResourceSettings||busy||loading||closeRequested)return;showingResourceSettings=true;
         try
         {
-            await RefreshAsync();if(status?.Memory is not {} sample){ErrorText.Text="资源检测不可用，暂不能编辑资源参数；请稍后重试。";return;}
+            await RefreshAsync();var sample=status?.Memory??MissingResourceSample();
             var revision=config.Draft.Revision;var initial=(config.Draft.Resource??new ResourceSettings()).Copy();
-            var activeOrUnknown=status.Ok!=true||status.Entries is null||status.Entries.Any(e=>!Store.IsTerminal(e));
-            var dialog=new ResourceSettingsWindow(this,initial,sample,activeOrUnknown,readOnly||status.Ok!=true||!ResourcePolicy.IsSampleValid(sample));
+            var activeOrUnknown=status?.Ok!=true||status.Entries is null||status.Entries.Any(e=>!Store.IsTerminal(e));
+            var dialog=new ResourceSettingsWindow(this,initial,sample,activeOrUnknown,readOnly||status?.Ok!=true);
             if(dialog.ShowDialog()!=true||dialog.Value is not {} next)return;
             if(readOnly||busy||closeRequested||revision!=config.Draft.Revision){ErrorText.Text="配置已改变或当前不可编辑，资源设置未应用；请重新打开。";return;}
             await RefreshAsync();
-            if(status?.Ok!=true||status.Memory is not {} latest||!ResourcePolicy.IsSampleValid(latest)){ErrorText.Text="系统采样或运行状态不可用，资源设置未应用；请稍后重试。";return;}
+            if(status?.Ok!=true){ErrorText.Text="运行状态不可用，资源设置未应用；请稍后重试。";return;}
             if(revision!=config.Draft.Revision){ErrorText.Text="配置已改变，资源设置未应用；请重新打开。";return;}
-            ResourcePolicy.ValidateSettings(next,latest.Total,latest.CommitLimit);
+            ResourcePolicy.ValidateSettings(next,status.Memory?.Total??0,status.Memory?.CommitLimit??0);
             var nowActive=status.Entries is null||status.Entries.Any(e=>!Store.IsTerminal(e));
             if(nowActive&&next.CpuRate!=initial.CpuRate){ErrorText.Text="存在活动批次或尚未核对的预约，CPU 上限不能修改；请重新打开。";return;}
             if(!Edit(d=>d.Resource=next.Copy()))return;

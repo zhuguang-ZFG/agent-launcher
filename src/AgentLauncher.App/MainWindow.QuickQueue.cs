@@ -10,6 +10,9 @@ public partial class MainWindow
 {
     private bool quickQueueImporting;
     private Task quickQueueTask = Task.CompletedTask;
+#if INTEGRATION_TESTS
+    private Func<IReadOnlyList<Guid>,Task>? quickQueueImportedForChecks;
+#endif
 
     private bool CanQueueQuickLaunch() => !loading && !closeRequested && !busy && !quickQueueImporting && !queuePumping
         && !launchFinalizing && launchCancellation is null && cancelTask.IsCompleted && !readOnly && !commandsChecking
@@ -27,9 +30,9 @@ public partial class MainWindow
         QueueQuickButton.IsEnabled = canQueue;
         var waitingForResources = canQueue && status?.Ok == true
             && !IsPreviewStale && DecideAdmission(SelectedLaunchDraft(), status.Memory, status.Entries, budgets: status.Budgets).Kind == AdmissionKind.Deny;
-        QueueQuickButton.Content = quickQueueImporting ? "正在加入队列…" : waitingForResources ? "等待资源后启动" : "按资源依次启动";
+        QueueQuickButton.Content = quickQueueImporting ? "正在加入队列…" : waitingForResources ? "检查后依次启动" : "依次启动";
         QueueQuickButton.Style = (Style)FindResource(waitingForResources ? "PrimaryButton" : "QuietButton");
-        QueueQuickButton.ToolTip = QueueQuickButton.IsEnabled ? "将勾选项保存为任务；默认只执行本批次，按并发 1 等待资源。" : taskBook is null ? "任务文件无法读取，请打开「恢复与诊断」。" : LaunchHint.Text;
+        QueueQuickButton.ToolTip = QueueQuickButton.IsEnabled ? "将勾选项保存为任务；默认只执行本批次，按并发 1 依次执行。" : taskBook is null ? "任务文件无法读取，请打开「恢复与诊断」。" : LaunchHint.Text;
         if(config.Draft.Slots.Any(slot=>slot.Enabled&&!SlotIsRunning(slot.Id)&&IsRemoteSlot(slot)))
         {
             QueueQuickButton.ToolTip=LocalOnlyMessage;
@@ -67,11 +70,11 @@ public partial class MainWindow
                 var slot = snapshot.Slots.Single(candidate => candidate.Id == item.SlotId);
                 return $"{snapshot.Slots.IndexOf(slot) + 1:00} · {slot.DisplayName} · {item.Project}";
             }));
-            var confirmation = new FormWindow(this, "按资源依次启动", [("scope", "本次执行范围", "batch", false)],
+            var confirmation = new FormWindow(this, "依次启动", [("scope", "本次执行范围", "batch", false)],
                 $"本次勾选 {items.Count} 项：\n{names}\n\n"
                 + $"默认仅执行这 {items.Count} 项，本批次并发为 1；已有 {pending} 个等待项不会由本窗口派发，原并发设置保留。\n\n"
                 + "选择「整个队列」才会同时执行已有等待项，并把全局并发改成 1。\n"
-                + "资源不足会等待。关闭窗口会结束运行任务并暂停后续派发，重开后需点「继续执行」。\n"
+                + "关闭窗口会结束运行任务并暂停后续派发，重开后需点「继续执行」。\n"
                 + "任务说明需复制到对应终端；程序、参数、目录与资源按当前设置保存。同仓库独立目录仍会创建 worktree。",
                 choices: new() { ["scope"] = [("batch", $"仅本批次 · {items.Count} 项（推荐）"), ("all", $"整个队列 · 新增 {items.Count} 项 + 已有 {pending} 项；全局并发改为 1")] },
                 applyLabel: "确认范围并启动");
@@ -91,6 +94,9 @@ public partial class MainWindow
             SetBusy(false);
         }
         if (!startQueue) return;
+#if INTEGRATION_TESTS
+        if(quickQueueImportedForChecks is {} importedCheck)await importedCheck(imported);
+#endif
         queueScopeTaskIds = includeExisting ? null : imported.ToHashSet();
         queueEnabled = true;
         taskTimer.Start();

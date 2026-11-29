@@ -9,6 +9,9 @@ internal static class Integration
     {
         if(!(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT")??"").Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Integration requires an isolated test root.");
         Directory.CreateDirectory(Store.Root);var evidence=new List<object>();var cwd=Path.Combine(Store.Root,"项目 & spaces");Directory.CreateDirectory(cwd);
+        // These scenarios deliberately exercise retained capped plans; new-launch defaults are covered separately.
+        Configuration LegacyConfiguration(){var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";return config;}
+        Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         Process Start(string mode,Guid id)
         {
             var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};start.ArgumentList.Add(mode);start.ArgumentList.Add(id.ToString());
@@ -67,7 +70,7 @@ internal static class Integration
                 Assert(items.All(item=>File.Exists(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim"))),"one or more pane claims are missing");
                 Assert(items.All(item=>Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{Phase:"Finished",ExitCode:0}),"not every pane completed after the shared release");
             }
-            finally { Store.Save(Store.FilePath("configuration.json"),original??new Configuration()); }
+            finally { Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration()); }
         }
         async Task TerminalPair()
         {
@@ -308,7 +311,7 @@ time.sleep(2)
                 }
             }
             }
-            finally{try{Store.Save(Store.FilePath("configuration.json"),original??new Configuration());}catch{}}
+            finally{try{Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration());}catch{}}
         });
         await Test("Shared pool memory recovery note tracks commit fall and rebound across panes",async()=>{
             var readyA=Path.Combine(Store.Root,"pool-pressure.ready.a");var readyB=Path.Combine(Store.Root,"pool-pressure.ready.b");
@@ -461,7 +464,7 @@ else:
                 }
             }
             }
-            finally{try{Store.Save(Store.FilePath("configuration.json"),original??new Configuration());}catch{}}
+            finally{try{Store.Save(Store.FilePath("configuration.json"),original??LegacyConfiguration());}catch{}}
         });
         await Test("P04 begin rechecks complete resource policy without consuming grant",async()=>{
             var type=System.Reflection.Assembly.LoadFrom(Store.WorkerPath.Replace(".exe",".dll",StringComparison.OrdinalIgnoreCase)).GetType("AgentLauncher.Worker.Monitor",true)!;
@@ -1021,7 +1024,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         await Test("Terminal two panes exact child cwd and arguments",TerminalPair);
         await Test("Terminal six panes (MaxConcurrentAgents cap) all become ready before any fixture exits",TerminalBatch);
         await Test("ACC-S3B01 shared pool bills once, keeps kernel caps and launches on a root-pool-item chain",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -1055,10 +1058,10 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
                 File.WriteAllText(release,"1");Assert(factory.Process.WaitForExit(5000),"small pool factory did not exit");
             }
             await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:items[1].Id));
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         await Test("ACC-S3B02 a pool with a direct member keeps its handle and budget after item entries finish",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -1095,13 +1098,13 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             }
             Assert(released,"pool was not released after its last member exited");
             var final=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(final.AdmissionBlockedReason?.Contains("资源池")!=true,"pool hold persisted after release: "+final.AdmissionBlockedReason);
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
             var pid=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var stale=Process.GetProcessById(pid)){stale.Kill();stale.WaitForExit(5000);}
             var restarted=await Ipc.EnsureMonitorAsync();Assert(restarted.Ok,restarted.Message);
             var after=await Ipc.SendAsync(new("status",Guid.NewGuid()));Assert(after.AdmissionBlockedReason?.Contains("账本")!=true,"retired pool broke the ledger across restart: "+after.AdmissionBlockedReason);
         });
         await Test("ACC-S3B03 custody retains a surviving pool across crash and releases after proven drain",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
             LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
@@ -1141,14 +1144,14 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             }
             var current=Store.Read<Ledger>(Store.FilePath("control.json"))!;
             Assert(current.Pools.All(p=>p.Id!=poolId)&&cleared,"custody did not permit proven retirement after direct member drained");
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         await Test("ACC-S3B04 the real preparation path assigns one shared pool and launches through reserve",async()=>{
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var slotA=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-a",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
             var slotB=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-b",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
-            var draft=new Draft{SchemaVersion=2,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
+            var draft=new Draft{SchemaVersion=ConfigurationCompatibility.CurrentSchemaVersion,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
             var preparer=new WorkspacePreparer(config.WorktreeDirectory);
             var plans=(await Task.Run(()=>preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(true),CancellationToken.None))).ToArray();
             var batchPool=plans.Length==2?plans[0].PoolId:null;
@@ -1176,7 +1179,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var settled=false;for(var i=0;i<60&&!settled;i++){var status=await Ipc.SendAsync(new("status",Guid.NewGuid()));settled=status.Entries?.Any(e=>e.Plan.Id==plans[0].Id&&e.State=="Settled")==true;if(!settled)await Task.Delay(100);}
             Assert(settled,"prepared shared item never settled");
             await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:plans[1].Id));
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         var monitorId=Store.Read<int>(Store.FilePath("monitor-pid.json"));using(var monitor=Process.GetProcessById(monitorId)){monitor.Refresh();evidence.Add(new{name="idle-monitor-memory",privateBytes=monitor.PrivateMemorySize64,workingSet=monitor.WorkingSet64});}
         await Ipc.EnsureMonitorAsync();await WorkspaceReviewChecks.RunAsync(Test,cwd);

@@ -75,8 +75,9 @@ public sealed class TaskCard
         if (Priority is < 0 or > 100) throw new InvalidDataException("优先级超出范围。");
         if (Resource is { } resource)
         {
-            if (resource.Mode is not ("conservative" or "practical" or "custom")) throw new InvalidDataException("任务资源模式无效。");
-            if (resource.JobMemoryLimit == 0 || resource.PlanningBytes == 0) throw new InvalidDataException("任务资源额度无效。");
+            if (resource.Mode is not (ResourcePolicy.UnlimitedMode or "conservative" or "practical" or "custom")) throw new InvalidDataException("任务资源模式无效。");
+            if (resource.Mode != ResourcePolicy.UnlimitedMode && (resource.JobMemoryLimit == 0 || resource.PlanningBytes == 0)) throw new InvalidDataException("任务资源额度无效。");
+            if (resource.CpuRate is < ResourcePolicy.MinCpuRate or > ResourcePolicy.MaxCpuRate) throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
         }
         QuickLaunch?.Validate();
     }
@@ -350,12 +351,17 @@ public static class TaskBookOps
         }
         if (command.Executable.Length == 0 || command.Arguments.Any(argument => argument.Contains('\0'))) throw new InvalidDataException("任务命令无效，请重新检查 Agent。");
         task.Validate();
+        // A new enqueue is new execution intent. Keep already-frozen queue entries and task history intact.
+        var resource = (task.Resource ?? new ResourceSettings()).Copy();
+        resource.Mode = ResourcePolicy.UnlimitedMode;
+        resource.Pool = ResourcePolicy.PoolIndependent;
+        resource.PoolMemoryLimit = null;
         var entry = new QueueEntry
         {
             Id = Guid.NewGuid(), TaskId = taskId, TaskRevision = task.Revision, Priority = task.Priority, Sequence = checked(book.NextSequence + 1),
             EnqueuedAt = DateTimeOffset.UtcNow, Project = task.Project, AgentId = task.AgentId,
             Command = command with { Arguments = [.. command.Arguments] }, ProgramFingerprint = programFingerprint,
-            DirectoryMode = task.DirectoryMode, Resource = (task.Resource ?? new ResourceSettings()).Copy(), DependsOn = [.. task.DependsOn],
+            DirectoryMode = task.DirectoryMode, Resource = resource, DependsOn = [.. task.DependsOn],
             ResumeOf = resumeOf, SessionRef = session, QuickLaunch = task.QuickLaunch
         };
         book.NextSequence = entry.Sequence;

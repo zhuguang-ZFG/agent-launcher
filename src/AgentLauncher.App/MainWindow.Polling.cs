@@ -104,7 +104,7 @@ public partial class MainWindow
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            status = new(false, "本机资源采样失败 · " + e.Message, status?.Entries);
+            status = new(config.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode, "本机资源采样失败 · " + e.Message, status?.Entries);
             previewOnly = true;
             RenderRail();
             UpdateLaunch();

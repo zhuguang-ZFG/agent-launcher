@@ -2,7 +2,7 @@ namespace AgentLauncher.Core;
 
 public sealed class ResourceSettings
 {
-    public string Mode { get; set; } = "practical";
+    public string Mode { get; set; } = ResourcePolicy.UnlimitedMode;
     public ulong JobMemoryLimit { get; set; } = ResourcePolicy.DefaultJobMemoryLimit;
     public ulong PlanningBytes { get; set; } = ResourcePolicy.DefaultPlanningBytes;
     public ulong? PhysicalFloorOverride { get; set; }
@@ -32,7 +32,8 @@ public sealed record ResourcePolicySnapshot(
 // Usage credits come only from the monitor's live Job queries, never from launch requests or historical peaks.
 public sealed record BudgetItem(Guid Id, string Kind, ulong PlanningBytes, ulong JobMemoryLimit, Guid? PoolId = null, ulong? PoolLimit = null,
     ulong? CurrentCommitBytes = null, ulong? CurrentPhysicalBytes = null, ulong? PoolCommitBytes = null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Remote = false);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Remote = false,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Unlimited = false);
 
 public enum AdmissionKind { Allow, Deny }
 
@@ -54,7 +55,7 @@ public sealed record AdmissionDecision(
 
 public static class ConfigurationCompatibility
 {
-    public const int CurrentSchemaVersion = 2;
+    public const int CurrentSchemaVersion = 3;
 
     public static Configuration Accept(Configuration config)
     {
@@ -71,12 +72,12 @@ public static class ConfigurationCompatibility
                 EnsureSupported(template);
             }
         }
-        Upgrade(config.Draft);
-        if (config.LastEdited != null) Upgrade(config.LastEdited);
-        if (config.Templates != null) foreach (var template in config.Templates.Values) Upgrade(template);
         RetireUnsupported(config.Draft);
         if (config.LastEdited != null) RetireUnsupported(config.LastEdited);
         if (config.Templates != null) foreach (var template in config.Templates.Values) RetireUnsupported(template);
+        Upgrade(config.Draft);
+        if (config.LastEdited != null) Upgrade(config.LastEdited);
+        if (config.Templates != null) foreach (var template in config.Templates.Values) Upgrade(template);
         config.SchemaVersion = CurrentSchemaVersion;
         config.Draft.Validate();
         config.LastEdited?.Validate();
@@ -100,13 +101,20 @@ public static class ConfigurationCompatibility
 
     private static void Upgrade(Draft draft)
     {
-        if (draft.SchemaVersion < CurrentSchemaVersion)
+        if (draft.SchemaVersion < 2)
         {
             draft.Resource ??= new ResourceSettings();
             if (string.IsNullOrWhiteSpace(draft.Resource.Mode)) draft.Resource.Mode = "practical";
             if (draft.Resource.JobMemoryLimit == 0) draft.Resource.JobMemoryLimit = ResourcePolicy.DefaultJobMemoryLimit;
             if (draft.Resource.PlanningBytes == 0) draft.Resource.PlanningBytes = ResourcePolicy.DefaultPlanningBytes;
             if (draft.Resource.CpuRate == 0) draft.Resource.CpuRate = ResourcePolicy.DefaultCpuRate;
+        }
+        if (draft.SchemaVersion < 3)
+        {
+            // Validate the old document before migration; malformed old data is not silently repaired.
+            // Only editable configuration changes. Frozen task/attempt policies keep their original semantics.
+            draft.Validate();
+            draft.Resource.Mode = ResourcePolicy.UnlimitedMode;
         }
         draft.SchemaVersion = CurrentSchemaVersion;
     }
@@ -181,6 +189,7 @@ public static class LedgerMigration
 
 public static class ResourcePolicy
 {
+    public const string UnlimitedMode = "unlimited";
     public const ulong GiB = 1024UL * 1024 * 1024;
     public const ulong MiB = 1024UL * 1024;
     public const ulong DefaultJobMemoryLimit = 2 * GiB;
@@ -198,8 +207,7 @@ public static class ResourcePolicy
     public const int IdleTimeoutSeconds = 15;
     public const int CommandLineLimit = 24000;
     public const int MaxSlots = 16;
-    // Ray-style fixed concurrency pool: cap how many agent panes run at once instead of
-    // refusing launches when readings dip; the kernel Job cap stays the hard wall per process.
+    // Concurrency and CPU controls are independent of optional legacy memory limits.
     public const int MaxConcurrentAgents = 6;
     public const string PoolIndependent = "independent";
     public const string PoolShared = "shared";
@@ -229,6 +237,8 @@ public static class ResourcePolicy
     public static ResourcePolicySnapshot SnapshotFor(ResourceSettings settings, ulong totalPhysical, ulong commitLimit)
     {
         settings ??= new ResourceSettings();
+        if (settings.Mode == UnlimitedMode)
+            return new(UnlimitedMode, 0, 0, 0, 0, settings.CpuRate, GitJobMemoryLimit, DefaultGitPlanningBytes, PoolIndependent, 0);
         return new(
             settings.Mode,
             settings.JobMemoryLimit,
@@ -255,7 +265,7 @@ public static class ResourcePolicy
         var planningReserved = SumPlanning(policy, reserved);
         var capRequested = SumCap(policy, requested);
         var capReserved = SumCap(policy, reserved);
-        var soft = sample is not null && sample.Total > 0 ? SoftCap(sample.Total) : 0;
+        var soft = policy.Mode != UnlimitedMode && sample is not null && sample.Total > 0 ? SoftCap(sample.Total) : 0;
         var floor = policy.PhysicalFloor;
         var commitFloor = policy.CommitFloor;
 
@@ -263,6 +273,17 @@ public static class ResourcePolicy
 
         AdmissionDecision Result(AdmissionKind kind, string reason, bool sampleValid, bool advisory = false) =>
             new(kind, reason, planningRequested, planningReserved, capRequested, capReserved, soft, floor, commitFloor, sampleValid, advisory);
+
+        if (policy.Mode == UnlimitedMode)
+        {
+            var sampleValid = IsSampleValid(sample);
+            try { ValidateSnapshot(policy, sample?.Total ?? 0, sample?.CommitLimit ?? 0); }
+            catch (InvalidDataException ex) { return Result(AdmissionKind.Deny, ex.Message, sampleValid); }
+            if (sample is not null && DateTimeOffset.UtcNow - sample.At <= TimeSpan.FromSeconds(SampleTtlSeconds)
+                && double.IsFinite(sample.CpuPercent) && sample.CpuPercent is >= CpuBusyPercent and <= 100)
+                return Result(AdmissionKind.Allow, "整机 CPU 正忙，启动后响应可能偏慢。", sampleValid, true);
+            return Result(AdmissionKind.Allow, "内存仅作观察，不限制启动。", sampleValid);
+        }
 
         if (!IsSampleValid(sample) || sample is null)
             return Result(AdmissionKind.Deny, "系统采样无效，请稍后重试。", false);
@@ -371,8 +392,19 @@ public static class ResourcePolicy
 
     public static void ValidateSnapshot(ResourcePolicySnapshot policy, ulong totalPhysical, ulong commitLimit)
     {
-        if (policy is null || policy.Mode is not ("conservative" or "practical" or "custom"))
+        if (policy is null || policy.Mode is not (UnlimitedMode or "conservative" or "practical" or "custom"))
             throw new InvalidDataException("资源配置不完整或不支持。");
+        if (policy.Mode == UnlimitedMode)
+        {
+            if (policy.CpuRate < MinCpuRate || policy.CpuRate > MaxCpuRate)
+                throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+            if (policy.GitJobMemoryLimit != GitJobMemoryLimit || policy.GitPlanningBytes != DefaultGitPlanningBytes)
+                throw new InvalidDataException("Git 资源上限不可自定义。");
+            if (policy.JobMemoryLimit != 0 || policy.PlanningBytes != 0 || policy.PhysicalFloor != 0 || policy.CommitFloor != 0
+                || policy.PoolMode != PoolIndependent || policy.PoolMemoryLimit != 0)
+                throw new InvalidDataException("不限制内存的策略不能包含内存上限、门槛或共享池。");
+            return;
+        }
         var maxJob = totalPhysical < MaxJobMemoryLimit ? totalPhysical : MaxJobMemoryLimit;
         if (policy.JobMemoryLimit < MinJobMemoryLimit)
             throw new InvalidDataException("Job 内存上限不能低于 1 GiB。");
@@ -414,8 +446,14 @@ public static class ResourcePolicy
     public static void ValidateSettings(ResourceSettings settings, ulong totalPhysical, ulong commitLimit)
     {
         settings ??= new ResourceSettings();
-        if (settings.Mode is not ("conservative" or "practical" or "custom"))
+        if (settings.Mode is not (UnlimitedMode or "conservative" or "practical" or "custom"))
             throw new InvalidDataException("资源配置不完整或不支持。");
+        if (settings.Mode == UnlimitedMode)
+        {
+            if (settings.CpuRate < MinCpuRate || settings.CpuRate > MaxCpuRate)
+                throw new InvalidDataException("CPU 封顶必须在 15% 到 80% 之间。");
+            return;
+        }
         var maxJob = totalPhysical < MaxJobMemoryLimit ? totalPhysical : MaxJobMemoryLimit;
         if (settings.JobMemoryLimit < MinJobMemoryLimit)
             throw new InvalidDataException("Job 内存上限不能低于 1 GiB。");
@@ -483,6 +521,13 @@ public static class ResourcePolicy
                 throw new InvalidDataException("规划估算必须在允许范围内且不超过 Job 上限。");
             return;
         }
+        if (policy.Mode == UnlimitedMode || item.ResourceMode == UnlimitedMode)
+        {
+            if (policy.Mode != UnlimitedMode || item.ResourceMode != UnlimitedMode || item.Budget != 0 || item.PlanningBytes != 0 || item.PoolId is not null)
+                throw new InvalidDataException("不限制内存的启动项必须使用明确的零预算策略，且不能加入共享池。");
+            ValidateSnapshot(policy, totalPhysical, 0);
+            return;
+        }
         var maxJob = totalPhysical < MaxJobMemoryLimit ? totalPhysical : MaxJobMemoryLimit;
         if (item.Budget < MinJobMemoryLimit || item.Budget > maxJob)
             throw new InvalidDataException(item.Budget > totalPhysical ? "Job 内存上限不能超过可用机器总量。" : "Job 内存上限不能超过 8 GiB。");
@@ -506,6 +551,8 @@ public static class ResourcePolicy
     public static BudgetItem BudgetOf(LaunchItem plan, ulong? poolLimit = null)
     {
         if (plan.RemoteExecution is not null) return new(plan.Id, "agent", 0, 0, Remote: true);
+        if (plan.Kind != "git" && plan.ResourceMode == UnlimitedMode && plan.Budget == 0 && plan.PlanningBytes == 0 && plan.PoolId is null)
+            return new(plan.Id, plan.Kind ?? "agent", 0, 0, Unlimited: true);
         var git = plan.Kind == "git";
         return new(
             plan.Id,
@@ -533,10 +580,10 @@ public static class ResourcePolicy
             .Select(e => BudgetOf(e.Plan, e.PoolMemoryLimit)).ToArray();
 
     static ulong PlanningOf(ResourcePolicySnapshot policy, BudgetItem item) =>
-        item.Remote ? 0 : item.Kind == "git" ? policy.GitPlanningBytes : item.PlanningBytes == 0 ? DefaultPlanningBytes : item.PlanningBytes;
+        item.Remote ? 0 : item.Kind == "git" ? policy.GitPlanningBytes : item.Unlimited ? 0 : item.PlanningBytes == 0 ? DefaultPlanningBytes : item.PlanningBytes;
 
     static ulong CapOf(ResourcePolicySnapshot policy, BudgetItem item) =>
-        item.Remote ? 0 : item.Kind == "git" ? policy.GitJobMemoryLimit : item.JobMemoryLimit == 0 ? DefaultJobMemoryLimit : item.JobMemoryLimit;
+        item.Remote ? 0 : item.Kind == "git" ? policy.GitJobMemoryLimit : item.Unlimited ? 0 : item.JobMemoryLimit == 0 ? DefaultJobMemoryLimit : item.JobMemoryLimit;
 
     static ulong SumPlanning(ResourcePolicySnapshot policy, IReadOnlyList<BudgetItem> items)
     {

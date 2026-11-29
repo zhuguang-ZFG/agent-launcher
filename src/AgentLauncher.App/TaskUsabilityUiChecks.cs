@@ -43,6 +43,8 @@ public partial class MainWindow
                 new ResourceSettings { Mode = "conservative", JobMemoryLimit = 8 * ResourcePolicy.GiB, PlanningBytes = 8 * ResourcePolicy.GiB, PhysicalFloorOverride = 8 * ResourcePolicy.GiB }, 0);
             var head = TaskBookOps.Enqueue(book, first.Id, command, new string('A', 64));
             var tail = TaskBookOps.Enqueue(book, second.Id, command, AgentProbe.Fingerprint(command));
+            // This fixture represents an already frozen legacy queue; fresh enqueue now removes memory limits.
+            tail.Resource=second.Resource!.Copy();
             book.LastDispatchTaskIds = [second.Id];
             Store.Save(taskStore.FilePath, book);
             Store.Save(Store.FilePath("control.json"), new Ledger { BootId = Store.BootId() });

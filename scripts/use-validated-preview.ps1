@@ -36,12 +36,16 @@ if ($resuming) {
     }
 }
 $rollbackShortcut = $null
+$reuseShortcut = $false
 if (Test-Path -LiteralPath $shortcutPath) {
     $existing = [AgentLauncher.Entry.Shortcut]::Read($shortcutPath)
     if ($existing.TargetPath -notmatch 'AgentLauncher|powershell' -and $existing.Arguments -notmatch 'AgentLauncher|Launch.ps1') { throw 'The desktop shortcut has an unexpected target; it was not replaced.' }
-    $rollbackShortcut = Join-Path $backupRoot ('before-'+[guid]::NewGuid().ToString('N')+'.lnk')
-    Copy-Item -LiteralPath $shortcutPath -Destination $rollbackShortcut
-    if (-not $resuming) { $previousShortcut = $rollbackShortcut }
+    $reuseShortcut = -not $resuming -and $existing.TargetPath -eq $entry -and $existing.Arguments -eq '' -and $existing.WorkingDirectory -eq $repository
+    if (-not $reuseShortcut) {
+        $rollbackShortcut = Join-Path $backupRoot ('before-'+[guid]::NewGuid().ToString('N')+'.lnk')
+        Copy-Item -LiteralPath $shortcutPath -Destination $rollbackShortcut
+        if (-not $resuming) { $previousShortcut = $rollbackShortcut }
+    }
 }
 $temporary = Join-Path $desktop ('AgentLauncher-'+[guid]::NewGuid().ToString('N')+'.lnk')
 $selectionTemp = $selectionPath+'.tmp-'+[guid]::NewGuid().ToString('N')
@@ -54,32 +58,37 @@ try {
     $bytes = [Text.Encoding]::UTF8.GetBytes(($selection | ConvertTo-Json))
     $stream = [IO.File]::Open($selectionTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
-    [AgentLauncher.Entry.Shortcut]::Write($temporary,$entry,'',$repository,(Join-Path $package 'AgentLauncher.App.exe'),'Multi-Agent Launcher - validated package')
-    if (-not $resuming) {
-        $pending = [ordered]@{SchemaVersion=1;ShortcutPath=$shortcutPath;PreviousShortcut=$previousShortcut}
-        $journalBytes = [Text.Encoding]::UTF8.GetBytes(($pending | ConvertTo-Json))
-        $journal = [IO.File]::Open($journalTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-        try { $journal.Write($journalBytes,0,$journalBytes.Length); $journal.Flush($true) } finally { $journal.Dispose() }
-        [IO.File]::Move($journalTemp,$pendingPath)
-        $journalReady = $true
+    if (-not $reuseShortcut) {
+        [AgentLauncher.Entry.Shortcut]::Write($temporary,$entry,'',$repository,(Join-Path $package 'AgentLauncher.App.exe'),'Multi-Agent Launcher - validated package')
+        if (-not $resuming) {
+            $pending = [ordered]@{SchemaVersion=1;ShortcutPath=$shortcutPath;PreviousShortcut=$previousShortcut}
+            $journalBytes = [Text.Encoding]::UTF8.GetBytes(($pending | ConvertTo-Json))
+            $journal = [IO.File]::Open($journalTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+            try { $journal.Write($journalBytes,0,$journalBytes.Length); $journal.Flush($true) } finally { $journal.Dispose() }
+            [IO.File]::Move($journalTemp,$pendingPath)
+            $journalReady = $true
+        }
+        # Explicit backup path: ReplaceFile with a $null backup name throws "illegal path format" in some environments.
+        $replaceBackup = Join-Path $backupRoot ('replace-'+[guid]::NewGuid().ToString('N')+'.lnk')
+        $changedShortcut = $true
+        if (Test-Path -LiteralPath $shortcutPath) { [IO.File]::Replace($temporary,$shortcutPath,$replaceBackup); Remove-Item -LiteralPath $replaceBackup -ErrorAction SilentlyContinue }
+        else { [IO.File]::Move($temporary,$shortcutPath) }
     }
-    # Explicit backup path: ReplaceFile with a $null backup name throws "illegal path format" in some environments.
-    $replaceBackup = Join-Path $backupRoot ('replace-'+[guid]::NewGuid().ToString('N')+'.lnk')
-    $changedShortcut = $true
-    if (Test-Path -LiteralPath $shortcutPath) { [IO.File]::Replace($temporary,$shortcutPath,$replaceBackup); Remove-Item -LiteralPath $replaceBackup -ErrorAction SilentlyContinue }
-    else { [IO.File]::Move($temporary,$shortcutPath) }
+    # Re-read reused entries too: their target, arguments and working directory must still select this repository.
+    # The icon may name an older complete package; it does not affect launch selection.
     $saved = [AgentLauncher.Entry.Shortcut]::Read($shortcutPath)
     if ($saved.TargetPath -ne $entry -or $saved.Arguments -ne '' -or $saved.WorkingDirectory -ne $repository) {
         # Identify mismatched fields without logging user-specific paths or arguments.
         throw ('Desktop entry verification failed: targetMatch='+($saved.TargetPath -eq $entry)+'; argumentsMatch='+($saved.Arguments -eq '')+'; directoryMatch='+($saved.WorkingDirectory -eq $repository))
     }
-    # Commit the shared selection last. The entry refuses launch until the pending journal is cleared.
+    # Commit the shared selection last. Reusing a correct entry changes only this atomic selection.
     if (Test-Path -LiteralPath $selectionPath) { [IO.File]::Replace($selectionTemp,$selectionPath,(Join-Path $backupRoot ('selection-'+[guid]::NewGuid().ToString('N')+'.json'))) }
     else { [IO.File]::Move($selectionTemp,$selectionPath) }
     $selectionCommitted = $true
     $changedShortcut = $false
-    Remove-Item -LiteralPath $pendingPath
-    Write-Output ('Desktop entry updated: '+$shortcutPath)
+    if ($journalReady) { Remove-Item -LiteralPath $pendingPath }
+    if ($reuseShortcut) { Write-Output ('Existing desktop entry preserved: '+$shortcutPath) }
+    else { Write-Output ('Desktop entry updated: '+$shortcutPath) }
     Write-Output ('Repository and desktop select: '+$package)
     Write-Output 'Existing processes and their resource limits were preserved.'
 } catch {

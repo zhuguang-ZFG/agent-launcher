@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, existsSync, realpathSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +66,7 @@ try {
 }
 `);
     const createLink = join(root, 'create-link.ps1');
-    writeFileSync(createLink, '\uFEFFparam([string]$Path,[string]$Target)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n. ' + shortcutModule + '\n[AgentLauncher.Entry.Shortcut]::Write($Path,$Target,"",[IO.Path]::GetDirectoryName($Target),$Target,"Shortcut fixture")\nif(-not [IO.File]::Exists($Path)){throw "Shortcut was not saved: $Path"}\n');
+    writeFileSync(createLink, '\uFEFFparam([string]$Path,[string]$Target,[string]$Arguments="",[string]$Directory="")\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n. ' + shortcutModule + '\nif($Directory -eq ""){$Directory=[IO.Path]::GetDirectoryName($Target)}\n[AgentLauncher.Entry.Shortcut]::Write($Path,$Target,$Arguments,$Directory,$Target,"Shortcut fixture")\nif(-not [IO.File]::Exists($Path)){throw "Shortcut was not saved: $Path"}\n');
     const makePackage = name => {
         const dir = join(workspace, 'artifacts', name); mkdirSync(dir);
         for (const file of required) {
@@ -105,6 +105,73 @@ test('R17 repository and desktop entries share the selected validated package; f
     assert.deepEqual(readFileSync(f.selection), before, 'failed validation changed the selected package');
     assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
     assert.equal(JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, '')).PackageDirectory, second);
+});
+
+test('R17 an already-correct locked desktop entry stays byte-identical while shared selection advances', () => {
+    const f = fixture(true); const first = f.makePackage('first'); const second = f.makePackage('second');
+    let result = ps(f.select, ['-PackageDirectory', first, '-DesktopDirectory', f.desktop]);
+    assert.equal(result.status, 0, result.stderr);
+    const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+    const originalShortcut = readFileSync(shortcut);
+    const originalSelection = readFileSync(f.selection);
+    const desktopFiles = readdirSync(f.desktop).sort();
+    const lockedActivation = join(f.root, 'locked-activation.ps1');
+    writeFileSync(lockedActivation, `param([string]$Shortcut,[string]$Select,[string]$Package,[string]$Desktop)
+$ErrorActionPreference='Stop'
+$locked=[IO.File]::Open($Shortcut,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+try { & $Select -PackageDirectory $Package -DesktopDirectory $Desktop } finally { $locked.Dispose() }
+`);
+    result = ps(lockedActivation, [shortcut, f.select, second, f.desktop]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Existing desktop entry preserved:/);
+    assert.deepEqual(readFileSync(shortcut), originalShortcut, 'correct shortcut was rewritten');
+    assert.deepEqual(readdirSync(f.desktop).sort(), desktopFiles, 'activation left desktop files');
+    assert.equal(existsSync(join(f.workspace, 'artifacts/current-preview.pending.json')), false);
+    const selected = JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(selected.PackageDirectory, second);
+    assert.equal(selected.ManifestSha256.toLowerCase(), sha(readFileSync(join(second, 'distribution.json'))));
+    const backupRoot = join(f.workspace, 'artifacts/launcher-entry-backups');
+    const selectionBackups = readdirSync(backupRoot).filter(name => name.startsWith('selection-'));
+    assert.equal(selectionBackups.length, 1);
+    assert.deepEqual(readFileSync(join(backupRoot, selectionBackups[0])), originalSelection, 'old selection backup was not preserved');
+    assert.equal(readdirSync(backupRoot).filter(name => name.endsWith('.lnk')).length, 0, 'reuse created an unnecessary shortcut backup');
+    const read = ps(f.readLink, [shortcut]);
+    assert.equal(read.status, 0, read.stderr);
+    const link = JSON.parse(read.stdout);
+    assert.equal(resolve(link.Target).toLowerCase(), resolve(join(f.workspace, 'Start-AgentLauncher.cmd')).toLowerCase());
+    assert.equal(resolve(link.Directory).toLowerCase(), resolve(f.workspace).toLowerCase());
+    assert.equal(link.Arguments, '');
+    const checked = ps(f.launch, ['-CheckOnly']);
+    assert.equal(checked.status, 0, checked.stderr);
+});
+
+test('R17 mismatched shortcut target arguments or working directory still use the full activation transaction', () => {
+    for (const field of ['target', 'arguments', 'directory']) {
+        const f = fixture(); const packageDir = f.makePackage('preview');
+        const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+        const target = field === 'target' ? join(packageDir, 'AgentLauncher.App.exe') : join(f.workspace, 'Start-AgentLauncher.cmd');
+        const args = field === 'arguments' ? 'stale-selection' : '';
+        const directory = field === 'directory' ? packageDir : f.workspace;
+        const creationArgs = ['-Path', shortcut, '-Target', target, '-Directory', directory];
+        if (args) creationArgs.push('-Arguments', args);
+        const created = ps(f.createLink, creationArgs);
+        assert.equal(created.status, 0, created.stderr);
+        const original = readFileSync(shortcut);
+        const selected = ps(f.select, ['-PackageDirectory', packageDir, '-DesktopDirectory', f.desktop]);
+        assert.equal(selected.status, 0, selected.stderr);
+        assert.match(selected.stdout, /Desktop entry updated:/, field + ' incorrectly used the reuse path');
+        const backupRoot = join(f.workspace, 'artifacts/launcher-entry-backups');
+        const backups = readdirSync(backupRoot).filter(name => name.startsWith('before-') && name.endsWith('.lnk'));
+        assert.equal(backups.length, 1, field + ' did not preserve the old shortcut');
+        assert.deepEqual(readFileSync(join(backupRoot, backups[0])), original);
+        const read = ps(f.readLink, [shortcut]);
+        assert.equal(read.status, 0, read.stderr);
+        const link = JSON.parse(read.stdout);
+        assert.equal(resolve(link.Target).toLowerCase(), resolve(join(f.workspace, 'Start-AgentLauncher.cmd')).toLowerCase());
+        assert.equal(resolve(link.Directory).toLowerCase(), resolve(f.workspace).toLowerCase());
+        assert.equal(link.Arguments, '');
+        assert.equal(existsSync(join(f.workspace, 'artifacts/current-preview.pending.json')), false);
+    }
 });
 
 test('R17 activation hashes manifests when optional PowerShell modules cannot load', () => {
@@ -183,6 +250,9 @@ for (const previouslySelected of [false, true]) {
         const pending = join(f.workspace, 'artifacts/current-preview.pending.json');
         if (previouslySelected) {
             assert.equal(ps(f.select, ['-PackageDirectory', oldPackage, '-DesktopDirectory', f.desktop]).status, 0);
+            // Exercise the full shortcut-migration transaction; an already-correct entry now needs only an atomic selection update.
+            const changed = ps(f.createLink, [shortcut, join(oldPackage, 'AgentLauncher.App.exe')]);
+            assert.equal(changed.status, 0, changed.stderr);
         } else {
             const created = ps(f.createLink, [shortcut, join(oldPackage, 'AgentLauncher.App.exe')]);
             assert.equal(created.status, 0, created.stderr);

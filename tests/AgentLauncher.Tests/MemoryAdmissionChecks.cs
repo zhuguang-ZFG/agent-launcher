@@ -79,7 +79,7 @@ internal static class MemoryAdmissionChecks
             // Measured on the reference machine 2026-11-13: three live Omp panes at these commit/working-set readings,
             // 3.83 GiB commit free, ~2.5-3.3 GiB physical available. Hard Job caps remain the kernel-enforced limit;
             // admission reserves only planning-based growth (Kubernetes requests), never full hard-cap remainders.
-            var busy = ResourcePolicy.SnapshotFor(new ResourceSettings(), 16 * gib, 34 * gib);
+            var busy = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "practical" }, 16 * gib, 34 * gib);
             var strict = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "conservative" }, 16 * gib, 34 * gib);
             MemorySnapshot Live(ulong commitFree, ulong avail) => new(16 * gib, avail, 34 * gib, commitFree, 30, DateTimeOffset.UtcNow);
             var panes = new[]

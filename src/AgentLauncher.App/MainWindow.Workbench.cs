@@ -345,9 +345,7 @@ public partial class MainWindow
         WorkbenchProjectTitle.Text = projects.Length switch { 0 => "项目工作台", 1 => ProjectName(projects[0]), _ => projects.Length + " 个项目" };
         WorkbenchProjectTitle.ToolTip = projects.Length == 0 ? null : string.Join("\n", projects);
         WorkbenchCapacity.Text = "运行中 " + CountActiveWorkbenchPanes() + " / 最多 " + WorkbenchLayout.MaxPanes;
-        WorkbenchResource.Text = status?.Memory is { } sample
-            ? $"{RailResourceMode(config.Draft.Resource?.Mode)} · 可用 {GiB(sample.Available)} GiB"
-            : "资源：未读取";
+        WorkbenchResource.Text = ResourceObservationText();
         BackToStartButton.Content = StartPageSurface.BackToStart;
         BackToStartButton.Visibility = WorkbenchLayout.ShowBackToStart(windowMode, CountActiveWorkbenchPanes()) ? Visibility.Visible : Visibility.Collapsed;
         var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
@@ -804,7 +802,9 @@ public partial class MainWindow
 
     private int? RemainingCapacity(int alreadySelected)
     {
-        if (status?.Memory is not { } memory || !ResourcePolicy.IsSampleValid(memory)) return null;
+        if(status?.Ok!=true)return null;
+        var memory=status.Memory??MissingResourceSample();
+        if(config.Draft.Resource.Mode!=ResourcePolicy.UnlimitedMode&&!ResourcePolicy.IsSampleValid(memory))return null;
         var active = status.Entries?.Count(entry => entry.Plan.Kind == "agent" && !IsRemotePlan(entry.Plan) && !Store.IsTerminal(entry)) ?? 0;
         var room = Math.Max(0, WorkbenchLayout.MaxPanes - active - alreadySelected);
         var remaining = 0;

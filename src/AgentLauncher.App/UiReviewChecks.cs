@@ -34,6 +34,24 @@ public partial class MainWindow
     }
     private async Task RunReviewUiChecksAsync(Action<string,bool> Check)
     {
+        // A retained capped attempt cannot be replayed under migrated unlimited authority.
+        var retryConfig=config;var retryStatus=status;var retryBook=taskBook;var retryIds=retryableAttempts;var retryError=ErrorText.Text;
+        try
+        {
+            config=new Configuration();taskBook=new TaskBook();
+            var capped=ReviewEntry("legacy-capped-retry","Revoked");capped.Mode="practical";capped.Digest=Store.Digest(capped.Plan);
+            var unlimited=ReviewEntry("unlimited-retry","Revoked");
+            unlimited.Plan=unlimited.Plan with{Budget=0,PlanningBytes=0,ResourceMode=ResourcePolicy.UnlimitedMode,SourceSlotId=Guid.NewGuid()};unlimited.Mode=ResourcePolicy.UnlimitedMode;unlimited.Digest=Store.Digest(unlimited.Plan);
+            status=new(true,"retry fixture",[capped,unlimited],ReviewSample());retryableAttempts=[capped.Plan.Id,unlimited.Plan.Id];sessionSignature="";RenderSessions();
+            Check("ACC-U14 only matching-policy attempts offer direct retry",ReviewFind<Button>(Sessions).Count(button=>Equals(button.Content,"仅重试此项"))==1
+                &&ReviewFind<TextBlock>(Sessions).Any(text=>text.Text==RetryResourceChangedMessage));
+            var launchBefore=launchTask;var planBefore=Store.Digest(capped.Plan);
+            await RetrySessionAsync(capped.Plan.Id);
+            Check("ACC-U14 stale capped retry shows reprepare guidance without launch or history mutation",ErrorText.Text==RetryResourceChangedMessage
+                &&ReferenceEquals(launchTask,launchBefore)&&Store.Digest(capped.Plan)==planBefore&&capped.State=="Revoked");
+        }
+        finally{config=retryConfig;status=retryStatus;taskBook=retryBook;retryableAttempts=retryIds;ErrorText.Text=retryError;sessionSignature="";RenderSessions();}
+
         // CR08: a failed save keeps the latest draft and an explicit retry must persist it after the lock is gone.
         config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots.ForEach(s=>s.Enabled=false);
         config.Draft.Slots[0].Enabled=true;config.Draft.Slots[0].Profiles["omp"]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe")};
@@ -74,7 +92,7 @@ public partial class MainWindow
         Check("CR07 monitor hard admission reason blocks a healthy sample",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("资源组句柄丢失"));
         var admissionMode=config.Draft.Resource.Mode;
         status=new Response(true,"healthy",[],healthy,Epoch:null,AdmissionBlockedReason:"资源压力尚未连续恢复，稍后重新检查。",AdmissionPressure:true);UpdateLaunch();
-        Check("CR07 latched pressure stays advisory for a practical launch",LaunchButton.IsEnabled&&!LaunchHint.Text.Contains("资源压力"));
+        Check("CR07 latched pressure does not block unlimited launch",LaunchButton.IsEnabled&&!LaunchHint.Text.Contains("资源压力"));
         Check("R-reconcile pressure block does not offer release",ReconcileButton.Visibility==Visibility.Collapsed);
         config.Draft.Resource.Mode="conservative";UpdateLaunch();
         Check("CR07 latched pressure blocks a conservative launch",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("资源压力"));
@@ -172,7 +190,7 @@ public partial class MainWindow
         // CR03: stop revokes the frozen batch through the monitor and late begin is denied; session revoke stays usable while busy.
         ReviewKillMonitor();Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");await RefreshAsync();
         var node=Commands.FindExe("node.exe")!;
-        var cancelItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"cr03-cancel",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new CommandSpec(node,["-e","setTimeout(()=>{},4000)"],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+        var cancelItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"cr03-cancel",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new CommandSpec(node,["-e","setTimeout(()=>{},4000)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"codex");
         var cancelReserve=await Ipc.ReserveWithCleanupAsync([cancelItem]);
         Check("CR03 cancel reservation admitted ("+cancelReserve.Message+")",cancelReserve.Ok);
         submittedAttempts=[cancelItem.Id];submittedRevision=config.Draft.Revision;launchCancellation=new();

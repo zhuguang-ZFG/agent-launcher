@@ -64,9 +64,7 @@ public partial class MainWindow
     private void RenderRailResource()
     {
         // Same cached snapshot LoadResourceViewAsync/ShowResourceSettingsAsync read; a render pass never samples or calls the monitor.
-        RailResourceText.Text = status?.Memory is { } sample
-            ? $"{RailResourceMode(config.Draft.Resource?.Mode)} · 可用 {GiB(sample.Available)} GiB"
-            : "资源：未读取 · 打开设置";
+        RailResourceText.Text = ResourceObservationText();
         RailResourceText.ToolTip = RailResourceText.Text;
     }
 
@@ -87,5 +85,6 @@ public partial class MainWindow
     // Active attempts report "Started"; the rail presents them as running, other states reuse the shared label table.
     private static string RailSessionState(ControlEntry entry) => entry.State is "Started" or "Running" ? "运行中" : TaskUsability.StateLabel(entry.State);
 
-    private static string RailResourceMode(string? mode) => mode switch { "conservative" => "保守", "custom" => "自定义", _ => "实用" };
+    private static string RailResourceMode(string? mode) => mode switch { ResourcePolicy.UnlimitedMode => "内存不限额", "conservative" => "保守", "custom" => "自定义", _ => "实用" };
+    private string ResourceObservationText()=>RailResourceMode(config.Draft.Resource?.Mode)+" · "+(status?.Memory is {} sample&&ResourcePolicy.IsSampleValid(sample)?$"可用 {GiB(sample.Available)} GiB":"读数暂不可用");
 }

@@ -36,7 +36,7 @@ Current acceptance limitations: docs/IMPLEMENTATION.md in the source repository.
 foreach ($name in @('AgentLauncher.Core.dll','AgentLauncher.Windows.dll','AgentLauncher.Worker.dll','AgentLauncher.App.dll')) {
     $bytes = [IO.File]::ReadAllBytes((Join-Path $staging $name))
     $utf8 = [Text.Encoding]::UTF8.GetString($bytes); $utf16 = [Text.Encoding]::Unicode.GetString($bytes); $utf16Odd = [Text.Encoding]::Unicode.GetString($bytes,1,$bytes.Length-1)
-    foreach ($marker in @('AGENT_LAUNCHER_TEST_ROOT','AGENT_LAUNCHER_FAKE_SAMPLE','AGENT_LAUNCHER_FAIL_AT','--ui-check','test-root.txt')) {
+    foreach ($marker in @('AGENT_LAUNCHER_TEST_ROOT','AGENT_LAUNCHER_FAKE_SAMPLE','AGENT_LAUNCHER_FAIL_AT','AGENT_LAUNCHER_FAIL_MEMORY_SAMPLE','AGENT_LAUNCHER_FAKE_MEMORY_LOW','--ui-check','test-root.txt')) {
         if ($utf8.Contains($marker) -or $utf16.Contains($marker) -or $utf16Odd.Contains($marker)) { throw ('Test hooks present in production assembly: '+$name) }
     }
 }

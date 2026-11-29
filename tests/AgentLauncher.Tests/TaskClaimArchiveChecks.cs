@@ -157,6 +157,7 @@ internal static class TaskClaimArchiveChecks
             var command = new CommandSpec(Environment.ProcessPath!, [], "exe"); var book = new TaskBook();
             var task = TaskBookOps.Create(book, "capacity", root, "codex", new AgentProfile(), "", [], "shared", null, 0);
             var queued = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
+            queued.Resource.Mode = "practical"; // Retained capped queue fixture, independent of new-launch defaults.
             for (var i = 0; i < TaskSchema.MaxAttempts; i++) book.Attempts.Add(new() { TaskId = task.Id, TaskRevision = task.Revision, AttemptId = Guid.NewGuid(), BatchId = Guid.NewGuid(), State = "Failed", At = DateTimeOffset.UtcNow, WorkspaceKey = "capacity", ProgramFingerprint = queued.ProgramFingerprint });
             Store.Save(Store.FilePath("tasks.json"), book); var before = File.ReadAllBytes(Store.FilePath("tasks.json"));
             var ledger = new Ledger(); using var monitor = Monitor(ledger, root);
@@ -176,7 +177,9 @@ internal static class TaskClaimArchiveChecks
             Directory.CreateDirectory(cwd); Directory.CreateDirectory(activePath);
             var command = new CommandSpec(Environment.ProcessPath!, [], "exe"); var book = new TaskBook();
             var task = TaskBookOps.Create(book, "claim publication", cwd, "codex", new AgentProfile(), "", [], "shared", null, 0);
-            var queued = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command)); Store.Save(Store.FilePath("tasks.json"), book);
+            var queued = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
+            queued.Resource.Mode = "practical"; // Match the retained capped plan used to exercise publication/replay.
+            Store.Save(Store.FilePath("tasks.json"), book);
             var ledger = FullLedger(); var active = ledger.Entries.Single();
             active.Plan = active.Plan with { Cwd = activePath, Workspace = PhysicalDirectory.Workspace(activePath), Command = command }; active.Digest = Store.Digest(active.Plan);
             var first = ledger.TaskClaims[1]; var path = Path.Combine(root, "control.json"); Store.Save(path, ledger);

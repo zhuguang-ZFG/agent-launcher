@@ -10,6 +10,9 @@ internal static class RepairChecks
     {
         if(!(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT")??"").Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Repair checks require an isolated root.");
         Directory.CreateDirectory(Store.Root);var cwd=Path.Combine(Store.Root,"repair-cwd");Directory.CreateDirectory(cwd);
+        // Retained capped attempts remain subject to the original repair and notification contracts.
+        Configuration LegacyConfiguration(){var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";return config;}
+        Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         var type=Assembly.LoadFrom(Store.WorkerPath.Replace(".exe",".dll",StringComparison.OrdinalIgnoreCase)).GetType("AgentLauncher.Worker.Monitor",true)!;
         const BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;
         object? Call(object monitor,string name,params object?[] args)
@@ -61,7 +64,7 @@ internal static class RepairChecks
         Test("R11 missing configuration blocks status and reserve with one reason",()=>
         {
             using var monitor=Monitor();var path=Store.FilePath("authority-"+Guid.NewGuid().ToString("N")+".json");Set(monitor,"configurationPath",path);
-            Store.Save(path,new Configuration());Store.Save(path,new Configuration());File.Delete(path);
+            Store.Save(path,LegacyConfiguration());Store.Save(path,LegacyConfiguration());File.Delete(path);
             var reason=(string?)Call(monitor,"AdmissionBlockedReason");Assert(reason?.Contains("备份")==true,"missing authority fell back to defaults");
             string? message=null;try{Call(monitor,"Handle",new Request("reserve",Guid.NewGuid(),[Item()]));}catch(IOException e){message=e.Message;}
             Assert(message==reason,"reserve used a different block reason: "+message);
@@ -75,7 +78,7 @@ internal static class RepairChecks
                 var item=Item();var entry=new ControlEntry{Plan=item,Digest=Store.Digest(item),State=op=="begin"?"Pending":"Creating"};
                 using var monitor=Monitor(new Ledger{Entries=[entry]});entry.Epoch=Get<string>(monitor,"epoch");
                 var path=Store.FilePath("activation-authority-"+Guid.NewGuid().ToString("N")+".json");Set(monitor,"configurationPath",path);
-                Store.Save(path,new Configuration());Store.Save(path,new Configuration());File.Delete(path);
+                Store.Save(path,LegacyConfiguration());Store.Save(path,LegacyConfiguration());File.Delete(path);
                 var reason=(string?)Call(monitor,"AdmissionBlockedReason");string? refusal=null;
                 try{Call(monitor,"Handle",new Request(op,Guid.NewGuid(),Attempt:item.Id,Epoch:entry.Epoch,Digest:entry.Digest));}catch(IOException error){refusal=error.Message;}
                 Assert(reason?.Contains("备份")==true&&refusal==reason,op+" activated an old grant after authority disappeared: "+refusal);
@@ -153,7 +156,7 @@ internal static class RepairChecks
         });
         Test("R07 runner receipt retains exact native refusal without raising cap",()=>
         {
-            var config=new Configuration();config.Draft.Resource.JobMemoryLimit=ResourcePolicy.GiB;config.Draft.Resource.PlanningBytes=ResourcePolicy.MinPlanningBytes;Store.Save(Store.FilePath("configuration.json"),config);
+            var config=LegacyConfiguration();config.Draft.Resource.JobMemoryLimit=ResourcePolicy.GiB;config.Draft.Resource.PlanningBytes=ResourcePolicy.MinPlanningBytes;Store.Save(Store.FilePath("configuration.json"),config);
             var healthy=Ipc.EnsureMonitorAsync().GetAwaiter().GetResult();Assert(healthy.Ok,healthy.Message);
             var item=Item() with{Budget=ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.MinPlanningBytes,Command=new(Environment.ProcessPath!,["--allocate-commit","2048"],"exe")};
             var reserved=Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item])).GetAwaiter().GetResult();Assert(reserved.Ok,reserved.Message);
@@ -163,7 +166,7 @@ internal static class RepairChecks
             Assert(memory.TryGetProperty("LimitReached",out var hit)&&hit.GetBoolean(),"receipt lost exact kernel refusal");
             Assert(memory.GetProperty("LimitBytes").GetUInt64()==ResourcePolicy.GiB,"runner raised cap");
             Assert(receipt.RootElement.GetProperty("Detail").GetString()!.Contains("内核"),"no actionable cause on receipt");
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         foreach(var fault in new[]{"MemoryWatchStart","MemoryWatchDrain"})
         Test("R07 notification failure preserves protected lifecycle "+fault,()=>
@@ -184,12 +187,13 @@ internal static class RepairChecks
         {
             var memory=new JobMemoryEvidence(2*ResourcePolicy.GiB,2*ResourcePolicy.GiB,true,123);
             var text=ExitDiagnostics.MemoryText(memory,sharedPool:true);
-            Assert(text.Contains("共享池内所有项")&&text.Contains("池内并发")&&!text.Contains("该项及工具子进程"),"shared peak mislabeled as one pane");
+            Assert(text.Contains("共享池内所有项")&&text.Contains("共享池峰值")&&!text.Contains("该项及工具子进程"),"shared peak mislabeled as one pane");
+            Assert(text.Contains("2048 MiB / 上限 2048 MiB")&&text.Contains("重新入队")&&!text.Contains("设置 → 资源")&&!text.Contains("调整池上限"),"legacy evidence lost or removed memory controls still recommended");
             Assert(ExitDiagnostics.MemoryText(memory with{LimitReached=false,NotificationError="notification unavailable"}).Contains("不能排除"),"missing event treated as evidence of no pressure");
         });
         Test("R07 undersized shared pool produces an advisory warning in practical mode",()=>
         {
-            var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=2*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.GiB};
+            var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=2*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.GiB};
             var sample=new MemorySnapshot(16*ResourcePolicy.GiB,12*ResourcePolicy.GiB,32*ResourcePolicy.GiB,24*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);var policy=ResourcePolicy.SnapshotFor(settings,sample.Total,sample.CommitLimit);var pool=Guid.NewGuid();
             var items=Enumerable.Range(0,3).Select(_=>new BudgetItem(Guid.NewGuid(),"agent",ResourcePolicy.GiB,2*ResourcePolicy.GiB,pool,2*ResourcePolicy.GiB)).ToArray();
             var decision=ResourcePolicy.Evaluate(sample,policy,[],items);Assert(decision.Kind==AdmissionKind.Allow&&decision.Advisory&&decision.Reason.Contains("共享池"),"pool undersizing lost its advisory warning");
@@ -214,8 +218,8 @@ internal static class RepairChecks
         });
         Test("R12 real reserve rejects capacity before creating any pool or authority",()=>
         {
-            var poolId=Guid.NewGuid();var settings=new ResourceSettings{Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=8*ResourcePolicy.GiB,JobMemoryLimit=ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.MinPlanningBytes};
-            var config=new Configuration();config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
+            var poolId=Guid.NewGuid();var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,PoolMemoryLimit=8*ResourcePolicy.GiB,JobMemoryLimit=ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.MinPlanningBytes};
+            var config=LegacyConfiguration();config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var book=new Ledger{Pools=[new(){Id=poolId,BatchId=Guid.NewGuid(),MemoryLimit=8*ResourcePolicy.GiB,PolicyHash=ResourcePolicy.PolicyHash(ResourcePolicy.SnapshotFor(settings,256*ResourcePolicy.GiB,512*ResourcePolicy.GiB))}]};
             for(var i=0;i<10;i++){var plan=Item(new string('x',480000)) with{PoolId=poolId,Budget=ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.MinPlanningBytes,Kind="git"};book.Entries.Add(new(){Plan=plan,Digest=Store.Digest(plan)});}
             using var monitor=Monitor(book);Set(monitor,"sample",new MemorySnapshot(256*ResourcePolicy.GiB,192*ResourcePolicy.GiB,512*ResourcePolicy.GiB,384*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow));
@@ -224,18 +228,18 @@ internal static class RepairChecks
             var freshPool=poolId;var planNew=Item(new string('y',480000)) with{PoolId=freshPool,Budget=ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.MinPlanningBytes};
             var before=JsonSerializer.Serialize(book,Store.Json);var denied=false;try{Call(monitor,"Handle",new Request("reserve",Guid.NewGuid(),[planNew]));}catch(IOException e){denied=e.Message.Contains("容量");}
             Assert(denied&&JsonSerializer.Serialize(book,Store.Json)==before,"overfull batch changed retained authority");Assert(Get<Dictionary<Guid,Job>>(monitor,"pools").Count==0,"capacity denial created a pool");
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         Test("R12 pooled publish failure rolls back observer ownership as well as ledger",()=>
         {
-            var config=new Configuration();config.Draft.Resource.Pool=ResourcePolicy.PoolShared;Store.Save(Store.FilePath("configuration.json"),config);
+            var config=LegacyConfiguration();config.Draft.Resource.Pool=ResourcePolicy.PoolShared;Store.Save(Store.FilePath("configuration.json"),config);
             using var monitor=Monitor();var path=Get<string>(monitor,"ledgerPath");Store.Save(path,new Ledger());
             var item=Item() with{PoolId=Guid.NewGuid()};var denied=false;
             using(var reader=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
                 try{Call(monitor,"Handle",new Request("reserve",Guid.NewGuid(),[item]));}catch(IOException e){denied=!e.Message.Contains("超时");}
             var book=Get<Ledger>(monitor,"ledger");Assert(denied&&book.Entries.Count==0&&book.Pools.Count==0,"failed pool publication left authority behind");
             Assert(Get<Dictionary<Guid,JobMemoryWatch>>(monitor,"poolWatches").Count==0,"failed pool publication leaked an observer");
-            Store.Save(Store.FilePath("configuration.json"),new Configuration());
+            Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
         });
         Test("F08 duplicate panes preserve the original receipt and runner identity",()=>
         {
@@ -371,6 +375,7 @@ internal static class RepairChecks
             var command=new CommandSpec(Environment.ProcessPath!,[script],"node-shim");
             var book=new TaskBook();var task=TaskBookOps.Create(book,"legacy Node",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
             var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
+            queued.Resource.Mode="practical"; // Arrange a queue frozen before unlimited defaults.
             var taskPath=Store.FilePath("tasks.json");Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);
             try
             {
@@ -389,6 +394,7 @@ internal static class RepairChecks
             var command=new CommandSpec(Environment.ProcessPath!,[script],"node-shim");var book=new TaskBook();
             var task=TaskBookOps.Create(book,"Node activation",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
             var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command));
+            queued.Resource.Mode="practical"; // The retained grant below still has its original cap.
             var plan=Item() with{Command=command,SourceSlotId=task.Id};
             var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State=phase=="begin"?"Pending":"Creating"};
             var ledger=new Ledger{BootId=Store.BootId(),Entries=[entry],TaskClaims=[new(queued.Id,plan.Id)]};
@@ -414,6 +420,7 @@ internal static class RepairChecks
                 var book=new TaskBook();var task=TaskBookOps.Create(book,"deferred",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
                 var plan=Item() with{SourceSlotId=task.Id,AgentId="codex"};
                 var queued=TaskBookOps.Enqueue(book,task.Id,plan.Command,AgentProbe.Fingerprint(plan.Command));
+                queued.Resource.Mode="practical";
                 TaskBookOps.SetDeferred(book,queued.Id,true);Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);
                 var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Pending"};
                 var ledger=phase=="begin"?new Ledger{BootId=Store.BootId(),Entries=[entry],TaskClaims=[new(queued.Id,plan.Id)]}:new Ledger{BootId=Store.BootId()};

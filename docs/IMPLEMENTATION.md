@@ -1781,3 +1781,15 @@ powershell -NoProfile -File scripts/test.ps1
 - 仍不能记为完成的外部事项：原始 revision 18／13 项任务数据没有可验证的恢复来源；物理混合 DPI、多屏移动、Narrator 与中文输入法人机验收未执行；真实模型推理及既有会话续接未验收。真实桌面 `D:\Desktop` 位于本会话可写根之外，入口仍指向旧包，本轮没有绕过权限或假称已安装。受测脚本可由用户在有该目录写权限的本机 PowerShell 中执行 `scripts/use-validated-preview.ps1 -PackageDirectory artifacts/preview-local-34306f7`，同时切换桌面和仓库入口并保留原始备份。不能只手写 selection 来绕过两入口原子更新。
 - 最后只读核对生产配置、任务本与控制账本：相对 04:12 UTC 的上次核对六个主／备路径均未再变化；配置主备仍匹配最初哈希，tasks 主备仍缺失，control 保留此前新增后的 **schema 4、23 条 Settled、0 claims、0 测试路径引用**。没有用旧哈希覆盖新增记录；`recovery/production-preservation-final.json` 记录实际边界。本版本继续作为技术预览交付。
 - 最终代码包为 `artifacts/preview-local-34306f7`：清单绑定已通过 CI 的干净提交 `34306f7`，**SourceDirty=false、20 个配套文件**，文件哈希、.NET 8 Desktop Runtime x64、生产无测试钩子和激活脚本 CheckOnly 均通过。该包实际 Terminal 三种 F12／Enter 情形 Passed=true；`production-34306f7-build.log`、`production-34306f7-pane.log` 与 `artifacts/production-pane-d16f26c5fb304a368385c8697792bd57/result.json`。后续提交只补充本文、计划与受测截图，不改变该包对应代码；包内 `Start-AgentLauncher.cmd` 可直接启动，旧包保留。真实桌面／仓库共享 selection 未切换，不把 CheckOnly 当作实际安装。
+
+## 115. 新本机 Agent 取消内存限制（2026-11-29，验证中）
+
+- 用户在实际 Omp 崩溃后明确要求取消内存保护。原 PID 24764 的原生分配日志记录约 30.45 MiB 分配失败，同一进程收到 Job 内存拒绝通知，峰值 2067 MiB / 2048 MiB，退出 0xC0000409；结论由日志与内核事件共同支持，不能仅凭退出码归因。
+- 新配置采用 schema 3 / `unlimited`；普通启动、快捷队列和明确重新入队生成无 Agent 内存上限、无共享内存池的计划。取消内存准入、Omp 自动工具守卫、自动工具并发注入及不限额任务的工作集回收。保留 CPU、六窗格上限、进程身份、目录/领取授权、托管停止和 Git 准备 1 GiB 限额。
+- 旧配置只在内存中迁移可编辑策略，保留旧数值；既有运行 Job、冻结队列和历史不热改。旧策略失败记录不再提供必然被策略校验拒绝的直接重试，而提示重新准备或入队。系统采样 Win32 异常只使遥测不可用，不退出监控器；不限额启动/停止仍可用，旧受限计划仍拒绝缺失采样。
+- 首轮原生 351/0；追加 CPU 提示断言后完整门禁的原生 352/0、历史同步 6/0、修复及停止 API 14/0 通过。首次完整门禁在新增运行时套件停下：三个通过，旧任务迁移夹具误用 practical + 25% CPU，而该历史模式根 Job 使用默认 35%；监控器因不一致退休，测试管道请求失败。夹具已改成旧 custom 25%，未放松运行时校验或断言。
+- 修正后定向运行时 **5/0，退出 0**：原始 Omp 参数无扩展/并发注入；旧共享池配置准备结果为 unlimited/0/0/无池；真实 Job 内存 flags=0、2180 MiB 提交分配成功、根 CPU 25%、精确身份停止；旧 2 GiB Job 与摘要保持；真实采样异常路径下新监控器仍可启动/停止不限额进程，旧受限启动拒绝且不留下授权。证据 `artifacts/AgentLauncher-tests-unlimited-second-afdd54823a794ade9ba62653b6afb38e/unlimited-memory-results.json`。
+- 入口脚本在桌面快捷方式已经准确指向仓库时复用原链接，只原子更新共享包选择并保留旧选择备份；不改写桌面。目标/参数/工作目录不符或存在中断 journal 时仍走完整原事务。独立入口 **13/0、227.929 秒**，覆盖锁定且逐字节不变的 Unicode 快捷方式、三类字段不符、崩溃恢复和回滚失败。证据 `artifacts/usage-merge-20261129/unlimited-entry.log`。
+- 原生故障回归、WPF、最终完整门禁、干净生产包、精确提交 CI、PR 合并与真实入口选择的最终结果继续补录；不继承旧版长稳为当前版通过。四种 Agent 保留，真实生产会话未被测试或发布流程停止。
+- 第二轮完整本机门禁原生 **352/0**，在旧共享池诊断断言停下：测试仍要求建议“池内并发”，与当前“重新入队使用不限额”操作提示冲突。保留池范围/数值断言，并新增不再引导已移除控件的断言后，修复专项 **37/0**。按原 gate 后续步骤继续，停止 API **14/0**、不限额运行时 **5/0**、本机边界/领取归档、任务停止 **9/0**、准入、启动队列、并行和真实 Terminal 六窗格通过；完整集成发现十二条遗留 RuntimeReviewChecks 夹具仍混用新默认配置和旧有上限计划，待明确历史策略复验。续跑不声明为完整脚本通过。
+- 本机 WPF 在修正 LocalOnly 重试夹具后，两个新隔离运行均 **17 项通过后受阻**：Shell_NotifyIcon 无法注册通知区域图标，窗口按既有规则保持打开，UX16 托盘断言失败。没有跳过或削弱该检查；后续资源窗口和完整 WPF 留待 hosted Windows 门禁。报告 `artifacts/usage-merge-20261129/unlimited-ui-validation.md`。隔离空项目页截图正常生成，不能替代完整验收。

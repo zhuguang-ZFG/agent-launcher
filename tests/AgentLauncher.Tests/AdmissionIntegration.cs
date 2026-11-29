@@ -27,17 +27,16 @@ internal static class AdmissionIntegration
         LaunchItem GitItem(string name,int position=1) => Item(name,position) with { Kind="git", Budget=ResourcePolicy.GitJobMemoryLimit, PlanningBytes=null };
 
         var total = 16 * ResourcePolicy.GiB;
-        var policy = ResourcePolicy.SnapshotFor(new ResourceSettings(), total, 32 * ResourcePolicy.GiB);
+        var policy = ResourcePolicy.SnapshotFor(new ResourceSettings { Mode = "practical" }, total, 32 * ResourcePolicy.GiB);
 
         Configuration Authority(ResourceSettings? resource = null, long revision = 3,int enabledCount=3)
         {
-            var config = new Configuration { SchemaVersion = 2 };
-            config.Draft.SchemaVersion = 2;
+            var config = new Configuration();
             config.Draft.Revision = revision;
             config.Draft.Project = cwd;
             config.Draft.DirectoryMode="shared";
             config.Draft.Slots=authoritySlots.Select((slot,index)=>{var copy=slot.Copy();copy.Enabled=index<enabledCount;return copy;}).ToList();
-            if (resource != null) config.Draft.Resource = resource;
+            config.Draft.Resource = resource ?? new ResourceSettings { Mode = "practical" };
             return config;
         }
         void SaveAuthority(ResourceSettings? resource = null, long revision = 3,int enabledCount=3) =>
@@ -276,8 +275,10 @@ internal static class AdmissionIntegration
                 var book = new TaskBook();
                 var practicalTask = TaskBookOps.Create(book, "frozen practical", cwd, "codex", profile, "", [], "shared", new ResourceSettings { Mode = "practical" }, 0);
                 var practicalQueue = TaskBookOps.Enqueue(book, practicalTask.Id, command, AgentProbe.Fingerprint(command));
+                practicalQueue.Resource = practicalTask.Resource!.Copy(); // Arrange the policy frozen by the old launcher.
                 var conservativeTask = TaskBookOps.Create(book, "frozen conservative", cwd, "codex", profile, "", [], "shared", new ResourceSettings { Mode = "conservative" }, 0);
                 var conservativeQueue = TaskBookOps.Enqueue(book, conservativeTask.Id, command, AgentProbe.Fingerprint(command));
+                conservativeQueue.Resource = conservativeTask.Resource!.Copy();
                 Store.Save(taskPath, book);
                 var fixture = Activator.CreateInstance(monitorType, true)!;
                 try

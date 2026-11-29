@@ -477,7 +477,7 @@ public partial class MainWindow
         { QueueStatusText.Text = "领取记录无法核对，尚未准备或预约：" + e.Message; return; }
         await RefreshAsync();
         cancellationToken.ThrowIfCancellationRequested();
-        if (status?.Ok != true || status.Memory is null) { QueueStatusText.Text = "监控状态不可用，队列暂不启动。"; return; }
+        if (status?.Ok != true) { QueueStatusText.Text = "监控状态不可用，队列暂不启动。"; return; }
         if (status.AdmissionHardBlockedReason is { Length: > 0 } blocked) { QueueStatusText.Text = "队列暂停：" + blocked; return; }
         if (book.Queue.Count == 0)
         {
@@ -563,8 +563,8 @@ public partial class MainWindow
         ResourcePolicySnapshot policy;
         try
         {
-            policy = ResourcePolicy.SnapshotFor(entry.Resource, status.Memory.Total, status.Memory.CommitLimit);
-            ResourcePolicy.ValidateSettings(entry.Resource, status.Memory.Total, status.Memory.CommitLimit);
+            policy = ResourcePolicy.SnapshotFor(entry.Resource, status.Memory?.Total??0, status.Memory?.CommitLimit??0);
+            ResourcePolicy.ValidateSettings(entry.Resource, status.Memory?.Total??0, status.Memory?.CommitLimit??0);
         }
         catch (Exception e) when (e is InvalidDataException or ArgumentException)
         {
@@ -574,11 +574,11 @@ public partial class MainWindow
         var forceIsolated = TaskBookOps.RequiresIsolatedWorkspace(entry);
         var pendingBudget = new BudgetItem(entry.Id, "agent", policy.PlanningBytes, policy.JobMemoryLimit,
             policy.PoolMode == ResourcePolicy.PoolShared ? entry.Id : null,
-            policy.PoolMode == ResourcePolicy.PoolShared ? policy.PoolMemoryLimit : null);
+            policy.PoolMode == ResourcePolicy.PoolShared ? policy.PoolMemoryLimit : null, Unlimited:policy.Mode==ResourcePolicy.UnlimitedMode);
         BudgetItem[] requested = forceIsolated
             ? [pendingBudget, new(Guid.Empty, "git", policy.GitPlanningBytes, policy.GitJobMemoryLimit)] : [pendingBudget];
         var reserved = ResourcePolicy.ReservedFor(status);
-        var admission = ResourcePolicy.Evaluate(status.Memory, policy, reserved, requested);
+        var admission = ResourcePolicy.Evaluate(status.Memory??MissingResourceSample(), policy, reserved, requested);
         if (admission.Kind == AdmissionKind.Deny) { await HoldEntryAsync(entry, "资源不足：" + admission.Reason); return; }
 
         var draft = new Draft
@@ -621,12 +621,12 @@ public partial class MainWindow
         cancellationToken.ThrowIfCancellationRequested();
         await RefreshAsync();
         cancellationToken.ThrowIfCancellationRequested();
-        if (status?.Ok != true || status.Memory is null || status.AdmissionHardBlockedReason is { Length: > 0 })
+        if (status?.Ok != true || status.AdmissionHardBlockedReason is { Length: > 0 })
         { await HoldEntryAsync(entry, status?.AdmissionHardBlockedReason ?? "准备后监控状态不可用，等待重新核验。"); return; }
         if (status.AdmissionPressure && string.Equals(entry.Resource.Mode, "conservative", StringComparison.Ordinal))
         { await HoldEntryAsync(entry, PressureMessage); return; }
         reserved = ResourcePolicy.ReservedFor(status);
-        admission = ResourcePolicy.Evaluate(status.Memory, policy, reserved, [ResourcePolicy.BudgetOf(plan, plan.PoolId is null ? null : policy.PoolMemoryLimit)]);
+        admission = ResourcePolicy.Evaluate(status.Memory??MissingResourceSample(), policy, reserved, [ResourcePolicy.BudgetOf(plan, plan.PoolId is null ? null : policy.PoolMemoryLimit)]);
         if (admission.Kind == AdmissionKind.Deny) { await HoldEntryAsync(entry, "资源不足：" + admission.Reason); return; }
 
         Response reserve;

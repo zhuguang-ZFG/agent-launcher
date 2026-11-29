@@ -8,6 +8,22 @@ internal static class TaskChecks
 {
     public static void Run(Action<string, Action> test, string temp)
     {
+        test("ACC-U08 reenqueuing a legacy task removes its cap without rewriting frozen history", () =>
+        {
+            var book = new TaskBook();
+            var settings = new ResourceSettings { Mode = "conservative", CpuRate = 2500,
+                Pool = ResourcePolicy.PoolShared, PoolMemoryLimit = 4 * ResourcePolicy.GiB };
+            var task = TaskBookOps.Create(book, "legacy", temp, "omp", new(), "", [], "shared", settings, 0);
+            var before = JsonSerializer.Serialize(task);
+            var frozen = new QueueEntry { Resource = settings.Copy() };
+            var frozenBefore = JsonSerializer.Serialize(frozen);
+            var entry = TaskBookOps.Enqueue(book, task.Id, new("agent.exe", [], "exe"), new string('A', 64));
+            var policy = ResourcePolicy.SnapshotFor(entry.Resource, 0, 0);
+            Assert(policy.Mode == ResourcePolicy.UnlimitedMode && policy.JobMemoryLimit == 0 && policy.PlanningBytes == 0
+                && policy.PoolMode == ResourcePolicy.PoolIndependent && policy.CpuRate == 2500, "new execution restored legacy memory limits or changed CPU");
+            Assert(before == JsonSerializer.Serialize(task) && frozenBefore == JsonSerializer.Serialize(frozen), "new enqueue rewrote historical execution authority");
+        });
+
         test("CR-N02 missing task primary preserves backup and refuses both load and update", () =>
         {
             var path = Path.Combine(temp, "lost-tasks.json");

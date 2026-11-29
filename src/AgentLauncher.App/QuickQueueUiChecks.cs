@@ -16,6 +16,7 @@ public partial class MainWindow
         var priorConfig = config;
         var priorBook = taskStore.Load();
         var priorSample = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE");
+        var priorImportedCheck=quickQueueImportedForChecks;
         var project = Path.Combine(Store.Root, "quick queue snapshot");
         Directory.CreateDirectory(project);
         var marker = Path.Combine(project, "unexpected-agent.txt");
@@ -36,6 +37,13 @@ public partial class MainWindow
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", "1");
         Store.Save(taskStore.FilePath, new TaskBook());
         Store.Save(configPath, config);
+        quickQueueImportedForChecks=async ids=>
+        {
+            var importedBook=taskStore.Load();var importedEntries=importedBook.Queue.Where(entry=>ids.Contains(entry.TaskId)).ToArray();
+            check("QQ new imports use unlimited memory before explicit legacy fixture restoration",importedEntries.Length==2&&importedEntries.All(entry=>entry.Resource.Mode==ResourcePolicy.UnlimitedMode&&ResourcePolicy.SnapshotFor(entry.Resource,16*ResourcePolicy.GiB,32*ResourcePolicy.GiB).JobMemoryLimit==0));
+            // Exercise compatibility with an already frozen old queue. New imports above must remain unlimited.
+            await UpdateTasksAsync(book=>{foreach(var entry in book.Queue.Where(entry=>ids.Contains(entry.TaskId))){entry.Resource=resource.Copy();entry.Resource.Pool=ResourcePolicy.PoolIndependent;entry.Resource.PoolMemoryLimit=null;}},"旧队列夹具保存失败");
+        };
         try
         {
             await LoadTasksAsync();
@@ -63,7 +71,7 @@ public partial class MainWindow
                 FormWindow? dialog = null;
                 for (var i = 0; i < 100 && dialog is null; i++)
                 {
-                    dialog = OwnedWindows.OfType<FormWindow>().FirstOrDefault(window => window.IsVisible && window.Title == "按资源依次启动");
+                    dialog = OwnedWindows.OfType<FormWindow>().FirstOrDefault(window => window.IsVisible && window.Title == "依次启动");
                     if (dialog is null) await Task.Delay(25);
                 }
                 if (dialog is null) throw new IOException("Quick queue confirmation did not open: " + ErrorText.Text);
@@ -81,10 +89,10 @@ public partial class MainWindow
             var queued = taskStore.Load();
             check("QQ double click imports each enabled slot exactly once", queued.Tasks.Count == 2 && queued.Queue.Count == 2 && queued.MaxRunning == 1
                 && queued.Queue.Select(entry => queued.Tasks.Single(task => task.Id == entry.TaskId).QuickLaunch!.Position).SequenceEqual([1, 3]));
-            check("QQ queued profiles freeze raw arguments and resources without changing quick settings", queued.Tasks.All(task => task.Profile.Arguments.SequenceEqual(args)
-                && task.Resource is { Pool: ResourcePolicy.PoolIndependent } budget && budget.PlanningBytes == 8 * ResourcePolicy.GiB && budget.JobMemoryLimit == 8 * ResourcePolicy.GiB)
+            check("QQ queued profiles keep raw arguments and disable inherited memory protection without changing quick settings", queued.Tasks.All(task => task.Profile.Arguments.SequenceEqual(args)
+                && task.Resource is { Mode:ResourcePolicy.UnlimitedMode,Pool: ResourcePolicy.PoolIndependent } budget && ResourcePolicy.SnapshotFor(budget,16*ResourcePolicy.GiB,32*ResourcePolicy.GiB).JobMemoryLimit==0)
                 && JsonSerializer.Serialize(config.Draft, Store.Json) == original);
-            check("QQ denied preflight leaves every task waiting without preparation or Agent creation", queued.Attempts.Count == 0 && !File.Exists(marker)
+            check("QQ explicitly retained legacy preflight leaves every task waiting without preparation or Agent creation", queued.Attempts.Count == 0 && !File.Exists(marker)
                 && preparations.SequenceEqual(Directory.Exists(Store.FilePath("preparations")) ? Directory.GetFiles(Store.FilePath("preparations")).Order().ToArray() : []));
             var accepted = File.ReadAllText(taskStore.FilePath);
             await AnswerAsync(true);
@@ -120,6 +128,7 @@ public partial class MainWindow
         finally
         {
             queueEnabled = false;
+            quickQueueImportedForChecks=priorImportedCheck;
             taskTimer.Stop();
             queueCancellation?.Cancel();
             await queuePumpTask;

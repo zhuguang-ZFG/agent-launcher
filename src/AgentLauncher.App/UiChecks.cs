@@ -155,7 +155,7 @@ public partial class MainWindow
         var primaryAfter=System.IO.File.Exists(configPath)?System.IO.File.ReadAllBytes(configPath):null;
         Check("rejected restore leaves primary untouched",(primaryBefore==null)==(primaryAfter==null)&&(primaryBefore==null||primaryAfter!.SequenceEqual(primaryBefore)));
         System.IO.File.Delete(configPath+".bak");ErrorText.Text="";
-        var legalBackup=new Configuration();
+        var legalBackup=new Configuration{SchemaVersion=2};legalBackup.Draft.SchemaVersion=2;legalBackup.Draft.Resource.Mode="practical";
         legalBackup.Draft.Project="restored-v2";
         legalBackup.LastEdited=legalBackup.Draft.Copy();
         Store.Save(configPath+".bak",legalBackup);
@@ -165,7 +165,7 @@ public partial class MainWindow
         {
             RestoreBackupClick(this,new RoutedEventArgs());
             for(var i=0;i<50&&SaveStatus.Text!="已从备份恢复";i++)await Task.Delay(100);
-            Check("legal schema 2 backup restores without modal dialog",confirmCalls==1&&!readOnly&&config.Draft.Project=="restored-v2"&&SaveStatus.Text=="已从备份恢复"&&RestoreBackupButton.Visibility==Visibility.Collapsed);
+            Check("legal schema 2 backup restores and migrates without modal dialog",confirmCalls==1&&!readOnly&&config.Draft.Project=="restored-v2"&&config.SchemaVersion==ConfigurationCompatibility.CurrentSchemaVersion&&config.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode&&SaveStatus.Text=="已从备份恢复"&&RestoreBackupButton.Visibility==Visibility.Collapsed);
         }
         finally{TestConfirm=null;}
         System.IO.File.Delete(configPath+".bak");ErrorText.Text="";
@@ -297,11 +297,11 @@ public partial class MainWindow
         var moreItems=ReviewMenuItems(moreCommand?.ContextMenu).Select(item=>item.Header as string).ToArray();
         Check("narrow overflow exposes rail commands",moreItems.Contains("工作目录")&&moreItems.Contains("资源设置")&&!moreItems.Contains("远程主机（VPS）")&&moreItems.Contains("恢复与诊断")&&moreItems.Contains("运行历史与导出")&&moreItems.Contains("恢复备份"));
         Check("R42 more menu has no remote host management",!moreItems.Contains("远程主机（VPS）"));
-        // Reserve admission depends on real free memory, which is environment-dependent; restart the monitor under the sanctioned FAKE_SAMPLE hook for determinism, then restore real sampling for the final health check.
+        // Keep telemetry deterministic while exercising the submission lifecycle, then restore real sampling for the final health check.
         var realMonitor=Store.Read<int>(Store.FilePath("monitor-pid.json"));if(realMonitor>0){try{using var m=Process.GetProcessById(realMonitor);m.Kill();m.WaitForExit(5000);}catch(ArgumentException){}}
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");
         await RefreshAsync();Check("fake-sample monitor healthy",status is{Ok:true});
-        var gateItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"ui-gate",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new(Commands.FindExe("node.exe")!,["-e","setTimeout(()=>{},1500)"],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+        var gateItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"ui-gate",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new(Commands.FindExe("node.exe")!,["-e","setTimeout(()=>{},1500)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"codex");
         var gateReserve=await Ipc.ReserveWithCleanupAsync([gateItem]);Check("gate reserve admitted ("+gateReserve.Message+")",gateReserve.Ok);
         submittedAttempts=[gateItem.Id];submittedRevision=config.Draft.Revision;
         await RefreshAsync();

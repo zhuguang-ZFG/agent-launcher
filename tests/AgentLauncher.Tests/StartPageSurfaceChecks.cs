@@ -30,7 +30,7 @@ internal static class StartPageSurfaceChecks
             Assert(StartPageSurface.DisabledReason(true, 0) == "勾选要运行的项目", "agents");
             Assert(StartPageSurface.DisabledReason(true, 2) == "", "ready");
             Assert(StartPageSurface.SelectionLine(3) == "已选 3 / 最多 " + WorkbenchLayout.MaxPanes, "selection");
-            Assert(StartPageSurface.CapacityLine(2) == "按当前测量，大约还可再开 2 个", "remaining");
+            Assert(StartPageSurface.CapacityLine(2) == "还可再开 2 个", "remaining");
             Assert(StartPageSurface.CapacityLine(null) == "暂不清楚", "unknown");
             Assert(StartPageSurface.CheckingCapacity == "正在检查", "checking");
             Assert(StartPageSurface.PartialLaunchLine(4, 2, "内存不足") == "当前运行 4 / 最多 " + WorkbenchLayout.MaxPanes + "，还差 2，因为内存不足", "partial");

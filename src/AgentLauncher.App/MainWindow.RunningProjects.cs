@@ -64,7 +64,7 @@ public partial class MainWindow
             : entries.Length == 0 ? $"状态待确认的项目 · {unconfirmed.Length} 个" : $"运行与待确认 · {entries.Length + unconfirmed.Length} 个";
         var hint = unconfirmed.Length > 0 ? "状态待确认的项目保留占用，请先查看原终端或点击「核对状态」。"
             : "已运行的项目不会重复启动。退出 Agent 后才释放资源。";
-        RunningProjectsHint.Text = status?.Memory is { } memory ? $"电脑可用内存 {GiB(memory.Available)} GiB · " + hint : hint;
+        RunningProjectsHint.Text = status?.Memory is { } memory&&ResourcePolicy.IsSampleValid(memory) ? $"电脑可用内存 {GiB(memory.Available)} GiB · " + hint : "内存读数暂不可用 · "+hint;
         var signature = string.Join("|", entries.Select(entry => $"{entry.Plan.Id}:{entry.State}:{entry.Detail}:{ToolRecovery.CanOffer(entry)}"))
             + "|unknown:" + string.Join("|",unconfirmed.Select(item => $"{item.Slot.Id}:{item.Run!.AttemptId}:{item.Slot.AgentId}:{ProjectDirectory(config.Draft,item.Slot)}"));
         if (signature == runningProjectsSignature && RunningProjectsList.Children.Count == entries.Length + unconfirmed.Length) return;

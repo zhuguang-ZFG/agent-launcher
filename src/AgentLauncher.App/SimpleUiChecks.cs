@@ -36,14 +36,11 @@ public partial class MainWindow
             check("ACC-U04 advanced configuration starts collapsed", (LaunchOptionsExpander.Visibility == Visibility.Collapsed || !LaunchOptionsExpander.IsVisible) && (ConfigurationToolsExpander.Visibility == Visibility.Collapsed || !ConfigurationToolsExpander.IsVisible) && (SessionExpander.Visibility == Visibility.Collapsed || !SessionExpander.IsVisible));
             var more = ReviewFind<Button>(this).First(button => Equals(button.Content, "更多") && button.IsVisible);
             var moreHeaders = ReviewMenuItems(more.ContextMenu).Select(item => item.Header as string).ToArray();
-            check("ACC-U04 low Omp and Qoder budgets have a direct repair action", moreHeaders.Contains("长任务资源") && LongTaskButton.IsEnabled);
-            var oldResource = config.Draft.Resource;var oldRevision = config.Draft.Revision;
-            readOnly = true;UpdateSimpleStatus();
-            check("ACC-U04 read-only cannot apply long-task settings", !LongTaskButton.IsEnabled && !ApplyLongTaskResources(sample) && config.Draft.Revision == oldRevision);
-            readOnly = false;
-            check("ACC-U04 one-click profile changes only future draft budgets", ApplyLongTaskResources(sample) && config.Draft.Resource.JobMemoryLimit == 4 * ResourcePolicy.GiB && oldResource.JobMemoryLimit == 2 * ResourcePolicy.GiB && JsonSerializer.Serialize(taskBook, Store.Json) == tasksBefore);
-            await saveTask;await commandCheckTask;
-            check("ACC-U04 applied profile persists and hides low-limit advice", SaveHealthy && Store.Read<Configuration>(configPath)!.Draft.Resource.JobMemoryLimit == 4 * ResourcePolicy.GiB && LongTaskNotice.Visibility == Visibility.Collapsed);
+            check("ACC-U04 default UI observes memory and has no cap expansion action", config.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode && !moreHeaders.Contains("长任务资源") && FindName("LongTaskNotice") is null && RailResourceText.Text.Contains("内存不限额") && SlotCostText(config.Draft.Slots[0]).Contains("内存不限额"));
+            var oldRevision=config.Draft.Revision;readOnly=true;UpdateSimpleStatus();
+            check("ACC-U04 observation status does not mutate read-only configuration or task history",config.Draft.Revision==oldRevision&&JsonSerializer.Serialize(taskBook,Store.Json)==tasksBefore);
+            readOnly=false;QueueSave();await saveTask;await commandCheckTask;
+            check("ACC-U04 persisted default remains memory unlimited",SaveHealthy&&Store.Read<Configuration>(configPath)!.Draft.Resource.Mode==ResourcePolicy.UnlimitedMode);
             var firstSlot = config.Draft.Slots[0];var secondBefore = JsonSerializer.Serialize(config.Draft.Slots[1], Store.Json);
             var projectBefore = config.Draft.Project;
             firstSlot.RequiresDirectory = true;
@@ -127,9 +124,17 @@ public partial class MainWindow
             status = new(true, "low-memory-ui", [], sample with { Available = ResourcePolicy.GiB, At = DateTimeOffset.UtcNow });
             previewOnly = false;
             Render();QueueSave();await saveTask;await commandCheckTask;UpdateLaunch();
-            check("ACC-U06 practical low memory keeps launch available with an advisory hint", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("实用模式不拦截") && !LaunchHint.Text.Contains("等待资源后启动"));
+            check("ACC-U06 unlimited low memory keeps immediate launch available without memory waiting", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && !LaunchHint.Text.Contains("等待资源") && RailResourceText.Text.Contains("内存不限额"));
+            foreach(var unavailable in new MemorySnapshot?[]{null,MissingResourceSample(),sample with{At=DateTimeOffset.UtcNow.AddMinutes(-1)}})
+            {
+                status=new(true,"telemetry unavailable",[],unavailable);RenderRailResource();UpdateLaunch();
+                check("ACC-U06 unavailable memory telemetry remains observable and does not block unlimited launch",LaunchButton.IsEnabled&&RailResourceText.Text.Contains("读数暂不可用")&&RemainingCapacity(1) is not null);
+            }
+            status=new(false,"authority unavailable",[],sample);UpdateLaunch();
+            check("ACC-U06 unlimited mode still blocks an unavailable monitor",!LaunchButton.IsEnabled);
+            status=new(true,"low-memory-ui",[],sample with{Available=ResourcePolicy.GiB,At=DateTimeOffset.UtcNow});
             config.Draft.Resource = new() { Mode = "conservative" };UpdateLaunch();
-            check("ACC-U06 conservative low memory still blocks launch and offers the waiting queue", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("按资源依次启动") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
+            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("依次启动") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
             config.Draft.Resource = new ResourceSettings();
             status = new(true, "recovered-memory-ui", [], sample with { At = DateTimeOffset.UtcNow });UpdateLaunch();
             check("ACC-U06 recovered memory restores immediate launch", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed);

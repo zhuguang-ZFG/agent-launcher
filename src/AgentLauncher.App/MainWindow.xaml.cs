@@ -656,22 +656,22 @@ public partial class MainWindow : Window
     }
     private static AdmissionDecision DecideAdmission(Draft draft,MemorySnapshot? memory,IEnumerable<ControlEntry>? entries,bool includeGitPreparation=false,IReadOnlyList<BudgetItem>? budgets=null)
     {
-        if(memory is null)return new(AdmissionKind.Deny,"等待资源检测",0,0,0,0,0,0,0,false);
+        memory??=MissingResourceSample();
         var settings=draft.Resource??new ResourceSettings();
         var policy=ResourcePolicy.SnapshotFor(settings,memory.Total,memory.CommitLimit);
         var reserved=budgets?.ToList()??(entries??[]).Where(e=>!Store.IsTerminal(e)&&!IsRemotePlan(e.Plan)).Select(e=>ResourcePolicy.BudgetOf(e.Plan,e.PoolMemoryLimit)).ToList();
         // One prepared batch shares one pool, exactly as WorkspacePreparer builds it; charging every slot on its own would bill a
         // shared pool once per slot and disable the launch button the monitor would allow.
-        var poolId=ResourcePolicy.PoolModeOf(settings)==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
-        var poolLimit=poolId is null?(ulong?)null:ResourcePolicy.PoolLimitOf(settings);
+        var poolId=policy.PoolMode==ResourcePolicy.PoolShared?Guid.NewGuid():(Guid?)null;
+        var poolLimit=poolId is null?(ulong?)null:policy.PoolMemoryLimit;
         // Retained remote configuration cannot consume a local launch budget.
         var localSlots=draft.Slots.Where(s=>s.Enabled&&!IsRemoteSlot(s)).ToList();
-        var requested=localSlots.Select(s=>new BudgetItem(s.Id,"agent",settings.PlanningBytes,settings.JobMemoryLimit,poolId,poolLimit)).ToList();
+        var requested=localSlots.Select(s=>new BudgetItem(s.Id,"agent",policy.PlanningBytes,policy.JobMemoryLimit,poolId,poolLimit,Unlimited:policy.Mode==ResourcePolicy.UnlimitedMode)).ToList();
         if(includeGitPreparation)
         {
             var enabled=localSlots.Select(s=>PhysicalDirectory.Resolve(string.IsNullOrWhiteSpace(s.Directory)?draft.Project:s.Directory).Key).ToList();
             if(draft.DirectoryMode=="isolated"&&enabled.GroupBy(key=>key,StringComparer.OrdinalIgnoreCase).Any(g=>g.Count()>1))
-                requested.Add(new BudgetItem(Guid.Empty,"git",ResourcePolicy.DefaultGitPlanningBytes,ResourcePolicy.GitJobMemoryLimit));
+                requested.Add(new BudgetItem(Guid.Empty,"git",policy.GitPlanningBytes,policy.GitJobMemoryLimit));
         }
         return ResourcePolicy.Evaluate(memory,policy,reserved,requested);
     }
@@ -691,9 +691,9 @@ public partial class MainWindow : Window
         var entries=status?.Entries??[];var signature=string.Join("|",entries.Select(e=>$"{e.Plan.Id}:{e.State}:{e.Detail}:{(e.State=="Pending"&&DateTimeOffset.UtcNow-e.Created>TimeSpan.FromSeconds(10))}:{(e.State=="Settled"&&e.Plan.Kind=="agent"&&FindLinkedRun(e.Plan.Id)!=null)}"));
         var blockedTools=entries.Count(ToolRecovery.CanOffer);
         SessionHeading.Text=blockedTools>0?$"运行记录 · {blockedTools} 项内存检查待核对":"运行记录";
-        var retryable=taskBook is null?[]:entries.Where(e=>e.State is "FailedBeforeStart" or "Revoked")
+        var retryable=taskBook is null?[]:entries.Where(e=>e.State is "FailedBeforeStart" or "Revoked").Where(RetryUsesCurrentResourcePolicy)
             .Where(e=>retryableAttempts.Contains(e.Plan.Id)&&AttemptIdentity.CanRetryOutsideQueue(e.Plan,entries.Select(entry=>entry.Plan),taskBook)).Select(e=>e.Plan.Id).ToHashSet();
-        signature+="|retry:"+string.Join(",",retryable);
+        signature+="|retry:"+string.Join(",",retryable)+"|resource:"+config.Draft.Resource.Mode;
         if(signature==sessionSignature&&(Sessions.Children.Count>0||ActiveSessions.Children.Count>0))return;sessionSignature=signature;Sessions.Children.Clear();ActiveSessions.Children.Clear();
         var agents=entries.Where(e=>e.Plan.Kind=="agent").OrderByDescending(e=>e.Created).ToArray();
         var history=agents.Where(Store.IsTerminal).Take(12).ToHashSet();
@@ -740,7 +740,7 @@ public partial class MainWindow : Window
                 {
                     var retry=new Button{Content="仅重试此项",HorizontalAlignment=HorizontalAlignment.Left};AutomationProperties.SetName(retry,$"仅重试此项 {e.Plan.Name}");retry.Click+=async(_,_)=>await GuardAsync(()=>RetrySessionAsync(e.Plan.Id));row.Children.Add(retry);
                 }
-                else row.Children.Add(new TextBlock{Text="请从任务卡重新入队；来源无法核对时先检查任务记录。",TextWrapping=TextWrapping.Wrap});
+                else row.Children.Add(new TextBlock{Text=!RetryUsesCurrentResourcePolicy(e)?RetryResourceChangedMessage:"请从任务卡重新入队；来源无法核对时先检查任务记录。",TextWrapping=TextWrapping.Wrap});
             }
             if(!Store.IsTerminal(e))ActiveSessions.Children.Add(row);else Sessions.Children.Add(row);
         }
@@ -835,16 +835,20 @@ public partial class MainWindow : Window
     }
     private (ResourcePolicySnapshot Policy,string Hash,string Digest,long Revision,Guid[] Slots) ReservationBindings(LaunchItem[] items)
     {
-        var memory=status?.Memory??throw new IOException("资源不可用");
+        var memory=status?.Memory??MissingResourceSample();
         var settings=config.Draft.Resource??new ResourceSettings();
         var policy=ResourcePolicy.SnapshotFor(settings,memory.Total,memory.CommitLimit);
         ResourcePolicy.ValidateSettings(settings,memory.Total,memory.CommitLimit);
         var slots=items.All(i=>i.Kind=="git")||items.Any(i=>i.RetryOf!=null)?config.Draft.Slots.Where(s=>s.Enabled).Select(s=>s.Id).ToArray():items.Select(i=>i.SourceSlotId??throw new IOException("旧启动记录缺少稳定槽身份，请从配置重新启动。")).ToArray();
         return (policy,ResourcePolicy.PolicyHash(policy),ResourcePolicy.PlanDigest(items),config.Draft.Revision,slots);
     }
+    private const string RetryResourceChangedMessage="该记录使用旧资源设置，请回到项目重新准备并启动；任务队列中的记录请从任务卡重新入队。原记录保留。";
+    private bool RetryUsesCurrentResourcePolicy(ControlEntry entry)=>(entry.Mode??entry.Plan.ResourceMode??"practical")==config.Draft.Resource.Mode;
     private Task RetrySessionAsync(Guid id)
     {
         if(closeRequested||busy||queuePumping||launchFinalizing||launchCancellation!=null||!cancelTask.IsCompleted||readOnly||submittedAttempts.Length>0)return Task.CompletedTask;
+        if(status?.Entries?.SingleOrDefault(entry=>entry.Plan.Id==id) is {} previous&&!RetryUsesCurrentResourcePolicy(previous))
+        {ErrorText.Text=RetryResourceChangedMessage;return Task.CompletedTask;}
         return launchTask=RetrySessionCoreAsync(id);
     }
     private async Task RetrySessionCoreAsync(Guid id)
@@ -853,10 +857,11 @@ public partial class MainWindow : Window
         try
         {
             await saveTask;if(!SaveHealthy)throw new IOException("请先解决配置保存失败或等待保存完成。");
-            var terminal=await ResolveLaunchTerminalAsync(launchCancellation.Token);
             var current=await Ipc.SendAsync(new("status",Guid.NewGuid()));if(!current.Ok)throw new IOException(current.Message);
             var previous=current.Entries?.SingleOrDefault(e=>e.Plan.Id==id)??throw new IOException("记录已变化，请重新核对。");
             if(previous.State is not ("FailedBeforeStart" or "Revoked"))throw new IOException("不能证明此项未运行，已阻止重复提交。");
+            if(!RetryUsesCurrentResourcePolicy(previous))throw new IOException(RetryResourceChangedMessage);
+            var terminal=await ResolveLaunchTerminalAsync(launchCancellation.Token);
             var retryBook=await Task.Run(taskStore.Load);
             var retryAllowed=await Task.Run(()=>
             {
@@ -912,7 +917,7 @@ public partial class MainWindow : Window
             var admissionBlocked=status?.AdmissionHardBlockedReason;if(!string.IsNullOrWhiteSpace(admissionBlocked))throw new IOException(admissionBlocked);
             // A pressure latch only stops a conservative launch; practical/custom launches stay advisory and are re-authorized by the monitor.
             if(status?.AdmissionPressure==true&&LaunchesConservatively)throw new IOException(PressureMessage);
-            var admission=DecideAdmission(draft,status?.Memory??throw new IOException("资源不可用"),status?.Entries,includeGitPreparation:true,budgets:status?.Budgets);if(admission.Kind==AdmissionKind.Deny)throw new IOException(admission.Reason);
+            var admission=DecideAdmission(draft,status?.Memory,status?.Entries,includeGitPreparation:true,budgets:status?.Budgets);if(admission.Kind==AdmissionKind.Deny)throw new IOException(admission.Reason);
             ProgressText.Text="正在核对命令和工作目录…";
             // Active agent workspaces are the monitor's own reserve precondition; checking them here keeps an occupied destination from leaving a worktree and branch behind.
             var activeWorkspaces=status?.Entries?.Where(x=>!Store.IsTerminal(x)&&x.Plan.Kind=="agent"&&!IsRemotePlan(x.Plan)).Select(x=>x.Plan.Workspace).ToArray()??[];

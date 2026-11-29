@@ -10,7 +10,7 @@ internal static class TaskStopChecks
         AgentLauncher.Tests.TestIsolation.Require();
         if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")!="1")throw new IOException("Stop checks require a fake sample.");
         Directory.CreateDirectory(Store.Root);var cwd=Store.FilePath("stop-cwd");Directory.CreateDirectory(cwd);
-        var config=new Configuration();config.Draft.Project=cwd;Store.Save(Store.FilePath("configuration.json"),config);
+        var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";Store.Save(Store.FilePath("configuration.json"),config);
         SshAgent.PreferGitSshTools();var oldPath=Environment.GetEnvironmentVariable("PATH");
         Environment.SetEnvironmentVariable("PATH",AppContext.BaseDirectory+Path.PathSeparator+oldPath);
         var workers=new List<Process>();var plans=new List<LaunchItem>();var results=new List<object>();var failures=0;

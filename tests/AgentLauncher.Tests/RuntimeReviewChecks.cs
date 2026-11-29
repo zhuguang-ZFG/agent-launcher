@@ -48,15 +48,23 @@ internal static class RuntimeReviewChecks
 
     private static void Assert(bool value,string message){if(!value)throw new Exception(message);}
 
+    // These regressions exercise existing capped grants and queue claims, independent of the new-launch default.
+    private static Configuration LegacyConfiguration(string project)
+    {
+        var config=new Configuration();config.Draft.Project=project;config.Draft.DirectoryMode="shared";config.Draft.Resource.Mode="practical";
+        return config;
+    }
+
     private static (QueueEntry Entry, LaunchItem Plan, ResourcePolicySnapshot Policy) PendingTask(string root)
     {
         var project=Path.Combine(root,"shared-project");Directory.CreateDirectory(project);
         var command=new CommandSpec(Environment.ProcessPath!,["--hold","1"],"exe");
         var book=new TaskBook { MaxRunning=2 };
-        var task=TaskBookOps.Create(book,"claim race",project,"codex",new AgentProfile{Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new ResourceSettings(),0);
+        var task=TaskBookOps.Create(book,"claim race",project,"codex",new AgentProfile{Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new ResourceSettings{Mode="practical"},0);
         var entry=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
+        entry.Resource.Mode="practical"; // Model an already-frozen legacy queue entry.
         Store.Save(Path.Combine(root,"tasks.json"),book);
-        Store.Save(Path.Combine(root,"configuration.json"),new Configuration());
+        Store.Save(Path.Combine(root,"configuration.json"),LegacyConfiguration(project));
         var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"claim race",project,PhysicalDirectory.Workspace(project),true,command,
             entry.Resource.JobMemoryLimit,PlanningBytes:entry.Resource.PlanningBytes,ResourceMode:entry.Resource.Mode,SourceSlotId:task.Id,AgentId:task.AgentId);
         var sample=FreshSample();
@@ -289,7 +297,7 @@ internal static class RuntimeReviewChecks
     private static async Task FutureMemoryAsync(string cwd)
     {
         using var monitor=await OwnedMonitor.StartAsync(cwd);
-        var config=new Configuration();config.Draft.Project=cwd;config.Draft.DirectoryMode="shared";
+        var config=LegacyConfiguration(cwd);
         foreach(var slot in config.Draft.Slots)slot.Enabled=false;config.Draft.Slots[0].Enabled=true;
         Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
         LaunchItem Plan(int slot,ulong budget,string[] arguments)=>new(Guid.NewGuid(),Guid.NewGuid(),slot+1,"memory-fixture",cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,arguments,"exe"),budget,SourceSlotId:config.Draft.Slots[slot].Id,AgentId:config.Draft.Slots[slot].AgentId);
@@ -322,7 +330,7 @@ internal static class RuntimeReviewChecks
     private static async Task NativeSamplingAsync(string cwd)
     {
         using var monitor=await OwnedMonitor.StartAsync(cwd,fakeSample:false);
-        var config=new Configuration();config.Draft.Project=cwd;config.Draft.DirectoryMode="shared";
+        var config=LegacyConfiguration(cwd);
         foreach(var slot in config.Draft.Slots)slot.Enabled=true;
         Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
         var batch=Guid.NewGuid();
@@ -546,7 +554,7 @@ internal static class RuntimeReviewChecks
     private static Task PressureReasonAsync(string cwd)
     {
         var root=OwnedRoot(cwd);var configPath=Path.Combine(root,"configuration.json");
-        var config=new Configuration();config.Draft.Project=cwd;config.Draft.DirectoryMode="shared";
+        var config=LegacyConfiguration(cwd);
         using var probe=new MonitorProbe(new Ledger(),FreshSample(),Path.Combine(root,"control.json"));
         var tracker=(PressureTracker)probe.Get("pressureTracker")!;
         var high=FreshSample() with{CpuPercent=85};
@@ -570,7 +578,7 @@ internal static class RuntimeReviewChecks
     {
         using var monitor=await OwnedMonitor.StartAsync(cwd);
         var configPath=Path.Combine(monitor.Root,"configuration.json");
-        Store.Save(configPath,new Configuration());
+        Store.Save(configPath,LegacyConfiguration(cwd));
         await using var client=new NamedPipeClientStream(".",OwnedMonitor.PipeFor(monitor.Root),PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8));
         await client.ConnectAsync(deadline.Token);
@@ -682,7 +690,12 @@ internal static class RuntimeReviewChecks
 
     private const long LedgerPruneTrigger=6L*1024*1024;
     private const long LedgerReadCap=8L*1024*1024;
-    private static string OwnedRoot(string cwd){var root=Path.GetFullPath(Path.Combine(cwd,"AgentLauncher-tests-runtime-"+Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);return root;}
+    private static string OwnedRoot(string cwd)
+    {
+        var root=Path.GetFullPath(Path.Combine(cwd,"AgentLauncher-tests-runtime-"+Guid.NewGuid().ToString("N")));Directory.CreateDirectory(root);
+        Store.Save(Path.Combine(root,"configuration.json"),LegacyConfiguration(cwd));
+        return root;
+    }
 
     private static string FileMutexFor(string path)=>"Local\\AgentLauncher-file-"+Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
 

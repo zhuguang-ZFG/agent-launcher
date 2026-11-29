@@ -195,7 +195,7 @@ internal static class Program
 #if INTEGRATION_TESTS
                     if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="MemoryWatchStart")throw new System.ComponentModel.Win32Exception(6,"Controlled notification initialization failure");
 #endif
-                    memoryWatch=new JobMemoryWatch(job);
+                    if(plan.Kind=="git"||plan.ResourceMode!=ResourcePolicy.UnlimitedMode)memoryWatch=new JobMemoryWatch(job);
                 }
                 catch(System.ComponentModel.Win32Exception e){memoryNotificationError=$"Win32 {e.NativeErrorCode}: {e.Message}";}
                 if(plan.PoolId is {} poolId){panePoolId=poolId;pool=new Job(Store.PoolName(poolId),openOnly:true);}
@@ -219,7 +219,7 @@ internal static class Program
             if(plan.RemoteExecution is null)
             {
                 if(job is null)throw new InvalidOperationException("本地执行需要 job（逻辑错误）");
-                if(OmpMemoryGuard.IsAttached(plan.Command))
+                if(plan.ResourceMode!=ResourcePolicy.UnlimitedMode&&OmpMemoryGuard.IsAttached(plan.Command))
                 {
                     toolGuard=new OmpMemoryGuard(job,pool,entry.PhysicalFloor??2*ResourcePolicy.GiB,entry.CommitFloor??2*ResourcePolicy.GiB);
                     guardEnvironment=new(){[OmpMemoryGuard.PipeEnvironment]=toolGuard.PipeName};
@@ -608,7 +608,7 @@ internal sealed partial class Monitor : IDisposable
                 if(!anchor.Process.WaitForExit(5000)||anchor.Process.ExitCode!=0)throw new IOException("资源保护根初始化未完成，已停止启动；请核对监控器记录。");
             }
             RefreshRootCpu();
-            sampler.Sample();Thread.Sleep(250);Refresh();
+            SampleResources();Thread.Sleep(250);Refresh(forceSample:true);
             while(true)
             {
                 NamedPipeServerStream pipe;
@@ -944,7 +944,7 @@ internal sealed partial class Monitor : IDisposable
             {
                 jobs.TryGetValue(e.Plan.Id,out var job);
                 activity.Tracker.Observe(validSample?job?.QueryCpuTicks():null,now);
-                if(job is not null&&memoryPressure&&now>=nextTrimAt&&sample!.At>lastTrimSampleAt&&activity.Tracker.TryBeginTrim(now))
+                if(e.Plan.ResourceMode!=ResourcePolicy.UnlimitedMode&&job is not null&&memoryPressure&&now>=nextTrimAt&&sample!.At>lastTrimSampleAt&&activity.Tracker.TryBeginTrim(now))
                 {
                     nextTrimAt=now+TimeSpan.FromSeconds(5);lastTrimSampleAt=sample.At;
                     var before=JobUsageReader.Read(job).PrivateWorkingSetBytes;
@@ -985,7 +985,7 @@ internal sealed partial class Monitor : IDisposable
         if(rootCpuRate==null){rootCpuReason="无法核对当前根 Job 的 CPU 硬封顶，已暂停新启动。";return;}
         try
         {
-            var (settings,_)=LoadAuthority();var desired=settings.Mode=="custom"?settings.CpuRate:ResourcePolicy.DefaultCpuRate;
+            var (settings,_)=LoadAuthority();var desired=settings.Mode is "custom" or ResourcePolicy.UnlimitedMode?settings.CpuRate:ResourcePolicy.DefaultCpuRate;
             if(rootCpuRate==desired){rootCpuReason=null;return;}
             rootCpuReason=$"当前根 Job CPU 封顶为 {rootCpuRate.Value/100.0:0.##}%，新配置为 {desired/100.0:0.##}%；现有 Job 不会修改。请等待现有任务结束并让监控器退出，再重新检查资源。";
             retireForCpuChange=CanRetire();
@@ -1038,7 +1038,8 @@ internal sealed partial class Monitor : IDisposable
                 }
                 else
                 {
-                    if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
+                    var unlimited=p.Kind=="agent"&&p.ResourceMode==ResourcePolicy.UnlimitedMode&&p.Budget==0&&p.PlanningBytes==0&&p.PoolId is null;
+                    if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&!unlimited&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
                 }
                 if(p.RetryOf is {} sourceId)
                 {
@@ -1062,8 +1063,8 @@ internal sealed partial class Monitor : IDisposable
                 var decision=Decide(binding.Policy,reservedItems,requestedItems);
                 if(decision.Kind==AdmissionKind.Deny)throw new IOException(decision.Reason);
             }
-            // Ray-style fixed concurrency pool: the per-process Job cap stays the hard wall, this ceiling keeps the
-            // machine responsive. Entries this request already covers are not counted twice on replay/retry paths.
+            // Keep the pane concurrency ceiling independently of memory limits. Entries this request already covers
+            // are not counted twice on replay/retry paths.
             var concurrent=ledger.Entries.Count(e=>e.Plan.RemoteExecution is null&&!Store.IsTerminal(e)&&(e.Plan.Kind is null or "agent")&&!items.Any(i=>i.Id==e.Plan.Id))
                 +items.Count(i=>i.Kind is null or "agent");
             if(concurrent>ResourcePolicy.MaxConcurrentAgents)
@@ -1528,9 +1529,9 @@ internal sealed partial class Monitor : IDisposable
     private ResourcePolicySnapshot AuthorityPolicy()
     {
         var (settings,_)=LoadAuthority();
-        if(sample==null)throw new IOException("资源读数不可用，暂停创建。");
-        ResourcePolicy.ValidateSettings(settings,sample.Total,sample.CommitLimit);
-        return ResourcePolicy.SnapshotFor(settings,sample.Total,sample.CommitLimit);
+        if(sample==null&&settings.Mode!=ResourcePolicy.UnlimitedMode)throw new IOException("资源读数不可用，暂停创建。");
+        ResourcePolicy.ValidateSettings(settings,sample?.Total??0,sample?.CommitLimit??0);
+        return ResourcePolicy.SnapshotFor(settings,sample?.Total??0,sample?.CommitLimit??0);
     }
     private Response? ReplayTaskClaim(Request request,LaunchItem[] items)
     {
@@ -1573,7 +1574,7 @@ internal sealed partial class Monitor : IDisposable
 
     private AuthorityBinding BindTaskAuthority(Request request,LaunchItem[] items)
     {
-        if(sample==null||request.TaskEntryId is not {} entryId||items.Length!=1)
+        if(request.TaskEntryId is not {} entryId||items.Length!=1)
             throw new IOException("队列预约缺少单项授权身份。");
         var book=new TaskStore(Store.FilePath("tasks.json")).Load();
         TaskBookOps.EnsureAttemptCapacity(book);
@@ -1604,27 +1605,28 @@ internal sealed partial class Monitor : IDisposable
         }
         else if(plan.Workspace.Key!=source.Key||PhysicalDirectory.Resolve(plan.Cwd).Key!=PhysicalDirectory.Resolve(queued.Project).Key)
             throw new IOException("队列预约工作目录与冻结目录不一致。");
-        ResourcePolicy.ValidateSettings(queued.Resource,sample.Total,sample.CommitLimit);
-        var policy=ResourcePolicy.SnapshotFor(queued.Resource,sample.Total,sample.CommitLimit);
+        if(sample==null&&queued.Resource.Mode!=ResourcePolicy.UnlimitedMode)throw new IOException("资源读数不可用，暂停创建。");
+        ResourcePolicy.ValidateSettings(queued.Resource,sample?.Total??0,sample?.CommitLimit??0);
+        var policy=ResourcePolicy.SnapshotFor(queued.Resource,sample?.Total??0,sample?.CommitLimit??0);
         if(rootCpuRate is {} cpu&&cpu!=policy.CpuRate)throw new IOException("队列 CPU 配置与当前根 Job 不一致，现有 Job 不会修改。");
         var hash=ResourcePolicy.PolicyHash(policy);var digest=ResourcePolicy.PlanDigest(items);
         if(request.Policy!=policy||request.PolicyHash!=hash||request.PlanDigest!=digest)throw new IOException("队列策略或计划摘要与冻结授权不一致。");
-        ResourcePolicy.ValidateLaunchItem(plan,policy,sample.Total);
+        ResourcePolicy.ValidateLaunchItem(plan,policy,sample?.Total??0);
         return new(policy,hash);
     }
 
     private AuthorityBinding BindAuthority(Request request,LaunchItem[] items)
     {
-        if(sample==null)throw new IOException("资源读数不可用，暂停创建。");
         if(items.Length is <1 or >ResourcePolicy.MaxSlots||items.Any(i=>i==null)||items.Select(i=>i.Id).Distinct().Count()!=items.Length)throw new IOException("启动项数量或 ID 无效。");
         var (settings,revision)=LoadAuthority();
-        ResourcePolicy.ValidateSettings(settings,sample.Total,sample.CommitLimit);
-        var policy=ResourcePolicy.SnapshotFor(settings,sample.Total,sample.CommitLimit);
+        if(sample==null&&settings.Mode!=ResourcePolicy.UnlimitedMode)throw new IOException("资源读数不可用，暂停创建。");
+        ResourcePolicy.ValidateSettings(settings,sample?.Total??0,sample?.CommitLimit??0);
+        var policy=ResourcePolicy.SnapshotFor(settings,sample?.Total??0,sample?.CommitLimit??0);
         var hash=ResourcePolicy.PolicyHash(policy);var digest=ResourcePolicy.PlanDigest(items);
         if(!string.IsNullOrWhiteSpace(request.PolicyHash)&&request.PolicyHash!=hash)throw new IOException("策略快照与当前配置不一致。");
         if(!string.IsNullOrWhiteSpace(request.PlanDigest)&&request.PlanDigest!=digest)throw new IOException("计划摘要与当前启动项不一致。");
         if(request.DraftRevision is {} clientRevision&&clientRevision!=revision)throw new IOException("草稿修订号与当前配置不一致。");
-        foreach(var item in items)ResourcePolicy.ValidateLaunchItem(item,policy,sample.Total);
+        foreach(var item in items)ResourcePolicy.ValidateLaunchItem(item,policy,sample?.Total??0);
         return new(policy,hash);
     }
     private ResourcePolicySnapshot PolicyFromEntry(ControlEntry entry)
@@ -1648,6 +1650,7 @@ internal sealed partial class Monitor : IDisposable
         // the older Job charge and the newly freed system capacity in the same admission.
         // Sampling must not reconcile/remove entries or replace the authority underlying this decision.
         SampleResources();
+        if(policy.Mode==ResourcePolicy.UnlimitedMode)return ResourcePolicy.Evaluate(sample!,policy,reserved,requested,includeSoftBudget);
         if(sample==null)return new(AdmissionKind.Deny,"资源读数不可用，暂停创建。",0,0,0,0,0,policy.PhysicalFloor,policy.CommitFloor,false);
         if(pressure&&policy.Mode=="conservative")return new(AdmissionKind.Deny,"资源压力尚未连续恢复，暂停新增任务。",0,0,0,0,0,policy.PhysicalFloor,policy.CommitFloor,ResourcePolicy.IsSampleValid(sample));
         var admissionSample=budgetBaseline is {} before?sample with{Available=Math.Min(sample.Available,before.Available),CommitAvailable=Math.Min(sample.CommitAvailable,before.CommitAvailable),At=before.At}:sample;
@@ -1655,18 +1658,33 @@ internal sealed partial class Monitor : IDisposable
     }
     private void SampleResources()
     {
-        sample=sampler.Sample();
+        try
+        {
 #if INTEGRATION_TESTS
-        if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")=="1")sample=new(16*ResourcePolicy.GiB,12*ResourcePolicy.GiB,32*ResourcePolicy.GiB,24*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);
+            if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_MEMORY_SAMPLE")=="1")throw new System.ComponentModel.Win32Exception(5,"Controlled telemetry failure");
+#endif
+            sample=sampler.Sample();
+        }
+        catch(System.ComponentModel.Win32Exception)
+        {
+            // OS telemetry is optional for unlimited launches. Job/identity failures remain authoritative elsewhere.
+            sample=null;
+        }
+#if INTEGRATION_TESTS
+        if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")=="1"&&Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_MEMORY_SAMPLE")!="1")
+        {
+            var low=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_MEMORY_LOW")=="1";
+            sample=new(16*ResourcePolicy.GiB,low?0:12*ResourcePolicy.GiB,32*ResourcePolicy.GiB,low?0:24*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);
+        }
         if(sampleOverride is not null)sample=sampleOverride();
 #endif
         ulong floor,commitFloor;
         try{var policy=AuthorityPolicy();floor=policy.PhysicalFloor;commitFloor=policy.CommitFloor;}
-        catch(Exception e)when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){floor=ResourcePolicy.DefaultPhysicalFloor(sample.Total);commitFloor=ResourcePolicy.DefaultCommitFloor(sample.CommitLimit);}
+        catch(Exception e)when(e is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){floor=ResourcePolicy.DefaultPhysicalFloor(sample?.Total??0);commitFloor=ResourcePolicy.DefaultCommitFloor(sample?.CommitLimit??0);}
         trimPhysicalFloor=floor;
         if(DateTimeOffset.UtcNow-pressureObservedAt>=TimeSpan.FromSeconds(2))
         {
-            pressureTracker.Observe(sample,floor,commitFloor);pressureObservedAt=DateTimeOffset.UtcNow;
+            pressureTracker.Observe(sample!,floor,commitFloor);pressureObservedAt=DateTimeOffset.UtcNow;
         }
     }
     private static int RootCpuRate()
@@ -1677,7 +1695,7 @@ internal sealed partial class Monitor : IDisposable
             var config=Store.Read<Configuration>(path);
             if(config==null)return ResourcePolicy.DefaultCpuRate;
             config=ConfigurationCompatibility.Accept(config);
-            return config.Draft.Resource.Mode=="custom"?config.Draft.Resource.CpuRate:ResourcePolicy.DefaultCpuRate;
+            return config.Draft.Resource.Mode is "custom" or ResourcePolicy.UnlimitedMode?config.Draft.Resource.CpuRate:ResourcePolicy.DefaultCpuRate;
         }
         catch(Exception e)when(e is IOException or InvalidDataException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {

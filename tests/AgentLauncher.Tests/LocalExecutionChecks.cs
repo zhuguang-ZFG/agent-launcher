@@ -12,7 +12,7 @@ internal static class LocalExecutionChecks
         TestIsolation.Require();
         if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")!="1")throw new IOException("Local-only checks require isolated fake samples.");
         Directory.CreateDirectory(Store.Root);var cwd=Store.FilePath("work");Directory.CreateDirectory(cwd);
-        var config=new Configuration();config.Draft.Project=cwd;Store.Save(Store.FilePath("configuration.json"),config);
+        var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";Store.Save(Store.FilePath("configuration.json"),config);
         await RejectLegacyMonitorRemoteGrantAsync(cwd);
         LaunchItem Remote(string name)=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),true,
             new("codex",[],"remote"),0,AgentId:"codex",RemoteExecution:new("retired.invalid",22,"fixture","fixture","codex","/"+name,[],null,null));

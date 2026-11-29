@@ -25,7 +25,7 @@ public static class StartPageSurface
     public static string SelectionLine(int selected) => "已选 " + selected + " / 最多 " + WorkbenchLayout.MaxPanes;
 
     public static string CapacityLine(int? remaining) =>
-        remaining is null ? UnknownCapacity : "按当前测量，大约还可再开 " + remaining.Value + " 个";
+        remaining is null ? UnknownCapacity : "还可再开 " + remaining.Value + " 个";
 
     public static string PartialLaunchLine(int running, int missing, string reason) =>
         "当前运行 " + running + " / 最多 " + WorkbenchLayout.MaxPanes + "，还差 " + missing + "，因为" + reason;
