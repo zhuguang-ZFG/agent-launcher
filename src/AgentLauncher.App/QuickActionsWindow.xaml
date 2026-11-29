@@ -4,26 +4,38 @@
  xmlns:local="clr-namespace:AgentLauncher.App"
  Title="快捷操作" WindowStartupLocation="CenterOwner" ShowInTaskbar="False" ResizeMode="CanResize"
  PreviewKeyDown="OnKeyDown">
- <Grid Margin="16">
+ <Grid Margin="18,16,18,16">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-  <TextBlock Text="搜索操作、Agent、项目或会话" FontWeight="SemiBold" Margin="0,0,0,8"/>
-  <TextBox x:Name="SearchBox" Grid.Row="1" TextChanged="SearchChanged" Margin="0,0,0,8" MinHeight="38" Padding="12,8" local:Hint.Text="输入关键词，空格分隔多个词" AutomationProperties.Name="搜索快捷操作"/>
+  <TextBlock Text="搜索操作、Agent、项目或会话" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,10"/>
+  <Grid Grid.Row="1" Margin="0,0,0,10">
+   <TextBox x:Name="SearchBox" TextChanged="SearchChanged" MinHeight="38" Padding="34,8,12,8" local:Hint.Text="输入关键词，空格分隔多个词" AutomationProperties.Name="搜索快捷操作"/>
+   <Canvas Width="16" Height="16" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False">
+    <Ellipse Width="10" Height="10" Canvas.Left="1" Canvas.Top="1" Stroke="{DynamicResource Muted}" StrokeThickness="1.6"/>
+    <Line X1="9.5" Y1="9.5" X2="14" Y2="14" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+   </Canvas>
+  </Grid>
   <Grid Grid.Row="2">
    <ListBox x:Name="ActionList" SelectionChanged="SelectionChanged" MouseDoubleClick="OpenDoubleClick" Background="{DynamicResource Surface}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="匹配的快捷操作">
     <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-     <Setter Property="Padding" Value="12,8"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Cursor" Value="Hand"/>
+     <Setter Property="Padding" Value="12,9"/><Setter Property="Margin" Value="0,0,0,2"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Cursor" Value="Hand"/>
      <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
     </Style></ListBox.ItemContainerStyle>
-    <ListBox.ItemTemplate><DataTemplate><StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="Subtitle" Text="{Binding Detail}" Foreground="{DynamicResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" FontSize="12" ToolTip="{Binding Detail}"/></StackPanel>
-     <DataTemplate.Triggers><DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="Subtitle" Property="Foreground" Value="{DynamicResource SelectionInk}"/></DataTrigger></DataTemplate.Triggers>
+    <ListBox.ItemTemplate><DataTemplate>
+     <DockPanel>
+      <Border x:Name="ActiveMark" DockPanel.Dock="Left" Width="3" CornerRadius="1.5" Background="Transparent" Margin="0,1,10,1"/>
+      <StackPanel><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="Subtitle" Text="{Binding Detail}" Foreground="{DynamicResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" FontSize="12" ToolTip="{Binding Detail}"/></StackPanel>
+     </DockPanel>
+     <DataTemplate.Triggers><DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="ActiveMark" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="Subtitle" Property="Foreground" Value="{DynamicResource SelectionInk}"/></DataTrigger></DataTemplate.Triggers>
     </DataTemplate></ListBox.ItemTemplate>
    </ListBox>
    <TextBlock x:Name="EmptyText" Text="没有匹配项，请换个关键词" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
   </Grid>
-  <DockPanel Grid.Row="3" Margin="0,12,0,0">
-   <Button x:Name="OpenButton" DockPanel.Dock="Right" Content="打开" Click="OpenClick" IsEnabled="False" MinWidth="72" Style="{StaticResource PrimaryButton}" MinHeight="34" Padding="16,6"/>
-   <Button DockPanel.Dock="Right" Content="取消" IsCancel="True" Margin="0,0,8,0"/>
-   <TextBlock x:Name="ResultText" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" AutomationProperties.LiveSetting="Polite"/>
-  </DockPanel>
+  <Border Grid.Row="3" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,12,0,0">
+   <DockPanel>
+    <Button x:Name="OpenButton" DockPanel.Dock="Right" Content="打开" Click="OpenClick" IsEnabled="False" MinWidth="76" Style="{StaticResource PrimaryButton}" MinHeight="34" Padding="16,6"/>
+    <Button DockPanel.Dock="Right" Content="取消" IsCancel="True" MinHeight="34" Padding="14,6" Margin="0,0,8,0"/>
+    <TextBlock x:Name="ResultText" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" AutomationProperties.LiveSetting="Polite"/>
+   </DockPanel>
+  </Border>
  </Grid>
 </Window>

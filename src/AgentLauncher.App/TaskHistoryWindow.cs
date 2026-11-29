@@ -15,8 +15,8 @@ public sealed class TaskHistoryWindow : Window
     private readonly TaskHistorySnapshot snapshot;
     private readonly ListBox list = new() { MinHeight = 90, DisplayMemberPath = "Label" };
     private readonly TextBox search = new();
-    private readonly TextBox detail = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TextBox detail = new() { IsReadOnly = true, AcceptsReturn = true, FontFamily = new System.Windows.Media.FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly TextBlock notice = new() { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
     private readonly Button review = new() { Content = "查看本次改动", IsEnabled = false };
     private readonly List<Button> diagnosticActions = [];
     private long selectionRevision;
@@ -33,9 +33,16 @@ public sealed class TaskHistoryWindow : Window
         var root = new DockPanel { Margin = new Thickness(20) };
         notice.Text = $"已保留 {snapshot.Items.Length} 条记录，可按任务名称、状态或尝试编号搜索。" + (snapshot.Notice.Length > 0 ? "\n" + snapshot.Notice : "");
         notice.Text += "\n接近活动容量时会自动维护历史，每批最多 200 条尝试和 32 张已完成或已归档任务卡。验收中、依赖、续接引用及缺失证明会保留；全部历史仍可搜索，不会自动重放。";
-        DockPanel.SetDock(notice, Dock.Top); root.Children.Add(notice);
-        AutomationProperties.SetName(search, "搜索历史任务、状态或尝试编号"); DockPanel.SetDock(search, Dock.Top); search.Margin = new Thickness(0, 0, 0, 8); root.Children.Add(search);
-        var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) }; DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
+        notice.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var noticeCard = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(12, 9, 12, 9), Margin = new Thickness(0, 0, 0, 10), Child = notice };
+        noticeCard.SetResourceReference(Border.BackgroundProperty, "HeaderSurface"); noticeCard.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
+        DockPanel.SetDock(noticeCard, Dock.Top); root.Children.Add(noticeCard);
+        search.SetValue(Hint.TextProperty, "按任务名称、状态或尝试编号筛选…");
+        AutomationProperties.SetName(search, "搜索历史任务、状态或尝试编号"); DockPanel.SetDock(search, Dock.Top); search.Margin = new Thickness(0, 0, 0, 10); root.Children.Add(search);
+        var actions = new WrapPanel();
+        var actionsBar = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(0, 12, 0, 0), Margin = new Thickness(0, 12, 0, 0), Child = actions };
+        actionsBar.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
+        DockPanel.SetDock(actionsBar, Dock.Bottom); root.Children.Add(actionsBar);
         if (archiveHistory is not null) Add("维护已结束历史", async () =>
         {
             await archiveHistory();

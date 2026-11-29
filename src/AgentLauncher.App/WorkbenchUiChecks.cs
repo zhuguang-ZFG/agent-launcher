@@ -620,6 +620,21 @@ public partial class MainWindow
                 && workbenchPanes.Take(3).All(pane => Canvas.GetLeft(pane.Root) == 0)
                 && Canvas.GetTop(workbenchPanes[0].Root) < Canvas.GetTop(workbenchPanes[1].Root)
                 && Canvas.GetTop(workbenchPanes[1].Root) < Canvas.GetTop(workbenchPanes[2].Root));
+            var originalTitle = WorkbenchProjectTitle.Text;
+            WorkbenchProjectTitle.Text = new string('长', 100);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var titleParent = (FrameworkElement)WorkbenchProjectTitle.Parent;
+            var titleAt = WorkbenchProjectTitle.TranslatePoint(new Point(), titleParent);
+            check("ACC-U07 long workbench title is measured inside its available width",
+                WorkbenchProjectTitle.ActualWidth > 0 && titleAt.X + WorkbenchProjectTitle.ActualWidth <= titleParent.ActualWidth + 1
+                && titleParent.ActualWidth <= ((FrameworkElement)titleParent.Parent).ActualWidth + 1);
+            WorkbenchProjectTitle.Text = originalTitle;
+            var terminalStatus = embeddedViews[narrowPlans[0].Id].Status;
+            var originalStatus = terminalStatus.Text;
+            terminalStatus.Text = new string('长', 100) + "：连接失败，请检查终端进程";
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.DataBind);
+            check("ACC-U07 truncated terminal status exposes the complete current detail", Equals(terminalStatus.ToolTip, terminalStatus.Text));
+            terminalStatus.Text = originalStatus;
             if (!string.IsNullOrWhiteSpace(folder))
             {
                 var dpi = VisualTreeHelper.GetDpi(this);

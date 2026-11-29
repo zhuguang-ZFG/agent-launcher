@@ -1812,3 +1812,30 @@ powershell -NoProfile -File scripts/test.ps1
 证据均在 `artifacts/runtime-improvements-20261129/`：`gate.log`、`gate2.log`、`native-sampling-final.log`、`gate-final-ui-js.log`、`ui-early3/ui-checks.json`、两份独立审查报告；真实关闭结果另见 `artifacts/close-ui.json`。截图：[16项容量的起步页](images/runtime-continuity-20261129.png)。后续干净源码生产包、CI与入口激活状态写入同目录交付记录，不继承旧版长稳或人工DPI/输入法/Narrator结论。
 
 PR #17 首次 CI（46254535673，源码 `80d3cd3`）原生 **369/1**：R39 复制的 `mutagen.exe` 在夹具清理时访问被拒绝，未取得具体占用句柄来源。仅修正测试生命周期：核对子进程 PID/创建时间后有界排空，对临时访问/共享冲突最多重试5秒，清理失败时保留原始断言异常；永久失败仍失败并保留现场。真实文件锁回归先红（65/1）后绿，最终专项 **67/0**，主任务独立复跑亦 **67/0**。未放松截断输出断言或修改生产探针。证据 `sync-fixture-notes.md`、`sync-red.log`、`sync-final.log`、`sync-root-verification.log`；后续完整 CI 以实际运行结果为准。
+
+## 117. 项目界面继续完善（2026-11-29）
+
+接续工作区已有的 UI 改动，保留项目列表和单一启动入口。项目卡片按名称、路径、Agent 操作和状态分层；统一卡片间距，长名称提供完整悬停提示。状态使用有宽度约束的容器，长错误原因能换行；窄卡片将状态放到操作下方。浅色状态文字使用深绿/深琥珀色，深色和高对比模式各自映射。
+
+窗口宽度除以文字缩放比例小于 640 时，底部提示与启动按钮改为两行，按钮占满可用宽度并固定在滚动区外。运行项目标题改为受约束的布局，长名称不会覆盖「打开终端」；运行中显示绿色，其他未结束状态显示琥珀色，Unknown/Pressure 显示「状态待确认」/「资源紧张」。空项目提示缩短并允许换行。
+
+新增 `DesignUiChecks`（仅 INTEGRATION_TESTS 编译）并接入完整 WPF 检查。四组布局覆盖深/浅 920px、深色 650px + 150% 文字、浅色 560px + 150% 文字，验证控件/长标题/修复原因边界、状态文字与颜色、滚动时启动条位置，共32条。独立入口 `--design-check` 同时运行已有项目交互和状态回归；测试全部使用隔离目录和合成运行记录。
+
+- 最终测试构建成功。完整 WPF **706/0，61.08秒，退出0**，实际系统 DPI 120；报告 `artifacts/ui-design-20261129/full-ui-temp/ui-checks.json`，同目录保留深浅/宽窄截图。首轮误把测试根放在仓库 artifacts 内，459条后被工作树必须位于源仓库外的保护中断；移至系统 TEMP 后完整重跑通过，未改动或放松保护。
+- 内嵌终端专项 **Passed=true，退出0**，包括中文输入、原标签恢复、断连重连、管理导航、历史检索/复制及进程退出后的历史/缩放。证据 `artifacts/ui-design-20261129/embedded.json`。
+- Node 原型 **5/0**；`git diff --check` 通过。本轮未重跑完整 `scripts/test.ps1` 的全部原生/集成/浏览器套件，未验证物理 DPI 切换和 Narrator。
+- `scripts/build.ps1 -Output artifacts/preview-ui-design-20261129` 成功，包完整性和 .NET 8 Desktop Runtime x64 检查通过。源码基线 `4336f5f` 加当前未提交的 UI 改动，manifest 标记 `SourceDirty=true`；属于技术预览。
+
+截图：[深色项目页](images/ui-projects-polish-20261129.png)、[650px / 150% 文字](images/ui-projects-compact-20261129.png)。
+
+### 交付复验与桌面入口（同日）
+
+用户授权整理提交并创建 PR，随后要求更新桌面快捷入口。`use-validated-preview.ps1` 已核对并复用 `D:\Desktop\多 Agent 启动器.lnk`，将共享包选择切换至 UI 预览；仓库入口 `launch-current.ps1 -CheckOnly` 通过。既有进程保留。
+
+独立只读审查发现并修复三项：终端状态省略后的完整错误通过动态 tooltip 查看；主按钮默认/悬停/按下使用独立底色，白字对比度分别为 **4.63/5.46/6.67:1**，高对比映射到系统色；工作台长标题改用 DockPanel，检查其宽度不超过受约束的祖先容器。独立复核无剩余产品问题，审查记录 `artifacts/ui-delivery-20261129/review.md`。
+
+本机完整 `scripts/test.ps1 -RuntimeDirectory artifacts/test-runtime-ui-delivery` **一次运行通过**（`gate-result.json`，2026-11-29 12:38:07 UTC 完成）：入口13/0、终端模型21/0、relay检查、原生372/0、历史同步6/0、修复37/0、停止API14/0、不限额运行时6/0、本机执行/领取归档/任务停止/准入、启动队列与并行批次通过；真实16窗格全部就绪，集成零失败，WPF706/0，内嵌与真实关闭流程 Passed=true，Node原型5/0、守卫15/0、浏览器5项通过。该完整运行使用审查修复前已发布的测试程序集；随后只对受影响 App 重建复验，未将它写成最终源码的完整门禁。
+
+审查修复后的最终 WPF **712/0，62.42秒，退出0**，含新增4条对比度及2条工作台回归检查；内嵌专项 Passed=true，中文输入/恢复/历史功能通过。最终 UI 截图已替换本文图片。证据 `artifacts/ui-delivery-20261129/final-ui/`、`final-embedded.json`；完整门禁日志与分项结果位于同一交付目录。
+
+修复后生产包 `artifacts/preview-ui-review-20261129` 构建及完整性校验通过，真实 Terminal 的 F12/Enter 检查三项通过（`artifacts/production-pane-3c5e0340f6174f7982b0cc920716c0a0/result.json`）。提交后将从干净源码重新生成同内容的带提交标识包；精确提交的完整门禁由 PR CI 再执行。物理 DPI 切换、Narrator 和长时间稳定性未在本轮重新验证。

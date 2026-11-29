@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Shapes;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
@@ -72,43 +74,60 @@ public partial class MainWindow
         RunningProjectsList.Children.Clear();
         foreach (var entry in entries)
         {
-            var row = new DockPanel { Tag = entry.Plan.Id, Margin = new Thickness(0, 4, 0, 6) };
-            var open = new Button { Content = "打开终端", Style = (Style)FindResource("ChipButton"), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var card = new Border { Tag = entry.Plan.Id, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8) };
+            card.SetResourceReference(Border.BackgroundProperty, "HeaderSurface");
+            card.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
+            var row = new DockPanel();
+            var open = new Button { Content = "打开终端", Style = (Style)FindResource("ChipButton"), MinHeight = 30, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(open, "打开终端 " + entry.Plan.Id);
             open.Click += async (_, _) => await GuardAsync(() => FocusTerminalAsync(entry.Plan.BatchId, entry.Plan.Id));
             DockPanel.SetDock(open, Dock.Right);row.Children.Add(open);
             var details = new StackPanel();
-            details.Children.Add(new TextBlock { Text = ProjectName(entry.Plan.Cwd) + " · " + entry.Plan.Name + " · " + RailSessionState(entry), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            var path = new TextBlock { Text = entry.Plan.Cwd, ToolTip = entry.Plan.Cwd, FontSize = 11, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            var titleRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(Shape.FillProperty, entry.State is "Started" or "Running" ? "StatusOk" : "StatusWait");
+            DockPanel.SetDock(dot, Dock.Left);titleRow.Children.Add(dot);
+            var title = ProjectName(entry.Plan.Cwd) + " · " + entry.Plan.Name + " · " + RailSessionState(entry);
+            titleRow.Children.Add(new TextBlock { Text = title, ToolTip = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            details.Children.Add(titleRow);
+            var path = new TextBlock { Text = entry.Plan.Cwd, ToolTip = entry.Plan.Cwd, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
             path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");details.Children.Add(path);
             if (ToolRecovery.CanOffer(entry))
             {
-                var warning = new TextBlock { Text = "最近的工具内存检查未通过。工具可能仍在等待或已恢复，请先查看原终端，避免重复提交。", TextWrapping = TextWrapping.Wrap };
+                var warning = new TextBlock { Text = "最近的工具内存检查未通过。工具可能仍在等待或已恢复，请先查看原终端，避免重复提交。", Margin = new Thickness(15, 4, 0, 0), FontSize = 12, TextWrapping = TextWrapping.Wrap };
                 warning.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");details.Children.Add(warning);
                 var copy = new Button { Content = "复制核对提示", Style = (Style)FindResource("QuietButton"), HorizontalAlignment = HorizontalAlignment.Left,
-                    Margin = new Thickness(0, 4, 0, 0), ToolTip = "只复制提示。先查看原终端；仍在等待或执行的步骤不要重新提交。确认工具已被拒绝后再核对未执行步骤。" };
+                    Margin = new Thickness(11, 4, 0, 0), ToolTip = "只复制提示。先查看原终端；仍在等待或执行的步骤不要重新提交。确认工具已被拒绝后再核对未执行步骤。" };
                 AutomationProperties.SetName(copy, "复制核对提示 " + entry.Plan.Id);
                 copy.Click += (_, _) => CopyRunningProjectContinuePrompt(entry.Plan.Id);
                 details.Children.Add(copy);
             }
-            row.Children.Add(details);RunningProjectsList.Children.Add(row);
+            row.Children.Add(details);card.Child = row;RunningProjectsList.Children.Add(card);
         }
         foreach (var item in unconfirmed)
         {
             var slot = item.Slot;var run = item.Run!;
-            var row = new DockPanel { Tag = slot.Id, Margin = new Thickness(0, 4, 0, 6) };
-            var recovery = new Button { Content = "核对状态", Style = (Style)FindResource("ChipButton"), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var card = new Border { Tag = slot.Id, CornerRadius = new CornerRadius(9), BorderThickness = new Thickness(1), Padding = new Thickness(12, 10, 12, 10), Margin = new Thickness(0, 0, 0, 8) };
+            card.SetResourceReference(Border.BackgroundProperty, "HeaderSurface");
+            card.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
+            var row = new DockPanel();
+            var recovery = new Button { Content = "核对状态", Style = (Style)FindResource("ChipButton"), MinHeight = 30, Padding = new Thickness(12, 4, 12, 4), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(recovery, "核对项目状态 " + slot.Id);
             recovery.Click += async (_, _) => await GuardAsync(() => ShowTaskRecoveryAsync(run.TaskId));
             DockPanel.SetDock(recovery, Dock.Right);row.Children.Add(recovery);
             var directory = ProjectDirectory(config.Draft, slot);
             var details = new StackPanel();
-            details.Children.Add(new TextBlock { Text = ProjectName(directory) + " · " + slot.DisplayName + " · 状态待确认", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            var path = new TextBlock { Text = directory, ToolTip = directory, FontSize = 11, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            var titleRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            dot.SetResourceReference(Shape.FillProperty, "StatusWait");
+            DockPanel.SetDock(dot, Dock.Left);titleRow.Children.Add(dot);
+            titleRow.Children.Add(new TextBlock { Text = ProjectName(directory) + " · " + slot.DisplayName + " · 状态待确认", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            details.Children.Add(titleRow);
+            var path = new TextBlock { Text = directory, ToolTip = directory, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
             path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");details.Children.Add(path);
-            var reason = new TextBlock { Text = "已保留启动记录，暂未取得可核对的运行状态。核对完成前不会重复启动。", FontSize = 11, TextWrapping = TextWrapping.Wrap };
+            var reason = new TextBlock { Text = "已保留启动记录，暂未取得可核对的运行状态。核对完成前不会重复启动。", FontSize = 11.5, Margin = new Thickness(15, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
             reason.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");details.Children.Add(reason);
-            row.Children.Add(details);RunningProjectsList.Children.Add(row);
+            row.Children.Add(details);card.Child = row;RunningProjectsList.Children.Add(card);
         }
     }
 
