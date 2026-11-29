@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, readFileSync, existsSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,17 +14,29 @@ const required = ['AgentLauncher.App.exe', 'AgentLauncher.App.dll', 'AgentLaunch
     'AgentLauncher.Worker.deps.json', 'AgentLauncher.Worker.runtimeconfig.json', 'AgentLauncher.Core.dll',
     'AgentLauncher.Windows.dll', 'omp-memory-guard.mjs', 'LICENSE', 'NOTICE', 'Launch.ps1', 'Start-AgentLauncher.cmd'];
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-function ps(script, args = []) {
+function ps(script, args = [], moduleMode = null) {
     const env = { ...process.env };
     delete env.AGENT_LAUNCHER_TEST_ROOT;
     delete env.AGENT_LAUNCHER_FAKE_SAMPLE;
-    const result = spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args],
+    let command = ['-File', script, ...args];
+    if (moduleMode) {
+        const literal = value => "'" + value.replaceAll("'", "''") + "'";
+        let setup = "$ErrorActionPreference='Stop'; $PSModuleAutoLoadingPreference='None'; ";
+        if (moduleMode === 'binary-only') {
+            setup += "Import-Module -Assembly ([Reflection.Assembly]::LoadWithPartialName('Microsoft.PowerShell.Commands.Utility')); Import-Module -Assembly ([Reflection.Assembly]::LoadWithPartialName('Microsoft.PowerShell.Commands.Management')); ";
+            setup += "if(Get-Command Get-FileHash -ErrorAction SilentlyContinue){throw 'Fixture unexpectedly loaded the optional file hash function.'}; ";
+        }
+        const invocation = literal(script) + ' ' + args.map(value => /^-[A-Za-z][A-Za-z0-9]*$/.test(value) ? value : literal(value)).join(' ');
+        command = ['-EncodedCommand', Buffer.from(setup + '& ' + invocation, 'utf16le').toString('base64')];
+    }
+    const result = spawnSync(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...command],
         { encoding: 'utf8', timeout: 20000, windowsHide: true, env });
     assert.equal(result.error, undefined, result.error?.message);
     return result;
 }
 function fixture() {
-    const root = mkdtempSync(join(tmpdir(), 'AgentLauncher-tests-entry-'));
+    // CI TEMP may contain an 8.3 alias (RUNNER~1); COM/.NET return the expanded directory.
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'AgentLauncher-tests-entry-')));
     const workspace = join(root, "repo space ' &");
     mkdirSync(join(workspace, 'scripts'), { recursive: true });
     mkdirSync(join(workspace, 'artifacts'));
@@ -35,7 +47,9 @@ function fixture() {
     }
     copyFileSync(join(repo, 'Start-AgentLauncher.cmd'), join(workspace, 'Start-AgentLauncher.cmd'));
     const readLink = join(root, 'read-link.ps1');
-    writeFileSync(readLink, 'param([string]$Path)\n$shell=New-Object -ComObject WScript.Shell\n$link=$shell.CreateShortcut($Path)\n@{Target=$link.TargetPath;Arguments=$link.Arguments;Directory=$link.WorkingDirectory}|ConvertTo-Json\n');
+    writeFileSync(readLink, 'param([string]$Path)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\nif(-not [IO.File]::Exists($Path)){throw "Shortcut is missing: $Path"}\n$shell=[Activator]::CreateInstance([type]::GetTypeFromProgID("WScript.Shell"))\n$link=$shell.CreateShortcut($Path)\nImport-Module -Assembly ([Reflection.Assembly]::LoadWithPartialName("Microsoft.PowerShell.Commands.Utility"))\n@{Target=$link.TargetPath;Arguments=$link.Arguments;Directory=$link.WorkingDirectory}|ConvertTo-Json\n');
+    const createLink = join(root, 'create-link.ps1');
+    writeFileSync(createLink, 'param([string]$Path,[string]$Target)\n$ErrorActionPreference="Stop"\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n$shell=[Activator]::CreateInstance([type]::GetTypeFromProgID("WScript.Shell"))\n$link=$shell.CreateShortcut($Path)\n$link.TargetPath=$Target\n$link.Save()\nif(-not [IO.File]::Exists($Path)){throw "Shortcut was not saved: $Path"}\n');
     const makePackage = name => {
         const dir = join(workspace, 'artifacts', name); mkdirSync(dir);
         for (const file of required) {
@@ -47,7 +61,7 @@ function fixture() {
             TargetFramework: 'net8.0-windows', SourceCommit: 'fixture', Files: files }));
         return dir;
     };
-    return { root, workspace, desktop, readLink, makePackage, select: join(workspace, 'scripts/use-validated-preview.ps1'),
+    return { root, workspace, desktop, readLink, createLink, makePackage, select: join(workspace, 'scripts/use-validated-preview.ps1'),
         launch: join(workspace, 'scripts/launch-current.ps1'), selection: join(workspace, 'artifacts/current-preview.json') };
 }
 
@@ -59,7 +73,9 @@ test('R17 repository and desktop entries share the selected validated package; f
     const selected = JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, ''));
     assert.equal(resolve(selected.PackageDirectory), resolve(first));
     assert.equal(selected.ManifestSha256.toLowerCase(), sha(readFileSync(join(first, 'distribution.json'))));
-    const link = JSON.parse(ps(f.readLink, [join(f.desktop, '多 Agent 启动器.lnk')]).stdout);
+    const read = ps(f.readLink, [join(f.desktop, '多 Agent 启动器.lnk')]);
+    assert.equal(read.status, 0, read.stderr);
+    const link = JSON.parse(read.stdout);
     assert.equal(resolve(link.Target).toLowerCase(), resolve(join(f.workspace, 'Start-AgentLauncher.cmd')).toLowerCase());
     assert.equal(link.Arguments, '');
     assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
@@ -72,6 +88,38 @@ test('R17 repository and desktop entries share the selected validated package; f
     assert.deepEqual(readFileSync(f.selection), before, 'failed validation changed the selected package');
     assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
     assert.equal(JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, '')).PackageDirectory, second);
+});
+
+test('R17 activation hashes manifests when optional PowerShell modules cannot load', () => {
+    const f = fixture(); const packageDir = f.makePackage('preview');
+    const selected = ps(f.select, ['-PackageDirectory', packageDir, '-DesktopDirectory', f.desktop], 'binary-only');
+    assert.equal(selected.status, 0, selected.stderr);
+    const record = JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, ''));
+    assert.equal(record.ManifestSha256.toLowerCase(), sha(readFileSync(join(packageDir, 'distribution.json'))));
+    assert.ok(existsSync(join(f.desktop, '多 Agent 启动器.lnk')));
+});
+
+test('R17 selected entry verifies manifests when optional PowerShell modules cannot load', () => {
+    const f = fixture(); const packageDir = f.makePackage('preview');
+    const manifest = join(packageDir, 'distribution.json');
+    writeFileSync(f.selection, JSON.stringify({ SchemaVersion: 1, PackageDirectory: packageDir, ManifestSha256: sha(readFileSync(manifest)) }));
+    const good = ps(f.launch, ['-CheckOnly'], 'binary-only');
+    assert.equal(good.status, 0, good.stderr);
+    writeFileSync(manifest, readFileSync(manifest, 'utf8') + '\n');
+    assert.notEqual(ps(f.launch, ['-CheckOnly'], 'binary-only').status, 0, 'changed manifest was accepted');
+});
+
+test('R17 shortcut fixture preserves Chinese paths without PowerShell module autoload', () => {
+    const f = fixture(); const packageDir = f.makePackage('preview');
+    const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+    const created = ps(f.createLink, [shortcut, join(packageDir, 'AgentLauncher.App.exe')], 'none');
+    assert.equal(created.status, 0, created.stderr);
+    assert.equal(created.stderr, '');
+    assert.ok(existsSync(shortcut), 'shortcut helper reported success without creating its exact Unicode path');
+    const read = ps(f.readLink, [shortcut], 'none');
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(read.stderr, '');
+    assert.equal(resolve(JSON.parse(read.stdout).Target).toLowerCase(), resolve(join(packageDir, 'AgentLauncher.App.exe')).toLowerCase());
 });
 
 test('R17 corrupt selection or changed manifest refuses instead of silently launching an older package', () => {
@@ -102,9 +150,9 @@ for (const previouslySelected of [false, true]) {
         if (previouslySelected) {
             assert.equal(ps(f.select, ['-PackageDirectory', oldPackage, '-DesktopDirectory', f.desktop]).status, 0);
         } else {
-            const createLink = join(f.root, 'create-link.ps1');
-            writeFileSync(createLink, 'param([string]$Path,[string]$Target)\n$shell=New-Object -ComObject WScript.Shell\n$link=$shell.CreateShortcut($Path)\n$link.TargetPath=$Target\n$link.Save()\n');
-            assert.equal(ps(createLink, [shortcut, join(oldPackage, 'AgentLauncher.App.exe')]).status, 0);
+            const created = ps(f.createLink, [shortcut, join(oldPackage, 'AgentLauncher.App.exe')]);
+            assert.equal(created.status, 0, created.stderr);
+            assert.equal(created.stderr, '');
         }
         const originalShortcut = readFileSync(shortcut);
         const originalSelection = previouslySelected ? readFileSync(f.selection) : null;
@@ -142,9 +190,9 @@ for (const blockRollback of [false, true]) {
         const f = fixture(); const packageDir = f.makePackage('preview');
         const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
         const pending = join(f.workspace, 'artifacts/current-preview.pending.json');
-        const createLink = join(f.root, 'create-link.ps1');
-        writeFileSync(createLink, 'param([string]$Path,[string]$Target)\n$shell=New-Object -ComObject WScript.Shell\n$link=$shell.CreateShortcut($Path)\n$link.TargetPath=$Target\n$link.Save()\n');
-        assert.equal(ps(createLink, [shortcut, join(packageDir, 'AgentLauncher.App.exe')]).status, 0);
+        const created = ps(f.createLink, [shortcut, join(packageDir, 'AgentLauncher.App.exe')]);
+        assert.equal(created.status, 0, created.stderr);
+        assert.equal(created.stderr, '');
         const originalShortcut = readFileSync(shortcut);
         const script = readFileSync(f.select, 'utf8');
         const lock = blockRollback ? '    $rollbackBlock=[IO.File]::Open($shortcutPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)\n' : '';

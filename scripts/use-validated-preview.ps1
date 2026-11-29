@@ -1,5 +1,11 @@
 param([string]$PackageDirectory = (Join-Path $PSScriptRoot '../artifacts/preview'), [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'), [switch]$CheckOnly)
 $ErrorActionPreference = 'Stop'
+function Get-PackageSha256([string]$Path) {
+    $stream = [IO.File]::OpenRead($Path)
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-', '') }
+    finally { $algorithm.Dispose(); $stream.Dispose() }
+}
 $package = [IO.Path]::GetFullPath($PackageDirectory)
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $entry = Join-Path $repository 'Start-AgentLauncher.cmd'
@@ -44,7 +50,7 @@ $changedShortcut = $false
 $selectionCommitted = $false
 $journalReady = $resuming
 try {
-    $selection = [ordered]@{SchemaVersion=1;PackageDirectory=$package;ManifestSha256=(Get-FileHash -LiteralPath (Join-Path $package 'distribution.json') -Algorithm SHA256).Hash;SelectedAtUtc=[DateTime]::UtcNow.ToString('o')}
+    $selection = [ordered]@{SchemaVersion=1;PackageDirectory=$package;ManifestSha256=(Get-PackageSha256 (Join-Path $package 'distribution.json'));SelectedAtUtc=[DateTime]::UtcNow.ToString('o')}
     $bytes = [Text.Encoding]::UTF8.GetBytes(($selection | ConvertTo-Json))
     $stream = [IO.File]::Open($selectionTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
     try { $stream.Write($bytes,0,$bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
