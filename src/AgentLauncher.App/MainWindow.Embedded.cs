@@ -18,6 +18,7 @@ public partial class MainWindow
         public required TabItem Tab;
         public required TerminalCard Card;
         public required TextBlock Status;
+        public FrameworkElement ConnectingHint=new Border{Visibility=Visibility.Collapsed};
         public Button Reconnect=new();
         public readonly CancellationTokenSource Stop=new();
         public TerminalPipeClient? Client;
@@ -148,7 +149,7 @@ public partial class MainWindow
         {
             if(attachPane&&windowMode==MainWindowMode.Workbench){AttachWorkbenchPane(plan);RelayoutWorkbench();}
             existing.Card.Focus();
-            if(existing.Finished)_=ConnectEmbeddedAsync(plan,existing);
+            if(connect&&existing.Finished)_=ConnectEmbeddedAsync(plan,existing);
             return;
         }
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
@@ -167,7 +168,7 @@ public partial class MainWindow
         DockPanel.SetDock(toolbarChrome,Dock.Top);dock.Children.Add(toolbarChrome);
         Button Tool(string title,string help,Action action)
         {
-            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("QuietButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
+            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("ToolbarButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
             AutomationProperties.SetName(button,title);button.Click+=(_,_)=>action();toolbar.Children.Add(button);return button;
         }
         var searchBar=new DockPanel{Margin=new Thickness(0)};
@@ -219,7 +220,12 @@ public partial class MainWindow
         Tool("回到最新","Esc 返回最新输出；Shift+PageUp/PageDown 回看",()=>{card.ReturnToLive();card.Focus();});
         var reconnect=Tool("重新连接","重新连接已有终端，不会新建或停止 Agent",()=>OpenEmbedded(plan));reconnect.IsEnabled=false;
         var historyText=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
-        var scroll=new ScrollBar{Orientation=Orientation.Vertical,Width=10,Minimum=0,SmallChange=3};DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(card);
+        var connectingText=new TextBlock{Text="正在连接…",FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+        connectingText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        var connectingHint=new Border{Child=connectingText,Visibility=Visibility.Collapsed,IsHitTestVisible=false,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
+        AutomationProperties.SetName(connectingHint,plan.Name+" 连接中");
+        var stage=new Grid();stage.Children.Add(card);stage.Children.Add(connectingHint);
+        var scroll=new ScrollBar{Orientation=Orientation.Vertical,Width=10,Minimum=0,SmallChange=3};DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(stage);
         var updatingScroll=false;
         var searchStatusShown=false;
         card.ViewportChanged+=()=>
@@ -246,7 +252,7 @@ public partial class MainWindow
         var tab=new TabItem{Header=plan.Name,ToolTip=plan.RemoteExecution?.Host??plan.Cwd,Content=dock,Tag=plan.Id};
         tab.SetResourceReference(TabItem.ForegroundProperty,"Ink");
         tab.SetResourceReference(TabItem.BackgroundProperty,"RailSurface");
-        var view=new PaneView{Tab=tab,Card=card,Status=statusText,Reconnect=reconnect};
+        var view=new PaneView{Tab=tab,Card=card,Status=statusText,ConnectingHint=connectingHint,Reconnect=reconnect};
         embeddedViews.Add(plan.Id,view);
         EmbeddedTabs.Items.Add(tab);EmbeddedTabs.SelectedItem=tab;
         card.Input+=async bytes=>
@@ -303,12 +309,13 @@ public partial class MainWindow
 
     private async Task ConnectEmbeddedAsync(LaunchItem plan,PaneView view)
     {
-        view.Finished=false;view.Reconnect.IsEnabled=false;view.Status.Text="正在连接…";
+        view.Finished=false;view.Reconnect.IsEnabled=false;view.Status.Text="正在连接…";SetConnectingHint(view,true);
         try
         {
             using var client=await TerminalPipeClient.ConnectAsync(plan.Id,TimeSpan.FromSeconds(5),view.Stop.Token);
             view.Client=client;
             view.Status.Text=plan.RemoteExecution is {} remote?$"{remote.Host} · {remote.RemoteWorkingDirectory}":plan.Cwd;
+            SetConnectingHint(view,false);
             if(EmbeddedTabs.SelectedItem==view.Tab)view.Card.Focus();
             await ResizeEmbeddedAsync(view);
             view.Card.ReturnToLive();
@@ -322,8 +329,15 @@ public partial class MainWindow
         }
         catch(Exception e)when(e is IOException or TimeoutException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
         {view.Status.Text="终端连接已结束或无法建立。"+e.Message;}
-        finally{view.Client=null;view.Finished=true;view.Reconnect.IsEnabled=!view.Stop.IsCancellationRequested;}
+        finally{SetConnectingHint(view,false);view.Client=null;view.Finished=true;view.Reconnect.IsEnabled=!view.Stop.IsCancellationRequested;}
     }
+
+    private static void SetConnectingHint(PaneView view,bool visible) =>
+        view.ConnectingHint.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+
+#if INTEGRATION_TESTS
+    private void ShowConnectingHintForChecks(PaneView view,bool visible) => SetConnectingHint(view,visible);
+#endif
 
     private void ShowEmbeddedClick(object sender,RoutedEventArgs e){EmbeddedPanel.Visibility=Visibility.Visible;if(EmbeddedTabs.SelectedItem is TabItem {Tag:Guid id})embeddedViews[id].Card.Focus();}
     private void HideEmbeddedClick(object sender,RoutedEventArgs e)=>EmbeddedPanel.Visibility=Visibility.Collapsed;

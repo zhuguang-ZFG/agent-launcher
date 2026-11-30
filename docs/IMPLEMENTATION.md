@@ -6,6 +6,12 @@
 
 最新已记录实现：2026-11-18 的远程免密维护、R28/R29、R30/R31、Node 堆参数与全槽位云选择器见 §83–§84（`main` `6daa7de`）。§85 只说明权威文档已按这些记录对齐，没有新的门禁。§88 记录同日产品决定「三台同权」（本机 / 京云 / 阿里云的工作区同权）。§89 记录操作员确认的断线重新挂接（R33）。旧章节是各自时点的记录，不代表当前实现。2026-11-17 的操作便利性与空闲工作集回收仍见 §79、§78。
 
+## 工作台 Chrome 第一刀（2026-11-30）
+
+按 [workbench-chrome-polish-design](superpowers/specs/2026-11-30-workbench-chrome-polish-design.md)：内置窗格标题改为 Agent 主、项目文件夹副，终端工具条统一使用 `ToolbarButton`，连接阶段在内容区中央显示占位。`connect:false` 只建立视图，不启动连接；即使该视图已标记结束，进入工作台或再次打开也不会自动重连。未改外置 Windows Terminal 标题与全局 `QuietButton`。
+
+验证：清理首次验证遗留且锁定测试运行时 DLL 的 `AgentLauncher.Worker` 后，`powershell -NoProfile -File scripts/test.ps1` 完整重跑 **exit 0**；集成报告 130 项通过、0 失败，`artifacts/ui/ui-checks.json` 779 项通过（DPI 120），含 `ACC-U07 direct launch is ready with an explicit folder` 及新增标题、工具条、连接提示断言；原型模型 5/5、Edge 浏览器检查通过。首次运行因该残留 Worker 锁定 `artifacts/test-runtime`，在 Soak 发布阶段退出 1，不属于 ACC-U07 失败。
+
 ## 0. v0.7 界面重设计实施（2026-11-09 续）
 
 按 [UI-REDESIGN-v0.7.md](UI-REDESIGN-v0.7.md) 执行，未修改资源保护与启动合同。本轮改动：

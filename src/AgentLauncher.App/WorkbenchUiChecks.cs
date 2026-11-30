@@ -559,6 +559,84 @@ public partial class MainWindow
             }
 
             ResetWorkbenchForChecks();
+            var longDir = System.IO.Path.Combine(Store.Root, "AgentLauncher-tests-ui-" + new string('a', 48));
+            System.IO.Directory.CreateDirectory(longDir);
+            var longPlan = new LaunchItem(
+                Guid.NewGuid(), Guid.NewGuid(), 1, "可读Agent", longDir,
+                new WorkspaceIdentity(longDir, "workbench-long"), false,
+                new CommandSpec("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget);
+            EnterWorkbench([longPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var longPane = workbenchPanes.Single(pane => pane.Id == longPlan.Id);
+            var longTitleGrid = longPane.TitleProjectText.Parent as Grid;
+            check("workbench pane title leads with the agent name when the project folder is long",
+                longPane.TitleText.Text == "可读Agent"
+                && longPane.TitleProjectText.Text == ProjectName(longDir)
+                && longPane.TitleText.TextWrapping == TextWrapping.NoWrap
+                && longPane.TitleProjectText.TextWrapping == TextWrapping.NoWrap
+                && longPane.TitleProjectText.TextTrimming == TextTrimming.CharacterEllipsis
+                && longTitleGrid is not null
+                && longTitleGrid.ColumnDefinitions.Count == 3
+                && longTitleGrid.ColumnDefinitions[0].Width.IsAuto
+                && longTitleGrid.ColumnDefinitions[1].Width.IsAuto
+                && longTitleGrid.ColumnDefinitions[2].Width.IsStar
+                && Grid.GetColumn(longPane.TitleProjectText) == 2);
+
+            ResetWorkbenchForChecks();
+            var toolPlan = FakePlan(1, "工具条甲");
+            EnterWorkbench([toolPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var toolRoot = workbenchPanes.Single(pane => pane.Id == toolPlan.Id).Root;
+            var toolButtons = ReviewFind<Button>(toolRoot)
+                .Where(button => button.Content is string label
+                    && (label == "复制" || label == "粘贴" || label == "搜索" || label == "回到最新" || label == "重新连接"))
+                .ToArray();
+            check("workbench terminal tools use ToolbarButton for readable enabled contrast",
+                toolButtons.Length == 5
+                && toolButtons.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
+
+            ResetWorkbenchForChecks();
+            var finishedPlan = FakePlan(1, "已结束连接");
+            OpenEmbedded(finishedPlan, connect: false);
+            var finishedView = embeddedViews[finishedPlan.Id];
+            finishedView.Finished = true;
+            EnterWorkbench([finishedPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("entering workbench with connect false does not reconnect a finished embedded view",
+                finishedView.ConnectingHint.Visibility != Visibility.Visible);
+
+            ResetWorkbenchForChecks();
+            var failedConnectPlan = FakePlan(1, "连接失败");
+            OpenEmbedded(failedConnectPlan, connect: false);
+            var failedConnectView = embeddedViews[failedConnectPlan.Id];
+            failedConnectView.Stop.Cancel();
+            await ConnectEmbeddedAsync(failedConnectPlan, failedConnectView);
+            check("a real embedded connection failure hides the connecting hint",
+                failedConnectView.ConnectingHint.Visibility == Visibility.Collapsed
+                && failedConnectView.Finished
+                && failedConnectView.Status.Text.StartsWith("终端连接已结束或无法建立。", StringComparison.Ordinal));
+
+            ResetWorkbenchForChecks();
+            var connectPlan = FakePlan(1, "连接甲");
+            EnterWorkbench([connectPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var connectView = embeddedViews[connectPlan.Id];
+            var connectPane = workbenchPanes.Single(pane => pane.Id == connectPlan.Id);
+            check("workbench does not show connecting hint when embedded host is not connecting",
+                connectView.ConnectingHint.Visibility != Visibility.Visible);
+            connectView.Status.Text = "正在连接…";
+            ShowConnectingHintForChecks(connectView, true);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("workbench shows centered connecting hint while status is connecting",
+                connectView.ConnectingHint.Visibility == Visibility.Visible
+                && ReviewFind<TextBlock>(connectView.ConnectingHint).Any(text => text.Text == "正在连接…"));
+            SetWorkbenchPaneStatusForChecks(connectPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("exited overlay hides the connecting hint",
+                connectPane.ExitOverlay.Visibility == Visibility.Visible
+                && connectView.ConnectingHint.Visibility != Visibility.Visible);
+
+            ResetWorkbenchForChecks();
             var focusA = FakePlan(1, "焦点甲");
             var focusB = FakePlan(2, "焦点乙");
             EnterWorkbench([focusA, focusB]);
@@ -705,8 +783,10 @@ public partial class MainWindow
                         && Canvas.GetTop(lower) > upper.ActualHeight
                         && Math.Abs(primary.ActualHeight - Canvas.GetTop(lower) - lower.ActualHeight) < 1
                         && Math.Abs(primary.ActualHeight - WorkbenchHost.ActualHeight) < 1);
-                    check("ACC-U07 terminal titles keep long project names on one line",
-                        workbenchPanes.All(pane => pane.TitleText.TextWrapping == TextWrapping.NoWrap));
+                    check("ACC-U07 terminal titles keep agent and project names on one line",
+                        workbenchPanes.All(pane =>
+                            pane.TitleText.TextWrapping == TextWrapping.NoWrap
+                            && pane.TitleProjectText.TextWrapping == TextWrapping.NoWrap));
                 }
                 if (!string.IsNullOrWhiteSpace(folder))
                 {

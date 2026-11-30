@@ -24,6 +24,7 @@ public partial class MainWindow
         public string ExitReason = "";
         public required FrameworkElement TitleBar;
         public required TextBlock TitleText;
+        public required TextBlock TitleProjectText;
         public required TextBlock PlaceText;
         public required Ellipse StatusDot;
         public required Button StopButton;
@@ -211,11 +212,38 @@ public partial class MainWindow
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.NoWrap,
+            Margin = new Thickness(0, 0, 0, 0)
+        };
+        titleText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        var titleSep = new TextBlock
+        {
+            Text = " · ",
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        titleSep.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var titleProject = new TextBlock
+        {
+            FontSize = 12,
+            VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
             TextWrapping = TextWrapping.NoWrap,
             Margin = new Thickness(0, 0, 8, 0)
         };
-        titleText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        titleProject.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var titleRow = new Grid
+        {
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        titleRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(titleSep, 1);
+        Grid.SetColumn(titleProject, 2);
+        titleRow.Children.Add(titleText);
+        titleRow.Children.Add(titleSep);
+        titleRow.Children.Add(titleProject);
         var placeText = new TextBlock
         {
             FontSize = 12,
@@ -236,7 +264,7 @@ public partial class MainWindow
         titleDock.Children.Add(stopButton);
         titleDock.Children.Add(menuButton);
         titleDock.Children.Add(placeText);
-        titleDock.Children.Add(titleText);
+        titleDock.Children.Add(titleRow);
         var titleChrome = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = titleDock };
         titleChrome.SetResourceReference(Border.BackgroundProperty, "HeaderSurface");
         titleChrome.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
@@ -292,6 +320,7 @@ public partial class MainWindow
             Status = status,
             TitleBar = titleBar,
             TitleText = titleText,
+            TitleProjectText = titleProject,
             PlaceText = placeText,
             StatusDot = statusDot,
             StopButton = stopButton,
@@ -613,6 +642,7 @@ public partial class MainWindow
         var exited = status == WorkbenchPaneStatus.Exited;
         pane.StopButton.Visibility = exited ? Visibility.Collapsed : Visibility.Visible;
         pane.ExitOverlay.Visibility = exited ? Visibility.Visible : Visibility.Collapsed;
+        if (exited && embeddedViews.TryGetValue(pane.Id, out var embedded)) SetConnectingHint(embedded, false);
         pane.ExitReasonText.Text = pane.ExitReason;
         pane.RestartButton.Content = StartPageSurface.RestartPane;
         var brush = status switch
@@ -632,8 +662,11 @@ public partial class MainWindow
         {
             var pane = workbenchPanes[i];
             var remote = pane.Plan.RemoteExecution is not null;
-            pane.TitleText.Text = ProjectName(pane.Plan.Cwd) + " · " + pane.Plan.Name;
-            pane.TitleText.ToolTip = pane.Plan.Name + "\n" + pane.Plan.Cwd;
+            pane.TitleText.Text = pane.Plan.Name;
+            pane.TitleProjectText.Text = ProjectName(pane.Plan.Cwd);
+            var tip = pane.Plan.Name + "\n" + pane.Plan.Cwd;
+            pane.TitleText.ToolTip = tip;
+            pane.TitleProjectText.ToolTip = tip;
             pane.PlaceText.Text = remote ? "远程" : "本机";
             pane.PlaceText.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
         }
