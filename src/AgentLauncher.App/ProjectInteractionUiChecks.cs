@@ -58,6 +58,9 @@ public partial class MainWindow
             check("ACC-U09 Tab reaches project settings before leaving the project row",toMenu && Focused(Menu(first.Id)));
             var toNextProject = Menu(first.Id).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
             check("ACC-U09 Tab completes one project row before selecting the next project",toNextProject && Focused(Select(second.Id)));
+            Menu(second.Id).Focus();
+            var toLaunch = Menu(second.Id).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+            check("ACC-U09 Tab reaches the fixed launch action after the final project", toLaunch && Focused(LaunchButton));
 
             var secondSelect = Select(second.Id);secondSelect.Focus();
             ((IToggleProvider)new ToggleButtonAutomationPeer(secondSelect)).Toggle();

@@ -225,16 +225,21 @@ public partial class MainWindow
                 var row = new Border
                 {
                     Tag = id,
-                    CornerRadius = new CornerRadius(10),
+                    CornerRadius = new CornerRadius(8),
                     BorderThickness = new Thickness(1),
-                    Margin = new Thickness(0, 0, 0, index == rows.Length - 1 ? 0 : 12),
+                    Margin = new Thickness(0, 0, 0, index == rows.Length - 1 ? 0 : 8),
+                    MinHeight = 72,
                     ClipToBounds = true
                 };
-                row.SetResourceReference(Border.BackgroundProperty, slot.Enabled ? "ChipSelected" : "HeaderSurface");
+                row.SetResourceReference(Border.BackgroundProperty, slot.Enabled ? "ChipSelected" : "Surface");
                 row.SetResourceReference(Border.BorderBrushProperty, slot.Enabled ? "SelectedBorder" : "Line");
                 KeyboardNavigation.SetTabNavigation(row, KeyboardNavigationMode.Local);
                 KeyboardNavigation.SetTabIndex(row, 20 + index);
-                var cardBody = new StackPanel();
+                var cardBody = new Grid();
+                cardBody.ColumnDefinitions.Add(new ColumnDefinition());
+                cardBody.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                cardBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                cardBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var title = new StackPanel();
                 var headerRow = new DockPanel();
                 var folderIcon = new System.Windows.Shapes.Path
@@ -248,7 +253,7 @@ public partial class MainWindow
                 headerRow.Children.Add(folderIcon);
                 headerRow.Children.Add(new TextBlock { Text = projectName, ToolTip = projectName, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center });
                 title.Children.Add(headerRow);
-                var path = new TextBlock { Text = directory.Length > 0 ? directory : "点击下方「选择文件夹」，或把项目文件夹拖进窗口。", FontSize = 11.5,
+                var path = new TextBlock { Text = directory.Length > 0 ? directory : "选择文件夹，或将项目拖进窗口。", FontSize = 12,
                     FontFamily = directory.Length > 0 ? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei") : FontFamily,
                     TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = directory.Length > 0 ? directory : null, Margin = new Thickness(0, 4, 0, 0) };
                 AutomationProperties.SetHelpText(path, directory);
@@ -257,20 +262,20 @@ public partial class MainWindow
                 var select = new ToggleButton
                 {
                     Tag = id, Content = title, Style = (Style)FindResource("AgentChip"),
-                    Width = double.NaN, MinWidth = 0, MinHeight = 0, Margin = new Thickness(0), Padding = new Thickness(14, 11, 14, 10),
+                    Width = double.NaN, MinWidth = 0, MinHeight = 0, Margin = new Thickness(0), Padding = new Thickness(12),
+                    VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     IsChecked = slot.Enabled, IsEnabled = (slot.Enabled || ready) && CanEditSlots,
                     ToolTip = "勾选或取消此项目；底部按钮启动所有勾选项目"
                 };
+                select.SetResourceReference(Control.BackgroundProperty, slot.Enabled ? "ChipSelected" : "Surface");
                 AutomationProperties.SetName(select, "选择项目 " + id);
                 KeyboardNavigation.SetTabIndex(select, 0);
                 select.Checked += (_, _) => { if (!rendering) TrySetSlotEnabled(id, true, select); };
                 select.Unchecked += (_, _) => { if (!rendering) TrySetSlotEnabled(id, false, select); };
                 cardBody.Children.Add(select);
-                var divider = new Border { Height = 1, Margin = new Thickness(14, 0, 14, 0) };
-                divider.SetResourceReference(Border.BackgroundProperty, "SubtleLine");
-                cardBody.Children.Add(divider);
-                var footer = new Grid { Margin = new Thickness(12, 8, 12, 8) };
+                var footer = new Grid { Margin = new Thickness(12, 8, 12, 8), VerticalAlignment = VerticalAlignment.Center };
+                footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 footer.ColumnDefinitions.Add(new ColumnDefinition());
                 footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -307,10 +312,10 @@ public partial class MainWindow
                 Option("移除项目", "移除项目 ", () => RemoveProjectRow(id));
                 more.ContextMenu = menu;
                 more.Click += (_, _) => { menu.PlacementTarget = more;menu.IsOpen = true; };
-                footerBar.Children.Add(more);
+                Grid.SetColumn(more, 2);
+                footer.Children.Add(more);
                 var stateText = remote ? LocalOnlyMessage : ready ? "可以启动" : directory.Length == 0 ? "先选择项目文件夹" : SlotChipReason(slot);
-                var statusBadge = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 4, 8, 4), Margin = new Thickness(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 320 };
-                statusBadge.SetResourceReference(Border.BackgroundProperty, !remote && ready ? "StatusOkBg" : !remote && directory.Length == 0 ? "StatusOffBg" : "StatusWaitBg");
+                var statusBadge = new Border { Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center, ToolTip = stateText };
                 var statusInner = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
                 var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
                 dot.SetResourceReference(Shape.FillProperty, !remote && ready ? "StatusOk" : !remote && directory.Length == 0 ? "StatusOff" : "StatusWait");
@@ -322,15 +327,24 @@ public partial class MainWindow
                 footer.Children.Add(statusBadge);
                 void ArrangeFooter()
                 {
-                    var stacked = footer.ActualWidth < 480;
+                    var inline = cardBody.ActualWidth >= 760 && directory.Length > 0;
+                    Grid.SetColumn(footer, inline ? 1 : 0);
+                    Grid.SetRow(footer, inline ? 0 : 1);
+                    Grid.SetColumnSpan(select, inline ? 1 : 2);
+                    Grid.SetColumnSpan(footer, inline ? 1 : 2);
+                    footer.Width = inline ? 368 : double.NaN;
+                    footer.Margin = new Thickness(inline ? 0 : 12, inline ? 8 : 0, 12, 8);
+                    var stacked = !inline && cardBody.ActualWidth < 480;
+                    footer.ColumnDefinitions[0].Width = stacked ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+                    footer.ColumnDefinitions[1].Width = stacked ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
                     Grid.SetRow(statusBadge, stacked ? 1 : 0);
                     Grid.SetColumn(statusBadge, stacked ? 0 : 1);
                     Grid.SetColumnSpan(statusBadge, stacked ? 2 : 1);
                     statusBadge.HorizontalAlignment = HorizontalAlignment.Left;
-                    statusBadge.Margin = new Thickness(stacked ? 0 : 12, stacked ? 6 : 2, 0, 2);
-                    statusBadge.MaxWidth = stacked ? Math.Max(0, footer.ActualWidth) : Math.Min(320, footer.ActualWidth * 0.45);
+                    statusBadge.Margin = new Thickness(stacked ? 0 : 8, stacked ? 4 : 2, 8, 2);
+                    statusBadge.MaxWidth = stacked ? Math.Max(0, cardBody.ActualWidth - 76) : inline ? 160 : Math.Max(0, cardBody.ActualWidth - 248);
                 }
-                footer.SizeChanged += (_, _) => ArrangeFooter();
+                cardBody.SizeChanged += (_, _) => ArrangeFooter();
                 ArrangeFooter();
                 cardBody.Children.Add(footer);
                 row.Child = cardBody;

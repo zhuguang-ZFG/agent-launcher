@@ -50,7 +50,7 @@ public partial class MainWindow
                 return child.ActualWidth > 0 && child.ActualHeight > 0 && at.X >= -1 && at.Y >= -1
                     && at.X + child.ActualWidth <= parent.ActualWidth + 1 && at.Y + child.ActualHeight <= parent.ActualHeight + 1;
             }
-            foreach (var (theme, width, scale) in new[] { ("dark", 920d, 100), ("light", 920d, 100), ("dark", 650d, 150), ("light", 560d, 150) })
+            foreach (var (theme, width, scale) in new[] { ("dark", 1440d, 100), ("dark", 920d, 100), ("light", 920d, 100), ("dark", 650d, 150), ("light", 560d, 150) })
             {
                 config.Theme = theme;config.TextScalePercent = scale;ApplyTheme();Width = width;Height = 760;
                 RenderProjectRows();runningProjectsSignature = "";RenderRunningProjects();UpdateLaunch();
@@ -77,6 +77,16 @@ public partial class MainWindow
                 {
                     var controls = FindLogical(row).OfType<Control>().Where(control => control.IsVisible).ToArray();
                     check("ACC-U07 " + variant + " project controls fit " + row.Tag, controls.Length >= 3 && controls.All(control => Fits(control, row)));
+                }
+                if (scale == 100)
+                {
+                    var readyRow = AgentChipPanel.Children.OfType<Border>().Single(row => Equals(row.Tag, ready.Id));
+                    var selectors = FindLogical(AgentChipPanel).OfType<ComboBox>().ToArray();
+                    check("ACC-U07 " + variant + " ready project stays compact and Agent columns align",
+                        readyRow.ActualHeight <= 80 && selectors.Length == 2
+                        && Math.Abs(selectors[0].TranslatePoint(new Point(), AgentChipPanel).X - selectors[1].TranslatePoint(new Point(), AgentChipPanel).X) < 1);
+                    check("ACC-U07 " + variant + " project content uses the available width without an oversized reading measure",
+                        StartPageColumn.ActualWidth >= Math.Min(StartPageScroll.ViewportWidth - 64, 1280) && StartPageColumn.ActualWidth <= 1280);
                 }
                 var reason = FindLogical(AgentChipPanel).OfType<TextBlock>().Single(text => text.Text == repairReason);
                 var repairRow = AgentChipPanel.Children.OfType<Border>().Single(row => Equals(row.Tag, repair.Id));

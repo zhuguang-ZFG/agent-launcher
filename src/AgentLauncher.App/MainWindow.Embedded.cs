@@ -161,13 +161,13 @@ public partial class MainWindow
         statusBar.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         var dock=new DockPanel();dock.SetResourceReference(DockPanel.BackgroundProperty,"Surface");DockPanel.SetDock(statusBar,Dock.Bottom);dock.Children.Add(statusBar);
         var toolbar=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
-        var toolbarChrome=new Border{BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(6,4,8,4),Child=toolbar};
+        var toolbarChrome=new Border{BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(6,1,6,1),Child=toolbar};
         toolbarChrome.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
         toolbarChrome.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         DockPanel.SetDock(toolbarChrome,Dock.Top);dock.Children.Add(toolbarChrome);
         Button Tool(string title,string help,Action action)
         {
-            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("ToolbarButton"),MinHeight=25,FontSize=11.5,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
+            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("QuietButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
             AutomationProperties.SetName(button,title);button.Click+=(_,_)=>action();toolbar.Children.Add(button);return button;
         }
         var searchBar=new DockPanel{Margin=new Thickness(0)};

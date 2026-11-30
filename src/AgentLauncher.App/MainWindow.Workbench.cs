@@ -208,16 +208,17 @@ public partial class MainWindow
         var statusDot = new Ellipse { Width = 8, Height = 8, Margin = new Thickness(10, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
         var titleText = new TextBlock
         {
-            FontSize = 12.5,
+            FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             VerticalAlignment = VerticalAlignment.Center,
             TextTrimming = TextTrimming.CharacterEllipsis,
+            TextWrapping = TextWrapping.NoWrap,
             Margin = new Thickness(0, 0, 8, 0)
         };
         titleText.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
         var placeText = new TextBlock
         {
-            FontSize = 11,
+            FontSize = 12,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 8, 0)
         };
@@ -251,7 +252,7 @@ public partial class MainWindow
         var overlay = new Border
         {
             Child = overlayStack,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(18, 14, 18, 14),
             MaxWidth = 360,
@@ -274,7 +275,7 @@ public partial class MainWindow
         var root = new Border
         {
             Child = shell,
-            CornerRadius = new CornerRadius(10),
+            CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(0),
             ClipToBounds = true
@@ -348,7 +349,7 @@ public partial class MainWindow
         }
         foreach (var view in workbenchPanes) view.Root.Visibility = Visibility.Visible;
         var layout = WorkbenchLayout.Layout(width, height, workbenchPanes.Count);
-        var contentHeight = layout.Tiles.Count == 0 ? height : layout.Tiles[^1].Y + layout.Tiles[^1].Height;
+        var contentHeight = layout.Tiles.Count == 0 ? height : layout.Tiles.Max(tile => tile.Y + tile.Height);
         WorkbenchHost.Width = width;
         WorkbenchHost.Height = Math.Max(contentHeight, height);
         for (var i = 0; i < workbenchPanes.Count; i++)
@@ -365,6 +366,14 @@ public partial class MainWindow
     private void WorkbenchHostSizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (windowMode == MainWindowMode.Workbench) RelayoutWorkbench();
+    }
+
+    private void WorkbenchViewportChanged(object sender, ScrollChangedEventArgs e)
+    {
+        // Viewport metrics settle after SizeChanged, including when a status banner collapses.
+        // Ignore offsets and extent-only changes so arranging the canvas cannot loop.
+        if (ReferenceEquals(e.OriginalSource, WorkbenchScroll)
+            && (e.ViewportWidthChange != 0 || e.ViewportHeightChange != 0)) RelayoutWorkbench();
     }
 
     private void FadeIntoWorkbench()
