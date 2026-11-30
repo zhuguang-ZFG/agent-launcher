@@ -483,14 +483,7 @@ public partial class MainWindow
     private WorkbenchPaneView? FindExitedWorkbenchPane(Slot slot)
     {
         var bySlot = workbenchPanes.Where(pane => !IsActiveWorkbenchStatus(pane.Status) && pane.Plan.SourceSlotId == slot.Id).ToArray();
-        if (bySlot.Length == 1) return bySlot[0];
-        if (bySlot.Length > 1) return null;
-        var directory = string.IsNullOrWhiteSpace(slot.Directory) ? config.Draft.Project : slot.Directory;
-        var byAgent = workbenchPanes.Where(pane =>
-            !IsActiveWorkbenchStatus(pane.Status)
-            && string.Equals(pane.Plan.AgentId, slot.AgentId, StringComparison.Ordinal)
-            && MatchesSlotDirectory(pane.Plan, directory)).ToArray();
-        return byAgent.Length == 1 ? byAgent[0] : null;
+        return bySlot.Length == 1 ? bySlot[0] : null;
     }
 
     private static bool MatchesSlotDirectory(LaunchItem plan, string directory)
@@ -712,11 +705,36 @@ public partial class MainWindow
 
     private async Task RestartWorkbenchPaneAsync(WorkbenchPaneView pane, Slot? slot = null)
     {
-        var target = slot ?? config.Draft.Slots.FirstOrDefault(item => item.Id == pane.Plan.SourceSlotId)
-            ?? config.Draft.Slots.FirstOrDefault(item => string.Equals(item.AgentId, pane.Plan.AgentId, StringComparison.Ordinal) && IsSlotReady(item));
-        if (target is null)
+        var draft = config.Draft;
+        var target = draft.Slots.FirstOrDefault(item => item.Id == pane.Plan.SourceSlotId);
+        if (target is null || slot is not null && slot.Id != target.Id
+            || taskBook?.Attempts.Any(run => run.AttemptId == pane.Id) == true)
         {
-            ErrorText.Text = "无法重新启动：没有对应的可启动 Agent 配置。";
+            ErrorText.Text = "无法重新启动：原任务或项目配置不能准确对应。队列任务请从任务卡重新入队或续接；已删除的项目请从项目列表核对后启动。原窗格已保留。";
+            return;
+        }
+        var source = target.Copy();
+        var directory = string.IsNullOrWhiteSpace(source.Directory) ? draft.Project : source.Directory;
+        var revision = draft.Revision;
+        bool matches;
+        try
+        {
+            matches = await Task.Run(() => !IsRemoteSlot(source) && source.AgentId == pane.Plan.AgentId
+                && PhysicalDirectory.Resolve(directory).Key == PhysicalDirectory.Resolve(pane.Plan.Cwd).Key
+                && PhysicalDirectory.Workspace(directory).Key == pane.Plan.Workspace.Key
+                && SameCommand(Commands.Resolve(source.AgentId, source.Current), pane.Plan.Command));
+        }
+        catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ErrorText.Text = "无法核对原目录或程序，请从任务卡或项目列表检查后重新启动。原窗格已保留。 " + e.Message;
+            return;
+        }
+        if (!matches || !ReferenceEquals(draft, config.Draft) || draft.Revision != revision || !draft.Slots.Contains(target)
+            || target.AgentId != source.AgentId || target.Directory != source.Directory || target.Current.Executable != source.Current.Executable
+            || !target.Current.Arguments.SequenceEqual(source.Current.Arguments)
+            || (string.IsNullOrWhiteSpace(target.Directory) ? draft.Project : target.Directory) != directory)
+        {
+            ErrorText.Text = "无法重新启动：原项目目录、Agent 或参数已变化，或原独立目录无法与当前配置对应。请从任务卡重新入队或续接，或到项目列表核对配置后启动。原窗格已保留。";
             return;
         }
         await LaunchSlotsOnWorkbenchAsync([target], pane);

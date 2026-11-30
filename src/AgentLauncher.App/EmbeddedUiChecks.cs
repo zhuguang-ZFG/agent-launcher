@@ -13,6 +13,7 @@ public partial class MainWindow
 {
     private void RunTerminalUsabilityChecks(Action<string,bool> check)
     {
+        RunTerminalCellGeometryChecks(check);
         var screen=new TerminalScreen(20,4);
         for(var i=0;i<12;i++)screen.Feed($"line-{i:D2}\r\n");
         var card=new TerminalCard();card.Show(screen.Snapshot());

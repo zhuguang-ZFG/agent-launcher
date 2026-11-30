@@ -72,8 +72,18 @@ public partial class MainWindow
 
     private void RenderTasks()
     {
+        UpdateTaskPolling();
         renderingTasks = true;
         try { RenderTaskCards(); } finally { renderingTasks = false; UpdateQuickQueueButton(); RenderSessions(); RenderRail(); UpdateLaunch(); }
+    }
+
+    private void UpdateTaskPolling()
+    {
+        // Pausing controls dispatch only. Already recorded attempts still need terminal evidence,
+        // including after reopening the launcher with a paused queue.
+        if (!closeRequested && !closing && !readOnly && !queueEditing && taskLoadError.Length == 0 && taskBook is not null
+            && (queueEnabled || taskBook.Attempts.Any(run => !run.Terminal))) taskTimer.Start();
+        else taskTimer.Stop();
     }
 
     private void RenderTaskCards()
@@ -381,9 +391,10 @@ public partial class MainWindow
 
     private Task PumpQueueAsync()
     {
-        if (!queueEnabled || closeRequested || taskBook is null || taskLoadError.Length > 0 || queuePumping || queueEditing || readOnly || workspaceCleanupActive) return Task.CompletedTask;
+        if (closeRequested || closing || taskBook is null || taskLoadError.Length > 0 || queuePumping || queueEditing || readOnly || workspaceCleanupActive) return Task.CompletedTask;
         if (busy || launchFinalizing || launchCancellation is not null || !cancelTask.IsCompleted || submittedAttempts.Length > 0) return Task.CompletedTask;
-        if (PauseEmptyQueue()) return Task.CompletedTask;
+        if (!queueEnabled && !taskBook.Attempts.Any(run => !run.Terminal)) return Task.CompletedTask;
+        if (queueEnabled && PauseEmptyQueue()) return Task.CompletedTask;
         queuePumping = true;
         queueCancellation = new();
         queuePausedByRecovery = false;
@@ -407,7 +418,7 @@ public partial class MainWindow
         {
             await ReconcileTaskRunsAsync();
             cancellation.Token.ThrowIfCancellationRequested();
-            if (PauseEmptyQueue()) return;
+            if (!queueEnabled || closeRequested || PauseEmptyQueue()) return;
             using var gate = taskStore.TryAcquireQueueGate();
             if (gate is null) { QueueStatusText.Text = "另一个窗口正在执行队列，本窗口等待。"; return; }
             // Fill available slots in one bounded pass; a blocked or unchanged queue waits for the next tick.
@@ -433,6 +444,7 @@ public partial class MainWindow
             queuePumping = false;
             queueCancellation = null;
             cancellation.Dispose();
+            UpdateTaskPolling();
             UpdateLaunch();
             if (taskBook is not null) { RenderQueueEntries(taskBook); RenderRail(); }
         }
@@ -441,23 +453,30 @@ public partial class MainWindow
     private async Task ReconcileTaskRunsAsync()
     {
         if (taskBook is null || !taskBook.Attempts.Any(run => !run.Terminal)) return;
-        await RefreshAsync();
+        // Paused recovery is read-only and must not create a monitor or revoke reservations.
+        // Retained ledger/archive identity is enough to publish proven terminal outcomes.
+        var dispatching = queueEnabled;
+        if (dispatching) await RefreshAsync();
+        if (closeRequested) return;
+        var ledger = await Task.Run(TaskRecoveryReader.ReadLedger);
         foreach (var run in taskBook.Attempts.Where(candidate => !candidate.Terminal).ToArray())
         {
-            var entry = status?.Entries?.FirstOrDefault(candidate => candidate.Plan.Id == run.AttemptId);
-            if(entry is null)
+            if (closeRequested) return;
+            var entry = await Task.Run(() => TaskRecoveryReader.ReadAttempt(run.AttemptId, ledger));
+            if(entry is null && dispatching && queueEnabled)
             {
                 var result=await Ipc.SendAsync(new("attempt",Guid.NewGuid(),Attempt:run.AttemptId));
                 if(!result.Ok||result.Entries is not [var retained])continue;
                 entry=retained;
             }
+            if (entry is null || entry.Plan.RemoteExecution is not null) continue;
             if(!AttemptIdentity.Matches(run,entry))throw new InvalidDataException("任务尝试身份与监控结果不一致，已保留运行状态，请人工核对。");
             if (TaskOutcome.From(entry!) is { } outcome)
             {
                 await UpdateTasksAsync(book => TaskBookOps.FinishRun(book, run.AttemptId, outcome.State, outcome.Detail), "任务状态更新失败");
                 continue;
             }
-            if (entry!.State == "Pending" && DateTimeOffset.UtcNow - entry.Created > ClaimTimeout)
+            if (queueEnabled && entry!.State == "Pending" && DateTimeOffset.UtcNow - entry.Created > ClaimTimeout)
                 await RevokeStaleAsync(run.AttemptId);
             else if (run.Detail != entry.Detail)
                 await UpdateTasksAsync(book => TaskBookOps.SetRunDetail(book, run.AttemptId, entry.Detail), "任务状态更新失败");

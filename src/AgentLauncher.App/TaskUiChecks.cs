@@ -158,11 +158,25 @@ public partial class MainWindow
     private async Task RunTaskCommandChecksAsync(Action<string, bool> check)
     {
         await LoadTasksAsync();
+        async Task ReconcileFinishedAttemptAsync(Guid attemptId)
+        {
+            // A Finished pane receipt precedes the monitor's authoritative Job-drain settlement.
+            // Exercise the paused production pump until that evidence has been published.
+            for (var i = 0; i < 60; i++)
+            {
+                await PumpQueueAsync();
+                if (taskStore.Load().Attempts.Single(run => run.AttemptId == attemptId).Terminal) return;
+                await Task.Delay(50);
+            }
+            check("CR04 finished attempt becomes terminal through the paused pump", false);
+        }
         var root = Path.Combine(Store.Root, "queue shim & 中文");
         Directory.CreateDirectory(root);
         var shim = Path.Combine(root, "omp.cmd");
         var script = Path.Combine(root, "queue-agent.js");
         var output = Path.Combine(root, "runs.jsonl");
+        var holdHelp = Path.Combine(root, "hold-help");
+        var helpStarted = Path.Combine(root, "help-started");
         File.WriteAllText(shim, """
 @ECHO off
 GOTO start
@@ -183,6 +197,7 @@ IF EXIST "%dp0%\node.exe" (
 endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue-agent.js" %*
 """);
         File.WriteAllText(script, "const fs = require('node:fs');\n"
+            + $"if (process.argv[2] === '--help' && fs.existsSync({JsonSerializer.Serialize(holdHelp)})) {{ fs.writeFileSync({JsonSerializer.Serialize(helpStarted)}, 'ready'); while (fs.existsSync({JsonSerializer.Serialize(holdHelp)})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20); }}\n"
             + "if (process.argv[2] === '--version') { console.log('omp/18.18.8'); } else if(process.argv[2] === '--help') { console.log('Usage: omp [messages...]\\n --print  Non-interactive mode\\n --resume <id>'); } else {\n"
             + $"fs.appendFileSync({JsonSerializer.Serialize(output)}, JSON.stringify({{ cwd: process.cwd(), args: process.argv.slice(2) }}) + '\\n');\n"
             + "if(process.argv.some(arg=>arg.includes('异常任务夹具')))process.exit(7);\n}\n");
@@ -205,6 +220,63 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             check("CR-N04 quick queue keeps distinct package identities on one Node runtime", captured.Count == 2
                 && captured[0].Command.Executable == captured[1].Command.Executable && captured[0].ProgramFingerprint != captured[1].ProgramFingerprint
                 && captured.All(item => item.ProgramFingerprint == AgentProbe.Fingerprint(item.Command)));
+            foreach (var delivery in new[] { "manual", "interactive", "automatic" })
+            {
+                Guid recoveryId = default;
+                await UpdateTasksAsync(book =>
+                {
+                    var card = TaskBookOps.Create(book, "恢复交付 " + delivery, root, "omp", new() { Executable = shim }, "中文恢复说明\n保留提示", ["保留验收"], "shared", null, 0);
+                    card.DeliveryMode = delivery; recoveryId = card.Id;
+                }, "恢复夹具保存失败");
+                await EnqueueTaskAsync(recoveryId);
+                var oldIntent = taskStore.Load().Queue.Single(entry => entry.TaskId == recoveryId);
+                var replacing = ReplaceQueueIntentAsync(oldIntent.Id);
+                var editBlocked = false;
+                try { using var editing = ProtectTaskHistory(recoveryId); } catch (IOException) { editBlocked = true; }
+                check("CR05 recovery blocks editing before asynchronous preparation " + delivery, queueEditing && editBlocked);
+                await replacing;
+                var replaced = taskStore.Load().Queue.Single(entry => entry.TaskId == recoveryId);
+                var dispatchProfile = await TaskDelivery.PrepareAsync(taskStore.Load().Tasks.Single(card => card.Id == recoveryId));
+                check("CR05 recovery freezes dispatch-ready " + delivery + " command and preserves FIFO", replaced.Id != oldIntent.Id && replaced.Sequence == oldIntent.Sequence
+                    && SameCommand(replaced.Command, oldIntent.Command) && SameCommand(replaced.Command, Commands.Resolve("omp", dispatchProfile))
+                    && replaced.ProgramFingerprint == oldIntent.ProgramFingerprint && !queueEnabled);
+                await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, recoveryId), "恢复夹具移出失败");
+            }
+            Guid racedTask = default;
+            await UpdateTasksAsync(book =>
+            {
+                var card = TaskBookOps.Create(book, "恢复期间领取", root, "omp", new() { Executable = shim }, "原提示", [], "shared", null, 0);
+                card.DeliveryMode = "interactive"; racedTask = card.Id;
+            }, "恢复领取夹具保存失败");
+            await EnqueueTaskAsync(racedTask);
+            var racedIntent = taskStore.Load().Queue.Single(entry => entry.TaskId == racedTask);
+            var beforeRace = File.ReadAllBytes(taskStore.FilePath);
+            var ledgerPath = Store.FilePath("control.json");
+            var beforeLedger = File.Exists(ledgerPath) ? File.ReadAllBytes(ledgerPath) : null;
+            Task? recovering = null;
+            try
+            {
+                File.Delete(helpStarted); File.WriteAllText(holdHelp, "hold");
+                recovering = ReplaceQueueIntentAsync(racedIntent.Id);
+                for (var i = 0; i < 60 && !File.Exists(helpStarted) && !recovering.IsCompleted; i++) await Task.Delay(50);
+                check("CR05 recovery reaches real asynchronous delivery preparation", File.Exists(helpStarted) && !recovering.IsCompleted);
+                var claimedPlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "恢复领取", root, PhysicalDirectory.Workspace(root), true, racedIntent.Command, 0,
+                    SourceSlotId: racedTask, AgentId: "omp");
+                Store.Save(ledgerPath, new Ledger { BootId = Store.BootId(), TaskClaims = [new(racedIntent.Id, claimedPlan.Id)],
+                    Entries = [new() { Plan = claimedPlan, Digest = Store.Digest(claimedPlan), State = "Revoked" }] });
+                File.Delete(holdHelp);
+                var raceRejected = false;
+                try { await recovering; } catch (IOException) { raceRejected = true; }
+                check("CR05 a claim appearing during preparation preserves the original intent", raceRejected && beforeRace.SequenceEqual(File.ReadAllBytes(taskStore.FilePath)) && !queueEditing && !queueEnabled);
+            }
+            finally
+            {
+                File.Delete(holdHelp);
+                if (recovering is not null) try { await recovering; } catch (IOException) { }
+                if (beforeLedger is not null) File.WriteAllBytes(ledgerPath, beforeLedger);
+                else { File.Delete(ledgerPath); File.Delete(ledgerPath + ".bak"); }
+            }
+            await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, racedTask), "恢复领取夹具移出失败");
             Guid taskId = default;
             check("ACC-B08 shim task is saved", await UpdateTasksAsync(book => taskId = TaskBookOps.Create(book, "队列 shim", root, "omp",
                 new AgentProfile { Executable = shim, Arguments = arguments }, "", [], "shared", null, 0).Id, "测试任务保存失败"));
@@ -220,7 +292,21 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                 runs.Add(run!);
                 for (var i = 0; i < 100 && ReadStoreSettled<Receipt>(Store.ReceiptPath(run!.AttemptId))?.Phase != "Finished"; i++) await Task.Delay(100);
                 check($"ACC-B08 shim dispatch {index + 1} finishes the real pane successfully", ReadStoreSettled<Receipt>(Store.ReceiptPath(run!.AttemptId)) is { Phase: "Finished", ExitCode: 0 });
-                await ReconcileTaskRunsAsync();
+                Guid pausedWaiting = default;
+                await UpdateTasksAsync(book =>
+                {
+                    pausedWaiting = TaskBookOps.Create(book, "暂停时不得启动", root, "omp", new() { Executable = shim }, "", [], "shared", null, 0).Id;
+                    TaskBookOps.Enqueue(book, pausedWaiting, Commands.Resolve("omp", new() { Executable = shim }), AgentProbe.Fingerprint(Commands.Resolve("omp", new() { Executable = shim })));
+                }, "暂停夹具保存失败");
+                if (index == 0) { queueEnabled = true; await ToggleQueueAsync(); }
+                else { queueEnabled = false; taskTimer.Stop(); await LoadTasksAsync(); }
+                check($"CR04 paused {(index == 0 ? "toggle" : "reload")} keeps completion polling scheduled", !queueEnabled && taskTimer.IsEnabled);
+                var attemptsBeforePoll = taskStore.Load().Attempts.Count;
+                await PumpQueueAsync();
+                for (var i = 0; i < 30 && TaskBookOps.LastRun(taskStore.Load(), taskId)?.State != "Review"; i++) { await Task.Delay(50); await PumpQueueAsync(); }
+                check($"CR04 paused {(index == 0 ? "toggle" : "reload")} pump reconciles A without dispatching B", TaskBookOps.LastRun(taskStore.Load(), taskId)?.State == "Review"
+                    && taskStore.Load().Attempts.Count == attemptsBeforePoll && taskStore.Load().Queue.Any(entry => entry.TaskId == pausedWaiting) && !queueEnabled);
+                await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, pausedWaiting), "暂停夹具移出失败");
                 check($"ACC-B08 shim dispatch {index + 1} reaches review", TaskBookOps.LastRun(taskStore.Load(), taskId)?.State == "Review");
             }
             var executions = File.ReadAllLines(output).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
@@ -301,7 +387,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             check("ACC-B10 resumed shim finishes through the real Terminal pane", ReadStoreSettled<Receipt>(Store.ReceiptPath(resumed!.AttemptId)) is { Phase: "Finished", ExitCode: 0 });
             for (var i = 0; i < 100 && queuePumping; i++) await Task.Delay(50);
             queueEnabled = false; taskTimer.Stop();
-            await ReconcileTaskRunsAsync();
+            await ReconcileFinishedAttemptAsync(resumed!.AttemptId);
             executions = File.ReadAllLines(output).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
             check("ACC-B10 resumed shim preserves raw argv and one literal session value", executions.Length == 3
                 && executions[2].GetProperty("args").EnumerateArray().Select(value => value.GetString()).SequenceEqual([.. arguments, "--resume", session]));
@@ -352,7 +438,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             await DispatchNextAsync();var deliveryRun=TaskBookOps.LastRun(taskStore.Load(),deliveryId)!;
             for(var i=0;i<100&&ReadStoreSettled<Receipt>(Store.ReceiptPath(deliveryRun.AttemptId))?.Phase!="Finished";i++)await Task.Delay(100);
             check("UX12 automatic task executes through real Terminal and retains exit code",ReadStoreSettled<Receipt>(Store.ReceiptPath(deliveryRun.AttemptId)) is{Phase:"Finished",ExitCode:7});
-            await ReconcileTaskRunsAsync();
+            await ReconcileFinishedAttemptAsync(deliveryRun.AttemptId);
             check("UX12 abnormal automatic task displays failure with diagnostics",TaskBookOps.LastRun(taskStore.Load(),deliveryId) is{State:"Failed",Detail:var failure}&&failure.Contains("7"));
             var delivered=File.ReadAllLines(output).Select(line=>JsonSerializer.Deserialize<JsonElement>(line)).Last().GetProperty("args").EnumerateArray().Select(value=>value.GetString()).ToArray();
             check("UX12 automatic prompt reaches Agent once with exact Chinese and newline content",delivered.TakeLast(3).SequenceEqual(new[]{"--print","--",prompt})&&delivered.Count(arg=>arg==prompt)==1);

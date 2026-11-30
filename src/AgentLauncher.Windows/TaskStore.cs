@@ -8,6 +8,7 @@ namespace AgentLauncher.Windows;
 /// <summary>Task book persistence. Read-modify-write runs under one cross-process gate so two windows cannot lose updates.</summary>
 public sealed partial class TaskStore
 {
+    private const int MaxRecordBytes = 8 * 1024 * 1024;
     private readonly string path;
     public TaskStore(string path) => this.path = System.IO.Path.GetFullPath(path);
     public string FilePath => path;
@@ -52,8 +53,9 @@ public sealed partial class TaskStore
             try { current = Load(); } catch (Exception e) when (e is IOException or JsonException or InvalidDataException) { }
             if (current is not null && current.Revision != expectedRevision) throw new IOException("任务主文件已变化，请刷新并明确选择要恢复的快照。");
             var book = ReadSnapshot(fingerprint);
-            SnapshotPrimary();
             book.Revision = Math.Max(checked(Math.Max(book.Revision, current?.Revision ?? 0) + 1), DateTimeOffset.UtcNow.UtcTicks);
+            ValidateSerializedSize(book);
+            SnapshotPrimary();
             var staged = path + ".restore-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
@@ -85,13 +87,14 @@ public sealed partial class TaskStore
             book.Validate();
             ValidateHistory(book);
             book.Revision = Math.Max(checked(book.Revision + 1), DateTimeOffset.UtcNow.UtcTicks);
-            SnapshotPrimary();
-            if (File.Exists(path))
+            ValidateSerializedSize(book);
+            var original = SnapshotPrimary();
+            if (original is not null)
             {
-                var original = ReadBoundedBytes(path);
                 var saved = path + ".unreadable-" + Guid.NewGuid().ToString("N") + ".json";
+                using var input = File.Open(original, FileMode.Open, FileAccess.Read, FileShare.Read);
                 using var stream = new FileStream(saved, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough);
-                stream.Write(original); stream.Flush(true);
+                input.CopyTo(stream, 65536); stream.Flush(true);
             }
             var staged = path + ".restore-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -108,31 +111,65 @@ public sealed partial class TaskStore
     private static byte[] ReadBoundedBytes(string file)
     {
         using var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-        if (stream.Length > 8 * 1024 * 1024) throw new InvalidDataException("记录超出大小边界。");
+        if (stream.Length > MaxRecordBytes) throw new InvalidDataException("记录超出大小边界。");
         using var bytes = new MemoryStream(); stream.CopyTo(bytes);
         return bytes.ToArray();
     }
 
-    // Content names make repeated saves idempotent; no existing snapshot is overwritten or automatically pruned.
-    private void SnapshotPrimary()
+    // Serialize through the same JSON writer before any publication or snapshot changes. Counting bytes
+    // also covers escaped multilingual text and restore revision growth without buffering a second book.
+    private static void ValidateSerializedSize(TaskBook book)
     {
-        if (!File.Exists(path)) return;
-        var bytes = ReadBoundedBytes(path);
-        var digest = Convert.ToHexString(SHA256.HashData(bytes));
-        Directory.CreateDirectory(SnapshotDirectory);
-        var snapshotPath = Path.Combine(SnapshotDirectory, digest + ".json");
-        if (File.Exists(snapshotPath))
+        using var stream = new RecordSizeStream();
+        JsonSerializer.Serialize(stream, book, Store.Json);
+    }
+
+    private sealed class RecordSizeStream : Stream
+    {
+        private long length;
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => length;
+        public override long Position { get => length; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer)
         {
-            if (bytes.SequenceEqual(ReadBoundedBytes(snapshotPath))) return;
-            // Preserve interrupted legacy snapshots without letting a partial final name block all future saves.
-            File.Move(snapshotPath, snapshotPath + ".incomplete-" + Guid.NewGuid().ToString("N"));
+            if (buffer.Length > MaxRecordBytes - length) throw new InvalidDataException("任务记录超出 8 MiB 大小边界，请缩短内容或归档历史后重试；原文件与备份未修改。");
+            length += buffer.Length;
         }
-        var staged = snapshotPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+    }
+
+    // Content names make repeated saves idempotent; no existing snapshot is overwritten or automatically pruned.
+    // Recovery evidence can exceed the readable book limit. Copy and hash streams with bounded memory.
+    private string? SnapshotPrimary()
+    {
+        if (!File.Exists(path)) return null;
+        Directory.CreateDirectory(SnapshotDirectory);
+        var staged = Path.Combine(SnapshotDirectory, ".snapshot-" + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 4096, FileOptions.WriteThrough))
-            { stream.Write(bytes); stream.Flush(true); }
+            string digest; long length;
+            using (var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var stream = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 4096, FileOptions.WriteThrough))
+            {
+                input.CopyTo(stream, 65536); stream.Flush(true); length = stream.Length;
+                stream.Position = 0; digest = Convert.ToHexString(SHA256.HashData(stream));
+            }
+            var snapshotPath = Path.Combine(SnapshotDirectory, digest + ".json");
+            if (File.Exists(snapshotPath))
+            {
+                using (var existing = File.Open(snapshotPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    if (existing.Length == length && Convert.ToHexString(SHA256.HashData(existing)) == digest) return snapshotPath;
+                // Preserve interrupted legacy snapshots without letting a partial final name block all future saves.
+                File.Move(snapshotPath, snapshotPath + ".incomplete-" + Guid.NewGuid().ToString("N"));
+            }
             File.Move(staged, snapshotPath);
+            return snapshotPath;
         }
         finally { if (File.Exists(staged)) File.Delete(staged); }
     }
@@ -183,6 +220,7 @@ public sealed partial class TaskStore
             if (!change(book)) return book;
             book.Revision = checked(book.Revision + 1);
             book.Validate();
+            ValidateSerializedSize(book);
             SnapshotPrimary();
             Store.Save(path, book);
             return book;

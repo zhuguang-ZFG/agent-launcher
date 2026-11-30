@@ -66,9 +66,19 @@ public sealed class ReviewService
             ||!string.Equals(fresh.IndexFingerprint,snapshot.IndexFingerprint,StringComparison.Ordinal))
             throw new IOException("工作区在审阅后已变化，检查未运行；请重新加载变更。");
         var command=profile.Command with{Executable=executable};
-        var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,profile.Name,snapshot.WorkspacePath,PhysicalDirectory.Workspace(snapshot.WorkspacePath),false,command,ResourcePolicy.GitJobMemoryLimit,"git",PlanningBytes:ResourcePolicy.DefaultGitPlanningBytes,ResourceMode:"practical");
+        // Verification is a new operation; its authority comes from the current configuration,
+        // independently of the reviewed task's frozen launch policy.
+        var configurationPath=Store.FilePath("configuration.json");
+        var configuration=Store.Read<Configuration>(configurationPath);
+        if(configuration==null&&File.Exists(configurationPath+".bak"))throw new IOException("主配置丢失但存在备份，检查未运行；请先恢复配置。");
+        if(configuration!=null)configuration=ConfigurationCompatibility.Accept(configuration);
+        var settings=configuration?.Draft.Resource??new ResourceSettings();
+        var status=await Ipc.EnsureAsync(new("status",Guid.NewGuid()),ct);
+        if(!status.Ok)throw new IOException("检查未运行："+status.Message);
+        var policy=ResourcePolicy.SnapshotFor(settings,status.Memory?.Total??0,status.Memory?.CommitLimit??0);
+        var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,profile.Name,snapshot.WorkspacePath,PhysicalDirectory.Workspace(snapshot.WorkspacePath),false,command,policy.GitJobMemoryLimit,"git",PlanningBytes:policy.GitPlanningBytes,ResourceMode:policy.Mode);
         Response reserve;
-        try{reserve=await Ipc.ReserveWithCleanupAsync([item],ct,planDigest:ResourcePolicy.PlanDigest([item]));}
+        try{reserve=await Ipc.ReserveWithCleanupAsync([item],ct,policy:policy,draftRevision:configuration?.Draft.Revision??0,policyHash:ResourcePolicy.PolicyHash(policy),planDigest:ResourcePolicy.PlanDigest([item]));}
         catch(OperationCanceledException)
         {
             return Result(taskRunId,snapshot,profile,"Cancelled",null,0,"","检查已取消。");

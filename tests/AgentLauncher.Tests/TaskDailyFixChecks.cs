@@ -7,6 +7,7 @@ internal static class TaskDailyFixChecks
 {
     public static void Run(Action<string, Action> test, string temp)
     {
+        TaskStoreBoundsChecks.Run(test, temp);
         var command = new CommandSpec(Path.Combine(Environment.SystemDirectory, "cmd.exe"), [], "exe");
         var fingerprint = new string('A', 64);
         TaskCard Create(TaskBook book) => TaskBookOps.Create(book, "日常任务", temp, "codex", new AgentProfile { Executable = command.Executable }, "", [], "isolated", null, 0);
