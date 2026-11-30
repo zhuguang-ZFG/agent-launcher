@@ -606,6 +606,17 @@ public partial class MainWindow
                 finishedView.ConnectingHint.Visibility != Visibility.Visible);
 
             ResetWorkbenchForChecks();
+            var failedConnectPlan = FakePlan(1, "连接失败");
+            OpenEmbedded(failedConnectPlan, connect: false);
+            var failedConnectView = embeddedViews[failedConnectPlan.Id];
+            failedConnectView.Stop.Cancel();
+            await ConnectEmbeddedAsync(failedConnectPlan, failedConnectView);
+            check("a real embedded connection failure hides the connecting hint",
+                failedConnectView.ConnectingHint.Visibility == Visibility.Collapsed
+                && failedConnectView.Finished
+                && failedConnectView.Status.Text.StartsWith("终端连接已结束或无法建立。", StringComparison.Ordinal));
+
+            ResetWorkbenchForChecks();
             var connectPlan = FakePlan(1, "连接甲");
             EnterWorkbench([connectPlan]);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
