@@ -73,7 +73,7 @@ public partial class MainWindow
             var footerAt = StartPageActionRow.TranslatePoint(new Point(), this);
             var buttonAt = LaunchButton.TranslatePoint(new Point(), this);
             check("start-page content keeps its launch footer visible below the scrolling project list",
-                StartPageColumn.MaxWidth is >= 760 and <= 880
+                StartPageColumn.ActualWidth > 0 && StartPageColumn.ActualWidth <= StartPageScroll.ViewportWidth
                 && LaunchButton.IsVisible && LaunchButton.ActualWidth > 0 && LaunchButton.ActualHeight > 0
                 && buttonAt.X >= -0.5 && buttonAt.Y >= -0.5
                 && buttonAt.X + LaunchButton.ActualWidth <= ActualWidth + 0.5
@@ -666,6 +666,18 @@ public partial class MainWindow
                 var summaryBottom = WorkbenchSummary.TranslatePoint(new Point(0, WorkbenchSummary.ActualHeight),WorkbenchTopBar).Y;
                 check($"ACC-U07 workbench actions do not overlap summary at {width}px and {scale}%",
                     width / (scale / 100d) >= 900 || actions.All(element => element.TranslatePoint(new Point(),WorkbenchTopBar).Y >= summaryBottom));
+                if (width == 920 && scale == 100)
+                {
+                    var primary = workbenchPanes[0].Root;var upper = workbenchPanes[1].Root;var lower = workbenchPanes[2].Root;
+                    check("ACC-L03 wide three-terminal workbench fills both columns without an empty quadrant",
+                        Canvas.GetLeft(primary) == 0 && Canvas.GetTop(primary) == 0 && Canvas.GetTop(upper) == 0
+                        && Canvas.GetLeft(upper) > primary.ActualWidth && Canvas.GetLeft(lower) == Canvas.GetLeft(upper)
+                        && Canvas.GetTop(lower) > upper.ActualHeight
+                        && Math.Abs(primary.ActualHeight - Canvas.GetTop(lower) - lower.ActualHeight) < 1
+                        && Math.Abs(primary.ActualHeight - WorkbenchHost.ActualHeight) < 1);
+                    check("ACC-U07 terminal titles keep long project names on one line",
+                        workbenchPanes.All(pane => pane.TitleText.TextWrapping == TextWrapping.NoWrap));
+                }
                 if (!string.IsNullOrWhiteSpace(folder))
                 {
                     var screenshotError = ErrorText.Text;var screenshotProgress = ProgressText.Text;
@@ -674,6 +686,10 @@ public partial class MainWindow
                         ErrorText.Text = "";ProgressText.Text = "";
                         WorkbenchProjectTitle.Text = "客户管理与数据分析平台 · 前端、接口与自动化检查";
                         WorkbenchScroll.ScrollToTop();await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                        check($"ACC-U07 workbench viewport has no unused top inset at {width}px and {scale}%",
+                            WorkbenchHost.TranslatePoint(new Point(), WorkbenchScroll).Y <= 2);
+                        check($"ACC-U07 workbench fills the viewport after status messages collapse at {width}px and {scale}%",
+                            WorkbenchHost.ActualHeight >= WorkbenchScroll.ViewportHeight - 1);
                         CaptureQuickActions(this, System.IO.Path.Combine(folder,$"workbench-{width}-{scale}.png"));
                     }
                     finally { ErrorText.Text = screenshotError;ProgressText.Text = screenshotProgress; }

@@ -66,12 +66,22 @@ public static class WorkbenchLayout
         var tileWidth = (width - gap * (columns - 1)) / columns;
         var evenWide = (height - gap * (rows - 1)) / rows;
         var tileHeightWide = evenWide < MinPaneHeight ? MinPaneHeight : evenWide;
+        if (paneCount == 3)
+        {
+            return new WorkbenchLayoutResult(columns, rows, false,
+            [
+                new(0, 0, 0, tileWidth, tileHeightWide * 2 + gap),
+                new(1, tileWidth + gap, 0, tileWidth, tileHeightWide),
+                new(2, tileWidth + gap, tileHeightWide + gap, tileWidth, tileHeightWide)
+            ]);
+        }
         var tilesWide = new List<WorkbenchTile>(paneCount);
         for (var i = 0; i < paneCount; i++)
         {
             var row = i / columns;
             var column = i % columns;
-            tilesWide.Add(new WorkbenchTile(i, column * (tileWidth + gap), row * (tileHeightWide + gap), tileWidth, tileHeightWide));
+            var lastFullRow = paneCount % 2 == 1 && i == paneCount - 1;
+            tilesWide.Add(new WorkbenchTile(i, column * (tileWidth + gap), row * (tileHeightWide + gap), lastFullRow ? width : tileWidth, tileHeightWide));
         }
         return new WorkbenchLayoutResult(columns, rows, false, tilesWide);
     }
