@@ -167,7 +167,7 @@ public partial class MainWindow
         DockPanel.SetDock(toolbarChrome,Dock.Top);dock.Children.Add(toolbarChrome);
         Button Tool(string title,string help,Action action)
         {
-            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("QuietButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
+            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("ToolbarButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
             AutomationProperties.SetName(button,title);button.Click+=(_,_)=>action();toolbar.Children.Add(button);return button;
         }
         var searchBar=new DockPanel{Margin=new Thickness(0)};

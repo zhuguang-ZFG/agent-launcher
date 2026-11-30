@@ -583,6 +583,19 @@ public partial class MainWindow
                 && Grid.GetColumn(longPane.TitleProjectText) == 2);
 
             ResetWorkbenchForChecks();
+            var toolPlan = FakePlan(1, "工具条甲");
+            EnterWorkbench([toolPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var toolRoot = workbenchPanes.Single(pane => pane.Id == toolPlan.Id).Root;
+            var toolButtons = ReviewFind<Button>(toolRoot)
+                .Where(button => button.Content is string label
+                    && (label == "复制" || label == "粘贴" || label == "搜索" || label == "回到最新" || label == "重新连接"))
+                .ToArray();
+            check("workbench terminal tools use ToolbarButton for readable enabled contrast",
+                toolButtons.Length == 5
+                && toolButtons.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
+
+            ResetWorkbenchForChecks();
             var focusA = FakePlan(1, "焦点甲");
             var focusB = FakePlan(2, "焦点乙");
             EnterWorkbench([focusA, focusB]);
