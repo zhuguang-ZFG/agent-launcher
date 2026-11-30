@@ -559,6 +559,24 @@ public partial class MainWindow
             }
 
             ResetWorkbenchForChecks();
+            var longDir = System.IO.Path.Combine(Store.Root, "AgentLauncher-tests-ui-" + new string('a', 48));
+            System.IO.Directory.CreateDirectory(longDir);
+            var longPlan = new LaunchItem(
+                Guid.NewGuid(), Guid.NewGuid(), 1, "可读Agent", longDir,
+                new WorkspaceIdentity(longDir, "workbench-long"), false,
+                new CommandSpec("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget);
+            EnterWorkbench([longPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var longPane = workbenchPanes.Single(pane => pane.Id == longPlan.Id);
+            check("workbench pane title leads with the agent name when the project folder is long",
+                longPane.TitleText.Text == "可读Agent"
+                && longPane.TitleProjectText.Text == ProjectName(longDir)
+                && longPane.TitleText.TextWrapping == TextWrapping.NoWrap
+                && longPane.TitleProjectText.TextWrapping == TextWrapping.NoWrap
+                && longPane.TitleProjectText.TextTrimming == TextTrimming.CharacterEllipsis);
+            ResetWorkbenchForChecks();
+
+            ResetWorkbenchForChecks();
             var focusA = FakePlan(1, "焦点甲");
             var focusB = FakePlan(2, "焦点乙");
             EnterWorkbench([focusA, focusB]);
@@ -705,8 +723,10 @@ public partial class MainWindow
                         && Canvas.GetTop(lower) > upper.ActualHeight
                         && Math.Abs(primary.ActualHeight - Canvas.GetTop(lower) - lower.ActualHeight) < 1
                         && Math.Abs(primary.ActualHeight - WorkbenchHost.ActualHeight) < 1);
-                    check("ACC-U07 terminal titles keep long project names on one line",
-                        workbenchPanes.All(pane => pane.TitleText.TextWrapping == TextWrapping.NoWrap));
+                    check("ACC-U07 terminal titles keep agent and project names on one line",
+                        workbenchPanes.All(pane =>
+                            pane.TitleText.TextWrapping == TextWrapping.NoWrap
+                            && pane.TitleProjectText.TextWrapping == TextWrapping.NoWrap));
                 }
                 if (!string.IsNullOrWhiteSpace(folder))
                 {
