@@ -642,6 +642,7 @@ public partial class MainWindow
         var exited = status == WorkbenchPaneStatus.Exited;
         pane.StopButton.Visibility = exited ? Visibility.Collapsed : Visibility.Visible;
         pane.ExitOverlay.Visibility = exited ? Visibility.Visible : Visibility.Collapsed;
+        if (exited && embeddedViews.TryGetValue(pane.Id, out var embedded)) SetConnectingHint(embedded, false);
         pane.ExitReasonText.Text = pane.ExitReason;
         pane.RestartButton.Content = StartPageSurface.RestartPane;
         var brush = status switch

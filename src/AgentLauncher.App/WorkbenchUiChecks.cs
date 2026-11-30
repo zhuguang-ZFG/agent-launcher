@@ -596,6 +596,26 @@ public partial class MainWindow
                 && toolButtons.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
 
             ResetWorkbenchForChecks();
+            var connectPlan = FakePlan(1, "连接甲");
+            EnterWorkbench([connectPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var connectView = embeddedViews[connectPlan.Id];
+            var connectPane = workbenchPanes.Single(pane => pane.Id == connectPlan.Id);
+            check("workbench does not show connecting hint when embedded host is not connecting",
+                connectView.ConnectingHint.Visibility != Visibility.Visible);
+            connectView.Status.Text = "正在连接…";
+            ShowConnectingHintForChecks(connectView, true);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("workbench shows centered connecting hint while status is connecting",
+                connectView.ConnectingHint.Visibility == Visibility.Visible
+                && ReviewFind<TextBlock>(connectView.ConnectingHint).Any(text => text.Text == "正在连接…"));
+            SetWorkbenchPaneStatusForChecks(connectPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("exited overlay hides the connecting hint",
+                connectPane.ExitOverlay.Visibility == Visibility.Visible
+                && connectView.ConnectingHint.Visibility != Visibility.Visible);
+
+            ResetWorkbenchForChecks();
             var focusA = FakePlan(1, "焦点甲");
             var focusB = FakePlan(2, "焦点乙");
             EnterWorkbench([focusA, focusB]);
