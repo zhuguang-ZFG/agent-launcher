@@ -106,11 +106,12 @@ public partial class MainWindow
         {
             if (view?.BackupHash is not { } hash) return;
             if (MessageBox.Show(window, text.Text + "\n\n恢复以上任务备份？恢复后仍需核对记录，再明确执行队列。", "恢复任务备份", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            if (queuePumping) throw new IOException("当前正在派发，请先暂停队列后重试。");
+            if (queuePumping || queueEditing || closeRequested) throw new IOException("当前正在核对或编辑，请稍后重试。");
             using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
-            queueEnabled = false; taskTimer.Stop();
-            taskBook = await Task.Run(() => taskStore.RestoreBackup(hash)); taskLoadError = ""; queueScopeTaskIds = taskBook.LastDispatchTaskIds?.ToHashSet();
-            RenderTasks(); message.Text = "任务备份已恢复，原文件已保留；请核对历史后再继续执行。"; await RefreshView();
+            queueEnabled = false; taskTimer.Stop(); queueEditing = true;
+            try { taskBook = await Task.Run(() => taskStore.RestoreBackup(hash)); taskLoadError = ""; queueScopeTaskIds = taskBook.LastDispatchTaskIds?.ToHashSet(); }
+            finally { queueEditing = false; RenderTasks(); }
+            message.Text = "任务备份已恢复，原文件已保留；请核对历史后再继续执行。"; await RefreshView();
         }, out restore);
         Add("核对占用", async () =>
         {
@@ -192,29 +193,42 @@ public partial class MainWindow
 
     private async Task ReplaceQueueIntentAsync(Guid entryId)
     {
-        if (queuePumping || closeRequested) throw new IOException("正在派发，请先暂停队列后重试。");
-        using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
-        var fresh = await Task.Run(taskStore.Load);
-        var old = fresh.Queue.SingleOrDefault(entry => entry.Id == entryId) ?? throw new IOException("排队项已变化，请刷新后重试。");
-        var task = fresh.Tasks.Single(candidate => candidate.Id == old.TaskId);
-        if (old.ResumeOf is not null) throw new IOException("这是续接项，请先移出队列，再从任务卡的「续接会话」核对原会话。");
-        var evidence = await Task.Run(() => TaskRecoveryReader.Inspect(task.Id, old.Id));
-        if (!evidence.CanReplaceIntent) throw new IOException("原尝试尚不能证明已结束，保持原排队项与占用。 " + evidence.Failure);
-        var command = await Task.Run(() => Commands.Resolve(task.AgentId, task.Profile));
-        var fingerprint = await Task.Run(() => AgentProbe.Fingerprint(command));
-        var workspace = await Task.Run(() => PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(task.Project).Path));
-        if (old.QuickLaunch is { } source && source.WorkspaceKey != workspace.Key) throw new IOException("项目物理身份已改变，请先编辑并核对任务目录。");
-        queueEnabled = false; taskTimer.Stop(); taskBook = fresh;
-        if (!await UpdateTasksAsync(book =>
+        if (queuePumping || queueEditing || closeRequested) throw new IOException("正在派发或编辑，请先暂停队列后重试。");
+        // The queue mutex is reentrant on the Dispatcher thread: publish edit ownership before
+        // asynchronous delivery probes so this window cannot claim or edit the old intent.
+        queueEditing = true; queueEnabled = false; taskTimer.Stop();
+        try
         {
-            foreach (var run in book.Attempts.Where(run => run.TaskId == task.Id && !run.Terminal).ToArray())
+            using var gate = taskStore.TryAcquireQueueGate() ?? throw new IOException("另一个窗口正在派发，请稍后重试。");
+            var fresh = await Task.Run(taskStore.Load);
+            var old = fresh.Queue.SingleOrDefault(entry => entry.Id == entryId) ?? throw new IOException("排队项已变化，请刷新后重试。");
+            var task = fresh.Tasks.Single(candidate => candidate.Id == old.TaskId);
+            if (old.ResumeOf is not null) throw new IOException("这是续接项，请先移出队列，再从任务卡的「续接会话」核对原会话。");
+            var evidence = await Task.Run(() => TaskRecoveryReader.Inspect(task.Id, old.Id));
+            if (!evidence.CanReplaceIntent) throw new IOException("原尝试尚不能证明已结束，保持原排队项与占用。 " + evidence.Failure);
+            var profile = await TaskDelivery.PrepareAsync(task);
+            var command = await Task.Run(() => Commands.Resolve(task.AgentId, profile));
+            var fingerprint = await Task.Run(() => AgentProbe.Fingerprint(command));
+            var workspace = await Task.Run(() => PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(task.Project).Path));
+            if (old.QuickLaunch is { } source && source.WorkspaceKey != workspace.Key) throw new IOException("项目物理身份已改变，请先编辑并核对任务目录。");
+            if (closeRequested) throw new IOException("正在退出，原排队项已保留。");
+            taskBook = fresh;
+            if (!await UpdateTasksAsync(book =>
             {
-                if (evidence.Original is null || !AttemptIdentity.Matches(run, evidence.Original) || !Store.IsTerminal(evidence.Original)) throw new InvalidDataException("仍有无法核对的执行中尝试，保留原记录。");
-                TaskBookOps.FinishRun(book, run.AttemptId, evidence.Original.State == "Settled" ? "Review" : "Failed", "恢复页已核对原尝试终态：" + evidence.Original.State);
-            }
-            TaskBookOps.Dequeue(book, task.Id);
-            var replacement = TaskBookOps.Enqueue(book, task.Id, command, fingerprint);
-            replacement.Sequence = old.Sequence;
-        }, "重新入队失败")) throw new IOException(ErrorText.Text);
+                // Preparation can await a CLI help probe. Re-read authority at the store mutation
+                // boundary; even a new terminal claim must not silently replace the reviewed intent.
+                var current = TaskRecoveryReader.Inspect(task.Id, old.Id);
+                if (!current.CanReplaceIntent || current.Claim != evidence.Claim) throw new IOException("核对期间领取记录已变化或无法确认，原排队项已保留；请刷新恢复证据。");
+                foreach (var run in book.Attempts.Where(run => run.TaskId == task.Id && !run.Terminal).ToArray())
+                {
+                    if (current.Original is null || !AttemptIdentity.Matches(run, current.Original) || !Store.IsTerminal(current.Original)) throw new InvalidDataException("仍有无法核对的执行中尝试，保留原记录。");
+                    TaskBookOps.FinishRun(book, run.AttemptId, current.Original.State == "Settled" ? "Review" : "Failed", "恢复页已核对原尝试终态：" + current.Original.State);
+                }
+                TaskBookOps.Dequeue(book, task.Id);
+                var replacement = TaskBookOps.Enqueue(book, task.Id, command, fingerprint);
+                replacement.Sequence = old.Sequence;
+            }, "重新入队失败")) throw new IOException(ErrorText.Text);
+        }
+        finally { queueEditing = false; RenderTasks(); }
     }
 }

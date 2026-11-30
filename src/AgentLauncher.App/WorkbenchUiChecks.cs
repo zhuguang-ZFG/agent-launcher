@@ -494,6 +494,36 @@ public partial class MainWindow
             check("add-or-restart prefers SourceSlotId over a shared AgentId",
                 FindExitedWorkbenchPane(secondSlot)?.Id == secondAgent.Id);
 
+            var restartConfig = config;
+            var restartEntered = 0;
+            try
+            {
+                var directoryA = System.IO.Path.Combine(Store.Root, "restart-project-A");
+                var directoryB = System.IO.Path.Combine(Store.Root, "restart-project-B");
+                System.IO.Directory.CreateDirectory(directoryA); System.IO.Directory.CreateDirectory(directoryB);
+                var program = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
+                var source = new Slot { Enabled = true, AgentId = "codex", Directory = directoryA, Profiles = new() { ["codex"] = new() { Executable = program } } };
+                config = new() { EmbeddedTerminal = true, Draft = new() { Project = directoryA, DirectoryMode = "shared", Slots = [source] } };
+                chipStatus[source.Id] = (true, "isolated fixture");
+                var queuedPlan = FakePlan(1, "任务项目乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "codex", Cwd = directoryB, Workspace = PhysicalDirectory.Workspace(directoryB), Command = Commands.Resolve("codex", source.Current) };
+                ResetWorkbenchForChecks(); EnterWorkbench([queuedPlan]); SetWorkbenchPaneStatusForChecks(queuedPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
+                workbenchLaunchPreparationForChecks = _ => { restartEntered++; throw new System.IO.IOException("restart must not reach launch preparation"); };
+                await RestartWorkbenchPaneAsync(workbenchPanes.Single());
+                check("CR02 queue task restart never falls back to same Agent in project A", restartEntered == 0 && ErrorText.Text.Contains("任务") && workbenchPanes.Single().Id == queuedPlan.Id);
+                var changedPlan = queuedPlan with { SourceSlotId = source.Id };
+                ResetWorkbenchForChecks(); EnterWorkbench([changedPlan]); SetWorkbenchPaneStatusForChecks(changedPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
+                await RestartWorkbenchPaneAsync(workbenchPanes.Single());
+                check("CR02 changed source directory cannot replace the original pane", restartEntered == 0 && workbenchPanes.Single().Id == changedPlan.Id);
+                source.Directory = directoryB; source.Current.Arguments = ["changed-profile"];
+                await RestartWorkbenchPaneAsync(workbenchPanes.Single());
+                check("CR02 changed source profile cannot silently lose the original prompt", restartEntered == 0 && workbenchPanes.Single().Id == changedPlan.Id);
+                source.Current.Arguments = [];
+                await RestartWorkbenchPaneAsync(workbenchPanes.Single());
+                check("CR02 exact unchanged source reaches guarded preparation", restartEntered == 1 && workbenchPanes.Single().Id == changedPlan.Id);
+                chipStatus.Remove(source.Id);
+            }
+            finally { config = restartConfig; workbenchLaunchPreparationForChecks = null; ResetWorkbenchForChecks(); }
+
             ResetWorkbenchForChecks();
             var baseDirectory = System.IO.Path.Combine(Store.Root, "mapped-root");
             var remapped = FakePlan(1, "映射甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "pi", Cwd = System.IO.Path.Combine(baseDirectory, "worktree") };
@@ -502,8 +532,8 @@ public partial class MainWindow
             SetWorkbenchPaneStatusForChecks(remapped.Id, WorkbenchPaneStatus.Exited, "已退出");
             SetWorkbenchPaneStatusForChecks(otherMapped.Id, WorkbenchPaneStatus.Exited, "已退出");
             var mappedSlot = new Slot { Id = Guid.NewGuid(), AgentId = "pi", Directory = baseDirectory };
-            check("add-or-restart AgentId fallback matches a remapped Cwd under the slot directory",
-                FindExitedWorkbenchPane(mappedSlot)?.Id == remapped.Id);
+            check("add-or-restart rejects a remapped source even under the same directory",
+                FindExitedWorkbenchPane(mappedSlot) is null);
 
             workbenchLaunchFailureForChecks = "内存不足";
             await LaunchSlotsOnWorkbenchAsync([config.Draft.Slots[0]]);
@@ -726,8 +756,8 @@ public partial class MainWindow
             EnterWorkbench([slashPlan]);
             SetWorkbenchPaneStatusForChecks(slashPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
             var slashSlot = new Slot { Id = Guid.NewGuid(), AgentId = "slash", Directory = slashRoot + System.IO.Path.DirectorySeparatorChar };
-            check("AgentId fallback treats a trailing slash as the same directory",
-                FindExitedWorkbenchPane(slashSlot)?.Id == slashPlan.Id);
+            check("matching directory with a trailing slash cannot replace a different source",
+                FindExitedWorkbenchPane(slashSlot) is null);
         }
         finally
         {

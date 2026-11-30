@@ -85,6 +85,16 @@ if(args is ["--task-claim-archive-checks"])
 }
 if(args is ["--live-startup",var startupAgent]) return await LiveStartupChecks.RunAsync(startupAgent);
 if(args is ["--integration"]) return await Integration.RunAsync();
+if(args is ["--review-checks"])
+{
+    AgentLauncher.Tests.TestIsolation.Require();
+    Directory.CreateDirectory(Store.Root);
+    var reviewConfiguration=new Configuration();reviewConfiguration.Draft.Resource.Mode="practical";
+    Store.Save(Store.FilePath("configuration.json"),reviewConfiguration);
+    var reviewFailures=0;
+    await ReviewIntegrationChecks.RunAsync(async(name,body)=>{try{await body();Console.WriteLine("PASS "+name);}catch(Exception error){reviewFailures++;Console.WriteLine("FAIL "+name+": "+error);}},Store.Root);
+    return reviewFailures==0?0:1;
+}
 if(args is ["--terminal-batch-checks"]) return await Integration.RunAsync(terminalOnly:true);
 if(args is ["--parallel-batch-checks"]) return await Integration.RunAsync(terminalOnly:true,directBatch:true);
 if(args is ["--startup-queue-checks"]) return await Integration.RunAsync(startupOnly:true);

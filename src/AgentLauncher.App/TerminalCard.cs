@@ -28,6 +28,11 @@ public sealed class TerminalCard : FrameworkElement
     private static readonly Brush CursorBrush = Frozen(0xE5, 0xE5, 0xE5);
     private static readonly Brush DefaultBackground = Frozen(0x12, 0x12, 0x12);
 
+    private const int MaximumCachedGlyphs = 2048;
+    private readonly Dictionary<(int Codepoint,byte Foreground,bool Bold),DrawingGroup> glyphs = new();
+    private double glyphPixelsPerDip;
+    private string? glyphCulture;
+
     public TerminalView View { get; } = new();
     public TerminalSnapshot? Applied => View.Current;
     public string? RejectedPaste { get; private set; }
@@ -152,6 +157,12 @@ public sealed class TerminalCard : FrameworkElement
         var height = ActualHeight > 0 ? ActualHeight : CellHeight * 4;
         drawing.DrawRectangle(Background, null, new Rect(0, 0, width, height));
         if (snapshot is null) return;
+        var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var culture = CultureInfo.CurrentUICulture;
+        if (glyphPixelsPerDip != pixelsPerDip || glyphCulture != culture.Name)
+        {
+            glyphs.Clear();glyphPixelsPerDip = pixelsPerDip;glyphCulture = culture.Name;
+        }
         var cells = DisplayCells;var columns = DisplayColumns;var rows = DisplayRows;
         for (var row = 0; row < rows; row++)
         {
@@ -162,24 +173,35 @@ public sealed class TerminalCard : FrameworkElement
                 if (index >= cells.Length) break;
                 var cell = cells[index];
                 if (cell.IsContinuation) { column++; continue; }
-                // 把连续同属性的格子合成一次绘制：颜色和加粗来自格子本身，不是纯文本。
+                // 背景仍按属性合并；字形必须逐格定位，不能用整段文本的自然字宽推进。
                 var run = 0;
-                var text = new System.Text.StringBuilder();
                 while (column + run < columns)
                 {
                     var next = cells[index + run];
                     if (next.IsContinuation) { run++; continue; }
                     if (next.Foreground != cell.Foreground || next.Background != cell.Background || next.Bold != cell.Bold) break;
-                    text.Append(next.Codepoint == 0 ? ' ' : char.ConvertFromUtf32(next.Codepoint));
                     run++;
                 }
                 var origin = new Rect(column * CellWidth, row * CellHeight, Math.Max(1, run) * CellWidth, CellHeight);
                 if (cell.Background != 0) drawing.DrawRectangle(Palette[cell.Background & 0xF], null, origin);
-                if (text.Length > 0)
+                for (var offset = 0; offset < run; offset++)
                 {
-                    var formatted = new FormattedText(text.ToString(), CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                        cell.Bold ? BoldFace : Regular, FontSize, BrushFor(cell.Foreground), VisualTreeHelper.GetDpi(this).PixelsPerDip);
-                    drawing.DrawText(formatted, new Point(column * CellWidth, row * CellHeight));
+                    var next = cells[index + offset];
+                    if (next.IsContinuation || next.Codepoint is 0 or 32) continue;
+                    var key = (next.Codepoint,next.Foreground,next.Bold);
+                    if (!glyphs.TryGetValue(key, out var glyph))
+                    {
+                        // Cache the shaped drawing (not FormattedText, which reshapes on DrawText) and bound it independently of scrollback.
+                        if (glyphs.Count >= MaximumCachedGlyphs) glyphs.Clear();
+                        var formatted = new FormattedText(char.ConvertFromUtf32(next.Codepoint), culture, FlowDirection.LeftToRight,
+                            next.Bold ? BoldFace : Regular, FontSize, BrushFor(next.Foreground), pixelsPerDip);
+                        glyph = new DrawingGroup();
+                        using (var context = glyph.Open()) context.DrawText(formatted, new Point());
+                        glyph.Freeze();glyphs.Add(key, glyph);
+                    }
+                    drawing.PushTransform(new TranslateTransform((column + offset) * CellWidth, row * CellHeight));
+                    drawing.DrawDrawing(glyph);
+                    drawing.Pop();
                 }
                 column += Math.Max(1, run);
             }

@@ -358,6 +358,26 @@ internal static class ReviewIntegrationChecks
         var monitor=await Ipc.EnsureMonitorAsync();
         if(!monitor.Ok)throw new InvalidOperationException("监控器不可用："+monitor.Message);
         var service=new ReviewService();
+        await test("S4 verification runs with the current unlimited authority and freezes its policy",async()=>
+        {
+            var configurationPath=Store.FilePath("configuration.json");
+            var original=Store.Read<Configuration>(configurationPath);
+            var current=new Configuration();current.Draft.Revision=37;
+            Store.Save(configurationPath,current);
+            try
+            {
+                var repo=NewRepo();var marker=Path.Combine(root,"verify-unlimited-"+Guid.NewGuid().ToString("N")+".json");
+                var profile=new VerificationProfile(Guid.NewGuid(),"fixture unlimited",new CommandSpec(Environment.ProcessPath!,["--echo",marker],"exe"),60);
+                var snapshot=await service.CaptureAsync(repo);
+                var result=await service.VerifyAsync(Guid.NewGuid(),snapshot,profile);
+                Assert(result.State=="Passed"&&File.Exists(marker),"默认不限制策略下检查未运行："+result.Error);
+                var status=await Ipc.SendAsync(new("status",Guid.NewGuid()));
+                var entry=status.Entries?.Single(candidate=>candidate.Plan.Command.Arguments.Contains(marker));
+                Assert(entry is not null&&entry.Plan.Budget==0&&entry.Plan.PlanningBytes==0&&entry.Plan.ResourceMode==ResourcePolicy.UnlimitedMode
+                    &&entry.PolicySnapshot?.Mode==ResourcePolicy.UnlimitedMode&&entry.PolicySnapshot.GitJobMemoryLimit==0,"检查未冻结当前资源策略");
+            }
+            finally{Store.Save(configurationPath,original??new Configuration());}
+        });
         await test("S4 verification binds to the reviewed workspace and expires after edits",async()=>
         {
             var repo=NewRepo();
