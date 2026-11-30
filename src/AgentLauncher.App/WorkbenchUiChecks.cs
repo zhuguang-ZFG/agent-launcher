@@ -568,13 +568,19 @@ public partial class MainWindow
             EnterWorkbench([longPlan]);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             var longPane = workbenchPanes.Single(pane => pane.Id == longPlan.Id);
+            var longTitleGrid = longPane.TitleProjectText.Parent as Grid;
             check("workbench pane title leads with the agent name when the project folder is long",
                 longPane.TitleText.Text == "可读Agent"
                 && longPane.TitleProjectText.Text == ProjectName(longDir)
                 && longPane.TitleText.TextWrapping == TextWrapping.NoWrap
                 && longPane.TitleProjectText.TextWrapping == TextWrapping.NoWrap
-                && longPane.TitleProjectText.TextTrimming == TextTrimming.CharacterEllipsis);
-            ResetWorkbenchForChecks();
+                && longPane.TitleProjectText.TextTrimming == TextTrimming.CharacterEllipsis
+                && longTitleGrid is not null
+                && longTitleGrid.ColumnDefinitions.Count == 3
+                && longTitleGrid.ColumnDefinitions[0].Width.IsAuto
+                && longTitleGrid.ColumnDefinitions[1].Width.IsAuto
+                && longTitleGrid.ColumnDefinitions[2].Width.IsStar
+                && Grid.GetColumn(longPane.TitleProjectText) == 2);
 
             ResetWorkbenchForChecks();
             var focusA = FakePlan(1, "焦点甲");

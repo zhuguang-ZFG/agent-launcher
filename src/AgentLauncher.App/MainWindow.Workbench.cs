@@ -232,11 +232,15 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 8, 0)
         };
         titleProject.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var titleRow = new StackPanel
+        var titleRow = new Grid
         {
-            Orientation = Orientation.Horizontal,
             VerticalAlignment = VerticalAlignment.Center
         };
+        titleRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(titleSep, 1);
+        Grid.SetColumn(titleProject, 2);
         titleRow.Children.Add(titleText);
         titleRow.Children.Add(titleSep);
         titleRow.Children.Add(titleProject);
