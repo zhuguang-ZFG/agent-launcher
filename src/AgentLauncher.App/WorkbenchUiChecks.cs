@@ -596,6 +596,16 @@ public partial class MainWindow
                 && toolButtons.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
 
             ResetWorkbenchForChecks();
+            var finishedPlan = FakePlan(1, "已结束连接");
+            OpenEmbedded(finishedPlan, connect: false);
+            var finishedView = embeddedViews[finishedPlan.Id];
+            finishedView.Finished = true;
+            EnterWorkbench([finishedPlan]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("entering workbench with connect false does not reconnect a finished embedded view",
+                finishedView.ConnectingHint.Visibility != Visibility.Visible);
+
+            ResetWorkbenchForChecks();
             var connectPlan = FakePlan(1, "连接甲");
             EnterWorkbench([connectPlan]);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);

@@ -149,7 +149,7 @@ public partial class MainWindow
         {
             if(attachPane&&windowMode==MainWindowMode.Workbench){AttachWorkbenchPane(plan);RelayoutWorkbench();}
             existing.Card.Focus();
-            if(existing.Finished)_=ConnectEmbeddedAsync(plan,existing);
+            if(connect&&existing.Finished)_=ConnectEmbeddedAsync(plan,existing);
             return;
         }
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
