@@ -98,12 +98,13 @@ public static class Ipc
         await using var pipe=new NamedPipeClientStream(".",Store.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
         if(ensureMonitor)
         {
-            using var connect=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);connect.CancelAfter(400);
+            using var connect=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);connect.CancelAfter(MonitorRunning()?400:40);
             try{await pipe.ConnectAsync(connect.Token);}
             catch(OperationCanceledException)when(!timeout.IsCancellationRequested)
             {
                 // A busy single-instance pipe also times out here, so only start a monitor when the pid file does not name a live
                 // Worker. No request bytes have been written either way, so this can never replay an authorization.
+                if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid,timeout.Token);
                 if(!MonitorRunning())StartMonitor();
                 return await SendCoreAsync(request,timeout.Token,false);
             }
@@ -212,10 +213,40 @@ public static class Ipc
     public static async Task<Response> EnsureMonitorAsync(string? statusEpoch=null,string? statusSignature=null)
     {
         var request=new Request("status",Guid.NewGuid(),StatusEpoch:statusEpoch,StatusSignature:statusSignature);
-        using var probe=new CancellationTokenSource(400);
+        if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid);
+        using var probe=new CancellationTokenSource(MonitorRunning()?400:40);
         try{return await SendAsync(request,probe.Token);}catch(TimeoutException){}catch(OperationCanceledException){}catch(IOException){}
         if(!MonitorRunning())StartMonitor();
         return await SendAsync(request);
+    }
+    private static int? MismatchedMonitorPid()
+    {
+        if(!File.Exists(Store.WorkerPath))return null;
+        try
+        {
+            var path=Store.FilePath("monitor-pid.json");
+            using var file=File.Open(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete);
+            if(file.Length is <1 or >32)return null;
+            using var reader=new StreamReader(file);
+            if(!int.TryParse(reader.ReadToEnd().Trim(),out var pid)||pid<=0)return null;
+            using var process=Process.GetProcessById(pid);
+            if(process.HasExited)return null;
+            var actual=process.MainModule?.FileName;
+            return actual is {Length:>0}&&Path.GetFileName(actual).Equals("AgentLauncher.Worker.exe",StringComparison.OrdinalIgnoreCase)&&!StringComparer.OrdinalIgnoreCase.Equals(actual,Store.WorkerPath)?pid:null;
+        }
+        catch(Exception e)when(e is not OutOfMemoryException){return null;}
+    }
+    private static async Task TryUpgradeMonitorAsync(int stalePid,CancellationToken ct=default)
+    {
+        try
+        {
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMilliseconds(1200));
+            var reply=await SendCoreAsync(new("retire-for-upgrade",Guid.NewGuid()),timeout.Token,false);
+            if(!reply.Ok)return;
+            using var process=Process.GetProcessById(stalePid);
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch(Exception e)when(e is not OutOfMemoryException){}
     }
     public static bool MonitorRunning()
     {

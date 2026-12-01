@@ -53,7 +53,13 @@ public partial class MainWindow
         {
             var menu=new ContextMenu{Placement=PlacementMode.MousePoint};
             var restore=new MenuItem{Header="打开启动器"};restore.Click+=(_,_)=>RestoreBackground();menu.Items.Add(restore);
-            var exit=new MenuItem{Header="结束任务并退出",IsEnabled=!closeRequested};exit.Click+=async (_,_)=>await StopAndExitAsync();menu.Items.Add(exit);menu.IsOpen=true;
+            var exit=new MenuItem{Header="结束任务并退出",IsEnabled=!closeRequested};exit.Click+=async (_,_)=>await StopAndExitAsync();menu.Items.Add(exit);
+            if(unverifiedExitError is not null)
+            {
+                var closeOnly=new MenuItem{Header="仅关闭窗口（保留占用记录）",IsEnabled=!closeRequested&&!closing};
+                closeOnly.Click+=(_,_)=>CloseWindowKeepingOccupancy();menu.Items.Add(closeOnly);
+            }
+            menu.IsOpen=true;
         });
         backgroundIcon.Show();
     }

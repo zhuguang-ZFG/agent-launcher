@@ -1967,3 +1967,16 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 - 不含测试开关的 App Release 构建 0 警告 0 错误；`git diff --check` 通过。
 
 未运行：完整 `scripts/test.ps1`（含真实 16 窗格 Terminal、集成与浏览器检查）和 Node 原型检查（本轮未改原型）。截图来自隔离夹具，未做物理 DPI、Narrator、中文输入法人工验收。证据位于 `artifacts/ui-polish-20261201/`（`native-final.log`、`ui/`、`ui-rerun/`、`embedded-ui.json`、`close-ui.json`）。
+
+## 125. 窗口退出闭环、跨包监控交接与交付门禁（2026-12-01）
+
+针对实机反馈“软件退出不了”及跨版本包切换问题，定位并修复四处根因：
+
+- 历史句柄丢失阻塞窗口退出：当账本存在 `StopRequestedAt` 已记录但内核 Job 句柄已消失（`Win32 2`）的条目时，`StopAndExitAsync` 等待 `ManagedTaskStop.StopAsync` 抛出未确认停止异常后直接取消关闭，且界面无保留账本占用的退出入口，导致窗口被永久锁住。现先等待其余正常受管任务排空至终态，再对未确认条目汇总报错；`StopAndExitAsync` 明确提示未确认原因（保留停止意图与账本占用、绝不伪造终态）并允许操作者确认后关闭启动器窗口；取消时保留窗口并在快捷操作与托盘菜单提供「仅关闭窗口（保留占用记录）」。
+- 窗口关闭残留顶层气泡与句柄：`OnClosed` 统一停止轮询定时器、重置 `SessionNotifier` 主动关闭浮动 `ToastPopup` 并清理可见附属窗口，消除 `OnLastWindowClose` 因隐藏/浮动窗口滞留导致进程不退出的风险。
+- 已退出父进程的丢失句柄人工确认释放：保留自动 `"reconcile"` 的严格 fail-closed 判据不变；新增显式二次确认动作 `"release-lost-jobs"`，仅在确认内核 Job 不存在（`Win32 2`）、非共享池、且回执记录的原父进程 `PID + ProcessTime` 已退出时（父进程存活则拒绝），先原子写入 `operator-release.json` 审计证据再将条目置为终态并解除新启动阻塞。
+- 跨包升级监控退让与刷新单飞：`Ipc.EnsureMonitorAsync` / `SendCoreAsync` 检测到运行中的旧包监控器路径与当前包不一致时请求 `"retire-for-upgrade"`，旧监控器先将活动 Job 交由 `JobCustody.Retain` 持有再退出；监控器未运行时的冷管道探测超时缩短为 40 ms（运行中保持 400 ms 以维持忙管道不重拉起语义）。`MainWindow.RefreshAsync` 对并发未完成刷新改为单飞合并，消除旧轮询快照覆盖新状态的竞态（含第 123 节记录的 `ACC-U07` 偶发失步）。
+
+新增回归先在旧实现复现失败后转绿：`ManagedStopApiChecks` 批量停止先排空健康兄弟条目再抛出未确认错误；`TaskStopChecks` 跨包监控退让保留守护 Job、存活父进程拒绝释放与已退出父进程确认释放；`TaskStopUiChecks` 未确认停止确认退出、取消后暴露仅关闭窗口入口及关闭时收起浮动通知。
+
+在 Windows x64 / .NET SDK 8.0.419 及隔离 `AgentLauncher-tests-*` 根下，冻结源码单次无跳过完整执行 `scripts/test.ps1` **退出 0（总耗时 1,141.28 秒）**：入口检查、终端模型 **21/0**、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **805/0（68.949 秒）**、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。未关闭项仍按上文边界披露（物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理）。

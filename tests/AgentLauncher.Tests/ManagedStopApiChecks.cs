@@ -165,6 +165,31 @@ internal static class ManagedStopApiChecks
             Console.WriteLine("EVIDENCE stop deadline elapsedMs="+watch.ElapsedMilliseconds+"; capabilityDelayMs=4000; state="+monitor.ReadEntry().State);
         });
 
+        await Test("R34 stop-all drains healthy entries before throwing an unconfirmed sibling stop error",async()=>
+        {
+            const string lostReason="任务停止未确认：该尝试的资源组句柄丢失，无法证明后代已退出；停止仍待核对。";
+            var secondPlan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"live-draining",Store.Root,new(Store.Root,"live-draining"),true,
+                new("unused-live-draining.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+            var second=new ControlEntry{Plan=secondPlan,Digest=Store.Digest(secondPlan),State="Started",Detail="live draining"};
+            var secondPolls=0;
+            await using var monitor=new MonitorFixture{ExtraEntries=[second]};
+            monitor.ObserveMulti=(entry,_)=>
+            {
+                if(entry.Plan.Id==monitor.Id)
+                {
+                    entry.StopError=lostReason;monitor.UpdateEntry(entry);
+                    return Task.FromResult<Response?>(new(true,"attempt",[entry]));
+                }
+                if(++secondPolls>=2){entry.State="Settled";entry.Detail="drained";}
+                monitor.UpdateEntry(entry);
+                return Task.FromResult<Response?>(new(true,"attempt",[entry]));
+            };
+            var error=await FailsAsync<IOException>(()=>ManagedTaskStop.StopAsync());
+            Assert(error.Message.Contains("资源组句柄丢失"),"missing lost-handle stop error: "+error.Message);
+            Assert(secondPolls>=2&&monitor.ReadEntry(secondPlan.Id).State=="Settled","stop-all aborted before healthy sibling finished draining");
+            Assert(monitor.ReadEntry(monitor.Id).StopError==lostReason&&!Store.IsTerminal(monitor.ReadEntry(monitor.Id)),"lost-handle entry did not retain nonterminal occupancy");
+        });
+
         Store.Save(Store.FilePath("managed-stop-api-results.json"),results);
         Console.WriteLine($"RESULT {results.Count-failures} passed, {failures} failed. {Store.Root}");return failures==0?0:1;
     }
@@ -202,6 +227,17 @@ internal static class ManagedStopApiChecks
         public Func<CancellationToken,Task<Response>>? Capability {get;init;}
         public bool LegacyAfterCapability {get;init;}
         public Func<ControlEntry,CancellationToken,Task<Response?>>? Observe {get;set;}
+        public Func<ControlEntry,CancellationToken,Task<Response?>>? ObserveMulti {get;set;}
+        public IReadOnlyList<ControlEntry> ExtraEntries
+        {
+            init
+            {
+                if(value.Count==0)return;
+                var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))!;
+                ledger.Entries.AddRange(value);
+                Store.Save(Store.FilePath("control.json"),ledger);
+            }
+        }
 
         public MonitorFixture()
         {
@@ -214,8 +250,16 @@ internal static class ManagedStopApiChecks
             serving=ServeAsync();
         }
 
-        public ControlEntry ReadEntry()=>Store.Read<Ledger>(Store.FilePath("control.json"))!.Entries.Single();
+        public ControlEntry ReadEntry()=>ReadEntry(Id);
+        public ControlEntry ReadEntry(Guid id)=>Store.Read<Ledger>(Store.FilePath("control.json"))!.Entries.Single(e=>e.Plan.Id==id);
         public void SaveEntry(ControlEntry entry)=>Store.Save(Store.FilePath("control.json"),new Ledger{BootId=Store.BootId(),Entries=[entry]});
+        public void UpdateEntry(ControlEntry updated)
+        {
+            var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))!;
+            var index=ledger.Entries.FindIndex(e=>e.Plan.Id==updated.Plan.Id);
+            ledger.Entries[index]=updated;
+            Store.Save(Store.FilePath("control.json"),ledger);
+        }
 
         private async Task ServeAsync()
         {
@@ -247,6 +291,21 @@ internal static class ManagedStopApiChecks
                 // Model the old peer's destructive interpretation without starting or contacting any remote process.
                 var legacy=ReadEntry();legacy.StopRequestedAt=DateTimeOffset.UtcNow;legacy.State="Settled";SaveEntry(legacy);CommittedAt=legacy.StopRequestedAt;
                 return new(true,"legacy unscoped stop accepted",[legacy]);
+            }
+            if(request.Operation=="stop-local"&&request.Attempt is null)
+            {
+                var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))!;
+                var active=ledger.Entries.Where(e=>!Store.IsTerminal(e)).ToArray();
+                foreach(var item in active)item.StopRequestedAt??=DateTimeOffset.UtcNow;
+                Store.Save(Store.FilePath("control.json"),ledger);
+                CommittedAt??=active.FirstOrDefault()?.StopRequestedAt;
+                return new(true,"stop accepted",active);
+            }
+            if(request.Operation=="attempt"&&ObserveMulti is not null&&request.Attempt is {} targetId)
+            {
+                var target=ReadEntry(targetId);
+                if(request.Digest is not null&&request.Digest!=target.Digest)return new(false,"fixture requires the exact query digest");
+                return await ObserveMulti(target,shutdown.Token);
             }
             if(request.Attempt!=Id||request.Operation is not ("attempt" or "stop-local"))return new(false,"fixture rejects unrelated attempts and operations");
             var entry=ReadEntry();

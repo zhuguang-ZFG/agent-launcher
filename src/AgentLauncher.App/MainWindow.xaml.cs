@@ -694,9 +694,25 @@ public partial class MainWindow : Window
         return ResourcePolicy.Evaluate(memory,policy,reserved,requested);
     }
     private string? commError;
+    private Task? nextResourceRefreshTask;
     private async Task RefreshAsync()
     {
-        if(resourceRefreshTask is {} pending){await pending;return;}
+        if(resourceRefreshTask is {} pending)
+        {
+            if(pending.IsCompleted){await pending;return;}
+            var queued=nextResourceRefreshTask??=WaitAndRefreshAsync(pending);
+            await queued;return;
+        }
+        await RunSingleRefreshAsync();
+    }
+    private async Task WaitAndRefreshAsync(Task pending)
+    {
+        try{try{await pending;}catch{}}
+        finally{nextResourceRefreshTask=null;}
+        await RunSingleRefreshAsync();
+    }
+    private async Task RunSingleRefreshAsync()
+    {
         var task=RefreshMonitorAsync();resourceRefreshTask=task;
         try{await task;}finally{if(ReferenceEquals(resourceRefreshTask,task))resourceRefreshTask=null;}
     }

@@ -8,6 +8,7 @@ namespace AgentLauncher.App;
 public partial class MainWindow
 {
     private readonly Dictionary<Guid,Task> projectStopTasks = [];
+    private string? unverifiedExitError;
 
     private async Task StopAndExitAsync()
     {
@@ -35,18 +36,41 @@ public partial class MainWindow
             if(saveError!=null&&MessageBox.Show(this,"配置尚未保存："+saveError+"\n仍要退出？","保存失败",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             ProgressText.Text="正在结束全部本机项目及其工具进程，完成后退出…";
             await StopManagedTasksAsync();
+            unverifiedExitError=null;
             await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
             closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
         }
         catch(Exception error)when(error is not OutOfMemoryException)
         {
+            unverifiedExitError=error.Message;
+            await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
+            var prompt="未能确认全部受管任务已退出：\n"+error.Message+"\n\n停止请求与占用记录已保留（未确认退出的目录不会放行冲突新任务）。\n\n是否仍要关闭启动器窗口？";
+#if INTEGRATION_TESTS
+            var exitAnyway=TestConfirm?.Invoke(prompt,"未能确认全部退出",MessageBoxButton.YesNo)
+                ??(backgroundFixtureForChecks||uiChecksStarted?MessageBoxResult.No:MessageBox.Show(this,prompt,"未能确认全部退出",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No));
+#else
+            var exitAnyway=MessageBox.Show(this,prompt,"未能确认全部退出",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No);
+#endif
+            if(exitAnyway==MessageBoxResult.Yes)
+            {
+                closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
+                return;
+            }
             ErrorText.Text="退出未完成："+error.Message;
-            ProgressText.Text="窗口已保留，请核对运行状态后重试「结束任务并退出」。";
+            ProgressText.Text="窗口已保留；可核对运行状态，或在快捷操作/托盘菜单选择「仅关闭窗口（保留占用记录）」。";
         }
         finally
         {
             if(!closing){closeRequested=false;IsEnabled=true;if(restartTimer)timer.Start();if(restartMemory)memoryTimer.Start();RenderTasks();UpdateLaunch();}
         }
+    }
+
+    private void CloseWindowKeepingOccupancy()
+    {
+        if(closing)return;
+        queueEnabled=false;timer.Stop();taskTimer.Stop();memoryTimer.Stop();
+        queueCancellation?.Cancel();launchCancellation?.Cancel();
+        closing=true;Close();
     }
 
     private Task StopManagedTasksAsync(Guid? attemptId = null)

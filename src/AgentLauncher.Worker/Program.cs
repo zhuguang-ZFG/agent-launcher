@@ -571,6 +571,7 @@ internal sealed partial class Monitor : IDisposable
     private DateTime lastActivity=DateTime.UtcNow;
     private string? blocked;
     private bool reconcileOffered;
+    private bool retireRequested;
     private bool ledgerBroken;
     private string ledgerBrokenDetail="控制账本损坏或版本不支持，已停止启动与回收。请人工核对 control.json，必要时用 .bak 备份恢复。";
     private readonly PressureTracker pressureTracker=new();
@@ -650,6 +651,7 @@ internal sealed partial class Monitor : IDisposable
                         // Completed authority work must not spend the time reserved for transmitting its outcome.
                         using var replyDeadline=new CancellationTokenSource(3000);
                         Ipc.WriteResponseAsync(pipe,response,replyDeadline.Token).GetAwaiter().GetResult();
+                        if(retireRequested){try{pipe.WaitForPipeDrain();}catch(IOException){}return 0;}
                     }
                     catch(InvalidOperationException)when(!pipe.IsConnected){/* A peer may disappear between accept and the first read. */}
                     catch(Exception e)when(e is IOException or OperationCanceledException or JsonException){/* Peer failure never grants additional authorization. */}
@@ -1123,6 +1125,8 @@ internal sealed partial class Monitor : IDisposable
             return new(true,"已预约预算与工作目录",entries,sample,epoch);
         }
         if(request.Operation=="reconcile")return ReconcileRequests();
+        if(request.Operation=="release-lost-jobs")return ReleaseLostJobs(request.Release);
+        if(request.Operation=="retire-for-upgrade")return RetireForUpgrade();
         var entry=ledger.Entries.SingleOrDefault(e=>e.Plan.Id==request.Attempt)??throw new IOException("启动请求不存在或已过期。");
         if(request.Operation is "begin" or "resume")ExecutionSupport.RequireLocal(entry.Plan);
         if(entry.StopRequestedAt is not null&&request.Operation is "begin" or "resume" or "reattach-remote" or "reattach-poll" or "reattach-begin")
@@ -1260,6 +1264,73 @@ internal sealed partial class Monitor : IDisposable
         var retainedPools=ledger.Pools.Count(p=>!pools.ContainsKey(p.Id));
         if(retainedPools>0)message=message.TrimEnd('。')+$"；{retainedPools} 个资源池句柄丢失：成员无法枚举核对，保留至系统重启自动释放。";
         if(!ok&&refusals.Count==0&&snapshot.AdmissionBlockedReason!=null)message+="当前仍阻塞："+snapshot.AdmissionBlockedReason;
+        return snapshot with{Ok=ok,Message=message};
+    }
+    private Response RetireForUpgrade()
+    {
+        if(ledgerBroken)return new(false,ledgerBrokenDetail);
+        if(ledger.Entries.Any(e=>e.State is "Pending" or "Creating"))return new(false,"存在正在预约或创建的任务，暂不切换监控器。");
+        foreach(var id in jobs.Keys.ToArray())
+        {
+            var entry=ledger.Entries.SingleOrDefault(e=>e.Plan.Id==id);
+            if(entry is not null&&entry.Plan.RemoteExecution is null)JobCustody.Retain(entry.Plan);
+        }
+        retireRequested=true;
+        return new(true,"监控器准备切换至当前运行包",Epoch:epoch);
+    }
+    private Response ReleaseLostJobs(OperatorRelease? release)
+    {
+        if(ledgerBroken)return BuildStatus(null) with{Ok=false,Message=ledgerBrokenDetail};
+        if(release is null||release.Judgment!="Gone"||!release.Confirmed)
+            return BuildStatus(null) with{Ok=false,Message="需明确二次确认原父进程与残留子进程已退出后，才能释放丢失句柄的占用。"};
+        var reason=release.Reason?.Trim()??"";
+        if(reason.Length is <1 or >2048)
+            return BuildStatus(null) with{Ok=false,Message="缺少有效的核对释放说明（1–2048 字），未释放占用。"};
+        var before=ledger.Entries.Select(entry=>(Entry:entry,entry.State,entry.Detail,entry.StopError)).ToArray();
+        var settled=0;var refusals=new List<string>();
+        foreach(var e in ledger.Entries.Where(e=>e.Plan.RemoteExecution is null&&!Store.IsTerminal(e)&&e.State!="Pending").ToArray())
+        {
+            using var gate=new Mutex(false,Store.AttemptLock(e.Plan.Id));bool own;
+            try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
+            if(!own){refusals.Add("创建者仍在运行");continue;}
+            try
+            {
+                if(e.Plan.PoolId is not null){refusals.Add("共享资源池句柄丢失需待系统重启自动释放");continue;}
+                if(jobs.ContainsKey(e.Plan.Id))continue;
+                var jobGone=false;
+                try{using(var probe=new Job(Store.JobName(e.Plan.Id),openOnly:true)){}}
+                catch(System.ComponentModel.Win32Exception ex)when(ex.NativeErrorCode==2){jobGone=true;}
+                catch(System.ComponentModel.Win32Exception ex){refusals.Add($"Win32 {ex.NativeErrorCode}: {ex.Message}");continue;}
+                if(!jobGone)continue;
+                var receipt=ReadReceipt(e.Plan.Id);
+                if(receipt==null){refusals.Add("缺少启动回执，无法核对原父进程身份");continue;}
+                if(receipt.Pid>0&&ProcessAlive(receipt.Pid,receipt.ProcessTime))
+                {refusals.Add($"记录的进程（PID {receipt.Pid}）仍在运行");continue;}
+                Store.Save(Store.OperatorReleasePath(e.Plan.Id),new OperatorReleaseRecord(1,e.Plan.Id,"local",e.Plan.Cwd,"Gone",reason,true,DateTimeOffset.UtcNow,e.Digest));
+                e.State=receipt.Phase=="FailedBeforeStart"?"FailedBeforeStart":"Settled";
+                e.StopError=null;
+                e.Detail=$"操作员确认释放：资源组句柄已丢失且记录的父进程（PID {receipt.Pid}）已退出，经人工确认无残留子进程后释放占用；原因：{reason}";
+                settled++;
+            }
+            finally{gate.ReleaseMutex();}
+        }
+        if(settled>0)
+        {
+            try{Save();}
+            catch(Exception e)when(e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                ledger.Entries=before.Select(p=>p.Entry).ToList();
+                foreach(var p in before){p.Entry.State=p.State;p.Entry.Detail=p.Detail;p.Entry.StopError=p.StopError;}
+                ledgerBroken=true;blocked=ledgerBrokenDetail="核对结果未写入，已停止启动与回收："+e.Message;
+                return BuildStatus(null) with{Ok=false,Message=ledgerBrokenDetail};
+            }
+        }
+        Refresh(forceSample:true);
+        var snapshot=BuildStatus(null);
+        var ok=settled>0&&refusals.Count==0&&snapshot.Ok;
+        var message=settled>0||refusals.Count>0
+            ?$"已按人工确认释放 {settled} 条丢失句柄占用"+(refusals.Count>0?$"；{refusals.Count} 条拒绝释放："+string.Join("；",refusals):"。")
+            :"没有可按人工确认释放的丢失句柄占用。";
         return snapshot with{Ok=ok,Message=message};
     }
     private bool SaveReconciliation((ControlEntry Entry,string State,string Detail)[] before)

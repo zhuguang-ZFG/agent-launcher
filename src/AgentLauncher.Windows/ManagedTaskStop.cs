@@ -15,6 +15,7 @@ public static class ManagedTaskStop
         {
             var requested=await RequestAsync(attemptId,deadline.Token);
             var pending=requested.Where(e=>!Store.IsTerminal(e)).ToDictionary(e=>e.Plan.Id,e=>e.Digest);
+            var errors=new Dictionary<Guid,string>();
             while(pending.Count>0)
             {
                 await Task.Delay(150,deadline.Token);
@@ -24,10 +25,11 @@ public static class ManagedTaskStop
                     if(!reply.Ok||reply.Entries is not {Length:1})throw new IOException("无法确认任务已停止："+reply.Message);
                     var entry=reply.Entries[0];
                     if(entry.Plan.Id!=id||entry.Digest!=digest||entry.Digest!=Store.Digest(entry.Plan))throw new IOException("停止结果的尝试身份不符，未确认结束。");
-                    if(entry.StopError is {Length:>0} error)throw new IOException(error);
-                    if(Store.IsTerminal(entry))pending.Remove(id);
+                    if(Store.IsTerminal(entry)){pending.Remove(id);errors.Remove(id);}
+                    else if(entry.StopError is {Length:>0} error){errors[id]=error;pending.Remove(id);}
                 }
             }
+            if(errors.Count>0)throw new IOException(string.Join("；",errors.Values.Distinct()));
         }
         catch(OperationCanceledException)when(!cancellation.IsCancellationRequested&&deadline.IsCancellationRequested)
         {throw new IOException("停止任务超过 30 秒，尚未确认全部结束。停止请求仍保留，请检查运行记录后重试。");}

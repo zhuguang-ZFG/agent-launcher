@@ -46,6 +46,8 @@ public partial class MainWindow
         Add("tasks", "查找任务", "任务名称、Agent、备注或项目路径", () => { JumpTo(TaskExpander); TaskSearch.Focus(); TaskSearch.SelectAll(); });
         Add("background", "后台运行", "明确选择后隐藏到通知区域，继续队列、会话通知和 Agent；双击托盘图标返回", EnterBackground, () => !closeRequested);
         actions.Add(new("stop-and-exit", "结束任务并退出", "暂停队列，结束全部本机 Agent 和工具进程后退出；项目文件与历史保留", StopAndExitAsync, () => !closeRequested));
+        if (unverifiedExitError is not null)
+            Add("close-window-keep-ledger", "仅关闭窗口（保留占用记录）", "不宣称任务已退出；保留停止请求与账本占用并立即关闭窗口", CloseWindowKeepingOccupancy, () => !closing && !closeRequested);
         actions.Add(new("refresh", "重新检查启动条件", "F5 · 刷新程序路径和电脑资源", RefreshLaunchChecksAsync, () => !busy && !checkingLaunch && !closeRequested));
         Add("workspaces", "工作目录", "查看分支、打开目录或核对清理条件", () => WorkspacesClick(this, new()), () => !busy);
         Add("history", "全部历史与导出", "搜索保留的任务尝试与诊断", () => TaskHistoryClick(this, new()));
