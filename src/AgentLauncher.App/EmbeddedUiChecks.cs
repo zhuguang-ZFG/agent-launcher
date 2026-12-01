@@ -2,6 +2,7 @@
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using AgentLauncher.Core;
@@ -35,6 +36,57 @@ public partial class MainWindow
         check("ET09 协商后粘贴使用 bracketed paste",card.Paste("one\n\u001b[201~two")&&Encoding.UTF8.GetString(sent[^1])=="\u001b[200~one\ntwo\u001b[201~");
         screen.Feed("\u001b[?2004l");card.Show(screen.Snapshot());var before=sent.Count;
         check("ET09 关闭协商后恢复多行确认保护",!card.Paste("one\ntwo")&&sent.Count==before);
+
+        var copies=0;var pastes=0;var searches=0;
+        card.CopyRequested+=()=>copies++;
+        card.PasteRequested+=()=>pastes++;
+        card.SearchRequested+=()=>searches++;
+        check("ET25 中文输入法 Key.ImeProcessed 解包真实按键",
+            TerminalCard.ResolveEffectiveKey(Key.ImeProcessed,Key.V,Key.None)==Key.V
+            &&TerminalCard.ResolveEffectiveKey(Key.System,Key.None,Key.F10)==Key.F10);
+        check("ET25 中文输入法下 Ctrl+V / Ctrl+F / Ctrl+C 仍正常响应",
+            card.HandleKeyCommand(Key.ImeProcessed,Key.V,Key.None,ModifierKeys.Control)&&pastes==1
+            &&card.HandleKeyCommand(Key.ImeProcessed,Key.F,Key.None,ModifierKeys.Control)&&searches==1
+            &&card.HandleKeyCommand(Key.ImeProcessed,Key.C,Key.None,ModifierKeys.Control)&&sent[^1].SequenceEqual(TerminalInput.Interrupt()));
+        card.Select(0,4);
+        check("ET25 中文输入法下有选区 Ctrl+C 与经典 Ctrl+Insert/Shift+Insert/Ctrl+Shift+V/Ctrl+Shift+A",
+            card.HandleKeyCommand(Key.ImeProcessed,Key.C,Key.None,ModifierKeys.Control)&&copies==1
+            &&card.HandleKeyCommand(Key.Insert,Key.None,Key.None,ModifierKeys.Control)&&copies==2
+            &&card.HandleKeyCommand(Key.Insert,Key.None,Key.None,ModifierKeys.Shift)&&pastes==2
+            &&card.HandleKeyCommand(Key.V,Key.None,Key.None,ModifierKeys.Control|ModifierKeys.Shift)&&pastes==3
+            &&card.HandleKeyCommand(Key.A,Key.None,Key.None,ModifierKeys.Control|ModifierKeys.Shift)&&card.HasSelection&&card.SelectionText.Contains("line-"));
+
+        var uxScreen=new TerminalScreen(40,4);
+        uxScreen.Feed("cd D:\\Users\\pj\\demo && 中文输出\r\n第二行整行\r\n访问 https://example.com/path(1). 结束");
+        var uxCard=new TerminalCard();uxCard.Show(uxScreen.Snapshot());
+        var uxCopies=0;var uxPastes=0;var uxSent=new List<byte[]>();
+        uxCard.CopyRequested+=()=>uxCopies++;uxCard.PasteRequested+=()=>uxPastes++;uxCard.Input+=uxSent.Add;
+        uxCard.SelectWordAt(new Point(6*TerminalCard.CellWidth+2,4));
+        var wordOk=uxCard.SelectionText=="D:\\Users\\pj\\demo";
+        uxCard.SelectLineAt(new Point(2*TerminalCard.CellWidth,TerminalCard.CellHeight+4));
+        var lineOk=uxCard.SelectionText=="第二行整行";
+        var rightCopy=uxCard.HandleRightClick(new Point(10,10),ModifierKeys.None)&&uxCopies==1&&!uxCard.HasSelection;
+        var rightPaste=uxCard.HandleRightClick(new Point(10,10),ModifierKeys.None)&&uxPastes==1;
+        var shiftMenu=!uxCard.HandleRightClick(new Point(10,10),ModifierKeys.Shift)&&uxCopies==1&&uxPastes==1;
+        check("ET26 双击选词、三击选行与经典右键复制粘贴（Shift+右键保留菜单）",wordOk&&lineOk&&rightCopy&&rightPaste&&shiftMenu);
+
+        var styleScreen=new TerminalScreen(20,2);
+        styleScreen.Feed("\u001b[4;7;38;2;20;40;60;48;5;208mX\u001b[0;2;38;2;100;200;50mY");
+        var styleCard=new TerminalCard();styleCard.Show(styleScreen.Snapshot());
+        var (fgX,bgX)=uxCard.ResolveCellBrushesForTest(styleScreen.CellAt(0,0));
+        var (fgY,_)=uxCard.ResolveCellBrushesForTest(styleScreen.CellAt(1,0));
+        check("ET27 真彩色、256色、反显与暗淡画刷解析正确",
+            fgX is SolidColorBrush {Color:{R:255,G:135,B:0}}
+            &&bgX is SolidColorBrush {Color:{R:20,G:40,B:60}}
+            &&fgY is SolidColorBrush {Color:{R:<100,G:<200}});
+
+        uxCard.UpdateHoveredUrl(new Point(7*TerminalCard.CellWidth+2,2*TerminalCard.CellHeight+4));
+        var urlOk=uxCard.HoveredUrl=="https://example.com/path(1)";
+        uxScreen.Feed("\u001b[?1000h\u001b[?1006h");uxCard.Show(uxScreen.Snapshot());
+        var forwardOk=uxCard.ShouldForwardMouseToPty(ModifierKeys.None)&&!uxCard.ShouldForwardMouseToPty(ModifierKeys.Shift)
+            &&uxCard.ForwardMouseButton(TerminalMouseButton.Left,TerminalMouseAction.Press,new Point(16,20),ModifierKeys.None)
+            &&Encoding.ASCII.GetString(uxSent[^1])=="\u001b[<0;3;2M";
+        check("ET28 URL 悬停识别与 TUI 鼠标转发及 Shift 本地逃逸",urlOk&&forwardOk);
     }
 
     private async Task CheckEmbeddedAsync(string report)

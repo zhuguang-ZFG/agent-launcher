@@ -9,10 +9,71 @@ namespace AgentLauncher.Core;
 
 public enum ScreenId { Primary, Alternate }
 
-public readonly record struct TerminalCell(int Codepoint, int Width, byte Foreground, byte Background, bool Bold)
+public static class TerminalStyle
+{
+    public const byte None = 0;
+    public const byte Dim = 1;
+    public const byte Underline = 2;
+    public const byte Inverse = 4;
+    public const byte ExplicitBackground = 8;
+    public const byte Mask = Dim | Underline | Inverse | ExplicitBackground;
+}
+
+public static class TerminalColor
+{
+    public const uint Default = 0;
+    public const uint KindMask = 0xFF000000u;
+    public const uint Index256Tag = 0x01000000u;
+    public const uint RgbTag = 0x02000000u;
+
+    private static readonly (byte R, byte G, byte B)[] Ansi16 =
+    [
+        (0x1E, 0x1E, 0x1E), (0xCD, 0x31, 0x31), (0x0D, 0xBC, 0x79), (0xE5, 0xE5, 0x10),
+        (0x24, 0x72, 0xC8), (0xBC, 0x3F, 0xBC), (0x11, 0xA8, 0xCD), (0xE5, 0xE5, 0xE5),
+        (0x66, 0x66, 0x66), (0xF1, 0x4C, 0x4C), (0x23, 0xD1, 0x8B), (0xF5, 0xF5, 0x43),
+        (0x3B, 0x8E, 0xEA), (0xD6, 0x70, 0xD6), (0x29, 0xB8, 0xDB), (0xFF, 0xFF, 0xFF)
+    ];
+
+    private static readonly byte[] CubeSteps = [0, 95, 135, 175, 215, 255];
+
+    public static uint FromIndex256(int index) => Index256Tag | (uint)(index & 0xFF);
+    public static uint FromRgb(byte r, byte g, byte b) => RgbTag | ((uint)r << 16) | ((uint)g << 8) | b;
+
+    public static bool IsValid(uint color) => color == 0
+        || (color & KindMask) == Index256Tag && (color & 0x00FFFF00u) == 0
+        || (color & KindMask) == RgbTag;
+
+    public static (byte R, byte G, byte B) Resolve(uint extended, byte ansiIndex, bool isBackground, bool explicitBackground = false)
+    {
+        return (extended & KindMask) switch
+        {
+            RgbTag => ((byte)((extended >> 16) & 0xFF), (byte)((extended >> 8) & 0xFF), (byte)(extended & 0xFF)),
+            Index256Tag => ResolveIndex256((int)(extended & 0xFF)),
+            _ => isBackground && ansiIndex == 0 && !explicitBackground ? ((byte)0x12, (byte)0x12, (byte)0x12) : Ansi16[ansiIndex & 0xF]
+        };
+    }
+
+    public static (byte R, byte G, byte B) ResolveIndex256(int index)
+    {
+        index &= 0xFF;
+        if (index < 16) return Ansi16[index];
+        if (index < 232)
+        {
+            var cube = index - 16;
+            return (CubeSteps[cube / 36], CubeSteps[cube / 6 % 6], CubeSteps[cube % 6]);
+        }
+        var gray = (byte)(8 + (index - 232) * 10);
+        return (gray, gray, gray);
+    }
+}
+
+public readonly record struct TerminalCell(int Codepoint, int Width, byte Foreground, byte Background, bool Bold,
+    uint ForegroundColor = 0, uint BackgroundColor = 0, byte Style = 0)
 {
     public static TerminalCell Empty => new(0, 1, 7, 0, false);
     public bool IsContinuation => Width == 0;
+    public bool HasStyle(byte flag) => (Style & flag) != 0;
+    public bool HasExtendedAttributes => ForegroundColor != 0 || BackgroundColor != 0 || Style != 0;
 }
 
 public sealed record TerminalSnapshot(
@@ -30,7 +91,9 @@ public sealed record TerminalSnapshot(
     bool GenerationSaturated = false,
     bool BracketedPaste = false,
     int HistoryLines = 0,
-    int? ExitCode = null)
+    int? ExitCode = null,
+    int MouseMode = 0,
+    bool SgrMouse = false)
 {
     // 不满足这个条件的快照不得应用：卡片按 Columns*Rows 索引格子。
     [JsonIgnore]
@@ -38,7 +101,8 @@ public sealed record TerminalSnapshot(
         Columns is > 0 and <= TerminalScreen.MaxColumns && Rows is > 0 and <= TerminalScreen.MaxRows && Primary is not null && Alternate is not null &&
         Primary.Length == Columns * Rows && Alternate.Length == Columns * Rows &&
         HistoryLines is >= 0 and <= TerminalScreen.MaxScrollbackLines && TruncatedLines >= 0 &&
-        CursorColumn >= 0 && CursorColumn <= Columns && CursorRow >= 0 && CursorRow < Rows;
+        CursorColumn >= 0 && CursorColumn <= Columns && CursorRow >= 0 && CursorRow < Rows &&
+        MouseMode is 0 or 1000 or 1002 or 1003;
 
     [JsonIgnore]
     public TerminalCell[] Visible => Active == ScreenId.Alternate ? Alternate : Primary;
@@ -54,8 +118,8 @@ public sealed class TerminalScreen
     public const long MaxScrollbackBytes = 2L * 1024 * 1024;
     public const int MaxSequenceBytes = 4096;
     public const int MaxUtf8Pending = 4;
-    // 一个已存格子的托管大小（int + int + byte + byte + bool，含补齐）。只用于历史字节预算。
-    private const int CellBytes = 12;
+    // 一个已存格子的估算托管大小（20 字节）。只用于历史字节预算。
+    private const int CellBytes = 20;
 
     private enum ParseState { Ground, Escape, Csi, Osc, DiscardCsi, DiscardOsc }
 
@@ -67,6 +131,9 @@ public sealed class TerminalScreen
         public byte Foreground = 7;
         public byte Background;
         public bool Bold;
+        public uint ForegroundColor;
+        public uint BackgroundColor;
+        public byte Style;
         public Screen(int cells)
         {
             Cells = new TerminalCell[cells];
@@ -88,6 +155,11 @@ public sealed class TerminalScreen
     private bool _applicationCursor;
     private bool _bracketedPaste;
     private bool _cursorVisible = true;
+    private bool _mouse1000;
+    private bool _mouse1002;
+    private bool _mouse1003;
+    private bool _sgrMouse;
+    private int ActiveMouseMode => _mouse1003 ? 1003 : _mouse1002 ? 1002 : _mouse1000 ? 1000 : 0;
     private int _generation;
     private bool _generationSaturated;
     private ParseState _state = ParseState.Ground;
@@ -151,7 +223,7 @@ public sealed class TerminalScreen
         AdvanceGeneration();
         return new TerminalSnapshot(_generation, _active, _columns, _rows, Current.CursorColumn, Current.CursorRow,
             _cursorVisible, _applicationCursor, _truncatedLines, (TerminalCell[])_primary.Cells.Clone(), (TerminalCell[])_alternate.Cells.Clone(), _generationSaturated,
-            _bracketedPaste, _active == ScreenId.Primary ? _history.Count : 0);
+            _bracketedPaste, _active == ScreenId.Primary ? _history.Count : 0, null, ActiveMouseMode, _sgrMouse);
     }
 
     // 测试和诊断用：把当前屏幕渲染成文本，跳过宽字符占位格并去掉每行尾部空白。
@@ -335,10 +407,12 @@ public sealed class TerminalScreen
             isPrivate = _sequence[index] == '?';
             index++;
         }
-        var parameters = new int[8];
+        Span<int> parameters = stackalloc int[32];
+        Span<bool> subParams = stackalloc bool[32];
         var count = 0;
         var current = 0;
         var hasDigits = false;
+        var nextIsSub = false;
         for (; index < _sequenceLength; index++)
         {
             var value = _sequence[index];
@@ -348,21 +422,22 @@ public sealed class TerminalScreen
                 if (current < 100000) current = current * 10 + (value - '0');
                 continue;
             }
-            if (value == (byte)';')
+            if (value is (byte)';' or (byte)':')
             {
-                if (count < parameters.Length) parameters[count++] = hasDigits ? current : 0;
+                if (count < parameters.Length) { parameters[count] = hasDigits ? current : 0; subParams[count] = nextIsSub; count++; }
                 current = 0;
                 hasDigits = false;
+                nextIsSub = value == (byte)':';
                 continue;
             }
             break;  // 中间字节之后不再读取参数
         }
-        if (hasDigits && count < parameters.Length) parameters[count++] = current;
+        if ((hasDigits || nextIsSub) && count < parameters.Length) { parameters[count] = hasDigits ? current : 0; subParams[count] = nextIsSub; count++; }
 
         if (isPrivate)
         {
             // 未列出的 DEC 私有模式不执行。
-            if (final is (byte)'h' or (byte)'l') SetPrivateModes(parameters, count, final == (byte)'h');
+            if (final is (byte)'h' or (byte)'l') SetPrivateModes(parameters[..count], final == (byte)'h');
             return;
         }
         switch ((char)final)
@@ -376,23 +451,28 @@ public sealed class TerminalScreen
             case 'G': SetCursor(Current.CursorRow + 1, Param(parameters, count, 0, 1)); return;
             case 'J': EraseInDisplay(Param(parameters, count, 0, 0)); return;
             case 'K': EraseInLine(Param(parameters, count, 0, 0)); return;
-            case 'm': SetGraphics(parameters, count); return;
+            case 'm': SetGraphics(parameters[..count], subParams[..count]); return;
         }
     }
 
-    private static int Param(int[] parameters, int count, int index, int fallback)
+    private static int Param(ReadOnlySpan<int> parameters, int count, int index, int fallback)
     {
         var value = index < count ? parameters[index] : 0;
         return value == 0 ? fallback : value;
     }
 
-    private void SetPrivateModes(int[] parameters, int count, bool set)
+    private void SetPrivateModes(ReadOnlySpan<int> parameters, bool set)
     {
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < parameters.Length; i++)
         {
             switch (parameters[i])
             {
                 case 1: _applicationCursor = set; break;
+                case 25: _cursorVisible = set; break;
+                case 1000: _mouse1000 = set; break;
+                case 1002: _mouse1002 = set; break;
+                case 1003: _mouse1003 = set; break;
+                case 1006: _sgrMouse = set; break;
                 case 2004: _bracketedPaste = set; break;
                 case 1049:
                     if (set) EnterAlternate();
@@ -421,21 +501,65 @@ public sealed class TerminalScreen
         _active = ScreenId.Primary;
     }
 
-    private void SetGraphics(int[] parameters, int count)
+    private void SetGraphics(ReadOnlySpan<int> parameters, ReadOnlySpan<bool> subParams)
     {
         var screen = Current;
-        if (count == 0) { ResetGraphics(screen); return; }
-        for (var i = 0; i < count; i++)
+        if (parameters.Length == 0) { ResetGraphics(screen); return; }
+        for (var i = 0; i < parameters.Length; i++)
         {
+            if (subParams[i]) continue;
             var value = parameters[i];
             switch (value)
             {
                 case 0: ResetGraphics(screen); break;
                 case 1: screen.Bold = true; break;
-                case >= 30 and <= 37: screen.Foreground = (byte)(value - 30); break;
-                case >= 90 and <= 97: screen.Foreground = (byte)(value - 90 + 8); break;
-                case >= 40 and <= 47: screen.Background = (byte)(value - 40); break;
-                case >= 100 and <= 107: screen.Background = (byte)(value - 100 + 8); break;
+                case 2: screen.Style |= TerminalStyle.Dim; break;
+                case 4: screen.Style |= TerminalStyle.Underline; break;
+                case 7: screen.Style |= TerminalStyle.Inverse; break;
+                case 22: screen.Bold = false; screen.Style = (byte)(screen.Style & ~TerminalStyle.Dim); break;
+                case 24: screen.Style = (byte)(screen.Style & ~TerminalStyle.Underline); break;
+                case 27: screen.Style = (byte)(screen.Style & ~TerminalStyle.Inverse); break;
+                case >= 30 and <= 37: screen.Foreground = (byte)(value - 30); screen.ForegroundColor = 0; break;
+                case 38:
+                case 48:
+                    var isFg = value == 38;
+                    if (i + 1 < parameters.Length && subParams[i + 1])
+                    {
+                        var subStart = i + 1;
+                        var subEnd = subStart;
+                        while (subEnd < parameters.Length && subParams[subEnd]) subEnd++;
+                        var mode = parameters[subStart];
+                        if (mode == 5 && subStart + 1 < subEnd)
+                        {
+                            var color = TerminalColor.FromIndex256(parameters[subStart + 1]);
+                            if (isFg) screen.ForegroundColor = color; else screen.BackgroundColor = color;
+                        }
+                        else if (mode == 2 && subEnd - subStart >= 4)
+                        {
+                            var offset = subEnd - subStart >= 5 ? subStart + 2 : subStart + 1;
+                            var color = TerminalColor.FromRgb((byte)Math.Clamp(parameters[offset], 0, 255), (byte)Math.Clamp(parameters[offset + 1], 0, 255), (byte)Math.Clamp(parameters[offset + 2], 0, 255));
+                            if (isFg) screen.ForegroundColor = color; else screen.BackgroundColor = color;
+                        }
+                        i = subEnd - 1;
+                    }
+                    else if (i + 2 < parameters.Length && parameters[i + 1] == 5)
+                    {
+                        var color = TerminalColor.FromIndex256(parameters[i + 2]);
+                        if (isFg) screen.ForegroundColor = color; else screen.BackgroundColor = color;
+                        i += 2;
+                    }
+                    else if (i + 4 < parameters.Length && parameters[i + 1] == 2)
+                    {
+                        var color = TerminalColor.FromRgb((byte)Math.Clamp(parameters[i + 2], 0, 255), (byte)Math.Clamp(parameters[i + 3], 0, 255), (byte)Math.Clamp(parameters[i + 4], 0, 255));
+                        if (isFg) screen.ForegroundColor = color; else screen.BackgroundColor = color;
+                        i += 4;
+                    }
+                    break;
+                case 39: screen.Foreground = 7; screen.ForegroundColor = 0; break;
+                case >= 90 and <= 97: screen.Foreground = (byte)(value - 90 + 8); screen.ForegroundColor = 0; break;
+                case >= 40 and <= 47: screen.Background = (byte)(value - 40); screen.BackgroundColor = 0; screen.Style |= TerminalStyle.ExplicitBackground; break;
+                case 49: screen.Background = 0; screen.BackgroundColor = 0; screen.Style = (byte)(screen.Style & ~TerminalStyle.ExplicitBackground); break;
+                case >= 100 and <= 107: screen.Background = (byte)(value - 100 + 8); screen.BackgroundColor = 0; screen.Style |= TerminalStyle.ExplicitBackground; break;
             }
         }
     }
@@ -445,6 +569,9 @@ public sealed class TerminalScreen
         screen.Foreground = 7;
         screen.Background = 0;
         screen.Bold = false;
+        screen.ForegroundColor = 0;
+        screen.BackgroundColor = 0;
+        screen.Style = 0;
     }
 
     private void MoveCursor(int deltaColumns, int deltaRows)
@@ -523,7 +650,7 @@ public sealed class TerminalScreen
     private void CommitHistory(ReadOnlySpan<TerminalCell> row)
     {
         var length = row.Length;
-        while (length > 0 && row[length - 1].Codepoint == 0 && row[length - 1].Width == 1) length--;
+        while (length > 0 && row[length - 1] == TerminalCell.Empty) length--;
         var line = length > 0 ? row[..length].ToArray() : [];
         _history.Enqueue(line);
         _historyBytes += (long)line.Length * CellBytes;
@@ -550,8 +677,8 @@ public sealed class TerminalScreen
         var index = screen.CursorRow * _columns + screen.CursorColumn;
         BlankAt(screen, index);
         if (width == 2) BlankAt(screen, index + 1);
-        screen.Cells[index] = new TerminalCell(codepoint, width, screen.Foreground, screen.Background, screen.Bold);
-        if (width == 2) screen.Cells[index + 1] = new TerminalCell(0, 0, screen.Foreground, screen.Background, screen.Bold);
+        screen.Cells[index] = new TerminalCell(codepoint, width, screen.Foreground, screen.Background, screen.Bold, screen.ForegroundColor, screen.BackgroundColor, screen.Style);
+        if (width == 2) screen.Cells[index + 1] = new TerminalCell(0, 0, screen.Foreground, screen.Background, screen.Bold, screen.ForegroundColor, screen.BackgroundColor, screen.Style);
         screen.CursorColumn += width;
     }
 

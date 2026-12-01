@@ -5,13 +5,12 @@ using System.Text.Json.Serialization;
 
 namespace AgentLauncher.Core;
 
-// 画面管道的线上格式：4 字节小端长度 + UTF-8 JSON。长度不在 1..262144 之间时调用方直接断开，不解析正文。
-// 快照里的格子数组用「行程 + 打包格子」的 base64 承载：每个格子 4 字节（码点 21 位、宽度 2 位、
-// 加粗 1 位、前景 4 位、背景 4 位），相同格子的行程只写一次。两块 200x60 屏幕全部不同也只有约 160 KiB，
-// 因此快照本身不会撞上帧上限，历史行也从不进入快照。
+// 画面管道的线上格式：4 字节小端长度 + UTF-8 JSON。长度不在 1..524288 之间时调用方直接断开，不解析正文。
+// 快照里的格子数组用「行程 + 打包格子」的 base64 承载：普通 16 色格子 4 字节（码点 21 位、宽度 2 位、
+// 加粗 1 位、前景 4 位、背景 4 位）；含 256 色/真彩色/富样式的格子以宽度逃逸值 3 附带紧凑扩展字节。
 public static class TerminalWire
 {
-    public const int MaxPayload = 262144;
+    public const int MaxPayload = 524288;
     public const string SnapshotKind = "snapshot";
     public const string InputKind = "input";
     public const string ResizeKind = "resize";
@@ -140,7 +139,7 @@ public sealed class TerminalCellArrayConverter : JsonConverter<TerminalCell[]>
             if (offset + 4 > payload.Length) throw new JsonException("格子行程被截断。");
             var packed = BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(offset, 4));
             offset += 4;
-            var cell = Unpack(packed);
+            var cell = Unpack(packed, payload, ref offset);
             for (var i = 0; i < count; i++) cells.Add(cell);
         }
         return [.. cells];
@@ -148,36 +147,95 @@ public sealed class TerminalCellArrayConverter : JsonConverter<TerminalCell[]>
 
     public override void Write(Utf8JsonWriter writer, TerminalCell[] value, JsonSerializerOptions options)
     {
-        var buffer = new List<byte>(Math.Max(8, value.Length));
+        var buffer = new List<byte>(Math.Max(8, value.Length * 4));
         var index = 0;
         while (index < value.Length)
         {
-            var packed = Pack(value[index]);
+            var current = value[index];
             var run = 1;
-            while (index + run < value.Length && Pack(value[index + run]) == packed) run++;
+            while (index + run < value.Length && value[index + run] == current) run++;
             WriteVarint(buffer, run);
-            buffer.Add((byte)packed);
-            buffer.Add((byte)(packed >> 8));
-            buffer.Add((byte)(packed >> 16));
-            buffer.Add((byte)(packed >> 24));
+            WriteCell(buffer, current);
             index += run;
         }
         writer.WriteStringValue(Convert.ToBase64String(buffer.ToArray()));
     }
 
-    private static uint Pack(TerminalCell cell) =>
-        (uint)(cell.Codepoint & 0x1FFFFF) |
-        ((uint)(cell.Width & 0x3) << 21) |
-        (cell.Bold ? 1u << 23 : 0u) |
-        ((uint)(cell.Foreground & 0xF) << 24) |
-        ((uint)(cell.Background & 0xF) << 28);
+    private static void WriteCell(List<byte> buffer, TerminalCell cell)
+    {
+        var extended = cell.ForegroundColor != 0 || cell.BackgroundColor != 0 || cell.Style != 0;
+        var widthTag = extended ? 3u : (uint)(cell.Width & 0x3);
+        var packed = (uint)(cell.Codepoint & 0x1FFFFF) |
+            (widthTag << 21) |
+            (cell.Bold ? 1u << 23 : 0u) |
+            ((uint)(cell.Foreground & 0xF) << 24) |
+            ((uint)(cell.Background & 0xF) << 28);
+        buffer.Add((byte)packed);
+        buffer.Add((byte)(packed >> 8));
+        buffer.Add((byte)(packed >> 16));
+        buffer.Add((byte)(packed >> 24));
+        if (!extended) return;
+        var fgKind = (int)((cell.ForegroundColor >> 24) & 0x3);
+        var bgKind = (int)((cell.BackgroundColor >> 24) & 0x3);
+        var hasStyle = (cell.Style & TerminalStyle.Mask) != 0;
+        buffer.Add((byte)((cell.Width & 0x3) | (fgKind << 2) | (bgKind << 4) | (hasStyle ? 0x40 : 0)));
+        if (hasStyle) buffer.Add((byte)(cell.Style & TerminalStyle.Mask));
+        WriteColor(buffer, fgKind, cell.ForegroundColor);
+        WriteColor(buffer, bgKind, cell.BackgroundColor);
+    }
 
-    private static TerminalCell Unpack(uint packed) => new(
-        (int)(packed & 0x1FFFFF),
-        (int)((packed >> 21) & 0x3),
-        (byte)((packed >> 24) & 0xF),
-        (byte)((packed >> 28) & 0xF),
-        (packed & (1u << 23)) != 0);
+    private static void WriteColor(List<byte> buffer, int kind, uint color)
+    {
+        if (kind == 1) buffer.Add((byte)color);
+        else if (kind == 2)
+        {
+            buffer.Add((byte)(color >> 16));
+            buffer.Add((byte)(color >> 8));
+            buffer.Add((byte)color);
+        }
+    }
+
+    private static TerminalCell Unpack(uint packed, byte[] payload, ref int offset)
+    {
+        var codepoint = (int)(packed & 0x1FFFFF);
+        var width = (int)((packed >> 21) & 0x3);
+        var bold = (packed & (1u << 23)) != 0;
+        var fg = (byte)((packed >> 24) & 0xF);
+        var bg = (byte)((packed >> 28) & 0xF);
+        if (width != 3) return new TerminalCell(codepoint, width, fg, bg, bold);
+        if (offset >= payload.Length) throw new JsonException("扩展格子头被截断。");
+        var header = payload[offset++];
+        if ((header & 0x80) != 0) throw new JsonException("扩展格子保留位无效。");
+        var realWidth = header & 0x3;
+        if (realWidth > 2) throw new JsonException("扩展格子宽度无效。");
+        var fgKind = (header >> 2) & 0x3;
+        var bgKind = (header >> 4) & 0x3;
+        if (fgKind > 2 || bgKind > 2) throw new JsonException("扩展颜色类型无效。");
+        byte style = 0;
+        if ((header & 0x40) != 0)
+        {
+            if (offset >= payload.Length) throw new JsonException("扩展样式被截断。");
+            style = payload[offset++];
+            if ((style & ~TerminalStyle.Mask) != 0) throw new JsonException("扩展样式位无效。");
+        }
+        var fgColor = ReadColor(fgKind, payload, ref offset);
+        var bgColor = ReadColor(bgKind, payload, ref offset);
+        return new TerminalCell(codepoint, realWidth, fg, bg, bold, fgColor, bgColor, style);
+    }
+
+    private static uint ReadColor(int kind, byte[] payload, ref int offset)
+    {
+        if (kind == 0) return 0;
+        if (kind == 1)
+        {
+            if (offset >= payload.Length) throw new JsonException("256色索引被截断。");
+            return TerminalColor.FromIndex256(payload[offset++]);
+        }
+        if (offset + 3 > payload.Length) throw new JsonException("真彩色字节被截断。");
+        var color = TerminalColor.FromRgb(payload[offset], payload[offset + 1], payload[offset + 2]);
+        offset += 3;
+        return color;
+    }
 
     private static void WriteVarint(List<byte> buffer, int value)
     {

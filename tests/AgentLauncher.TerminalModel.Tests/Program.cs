@@ -324,5 +324,113 @@ Check("ET12", "拒绝畸形历史匹配与字符，窄窗搜索不返回隐藏�
     return(rejected&&narrow.IsWellFormed&&narrow.MatchLine==-1&&visible.IsWellFormed&&visible.MatchLength==2,$"rejected={rejected} narrowMatch={narrow.MatchLine} visibleWidth={visible.MatchLength}");
 });
 
+Check("ET19", "256色、24-bit真彩色（分号与冒号）及下划线反显暗淡与光标显隐", () =>
+{
+    var screen = new TerminalScreen(20, 4);
+    screen.Feed("\u001b[2;4;7;38;5;208;48;2;12;34;56mA\u001b[22;24;27;38:2::90:120:150;49mB\u001b[?25l");
+    var a = screen.CellAt(0, 0);
+    var b = screen.CellAt(1, 0);
+    var snap = screen.Snapshot();
+    var ok = a.ForegroundColor == TerminalColor.FromIndex256(208)
+        && a.BackgroundColor == TerminalColor.FromRgb(12, 34, 56)
+        && a.HasStyle(TerminalStyle.Dim) && a.HasStyle(TerminalStyle.Underline) && a.HasStyle(TerminalStyle.Inverse)
+        && b.ForegroundColor == TerminalColor.FromRgb(90, 120, 150)
+        && b.BackgroundColor == 0 && b.Background == 0
+        && !b.HasStyle(TerminalStyle.Dim) && !b.HasStyle(TerminalStyle.Underline) && !b.HasStyle(TerminalStyle.Inverse)
+        && !snap.CursorVisible;
+    screen.Feed("\u001b[?25h");
+    ok &= screen.Snapshot().CursorVisible;
+    return (ok, $"aFg=0x{a.ForegroundColor:X8} aBg=0x{a.BackgroundColor:X8} aStyle={a.Style} bFg=0x{b.ForegroundColor:X8}");
+});
+
+Check("ET20", "真彩色快照与回读变长编解码往返及最坏情况帧上限", () =>
+{
+    var screen = new TerminalScreen(20, 4);
+    for (var i = 0; i < 6; i++) screen.Feed($"\u001b[4;38;2;{i * 30};100;200;48;5;{16 + i}m行{i}\r\n");
+    var snap = screen.Snapshot();
+    var decodedSnap = TerminalWire.Decode(TerminalWire.EncodeSnapshot(snap))?.Snapshot;
+    var readback = screen.Readback(new(1, 0));
+    var decodedReadback = TerminalWire.Decode(TerminalWire.EncodeReadback(readback))?.Readback;
+
+    var worst = new TerminalCell[TerminalScreen.MaxColumns * TerminalScreen.MaxRows];
+    for (var i = 0; i < worst.Length; i++)
+        worst[i] = new TerminalCell(0x4E00 + i % 0x1000, 1, 7, 0, (i & 1) == 0,
+            TerminalColor.FromRgb((byte)(i & 0xFF), (byte)((i >> 4) & 0xFF), (byte)((i >> 8) & 0xFF)),
+            TerminalColor.FromRgb((byte)((i * 3) & 0xFF), 40, 80),
+            TerminalStyle.Underline);
+    var worstSnap = new TerminalSnapshot(1, ScreenId.Primary, TerminalScreen.MaxColumns, TerminalScreen.MaxRows, 0, 0, true, false, 0, worst, worst);
+    var worstBytes = TerminalWire.EncodeSnapshot(worstSnap);
+    var worstBack = TerminalWire.Decode(worstBytes)?.Snapshot;
+    var ok = decodedSnap is not null && decodedSnap.Primary.SequenceEqual(snap.Primary)
+        && decodedReadback is not null && decodedReadback.Cells.SequenceEqual(readback.Cells)
+        && worstBytes.Length <= TerminalWire.MaxPayload && worstBack is not null && worstBack.Primary.SequenceEqual(worst);
+    return (ok, $"worstBytes={worstBytes.Length}/{TerminalWire.MaxPayload}");
+});
+
+Check("ET21", "DEC 鼠标私有模式 1000/1002/1003/1006 切换", () =>
+{
+    var screen = new TerminalScreen(20, 4);
+    screen.Feed("\u001b[?1000h\u001b[?1006h");
+    var s1 = screen.Snapshot();
+    screen.Feed("\u001b[?1002h");
+    var s2 = screen.Snapshot();
+    screen.Feed("\u001b[?1002l\u001b[?1000l\u001b[?1006l");
+    var s3 = screen.Snapshot();
+    var ok = s1.MouseMode == 1000 && s1.SgrMouse && s2.MouseMode == 1002 && s2.SgrMouse && s3.MouseMode == 0 && !s3.SgrMouse;
+    return (ok, $"m1={s1.MouseMode}/{s1.SgrMouse} m2={s2.MouseMode} m3={s3.MouseMode}/{s3.SgrMouse}");
+});
+
+Check("ET22", "双击选词（路径/标识符/中文宽字符）与三击选行", () =>
+{
+    var screen = new TerminalScreen(40, 3);
+    screen.Feed("cd D:\\Users\\pj\\app_1 && 中文测试\r\n第二行内容");
+    var cells = screen.Snapshot().Visible;
+    var (w1Start, w1End) = TerminalText.WordRange(cells, 40, 6);
+    var word1 = TerminalText.Selection(cells, 40, w1Start, w1End);
+    var (w2Start, w2End) = TerminalText.WordRange(cells, 40, 25); // 命中汉字右半格或左半格
+    var word2 = TerminalText.Selection(cells, 40, w2Start, w2End);
+    var (lStart, lEnd) = TerminalText.LineRange(cells, 40, 42);
+    var line2 = TerminalText.Selection(cells, 40, lStart, lEnd);
+    var ok = word1 == "D:\\Users\\pj\\app_1" && word2 == "中文测试" && line2 == "第二行内容";
+    return (ok, $"w1={word1} w2={word2} line2={line2}");
+});
+
+Check("ET23", "终端跨行 URL 识别、配对括号保留、句末标点剥离与协议白名单", () =>
+{
+    var screen = new TerminalScreen(24, 4);
+    screen.Feed("见 https://example.com/a(1)_b?x=1&y=2.");
+    var cells = screen.Snapshot().Visible;
+    var hit1 = TerminalText.FindUrlAt(cells, 24, 6);
+    var hit2 = TerminalText.FindUrlAt(cells, 24, 26); // 折行到第 2 行的部分
+    var miss = TerminalText.FindUrlAt(cells, 24, 0);
+    var safe = TerminalText.IsSafeExternalUrl("https://github.com/zhuguang-ZFG/agent-launcher")
+        && TerminalText.IsSafeExternalUrl("http://127.0.0.1:8080/health")
+        && !TerminalText.IsSafeExternalUrl("javascript:alert(1)")
+        && !TerminalText.IsSafeExternalUrl("file:///C:/Windows/System32/cmd.exe");
+    var expected = "https://example.com/a(1)_b?x=1&y=2";
+    var ok = hit1 is { Url: var u1 } && u1 == expected
+        && hit2 is { Url: var u2 } && u2 == expected
+        && hit1.Value.StartIndex == hit2.Value.StartIndex && hit1.Value.EndIndex == hit2.Value.EndIndex
+        && miss is null && safe;
+    return (ok, $"u1={hit1?.Url} u2={hit2?.Url} safe={safe}");
+});
+
+Check("ET24", "TUI 鼠标 SGR 1006 与传统 X10 序列编码及坐标上限保护", () =>
+{
+    var press = System.Text.Encoding.ASCII.GetString(TerminalInput.Mouse(TerminalMouseButton.Left, TerminalMouseAction.Press, 12, 5, sgr: true));
+    var release = System.Text.Encoding.ASCII.GetString(TerminalInput.Mouse(TerminalMouseButton.Left, TerminalMouseAction.Release, 12, 5, sgr: true));
+    var ctrlDrag = System.Text.Encoding.ASCII.GetString(TerminalInput.Mouse(TerminalMouseButton.Left, TerminalMouseAction.Drag, 12, 5, sgr: true, TerminalModifiers.Control));
+    var wheelUp = System.Text.Encoding.ASCII.GetString(TerminalInput.Mouse(TerminalMouseButton.WheelUp, TerminalMouseAction.Wheel, 3, 2, sgr: true));
+    var x10 = TerminalInput.Mouse(TerminalMouseButton.Left, TerminalMouseAction.Press, 1, 1, sgr: false);
+    var x10Overflow = TerminalInput.Mouse(TerminalMouseButton.Left, TerminalMouseAction.Press, 230, 1, sgr: false);
+    var ok = press == "\u001b[<0;12;5M"
+        && release == "\u001b[<0;12;5m"
+        && ctrlDrag == "\u001b[<48;12;5M"
+        && wheelUp == "\u001b[<64;3;2M"
+        && x10.SequenceEqual(new byte[] { 0x1B, (byte)'[', (byte)'M', 32, 33, 33 })
+        && x10Overflow.Length == 0;
+    return (ok, $"press={press} release={release} ctrlDrag={ctrlDrag} wheelUp={wheelUp} x10Len={x10.Length}/{x10Overflow.Length}");
+});
+
 Console.WriteLine($"SUMMARY executed={executed} failed={failures}");
 return failures == 0 ? 0 : 1;

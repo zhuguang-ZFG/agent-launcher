@@ -1,6 +1,9 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using AgentLauncher.Core;
 
@@ -14,7 +17,7 @@ public sealed class TerminalCard : FrameworkElement
     public const double CellHeight = 18;
     public const double FontSize = 13;
 
-    // SGR 30-37 / 90-97 的 16 色；索引 1 是红色。画格子只用这张表，不画纯文本。
+    // SGR 30-37 / 90-97 的 16 色；索引 1 是红色。画格子只用这张表或扩展色缓存，不画整行纯文本。
     private static readonly Brush[] Palette =
     [
         Frozen(0x1E, 0x1E, 0x1E), Frozen(0xCD, 0x31, 0x31), Frozen(0x0D, 0xBC, 0x79), Frozen(0xE5, 0xE5, 0x10),
@@ -27,9 +30,16 @@ public sealed class TerminalCard : FrameworkElement
     private static readonly Typeface BoldFace = new(new FontFamily("Cascadia Mono, Consolas, Courier New"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static readonly Brush CursorBrush = Frozen(0xE5, 0xE5, 0xE5);
     private static readonly Brush DefaultBackground = Frozen(0x12, 0x12, 0x12);
+    private static readonly Brush MatchHighlightBrush = FrozenArgb(80, 255, 210, 40);
+    private static readonly Brush SelectionHighlightBrush = FrozenArgb(110, 70, 130, 220);
+    private static readonly Brush HoveredUrlBrush = Frozen(0x4F, 0xA3, 0xFF);
+    private static readonly Brush ImeSurfaceBrush = Frozen(0x26, 0x2B, 0x36);
+    private static readonly Brush ImeUnderlineBrush = Frozen(0x6C, 0xB6, 0xFF);
 
     private const int MaximumCachedGlyphs = 2048;
-    private readonly Dictionary<(int Codepoint,byte Foreground,bool Bold),DrawingGroup> glyphs = new();
+    private const int MaximumCachedBrushes = 512;
+    private readonly Dictionary<(int Codepoint, Brush Foreground, bool Bold), DrawingGroup> glyphs = new();
+    private readonly Dictionary<uint, Brush> rgbBrushes = new();
     private double glyphPixelsPerDip;
     private string? glyphCulture;
 
@@ -46,6 +56,16 @@ public sealed class TerminalCard : FrameworkElement
     private int selectionAnchor;
     private int selectionEnd;
     private bool selecting;
+    private int selectionGranularity;
+    private (int Start, int End) dragOriginRange;
+    private (int Start, int End)? hoveredUrlRange;
+    private string? imeCompositionText;
+    private bool suppressNextContextMenu;
+    private bool ptyMouseDragging;
+    private TerminalMouseButton ptyMouseButton = TerminalMouseButton.None;
+    private bool ptyRightPressed;
+    private (int Col, int Row) lastPtyMouseCell;
+
     public int FirstLine => Applied?.Active == ScreenId.Primary ? Applied.TruncatedLines : 0;
     public int HistoryLines => Applied?.HistoryLines ?? 0;
     public int TopLine => requestedTop ?? page?.TopLine ?? FirstLine + HistoryLines;
@@ -54,6 +74,7 @@ public sealed class TerminalCard : FrameworkElement
     public string SelectionText => selectedCells is null ? "" : TerminalText.Selection(selectedCells, selectedColumns, selectionAnchor, selectionEnd);
     public string ViewportText => TerminalText.Selection(DisplayCells, DisplayColumns, 0, DisplayCells.Length);
     public string? SearchStatus { get; private set; }
+    public string? HoveredUrl { get; private set; }
     private TerminalCell[] DisplayCells => selectedCells ?? page?.Cells ?? Applied?.Visible ?? [];
     private int DisplayColumns => selectedCells is not null ? selectedColumns : page?.Columns ?? Applied?.Columns ?? 80;
     private int DisplayRows => selectedCells is not null ? selectedRows : page?.Rows ?? Applied?.Rows ?? 4;
@@ -66,12 +87,17 @@ public sealed class TerminalCard : FrameworkElement
     public event Action? PasteRequested;
     public event Action? SearchRequested;
     public event Action<int>? NavigateTab;
+    public event Action<string>? OpenUrlRequested;
 
     public TerminalCard()
     {
         Focusable = true;
         ClipToBounds = true;
+        Cursor = Cursors.IBeam;
         Background = DefaultBackground;
+        InputMethod.SetIsInputMethodEnabled(this, true);
+        TextCompositionManager.AddPreviewTextInputStartHandler(this, OnPreviewTextInputStart);
+        TextCompositionManager.AddPreviewTextInputUpdateHandler(this, OnPreviewTextInputUpdate);
     }
 
     public Brush Background { get; set; }
@@ -79,6 +105,10 @@ public sealed class TerminalCard : FrameworkElement
     public static Brush BrushFor(byte foreground) => Palette[foreground & 0xF];
 
     public static Brush ColorOf(int foreground) => Palette[foreground & 0xF];
+
+    public static Key ResolveEffectiveKey(Key key, Key imeProcessedKey, Key systemKey) =>
+        key == Key.ImeProcessed && imeProcessedKey != Key.None ? imeProcessedKey :
+        key == Key.System && systemKey != Key.None ? systemKey : key;
 
     // 只接受更新的世代；旧快照不会改动已经画出来的格子。
     public bool Show(TerminalSnapshot snapshot)
@@ -88,10 +118,11 @@ public sealed class TerminalCard : FrameworkElement
         if (previous is not null && previous.Active != snapshot.Active) ReturnToLive();
         else if (previous is not null && (previous.Columns != snapshot.Columns || previous.Rows != snapshot.Rows))
         {
-            var restore=IsReadingHistory;var top=TopLine;var search=pendingRequest?.Search??page?.Search;
-            ReturnToLive();if(restore)RequestRead(top,search);
+            var restore = IsReadingHistory; var top = TopLine; var search = pendingRequest?.Search ?? page?.Search;
+            ReturnToLive(); if (restore) RequestRead(top, search);
         }
         else if (page is not null && page.TopLine < FirstLine) RequestRead(FirstLine);
+        if (IsKeyboardFocused) UpdateImeWindowPosition();
         ViewportChanged?.Invoke();
         InvalidateMeasure();
         InvalidateVisual();
@@ -100,19 +131,20 @@ public sealed class TerminalCard : FrameworkElement
 
     public bool ShowReadback(TerminalReadback readback)
     {
-        if (Applied is not {} snapshot || !readback.IsWellFormed || readback.RequestId != requestId || readback.Active != snapshot.Active ||
+        if (Applied is not { } snapshot || !readback.IsWellFormed || readback.RequestId != requestId || readback.Active != snapshot.Active ||
             readback.Columns != snapshot.Columns || readback.Rows != snapshot.Rows) return false;
-        page = readback;requestedTop = null;pendingRequest = null;ClearSelection();
+        page = readback; requestedTop = null; pendingRequest = null; ClearSelection(); ClearHoveredUrl();
         SearchStatus = readback.Search is null ? null : readback.MatchLine < 0 ? "未找到匹配输出" : $"找到：第 {readback.MatchLine + 1} 行（Enter 下一处，Shift+Enter 上一处）";
-        InvalidateVisual();ViewportChanged?.Invoke();return true;
+        InvalidateVisual(); ViewportChanged?.Invoke(); return true;
     }
 
     public void ReturnToLive()
     {
-        requestId++;requestedTop = null;pendingRequest = null;page = null;SearchStatus = null;ClearSelection();InvalidateVisual();ViewportChanged?.Invoke();
+        requestId++; requestedTop = null; pendingRequest = null; page = null; SearchStatus = null; ClearSelection(); ClearHoveredUrl(); InvalidateVisual(); ViewportChanged?.Invoke();
     }
 
     public void ScrollLines(int lines) => ScrollTo(TopLine + lines);
+
     public void ScrollTo(int top)
     {
         top = Math.Clamp(top, FirstLine, FirstLine + HistoryLines);
@@ -130,18 +162,84 @@ public sealed class TerminalCard : FrameworkElement
     private void RequestRead(int top, string? search = null, bool backward = false, int searchColumn = -1)
     {
         if (Applied is null) return;
-        ClearSelection();requestedTop = Math.Clamp(top, FirstLine, FirstLine + HistoryLines);
+        ClearSelection(); ClearHoveredUrl(); requestedTop = Math.Clamp(top, FirstLine, FirstLine + HistoryLines);
         pendingRequest = new TerminalReadRequest(++requestId, Math.Max(0, top), search, backward, searchColumn);
-        ReadRequested?.Invoke(pendingRequest);ViewportChanged?.Invoke();
+        ReadRequested?.Invoke(pendingRequest); ViewportChanged?.Invoke();
     }
 
     public void Select(int anchor, int end)
     {
-        if (selectedCells is null) { selectedColumns = DisplayColumns;selectedRows = DisplayRows;selectedCells = DisplayCells; }
-        selectionAnchor = Math.Clamp(anchor, 0, selectedCells.Length);selectionEnd = Math.Clamp(end, 0, selectedCells.Length);InvalidateVisual();
+        if (selectedCells is null) { selectedColumns = DisplayColumns; selectedRows = DisplayRows; selectedCells = DisplayCells; }
+        selectionAnchor = Math.Clamp(anchor, 0, selectedCells.Length); selectionEnd = Math.Clamp(end, 0, selectedCells.Length); InvalidateVisual();
     }
 
-    public void ClearSelection() { selectedCells = null;selectionAnchor = selectionEnd = 0;InvalidateVisual(); }
+    public void SelectAll()
+    {
+        ClearSelection();
+        var cells = DisplayCells;
+        if (cells.Length == 0) return;
+        var limit = cells.Length;
+        while (limit > 0 && cells[limit - 1].Codepoint == 0 && !cells[limit - 1].IsContinuation) limit--;
+        if (limit > 0) Select(0, limit);
+    }
+
+    public void SelectWordAt(Point position)
+    {
+        ClearSelection();
+        var cells = DisplayCells;
+        if (cells.Length == 0) return;
+        var (start, end) = TerminalText.WordRange(cells, DisplayColumns, CellIndexAt(position));
+        Select(start, end);
+    }
+
+    public void SelectLineAt(Point position)
+    {
+        ClearSelection();
+        var cells = DisplayCells;
+        if (cells.Length == 0) return;
+        var (start, end) = TerminalText.LineRange(cells, DisplayColumns, CellIndexAt(position));
+        Select(start, end);
+    }
+
+    public void ClearSelection() { selectedCells = null; selectionAnchor = selectionEnd = 0; selectionGranularity = 0; InvalidateVisual(); }
+
+    public (Brush Foreground, Brush? Background) ResolveCellBrushesForTest(TerminalCell cell) => ResolveCellBrushes(cell);
+
+    private (Brush Foreground, Brush? Background) ResolveCellBrushes(TerminalCell cell)
+    {
+        if (!cell.HasExtendedAttributes)
+            return (Palette[cell.Foreground & 0xF], cell.Background != 0 ? Palette[cell.Background & 0xF] : null);
+
+        var explicitBg = cell.BackgroundColor != 0 || cell.Background != 0 || cell.HasStyle(TerminalStyle.ExplicitBackground);
+        var (fR, fG, fB) = TerminalColor.Resolve(cell.ForegroundColor, cell.Foreground, isBackground: false);
+        var (bR, bG, bB) = TerminalColor.Resolve(cell.BackgroundColor, cell.Background, isBackground: true, explicitBackground: explicitBg);
+        var inverse = cell.HasStyle(TerminalStyle.Inverse);
+        if (inverse)
+        {
+            (fR, fG, fB, bR, bG, bB) = (bR, bG, bB, fR, fG, fB);
+            explicitBg = true;
+        }
+        var dim = cell.HasStyle(TerminalStyle.Dim);
+        if (dim)
+        {
+            fR = (byte)(fR * 3 / 5);
+            fG = (byte)(fG * 3 / 5);
+            fB = (byte)(fB * 3 / 5);
+        }
+        var fg = !inverse && !dim && cell.ForegroundColor == 0 ? Palette[cell.Foreground & 0xF] : GetRgbBrush(fR, fG, fB);
+        var bg = !explicitBg ? null : !inverse && cell.BackgroundColor == 0 ? Palette[cell.Background & 0xF] : GetRgbBrush(bR, bG, bB);
+        return (fg, bg);
+    }
+
+    private Brush GetRgbBrush(byte r, byte g, byte b)
+    {
+        var key = ((uint)r << 16) | ((uint)g << 8) | b;
+        if (rgbBrushes.TryGetValue(key, out var cached)) return cached;
+        if (rgbBrushes.Count >= MaximumCachedBrushes) rgbBrushes.Clear();
+        var created = Frozen(r, g, b);
+        rgbBrushes.Add(key, created);
+        return created;
+    }
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -161,9 +259,9 @@ public sealed class TerminalCard : FrameworkElement
         var culture = CultureInfo.CurrentUICulture;
         if (glyphPixelsPerDip != pixelsPerDip || glyphCulture != culture.Name)
         {
-            glyphs.Clear();glyphPixelsPerDip = pixelsPerDip;glyphCulture = culture.Name;
+            glyphs.Clear(); glyphPixelsPerDip = pixelsPerDip; glyphCulture = culture.Name;
         }
-        var cells = DisplayCells;var columns = DisplayColumns;var rows = DisplayRows;
+        var cells = DisplayCells; var columns = DisplayColumns; var rows = DisplayRows;
         for (var row = 0; row < rows; row++)
         {
             var column = 0;
@@ -173,52 +271,66 @@ public sealed class TerminalCard : FrameworkElement
                 if (index >= cells.Length) break;
                 var cell = cells[index];
                 if (cell.IsContinuation) { column++; continue; }
-                // 背景仍按属性合并；字形必须逐格定位，不能用整段文本的自然字宽推进。
+                // 背景仍按相同视觉属性合并；字形逐格定位，不能用整段文本的自然字宽推进。
                 var run = 0;
                 while (column + run < columns)
                 {
                     var next = cells[index + run];
                     if (next.IsContinuation) { run++; continue; }
-                    if (next.Foreground != cell.Foreground || next.Background != cell.Background || next.Bold != cell.Bold) break;
+                    if (next.Foreground != cell.Foreground || next.Background != cell.Background || next.Bold != cell.Bold
+                        || next.ForegroundColor != cell.ForegroundColor || next.BackgroundColor != cell.BackgroundColor || next.Style != cell.Style) break;
                     run++;
                 }
-                var origin = new Rect(column * CellWidth, row * CellHeight, Math.Max(1, run) * CellWidth, CellHeight);
-                if (cell.Background != 0) drawing.DrawRectangle(Palette[cell.Background & 0xF], null, origin);
+                var span = Math.Max(1, run);
+                var (fgBrush, bgBrush) = ResolveCellBrushes(cell);
+                var origin = new Rect(column * CellWidth, row * CellHeight, span * CellWidth, CellHeight);
+                if (bgBrush is not null) drawing.DrawRectangle(bgBrush, null, origin);
                 for (var offset = 0; offset < run; offset++)
                 {
                     var next = cells[index + offset];
                     if (next.IsContinuation || next.Codepoint is 0 or 32) continue;
-                    var key = (next.Codepoint,next.Foreground,next.Bold);
+                    var key = (next.Codepoint, fgBrush, next.Bold);
                     if (!glyphs.TryGetValue(key, out var glyph))
                     {
-                        // Cache the shaped drawing (not FormattedText, which reshapes on DrawText) and bound it independently of scrollback.
                         if (glyphs.Count >= MaximumCachedGlyphs) glyphs.Clear();
                         var formatted = new FormattedText(char.ConvertFromUtf32(next.Codepoint), culture, FlowDirection.LeftToRight,
-                            next.Bold ? BoldFace : Regular, FontSize, BrushFor(next.Foreground), pixelsPerDip);
+                            next.Bold ? BoldFace : Regular, FontSize, fgBrush, pixelsPerDip);
                         glyph = new DrawingGroup();
                         using (var context = glyph.Open()) context.DrawText(formatted, new Point());
-                        glyph.Freeze();glyphs.Add(key, glyph);
+                        glyph.Freeze(); glyphs.Add(key, glyph);
                     }
                     drawing.PushTransform(new TranslateTransform((column + offset) * CellWidth, row * CellHeight));
                     drawing.DrawDrawing(glyph);
                     drawing.Pop();
                 }
-                column += Math.Max(1, run);
+                if (cell.HasStyle(TerminalStyle.Underline))
+                    drawing.DrawRectangle(fgBrush, null, new Rect(column * CellWidth, row * CellHeight + CellHeight - 2, span * CellWidth, 1.2));
+                column += span;
+            }
+        }
+        if (hoveredUrlRange is var (urlStart, urlEnd) && urlEnd > urlStart && columns > 0)
+        {
+            for (var row = urlStart / columns; row <= (urlEnd - 1) / columns && row < rows; row++)
+            {
+                var left = Math.Max(urlStart, row * columns) - row * columns;
+                var right = Math.Min(urlEnd, (row + 1) * columns) - row * columns;
+                if (right > left)
+                    drawing.DrawRectangle(HoveredUrlBrush, null, new Rect(left * CellWidth, row * CellHeight + CellHeight - 2, (right - left) * CellWidth, 1.4));
             }
         }
         if (page is { MatchLine: >= 0, MatchColumn: >= 0 } match)
         {
             var row = match.MatchLine - match.TopLine;
-            if (row >= 0 && row < rows) drawing.DrawRectangle(new SolidColorBrush(Color.FromArgb(80, 255, 210, 40)), null,
+            if (row >= 0 && row < rows) drawing.DrawRectangle(MatchHighlightBrush, null,
                 new Rect(match.MatchColumn * CellWidth, row * CellHeight, Math.Min(match.MatchLength, columns - Math.Min(columns, match.MatchColumn)) * CellWidth, CellHeight));
         }
         if (HasSelection)
         {
-            var start = Math.Min(selectionAnchor, selectionEnd);var end = Math.Max(selectionAnchor, selectionEnd);
+            var start = Math.Min(selectionAnchor, selectionEnd); var end = Math.Max(selectionAnchor, selectionEnd);
             for (var row = start / columns; row <= (end - 1) / columns; row++)
             {
-                var left = Math.Max(start, row * columns) - row * columns;var right = Math.Min(end, (row + 1) * columns) - row * columns;
-                drawing.DrawRectangle(new SolidColorBrush(Color.FromArgb(110, 70, 130, 220)), null, new Rect(left * CellWidth, row * CellHeight, (right - left) * CellWidth, CellHeight));
+                var left = Math.Max(start, row * columns) - row * columns; var right = Math.Min(end, (row + 1) * columns) - row * columns;
+                drawing.DrawRectangle(SelectionHighlightBrush, null, new Rect(left * CellWidth, row * CellHeight, (right - left) * CellWidth, CellHeight));
             }
         }
         if (snapshot.CursorVisible && !IsReadingHistory && selectedCells is null)
@@ -226,45 +338,89 @@ public sealed class TerminalCard : FrameworkElement
             var cursor = new Rect(snapshot.CursorColumn * CellWidth, snapshot.CursorRow * CellHeight, CellWidth, CellHeight);
             drawing.DrawRectangle(null, new Pen(CursorBrush, 1), cursor);
         }
+        if (!string.IsNullOrEmpty(imeCompositionText) && !IsReadingHistory)
+        {
+            var formatted = new FormattedText(imeCompositionText, culture, FlowDirection.LeftToRight, Regular, FontSize, Palette[15], pixelsPerDip);
+            var x = Math.Clamp(snapshot.CursorColumn * CellWidth, 0, Math.Max(0, width - formatted.Width - 4));
+            var y = Math.Clamp(snapshot.CursorRow * CellHeight, 0, Math.Max(0, height - CellHeight));
+            var boxWidth = Math.Max(CellWidth, formatted.Width + 4);
+            drawing.DrawRectangle(ImeSurfaceBrush, null, new Rect(x, y, boxWidth, CellHeight));
+            drawing.DrawText(formatted, new Point(x + 2, y));
+            drawing.DrawRectangle(ImeUnderlineBrush, null, new Rect(x, y + CellHeight - 2, boxWidth, 1.5));
+        }
+    }
+
+    public bool HandleKeyCommand(Key rawKey, Key imeProcessedKey, Key systemKey, ModifierKeys modifiers)
+    {
+        var key = ResolveEffectiveKey(rawKey, imeProcessedKey, systemKey);
+        var ctrl = modifiers.HasFlag(ModifierKeys.Control);
+        var shift = modifiers.HasFlag(ModifierKeys.Shift);
+        var alt = modifiers.HasFlag(ModifierKeys.Alt);
+
+        if (ctrl && !alt)
+        {
+            if (key == Key.Tab) { NavigateTab?.Invoke(shift ? -1 : 1); return true; }
+            if (key == Key.F && !shift) { SearchRequested?.Invoke(); return true; }
+            if (key == Key.V) { PasteRequested?.Invoke(); return true; }
+            if (key == Key.Insert && !shift) { CopyRequested?.Invoke(); return true; }
+            if (key == Key.C && shift) { CopyRequested?.Invoke(); return true; }
+            if (key == Key.C && !shift && HasSelection) { CopyRequested?.Invoke(); ClearSelection(); return true; }
+            if (key == Key.A && shift) { SelectAll(); return true; }
+            if (shift && key is Key.Up or Key.Down) { ScrollLines(key == Key.Up ? -1 : 1); return true; }
+            if (shift && key is Key.Home or Key.End) { if (key == Key.Home) ScrollTo(FirstLine); else ReturnToLive(); return true; }
+        }
+        if (modifiers == ModifierKeys.Shift && key == Key.Insert) { PasteRequested?.Invoke(); return true; }
+        if (modifiers == ModifierKeys.Shift && key is Key.PageUp or Key.PageDown)
+        { ScrollLines((key == Key.PageUp ? -1 : 1) * Math.Max(1, DisplayRows - 1)); return true; }
+        if (rawKey != Key.ImeProcessed && key == Key.Escape && (HasSelection || IsReadingHistory)) { ReturnToLive(); return true; }
+
+        // 中文输入法正在组合拼音/候选词（无 Ctrl/Alt）时交还给 IME，避免退格/回车/方向键误入终端。
+        if (rawKey == Key.ImeProcessed && !ctrl && !alt) return false;
+
+        var terminalModifiers = (ctrl ? TerminalModifiers.Control : 0) | (shift ? TerminalModifiers.Shift : 0) | (alt ? TerminalModifiers.Alt : 0);
+        var applicationCursor = Applied?.ApplicationCursor == true;
+        TerminalKey? special = key switch
+        {
+            Key.Up => TerminalKey.Up, Key.Down => TerminalKey.Down, Key.Left => TerminalKey.Left, Key.Right => TerminalKey.Right,
+            Key.Home => TerminalKey.Home, Key.End => TerminalKey.End, Key.Delete => TerminalKey.Delete, Key.Back => TerminalKey.Backspace,
+            Key.Enter => TerminalKey.Enter, Key.Tab => TerminalKey.Tab, Key.PageUp => TerminalKey.PageUp, Key.PageDown => TerminalKey.PageDown,
+            _ => null
+        };
+        byte[]? bytes = special is { } terminalKey ? TerminalInput.Key(terminalKey, applicationCursor, terminalModifiers) : key == Key.Escape ? [0x1b] : null;
+        // Ctrl+C 只写 0x03；它不是停止命令，也不结束 Job 或 ssh.exe。
+        if (bytes is null && modifiers == ModifierKeys.Control && key is >= Key.A and <= Key.Z && key != Key.V)
+            bytes = [(byte)(1 + (int)key - (int)Key.A)];
+        if (bytes is null) return false;
+        ReturnToLive();
+        Input?.Invoke(bytes);
+        return true;
     }
 
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
-        var modifiers = Keyboard.Modifiers;
-        if (modifiers.HasFlag(ModifierKeys.Control))
-        {
-            if (e.Key == Key.Tab) { e.Handled = true;NavigateTab?.Invoke(modifiers.HasFlag(ModifierKeys.Shift) ? -1 : 1);return; }
-            if (e.Key == Key.F) { e.Handled = true;SearchRequested?.Invoke();return; }
-            if (e.Key == Key.V) { e.Handled = true;PasteRequested?.Invoke();return; }
-            if (e.Key == Key.C && (HasSelection || modifiers.HasFlag(ModifierKeys.Shift))) { e.Handled = true;CopyRequested?.Invoke();return; }
-        }
-        if (modifiers == ModifierKeys.Shift && e.Key is Key.PageUp or Key.PageDown)
-        { e.Handled = true;ScrollLines((e.Key == Key.PageUp ? -1 : 1) * Math.Max(1, DisplayRows - 1));return; }
-        if (e.Key == Key.Escape && (HasSelection || IsReadingHistory)) { e.Handled = true;ReturnToLive();return; }
-        var terminalModifiers = (modifiers.HasFlag(ModifierKeys.Control) ? TerminalModifiers.Control : 0) |
-            (modifiers.HasFlag(ModifierKeys.Shift) ? TerminalModifiers.Shift : 0) | (modifiers.HasFlag(ModifierKeys.Alt) ? TerminalModifiers.Alt : 0);
-        var applicationCursor = Applied?.ApplicationCursor == true;
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        TerminalKey? special = key switch
-        {
-            Key.Up => TerminalKey.Up,Key.Down => TerminalKey.Down,Key.Left => TerminalKey.Left,Key.Right => TerminalKey.Right,
-            Key.Home => TerminalKey.Home,Key.End => TerminalKey.End,Key.Delete => TerminalKey.Delete,Key.Back => TerminalKey.Backspace,
-            Key.Enter => TerminalKey.Enter,Key.Tab => TerminalKey.Tab,Key.PageUp => TerminalKey.PageUp,Key.PageDown => TerminalKey.PageDown,
-            _ => null
-        };
-        byte[]? bytes = special is {} terminalKey ? TerminalInput.Key(terminalKey, applicationCursor, terminalModifiers) : key == Key.Escape ? [0x1b] : null;
-        // Ctrl+C 只写 0x03；它不是停止命令，也不结束 Job 或 ssh.exe。
-        if(bytes is null&&Keyboard.Modifiers==ModifierKeys.Control&&e.Key is >=Key.A and <=Key.Z && e.Key!=Key.V)
-            bytes=[(byte)(1+(int)e.Key-(int)Key.A)];
-        if (bytes is null) return;
-        e.Handled = true;
-        ReturnToLive();
-        Input?.Invoke(bytes);
+        if (HandleKeyCommand(e.Key, e.ImeProcessedKey, e.SystemKey, Keyboard.Modifiers))
+            e.Handled = true;
+    }
+
+    private void OnPreviewTextInputStart(object sender, TextCompositionEventArgs e)
+    {
+        imeCompositionText = e.TextComposition.CompositionText;
+        UpdateImeWindowPosition();
+        InvalidateVisual();
+    }
+
+    private void OnPreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
+    {
+        imeCompositionText = e.TextComposition.CompositionText;
+        UpdateImeWindowPosition();
+        InvalidateVisual();
     }
 
     protected override void OnTextInput(TextCompositionEventArgs e)
     {
-        // 只有已提交的文本会到这里；组合中的预编辑不上屏到管道（输入法试验仍为 NOT_RUN）。
+        imeCompositionText = null;
+        UpdateImeWindowPosition();
+        InvalidateVisual();
         if (string.IsNullOrEmpty(e.Text)) return;
         var sanitized = TerminalInput.Paste(e.Text);
         if (sanitized is null || sanitized.Length == 0) { e.Handled = true; return; }
@@ -273,18 +429,268 @@ public sealed class TerminalCard : FrameworkElement
         Input?.Invoke(sanitized);
     }
 
-    protected override void OnMouseWheel(MouseWheelEventArgs e) { e.Handled = true;ScrollLines(e.Delta > 0 ? -3 : 3); }
+    protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        base.OnGotKeyboardFocus(e);
+        UpdateImeWindowPosition();
+    }
+
+    protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
+    {
+        imeCompositionText = null;
+        InvalidateVisual();
+        base.OnLostKeyboardFocus(e);
+    }
+
+    public bool ShouldForwardMouseToPty(ModifierKeys modifiers) =>
+        Applied is { MouseMode: > 0, ExitCode: null } && !IsReadingHistory && !modifiers.HasFlag(ModifierKeys.Shift);
+
+    public bool ForwardMouseButton(TerminalMouseButton button, TerminalMouseAction action, Point position, ModifierKeys modifiers)
+    {
+        if (Applied is not { } snapshot) return false;
+        var (col, row) = MouseGridCell1Based(position);
+        lastPtyMouseCell = (col, row);
+        var bytes = TerminalInput.Mouse(button, action, col, row, snapshot.SgrMouse, ToTerminalModifiers(modifiers));
+        if (bytes.Length == 0) return false;
+        Input?.Invoke(bytes);
+        return true;
+    }
+
+    public bool HandleRightClick(Point position, ModifierKeys modifiers)
+    {
+        UpdateHoveredUrl(position);
+        if (modifiers.HasFlag(ModifierKeys.Shift)) return false;
+        if (HasSelection) { CopyRequested?.Invoke(); ClearSelection(); return true; }
+        PasteRequested?.Invoke();
+        return true;
+    }
+
+    public void UpdateHoveredUrl(Point position)
+    {
+        var cells = DisplayCells;
+        if (cells.Length == 0 || DisplayColumns <= 0) { ClearHoveredUrl(); return; }
+        var col = (int)(position.X / CellWidth);
+        var row = (int)(position.Y / CellHeight);
+        if (col < 0 || col >= DisplayColumns || row < 0 || row >= DisplayRows) { ClearHoveredUrl(); return; }
+        var found = TerminalText.FindUrlAt(cells, DisplayColumns, row * DisplayColumns + col);
+        var newUrl = found?.Url;
+        var newRange = found is { } hit ? (hit.StartIndex, hit.EndIndex) : ((int, int)?)null;
+        if (HoveredUrl == newUrl && hoveredUrlRange == newRange) return;
+        HoveredUrl = newUrl;
+        hoveredUrlRange = newRange;
+        Cursor = HoveredUrl is not null && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? Cursors.Hand
+            : HoveredUrl is not null ? Cursors.Hand
+            : ShouldForwardMouseToPty(Keyboard.Modifiers) ? Cursors.Arrow : Cursors.IBeam;
+        ToolTip = HoveredUrl is not null ? $"{HoveredUrl}\nCtrl + 左键在浏览器打开 · Shift + 右键更多操作" : null;
+        InvalidateVisual();
+    }
+
+    private void ClearHoveredUrl()
+    {
+        if (HoveredUrl is null && hoveredUrlRange is null) return;
+        HoveredUrl = null;
+        hoveredUrlRange = null;
+        ToolTip = null;
+        Cursor = ShouldForwardMouseToPty(Keyboard.Modifiers) ? Cursors.Arrow : Cursors.IBeam;
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        e.Handled = true;
+        if (ShouldForwardMouseToPty(Keyboard.Modifiers))
+        {
+            var button = e.Delta > 0 ? TerminalMouseButton.WheelUp : TerminalMouseButton.WheelDown;
+            ForwardMouseButton(button, TerminalMouseAction.Wheel, e.GetPosition(this), Keyboard.Modifiers);
+            return;
+        }
+        ScrollLines(e.Delta > 0 ? -3 : 3);
+    }
+
     private int CellBoundary(Point position) => Math.Clamp((int)(position.Y / CellHeight), 0, DisplayRows - 1) * DisplayColumns + Math.Clamp((int)Math.Round(position.X / CellWidth), 0, DisplayColumns);
+
+    private int CellIndexAt(Point position)
+    {
+        var cells = DisplayCells;
+        if (cells.Length == 0) return 0;
+        var row = Math.Clamp((int)(position.Y / CellHeight), 0, Math.Max(0, DisplayRows - 1));
+        var col = Math.Clamp((int)(position.X / CellWidth), 0, Math.Max(0, DisplayColumns - 1));
+        return Math.Clamp(row * DisplayColumns + col, 0, cells.Length - 1);
+    }
+
+    private (int Column1Based, int Row1Based) MouseGridCell1Based(Point position)
+    {
+        var col = Math.Clamp((int)(position.X / CellWidth) + 1, 1, Math.Max(1, DisplayColumns));
+        var row = Math.Clamp((int)(position.Y / CellHeight) + 1, 1, Math.Max(1, DisplayRows));
+        return (col, row);
+    }
+
+    private static TerminalModifiers ToTerminalModifiers(ModifierKeys modifiers) =>
+        (modifiers.HasFlag(ModifierKeys.Shift) ? TerminalModifiers.Shift : 0) |
+        (modifiers.HasFlag(ModifierKeys.Alt) ? TerminalModifiers.Alt : 0) |
+        (modifiers.HasFlag(ModifierKeys.Control) ? TerminalModifiers.Control : 0);
+
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        Focus();ClearSelection();var index = CellBoundary(e.GetPosition(this));Select(index, index);selecting = true;CaptureMouse();e.Handled = true;
+        Focus();
+        var position = e.GetPosition(this);
+        UpdateHoveredUrl(position);
+        if (Keyboard.Modifiers == ModifierKeys.Control && HoveredUrl is { } url && !ShouldForwardMouseToPty(Keyboard.Modifiers))
+        {
+            OpenUrlRequested?.Invoke(url);
+            e.Handled = true;
+            return;
+        }
+        if (ShouldForwardMouseToPty(Keyboard.Modifiers))
+        {
+            ForwardMouseButton(TerminalMouseButton.Left, TerminalMouseAction.Press, position, Keyboard.Modifiers);
+            ptyMouseDragging = true;
+            ptyMouseButton = TerminalMouseButton.Left;
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+        if (e.ClickCount >= 3)
+        {
+            SelectLineAt(position);
+            selectionGranularity = 2;
+            dragOriginRange = (selectionAnchor, selectionEnd);
+        }
+        else if (e.ClickCount == 2)
+        {
+            SelectWordAt(position);
+            selectionGranularity = 1;
+            dragOriginRange = (selectionAnchor, selectionEnd);
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.Shift && selectedCells is not null)
+        {
+            selectionEnd = CellBoundary(position);
+            InvalidateVisual();
+        }
+        else
+        {
+            ClearSelection();
+            var index = CellBoundary(position);
+            Select(index, index);
+            selectionGranularity = 0;
+            dragOriginRange = (index, index);
+        }
+        selecting = true;
+        CaptureMouse();
+        e.Handled = true;
     }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (selecting && e.LeftButton == MouseButtonState.Pressed) { selectionEnd = CellBoundary(e.GetPosition(this));InvalidateVisual(); }
+        var position = e.GetPosition(this);
+        if (ptyMouseDragging)
+        {
+            if (Applied is { MouseMode: 1002 or 1003 } && e.LeftButton == MouseButtonState.Pressed)
+            {
+                var cell = MouseGridCell1Based(position);
+                if (cell != lastPtyMouseCell)
+                    ForwardMouseButton(ptyMouseButton, TerminalMouseAction.Drag, position, Keyboard.Modifiers);
+            }
+            return;
+        }
+        if (selecting && e.LeftButton == MouseButtonState.Pressed)
+        {
+            if (selectedCells is null) return;
+            if (selectionGranularity == 1)
+            {
+                var current = TerminalText.WordRange(selectedCells, selectedColumns, CellIndexAt(position));
+                selectionAnchor = current.Start < dragOriginRange.Start ? dragOriginRange.End : dragOriginRange.Start;
+                selectionEnd = current.Start < dragOriginRange.Start ? current.Start : current.End;
+            }
+            else if (selectionGranularity == 2)
+            {
+                var current = TerminalText.LineRange(selectedCells, selectedColumns, CellIndexAt(position));
+                selectionAnchor = current.Start < dragOriginRange.Start ? dragOriginRange.End : dragOriginRange.Start;
+                selectionEnd = current.Start < dragOriginRange.Start ? current.Start : current.End;
+            }
+            else selectionEnd = CellBoundary(position);
+            InvalidateVisual();
+            return;
+        }
+        if (Applied is { MouseMode: 1003 } && ShouldForwardMouseToPty(Keyboard.Modifiers))
+        {
+            var cell = MouseGridCell1Based(position);
+            if (cell != lastPtyMouseCell)
+                ForwardMouseButton(TerminalMouseButton.None, TerminalMouseAction.Motion, position, Keyboard.Modifiers);
+        }
+        UpdateHoveredUrl(position);
     }
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { selecting = false;ReleaseMouseCapture();if (!HasSelection) ClearSelection();e.Handled = true; }
-    protected override void OnLostMouseCapture(MouseEventArgs e) { selecting = false;base.OnLostMouseCapture(e); }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        ClearHoveredUrl();
+        base.OnMouseLeave(e);
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        if (ptyMouseDragging)
+        {
+            ptyMouseDragging = false;
+            ReleaseMouseCapture();
+            ForwardMouseButton(ptyMouseButton, TerminalMouseAction.Release, e.GetPosition(this), Keyboard.Modifiers);
+            ptyMouseButton = TerminalMouseButton.None;
+            e.Handled = true;
+            return;
+        }
+        selecting = false;
+        ReleaseMouseCapture();
+        if (!HasSelection) ClearSelection();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseRightButtonDown(MouseButtonEventArgs e)
+    {
+        Focus();
+        suppressNextContextMenu = false;
+        if (ShouldForwardMouseToPty(Keyboard.Modifiers))
+        {
+            ForwardMouseButton(TerminalMouseButton.Right, TerminalMouseAction.Press, e.GetPosition(this), Keyboard.Modifiers);
+            ptyRightPressed = true;
+            suppressNextContextMenu = true;
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        if (ptyRightPressed)
+        {
+            ptyRightPressed = false;
+            ForwardMouseButton(TerminalMouseButton.Right, TerminalMouseAction.Release, e.GetPosition(this), Keyboard.Modifiers);
+            suppressNextContextMenu = true;
+            e.Handled = true;
+            return;
+        }
+        if (HandleRightClick(e.GetPosition(this), Keyboard.Modifiers))
+        {
+            suppressNextContextMenu = true;
+            e.Handled = true;
+        }
+    }
+
+    protected override void OnContextMenuOpening(ContextMenuEventArgs e)
+    {
+        if (suppressNextContextMenu)
+        {
+            suppressNextContextMenu = false;
+            e.Handled = true;
+            return;
+        }
+        base.OnContextMenuOpening(e);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        selecting = false;
+        ptyMouseDragging = false;
+        base.OnLostMouseCapture(e);
+    }
 
     // 多行仅在应用协商括号粘贴或用户确认后发送。
     public bool Paste(string text, bool confirmedMultiline = false)
@@ -297,9 +703,95 @@ public sealed class TerminalCard : FrameworkElement
         return true;
     }
 
+    private void UpdateImeWindowPosition()
+    {
+        try
+        {
+            if (Applied is not { } snapshot || PresentationSource.FromVisual(this) is not HwndSource source || source.Handle == IntPtr.Zero || source.RootVisual is null) return;
+            var cursorDip = new Point(snapshot.CursorColumn * CellWidth, snapshot.CursorRow * CellHeight);
+            var windowDip = TransformToAncestor(source.RootVisual).Transform(cursorDip);
+            var transform = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
+            var topLeftPx = transform.Transform(windowDip);
+            var bottomRightPx = transform.Transform(new Point(windowDip.X + CellWidth, windowDip.Y + CellHeight));
+
+            var himc = ImmGetContext(source.Handle);
+            if (himc == IntPtr.Zero) return;
+            try
+            {
+                var comp = new CompositionForm
+                {
+                    dwStyle = CfsPoint,
+                    ptCurrentPos = new Win32Point { X = (int)Math.Round(topLeftPx.X), Y = (int)Math.Round(topLeftPx.Y) }
+                };
+                _ = ImmSetCompositionWindow(himc, ref comp);
+                var cand = new CandidateForm
+                {
+                    dwIndex = 0,
+                    dwStyle = CfsExclude,
+                    ptCurrentPos = new Win32Point { X = (int)Math.Round(topLeftPx.X), Y = (int)Math.Round(bottomRightPx.Y) },
+                    rcArea = new Win32Rect
+                    {
+                        Left = (int)Math.Round(topLeftPx.X),
+                        Top = (int)Math.Round(topLeftPx.Y),
+                        Right = (int)Math.Round(bottomRightPx.X),
+                        Bottom = (int)Math.Round(bottomRightPx.Y)
+                    }
+                };
+                _ = ImmSetCandidateWindow(himc, ref cand);
+            }
+            finally { _ = ImmReleaseContext(source.Handle, himc); }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+    }
+
+    private const uint CfsPoint = 0x0002;
+    private const uint CfsExclude = 0x0080;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Point { public int X; public int Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Win32Rect { public int Left; public int Top; public int Right; public int Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CompositionForm
+    {
+        public uint dwStyle;
+        public Win32Point ptCurrentPos;
+        public Win32Rect rcArea;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CandidateForm
+    {
+        public uint dwIndex;
+        public uint dwStyle;
+        public Win32Point ptCurrentPos;
+        public Win32Rect rcArea;
+    }
+
+    [DllImport("imm32.dll")]
+    private static extern IntPtr ImmGetContext(IntPtr hWnd);
+
+    [DllImport("imm32.dll")]
+    private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr hIMC);
+
+    [DllImport("imm32.dll")]
+    private static extern bool ImmSetCompositionWindow(IntPtr hIMC, ref CompositionForm lpCompForm);
+
+    [DllImport("imm32.dll")]
+    private static extern bool ImmSetCandidateWindow(IntPtr hIMC, ref CandidateForm lpCandidate);
+
     private static Brush Frozen(byte red, byte green, byte blue)
     {
         var brush = new SolidColorBrush(Color.FromRgb(red, green, blue));
+        brush.Freeze();
+        return brush;
+    }
+
+    private static Brush FrozenArgb(byte alpha, byte red, byte green, byte blue)
+    {
+        var brush = new SolidColorBrush(Color.FromArgb(alpha, red, green, blue));
         brush.Freeze();
         return brush;
     }
