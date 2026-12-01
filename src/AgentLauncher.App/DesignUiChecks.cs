@@ -70,6 +70,18 @@ public partial class MainWindow
                 var contrasts = new[] { "PrimaryFill", "PrimaryHover", "PrimaryPressed" }.Select(key => Luminance(((SolidColorBrush)FindResource(key)).Color))
                     .Select(fill => (Math.Max(ink, fill) + 0.05) / (Math.Min(ink, fill) + 0.05));
                 check("ACC-U07 " + variant + " primary action text contrast reaches 4.5 in every state", SystemParameters.HighContrast || contrasts.All(ratio => ratio >= 4.5));
+                double Contrast(string fore, string back)
+                {
+                    var a = Luminance(((SolidColorBrush)FindResource(fore)).Color);var b = Luminance(((SolidColorBrush)FindResource(back)).Color);
+                    return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+                }
+                // Text colors on the surfaces where the start page, running rows, pane headers and notices draw them.
+                var weakText = new[] { ("Ink", "Surface"), ("Muted", "Surface"), ("Muted", "HeaderSurface"), ("Muted", "ChipSelected"),
+                        ("ErrorInk", "Page"), ("ErrorInk", "HeaderSurface"), ("WarningInk", "Surface"), ("WarningInk", "HeaderSurface"), ("WarningInk", "WarningSurface"),
+                        ("StatusOkInk", "ChipSelected"), ("StatusOkInk", "StatusOkBg"), ("StatusWaitInk", "Surface"), ("StatusWaitInk", "ChipSelected"), ("StatusWaitInk", "StatusWaitBg") }
+                    .Where(pair => Contrast(pair.Item1, pair.Item2) < 4.5).Select(pair => pair.Item1 + "/" + pair.Item2).ToArray();
+                check("ACC-U16 " + variant + " status, warning and secondary text reach 4.5 contrast" + (weakText.Length > 0 ? ": " + string.Join(", ", weakText) : ""),
+                    SystemParameters.HighContrast || weakText.Length == 0);
                 CaptureQuickActions(this, Path.Combine(folder, "projects-" + variant + ".png"));
                 check("ACC-U07 " + variant + " launch button and full status fit the fixed footer", Fits(LaunchButton, StartPageActionRow) && Fits(LaunchHint, StartPageActionRow)
                     && StartPageActionRow.TranslatePoint(new Point(), this).Y >= StartPageScroll.TranslatePoint(new Point(0, StartPageScroll.ActualHeight), this).Y - 1);
@@ -91,12 +103,26 @@ public partial class MainWindow
                 var reason = FindLogical(AgentChipPanel).OfType<TextBlock>().Single(text => text.Text == repairReason);
                 var repairRow = AgentChipPanel.Children.OfType<Border>().Single(row => Equals(row.Tag, repair.Id));
                 check("ACC-U10 " + variant + " complete repair reason wraps inside its project", Fits(reason, repairRow));
+                var repairFix = FindLogical(repairRow).OfType<Button>().SingleOrDefault(button => AutomationProperties.GetName(button) == "修复项目 " + repair.Id);
+                check("ACC-U16 " + variant + " a checked failure names its state and offers the matching repair",
+                    FindLogical(repairRow).OfType<TextBlock>().Any(text => text.Text == StartPageSurface.NeedsRepair)
+                    && repairFix is { IsVisible: true } && Equals(repairFix.Content, "程序与参数…") && Fits(repairFix, repairRow));
+                var repairPath = FindLogical(repairRow).OfType<TextBlock>().Single(text => PathLabelFor(text, longProject));
+                check("ACC-U16 " + variant + " long project paths keep the drive and final folder inside the row",
+                    ShowsPath(repairPath, longProject) && repairPath.Text.StartsWith(Path.GetPathRoot(longProject)!, StringComparison.Ordinal) && Fits(repairPath, repairRow)
+                    && (scale == 100 || repairPath.Text.Contains(PathDisplay.Ellipsis, StringComparison.Ordinal)));
                 foreach (var row in RunningProjectsList.Children.OfType<Border>())
                 {
                     check("ACC-U10 " + variant + " running title and terminal action fit " + row.Tag,
                         FindLogical(row).OfType<TextBlock>().All(text => Fits(text, row)) && FindLogical(row).OfType<Button>().All(button => Fits(button, row)));
                 }
                 var unknownRow = RunningProjectsList.Children.OfType<Border>().Single(row => Equals(row.Tag, unknownPlan.Id));
+                var activeRow = RunningProjectsList.Children.OfType<Border>().Single(row => Equals(row.Tag, activePlan.Id));
+                check("ACC-U16 " + variant + " running rows keep their state in a separate label beside a trimmed title",
+                    FindLogical(activeRow).OfType<TextBlock>().Any(text => text.Text == "运行中")
+                    && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.Text == "状态待确认")
+                    && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.TextTrimming == TextTrimming.CharacterEllipsis && text.Text.EndsWith(" · " + unknownPlan.Name, StringComparison.Ordinal))
+                    && FindLogical(unknownRow).OfType<TextBlock>().Any(text => ShowsPath(text, longProject)));
                 check("ACC-U10 " + variant + " unknown running evidence uses the waiting status color",
                     ((SolidColorBrush)FindLogical(unknownRow).OfType<Ellipse>().Single().Fill).Color == ((SolidColorBrush)FindResource("StatusWait")).Color
                     && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.Text.Contains("状态待确认")));
@@ -116,6 +142,14 @@ public partial class MainWindow
             if (previousTimer) timer.Start();if (previousTaskTimer) taskTimer.Start();
         }
     }
+
+    // Path labels may elide middle folders for display; the full path stays in automation help text and the tooltip.
+    private static bool PathLabelFor(TextBlock text, string path) => AutomationProperties.GetHelpText(text) == path;
+
+    private static bool ShowsPath(TextBlock text, string path) =>
+        PathLabelFor(text, path) && Equals(text.ToolTip, path)
+        && (text.Text == path || text.Text.Contains(PathDisplay.Ellipsis, StringComparison.Ordinal)
+            && text.Text.EndsWith(Path.GetFileName(path.TrimEnd('\\', '/')), StringComparison.Ordinal));
 
     private async Task RunDesignChecksOnlyAsync(string folder)
     {

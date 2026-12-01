@@ -101,7 +101,7 @@ public partial class MainWindow
         Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
     }
     private sealed record StageState(string Stage,Guid Attempt,int AgentPid);
-    // 生命周期门：close-window 先验证普通关闭保留进程，再通过明确退出验证停止任务。
+    // 生命周期门：验证普通窗口关闭会停止受管进程并等待账本确认后退出。
     private async Task<string> RunEmbeddedStageAsync(string stage,string statePath)
     {
         if(!Store.Root.Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Lifecycle stages require an isolated test root.");
@@ -176,18 +176,23 @@ public partial class MainWindow
             }
             case "close-window":
             {
+                var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Closed+=(_,_)=>closed.TrySetResult();
                 Close();
-                await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.Background);
-                using var agent=System.Diagnostics.Process.GetProcessById(receipt.Pid);
-                var preserved=!closeRequested&&!closing&&IsEnabled&&!agent.HasExited
-                    &&agent.StartTime.ToUniversalTime().ToFileTimeUtc()==receipt.ProcessTime
-                    &&Store.Read<Receipt>(Store.ReceiptPath(id)) is {Phase:"Started"}
-                    &&embeddedViews.ContainsKey(id);
-                if(!preserved)throw new IOException("普通关闭未保留正在运行的本机 Agent。");
-                if(IsVisible&&!ErrorText.Text.Contains("无法隐藏到通知区域"))throw new IOException("普通关闭未隐藏到托盘且未显示回退原因。");
-                Store.Save(statePath,new{Stage=stage,Attempt=id,AgentPid=receipt.Pid,DefaultClosePreservedTask=true,HiddenToTray=!IsVisible,TrayFallback=IsVisible,StartedAt=DateTimeOffset.UtcNow});
-                await StopAndExitAsync();
-                if(!closing)throw new IOException("明确退出未完成："+ErrorText.Text);
+                await closed.Task.WaitAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+                var stoppedReceipt=Store.Read<Receipt>(Store.ReceiptPath(id));
+                var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))??throw new IOException("窗口关闭后账本缺失");
+                var stoppedEntry=ledger.Entries.SingleOrDefault(entry=>entry.Plan.Id==id);
+                var agentAlive=false;
+                try
+                {
+                    using var agent=System.Diagnostics.Process.GetProcessById(receipt.Pid);
+                    agentAlive=!agent.HasExited&&agent.StartTime.ToUniversalTime().ToFileTimeUtc()==receipt.ProcessTime;
+                }
+                catch(ArgumentException){}
+                if(!closing||stoppedReceipt?.Phase!="Finished"||stoppedEntry is null||!Store.IsTerminal(stoppedEntry)||agentAlive)
+                    throw new IOException("关闭窗口后未完成受管 Agent 停止并确认退出。");
+                Store.Save(statePath,new{Stage=stage,Attempt=id,AgentPid=receipt.Pid,WindowCloseStoppedTask=true,State=stoppedEntry.State,Phase=stoppedReceipt.Phase,ExitCode=stoppedReceipt.ExitCode,SameAgentAlive=agentAlive,StartedAt=DateTimeOffset.UtcNow});
                 return "close-window";
             }
             default: // crash-wait / worker-exit：保持 UI 运行，由外部脚本完成打击动作。

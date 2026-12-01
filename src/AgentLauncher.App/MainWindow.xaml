@@ -31,7 +31,6 @@
     </TextBlock>
     <Button DockPanel.Dock="Right" x:Name="CancelButton" Content="停止后续步骤" Style="{StaticResource ToolbarButton}" IsEnabled="False" Click="CancelClick" Margin="0,0,8,0"><Button.Visibility><Binding Path="IsEnabled" RelativeSource="{RelativeSource Self}" Converter="{StaticResource BooleanVisibility}"/></Button.Visibility></Button>
     <Button DockPanel.Dock="Right" x:Name="RetrySaveButton" Content="重试保存" Style="{StaticResource ToolbarButton}" Padding="8,2" Margin="0,0,8,0" Visibility="Collapsed" Click="RetrySaveClick" AutomationProperties.Name="重试保存"/>
-    <Button DockPanel.Dock="Right" x:Name="UndoProjectRemovalButton" Content="撤销移除" Style="{StaticResource QuietButton}" Padding="8,3" MinHeight="26" FontSize="12" Margin="0,0,4,0" Visibility="Collapsed" Click="UndoProjectRemovalClick" AutomationProperties.Name="撤销移除项目"/>
     <Button DockPanel.Dock="Left" x:Name="ReturnToProjectsButton" Content="← 返回项目" Style="{StaticResource ToolbarButton}" Visibility="Collapsed" Click="ReturnToProjectsClick"/>
    </DockPanel>
     </StackPanel>
@@ -89,6 +88,12 @@
         <TextBlock x:Name="ProjectFolderPath" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
         <TextBlock x:Name="ProjectAddHint" Text="可一次选择多个文件夹，也可以把它们拖进窗口。" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
         <Border Height="1" Background="{DynamicResource SubtleLine}" Margin="0,16,0,16"/>
+        <Border x:Name="ProjectRemovalNotice" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite">
+         <DockPanel>
+          <Button DockPanel.Dock="Right" x:Name="UndoProjectRemovalButton" Content="撤销" Style="{StaticResource ToolbarButton}" Margin="12,0,0,0" VerticalAlignment="Center" Click="UndoProjectRemovalClick" ToolTip="恢复最近移除的项目，及其 Agent、参数与文件夹" AutomationProperties.Name="撤销移除项目"/>
+          <TextBlock x:Name="ProjectRemovalText" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
+         </DockPanel>
+        </Border>
         <Border x:Name="EmptyProjectsBanner" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="10" Padding="18,16" Visibility="Collapsed">
          <StackPanel HorizontalAlignment="Center">
           <TextBlock Text="拖入项目文件夹，或点击「＋ 添加项目」" FontSize="13" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
@@ -311,7 +316,7 @@
            <ComboBoxItem Content="并发 16" Tag="16"/>
           </ComboBox>
           <Button x:Name="QueueToggleButton" Content="执行队列" Click="QueueToggleClick" AutomationProperties.AutomationId="QueueToggle" Margin="0,0,8,0" VerticalAlignment="Top"/>
-          <Button Content="后台运行" Click="BackgroundClick" ToolTip="收起到通知区域，队列和通知继续运行；双击图标或再次打开启动器可恢复" Margin="0,0,8,0" VerticalAlignment="Top"/>
+          <Button Content="后台运行" Click="BackgroundClick" ToolTip="关闭窗口并保持队列和 Agent 运行；双击图标或再次打开启动器可恢复" Margin="0,0,8,0" VerticalAlignment="Top"/>
           <TextBlock x:Name="QueueStatusText" Style="{StaticResource Caption}" VerticalAlignment="Center" TextWrapping="Wrap"/>
          </DockPanel>
          <TextBlock Text="实际等待顺序（优先级高的先执行，同优先级按入队顺序）" Style="{StaticResource Caption}" TextWrapping="Wrap" Margin="0,0,0,6"/>

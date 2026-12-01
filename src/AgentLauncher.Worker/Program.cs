@@ -758,7 +758,33 @@ internal sealed partial class Monitor : IDisposable
         RefreshStops();
         foreach(var e in ledger.Entries.Where(e=>!Store.IsTerminal(e)&&e.State!="Pending"))
         {
-            if(e.StopRequestedAt is not null)continue;
+            if(e.StopRequestedAt is not null)
+            {
+                // A failed explicit stop can leave the attempt nonterminal after its Job object disappears.
+                // Keep stop processing idempotent, but expose evidence-based reconciliation to the operator.
+                if(e.StopError is not null&&!jobs.ContainsKey(e.Plan.Id))
+                {
+                    try
+                    {
+#if INTEGRATION_TESTS
+                        if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="StopJobProbeAccessDenied")throw new System.ComponentModel.Win32Exception(5,"Controlled stopped-job probe access denial");
+#endif
+                        using var probe=new Job(Store.JobName(e.Plan.Id),openOnly:true);
+                    }
+                    catch(System.ComponentModel.Win32Exception error)when(error.NativeErrorCode==2)
+                    {
+                        blocked="受管任务的 Job 句柄已丢失；停止结果未确认，预算仍保留。可以运行安全核对；无法证明整树已退出的任务会继续阻塞。";
+                        reconcileOffered=true;
+                    }
+                    catch(Exception error)when(error is not OutOfMemoryException)
+                    {
+                        var reason=error is System.ComponentModel.Win32Exception win32?$"Win32 {win32.NativeErrorCode}: {win32.Message}":error.Message;
+                        blocked="受管任务的 Job 句柄状态无法核验；停止结果未确认，预算仍保留。"+reason;
+                        if(e.Detail!=blocked){e.Detail=blocked;changed=true;}
+                    }
+                }
+                continue;
+            }
             using var gate=new Mutex(false,Store.AttemptLock(e.Plan.Id));bool own;
             try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
             if(!own)continue;

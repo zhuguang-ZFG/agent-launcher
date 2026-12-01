@@ -534,6 +534,7 @@ AgentLauncher.Tests.PaneLayoutChecks.Run(Test);
 AgentLauncher.Tests.TerminalReattachChecks.Run(Test);
 AgentLauncher.Tests.WorkbenchLayoutChecks.Run(Test);
 AgentLauncher.Tests.StartPageSurfaceChecks.Run(Test);
+AgentLauncher.Tests.PathDisplayChecks.Run(Test);
 AgentLauncher.Tests.ProjectLaunchListChecks.Run(Test);
 AgentLauncher.Tests.ThemeTokensChecks.Run(Test);
 AgentLauncher.Tests.TaskChecks.Run(Test,temp);

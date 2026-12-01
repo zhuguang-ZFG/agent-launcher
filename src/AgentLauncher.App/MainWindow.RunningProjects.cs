@@ -84,13 +84,18 @@ public partial class MainWindow
             DockPanel.SetDock(open, Dock.Right);row.Children.Add(open);
             var details = new StackPanel();
             var titleRow = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            var running = entry.State is "Started" or "Running";
             var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-            dot.SetResourceReference(Shape.FillProperty, entry.State is "Started" or "Running" ? "StatusOk" : "StatusWait");
+            dot.SetResourceReference(Shape.FillProperty, running ? "StatusOk" : "StatusWait");
             DockPanel.SetDock(dot, Dock.Left);titleRow.Children.Add(dot);
-            var title = ProjectName(entry.Plan.Cwd) + " · " + entry.Plan.Name + " · " + RailSessionState(entry);
-            titleRow.Children.Add(new TextBlock { Text = title, ToolTip = title, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            var stateLabel = RailSessionState(entry);
+            var pill = RunningStatePill(stateLabel, running);
+            DockPanel.SetDock(pill, Dock.Right);titleRow.Children.Add(pill);
+            var title = ProjectName(entry.Plan.Cwd) + " · " + entry.Plan.Name;
+            titleRow.Children.Add(new TextBlock { Text = title, ToolTip = title + " · " + stateLabel, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             details.Children.Add(titleRow);
-            var path = new TextBlock { Text = entry.Plan.Cwd, ToolTip = entry.Plan.Cwd, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            var path = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0) };
+            PathLabel.Bind(path, entry.Plan.Cwd);
             path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");details.Children.Add(path);
             if (ToolRecovery.CanOffer(entry))
             {
@@ -121,14 +126,29 @@ public partial class MainWindow
             var dot = new Ellipse { Width = 7, Height = 7, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             dot.SetResourceReference(Shape.FillProperty, "StatusWait");
             DockPanel.SetDock(dot, Dock.Left);titleRow.Children.Add(dot);
-            titleRow.Children.Add(new TextBlock { Text = ProjectName(directory) + " · " + slot.DisplayName + " · 状态待确认", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            var pill = RunningStatePill("状态待确认", false);
+            DockPanel.SetDock(pill, Dock.Right);titleRow.Children.Add(pill);
+            var title = ProjectName(directory) + " · " + slot.DisplayName;
+            titleRow.Children.Add(new TextBlock { Text = title, ToolTip = title + " · 状态待确认", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
             details.Children.Add(titleRow);
-            var path = new TextBlock { Text = directory, ToolTip = directory, FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0), TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis };
+            var path = new TextBlock { FontFamily = new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"), FontSize = 11.5, Margin = new Thickness(15, 3, 0, 0) };
+            PathLabel.Bind(path, directory);
             path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");details.Children.Add(path);
             var reason = new TextBlock { Text = "已保留启动记录，暂未取得可核对的运行状态。核对完成前不会重复启动。", FontSize = 11.5, Margin = new Thickness(15, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
             reason.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");details.Children.Add(reason);
             row.Children.Add(details);card.Child = row;RunningProjectsList.Children.Add(card);
         }
+    }
+
+    // State stays in its own label so a long project or Agent name can only trim the title, never hide the state.
+    private static Border RunningStatePill(string text, bool running)
+    {
+        var label = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.Medium, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center };
+        label.SetResourceReference(TextBlock.ForegroundProperty, running ? "StatusOkInk" : "StatusWaitInk");
+        var pill = new Border { Child = label, CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        pill.SetResourceReference(Border.BackgroundProperty, running ? "StatusOkBg" : "StatusWaitBg");
+        AutomationProperties.SetName(pill, "状态：" + text);
+        return pill;
     }
 
     private void CopyRunningProjectContinuePrompt(Guid attemptId)

@@ -251,9 +251,10 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 8, 0)
         };
         placeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(6, 0, 6, 0), MinHeight = 24, MinWidth = 26, FontSize = 12, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center };
+        // Title actions share the terminal toolbar style: Ink text and a visible edge stay readable on the header.
+        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "查看命令与路径，或结束任务并关闭" };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
-        var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("QuietButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+        var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
         var titleDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 6, 0) };
         DockPanel.SetDock(statusDot, Dock.Left);

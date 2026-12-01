@@ -57,9 +57,9 @@ public partial class MainWindow
                     && FindLogical(RunningProjectsList).OfType<Button>().All(button => !Equals(button.Content,"打开终端"))
                     && Equals(LaunchButton.Content,StartPageSurface.LaunchButtonText(1,false)));
             }
-            var path = FindLogical(RunningProjectsList).OfType<TextBlock>().Single(text => text.Text == Store.Root);
+            var path = FindLogical(RunningProjectsList).OfType<TextBlock>().Single(text => PathLabelFor(text, Store.Root));
             check("ACC-U10 uncertain project paths keep their full tooltip without expanding row height",
-                path.TextWrapping == TextWrapping.NoWrap && path.TextTrimming == TextTrimming.CharacterEllipsis && Equals(path.ToolTip,Store.Root));
+                path.TextWrapping == TextWrapping.NoWrap && path.TextTrimming == TextTrimming.CharacterEllipsis && ShowsPath(path, Store.Root));
             var recovery = FindLogical(RunningProjectsList).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "核对项目状态 " + first.Id);
             var beforeRecovery = JsonSerializer.Serialize(taskBook,Store.Json);
             recovery.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

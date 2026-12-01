@@ -42,22 +42,36 @@ public partial class MainWindow
         var fixture=Fixture();
         var calls=0;
         fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
+        var priorConfirm=TestConfirm;TestConfirm=(_,_,_)=>MessageBoxResult.Yes;
         fixture.queueEnabled=true;fixture.busy=true;
         using var preparation=new CancellationTokenSource();fixture.launchCancellation=preparation;
         fixture.timer.Interval=TimeSpan.FromHours(1);fixture.taskTimer.Interval=TimeSpan.FromHours(1);
         fixture.timer.Start();fixture.taskTimer.Start();
+        var closedByWindow=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Closed+=(_,_)=>closedByWindow.TrySetResult();
         try
         {
             fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);
             fixture.Close();
-            check("ACC-U11 ordinary window close hides without stopping tasks queue or preparation",!fixture.IsVisible&&calls==0
-                &&!fixture.closeRequested&&!fixture.closing&&fixture.queueEnabled&&fixture.taskTimer.IsEnabled&&fixture.timer.IsEnabled
-                &&fixture.backgroundTimer.IsEnabled&&!preparation.IsCancellationRequested&&fixture.IsEnabled);
+            await closedByWindow.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            check("ACC-U11 ordinary window close requests stop-all and exits only after stop confirmation",fixture.closing&&calls==1
+                &&!fixture.queueEnabled&&!fixture.taskTimer.IsEnabled&&!fixture.timer.IsEnabled&&preparation.IsCancellationRequested);
+        }
+        finally { TestConfirm=priorConfirm;fixture.timer.Stop();fixture.taskTimer.Stop();fixture.closing=true;fixture.Close(); }
+
+        fixture=Fixture();calls=0;
+        fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
+        fixture.queueEnabled=true;fixture.timer.Interval=TimeSpan.FromHours(1);fixture.taskTimer.Interval=TimeSpan.FromHours(1);
+        fixture.timer.Start();fixture.taskTimer.Start();
+        try
+        {
+            fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);
+            fixture.EnterBackground();
+            check("ACC-U11 explicit background action keeps task and queue running",!fixture.IsVisible&&calls==0
+                &&!fixture.closeRequested&&fixture.queueEnabled&&fixture.taskTimer.IsEnabled&&fixture.backgroundTimer.IsEnabled);
             fixture.RestoreBackground();
-            check("ACC-U11 background restore retains a usable window and running queue",fixture.IsVisible&&fixture.IsEnabled
+            check("ACC-U11 background restore returns to the running queue",fixture.IsVisible&&fixture.IsEnabled
                 &&fixture.queueEnabled&&fixture.taskTimer.IsEnabled&&!fixture.backgroundTimer.IsEnabled&&calls==0);
-            fixture.Close();
-            check("ACC-U11 repeated ordinary close stays in background without stop intent",!fixture.IsVisible&&calls==0&&!fixture.closeRequested);
         }
         finally { fixture.timer.Stop();fixture.taskTimer.Stop();fixture.closing=true;fixture.Close(); }
 
@@ -66,9 +80,9 @@ public partial class MainWindow
         fixture.stopTasksForChecks=_=>{calls++;return Task.CompletedTask;};
         try
         {
-            fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);fixture.Close();
+            fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);fixture.EnterBackground();
             var exit=fixture.BuildQuickActions().Single(action=>action.Id=="stop-and-exit");
-            check("ACC-U11 tray failure preserves a visible usable window and explicit exit",fixture.IsVisible&&fixture.IsEnabled
+            check("ACC-U11 tray failure preserves a visible usable window and task",fixture.IsVisible&&fixture.IsEnabled
                 &&!fixture.closeRequested&&!fixture.closing&&!fixture.backgroundTimer.IsEnabled&&calls==0
                 &&fixture.ErrorText.Text.Contains("tray registration unavailable")&&exit.Enabled&&exit.Title=="结束任务并退出");
             await exit.Run();
