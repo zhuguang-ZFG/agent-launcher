@@ -193,7 +193,7 @@ public partial class MainWindow
         void Search(){searchChrome.Visibility=Visibility.Visible;searchBox.Focus();searchBox.SelectAll();}
         void Copy()
         {
-            try{if(card.HasSelection){Clipboard.SetText(card.SelectionText);statusText.Text="已复制所选输出。";}else statusText.Text="拖动选择输出，再按 Ctrl+C 或 Ctrl+Shift+C 复制。";}
+            try{if(card.HasSelection){Clipboard.SetText(card.SelectionText);statusText.Text="已复制所选输出。";}else statusText.Text="拖动、双击选词或三击选行后，按 Ctrl+C / Ctrl+Insert 或直接右键复制。";}
             catch(System.Runtime.InteropServices.COMException){statusText.Text="剪贴板忙，请重试。";}
         }
         void Paste()
@@ -214,10 +214,30 @@ public partial class MainWindow
             }
             catch(System.Runtime.InteropServices.COMException){statusText.Text="剪贴板忙，请重试。";}
         }
-        Tool("复制","拖动选择后 Ctrl+C；无选择时 Ctrl+C 发送中断",Copy);
-        Tool("粘贴","Ctrl+V；多行内容会按终端模式安全粘贴或先确认",Paste);
+        void SelectAll()
+        {
+            card.SelectAll();
+            statusText.Text=card.HasSelection?"已全选当前屏输出，按 Ctrl+C 或右键复制。":"当前屏暂无可复制内容。";
+            card.Focus();
+        }
+        void OpenUrl(string url)
+        {
+            if(!TerminalText.IsSafeExternalUrl(url)){statusText.Text="已拦截非 http/https 链接。";return;}
+            try{Process.Start(new ProcessStartInfo(url){UseShellExecute=true});statusText.Text="已在浏览器打开链接："+url;}
+            catch(Exception ex)when(ex is not OutOfMemoryException){statusText.Text="无法打开链接："+ex.Message;}
+        }
+        void OpenFolder()
+        {
+            if(string.IsNullOrWhiteSpace(plan.Cwd)||!Directory.Exists(plan.Cwd)){statusText.Text="工作目录不存在："+plan.Cwd;return;}
+            try{Process.Start(new ProcessStartInfo("explorer.exe",plan.Cwd){UseShellExecute=true});}
+            catch(Exception ex)when(ex is not OutOfMemoryException){statusText.Text="无法打开目录："+ex.Message;}
+        }
+        Tool("复制","选区后 Ctrl+C / Ctrl+Insert / 右键复制；无选区时 Ctrl+C 发送中断",Copy);
+        Tool("粘贴","Ctrl+V / Ctrl+Shift+V / Shift+Insert / 无选区右键粘贴",Paste);
+        Tool("全选","Ctrl+Shift+A 全选当前屏内容",SelectAll);
         Tool("搜索","Ctrl+F 搜索保留的终端输出",Search);
         Tool("回到最新","Esc 返回最新输出；Shift+PageUp/PageDown 回看",()=>{card.ReturnToLive();card.Focus();});
+        if(plan.RemoteExecution is null)Tool("打开目录","在资源管理器打开当前工作目录",OpenFolder);
         var reconnect=Tool("重新连接","重新连接已有终端，不会新建或停止 Agent",()=>OpenEmbedded(plan));reconnect.IsEnabled=false;
         var historyText=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
         var connectingText=new TextBlock{Text="正在连接…",FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
@@ -232,7 +252,7 @@ public partial class MainWindow
         {
             updatingScroll=true;scroll.Maximum=card.HistoryLines;scroll.ViewportSize=card.Applied?.Rows??4;scroll.LargeChange=scroll.ViewportSize;
             scroll.Value=Math.Clamp(card.TopLine-card.FirstLine,0,card.HistoryLines);updatingScroll=false;
-            historyText.Text=card.IsReadingHistory?$"回看 · {card.HistoryLines} 行历史":"实时 · 滚轮回看";
+            historyText.Text=card.IsReadingHistory?$"回看 · {card.HistoryLines} 行历史":"实时 · 右键复制/粘贴";
             if(card.FirstLine>0)historyText.Text+=$" · 已截去 {card.FirstLine} 行";
             if(card.SearchStatus is {} searchStatus){statusText.Text=searchStatus;searchStatusShown=true;}
             else if(searchStatusShown)
@@ -243,11 +263,19 @@ public partial class MainWindow
             }
         };
         scroll.ValueChanged+=(_,_)=>{if(!updatingScroll)card.ScrollTo(card.FirstLine+(int)scroll.Value);};
-        card.CopyRequested+=Copy;card.PasteRequested+=Paste;card.SearchRequested+=Search;
+        card.CopyRequested+=Copy;card.PasteRequested+=Paste;card.SearchRequested+=Search;card.OpenUrlRequested+=OpenUrl;
         card.NavigateTab+=direction=>{if(EmbeddedTabs.Items.Count>0)EmbeddedTabs.SelectedIndex=(EmbeddedTabs.SelectedIndex+direction+EmbeddedTabs.Items.Count)%EmbeddedTabs.Items.Count;};
         var menu=new ContextMenu();
-        foreach(var command in new (string Label,Action Run)[]{("复制所选输出",Copy),("粘贴",Paste),("搜索输出",Search),("回到最新",card.ReturnToLive)})
+        var openLinkItem=new MenuItem{Header="在浏览器打开链接",Visibility=Visibility.Collapsed};
+        openLinkItem.Click+=(_,_)=>{if(openLinkItem.Tag is string link)OpenUrl(link);};
+        menu.Items.Add(openLinkItem);
+        foreach(var command in new (string Label,Action Run)[]{("复制所选输出",Copy),("粘贴",Paste),("全选当前屏",SelectAll),("搜索输出",Search),("回到最新",card.ReturnToLive)})
         {var item=new MenuItem{Header=command.Label};item.Click+=(_,_)=>command.Run();menu.Items.Add(item);}
+        menu.Opened+=(_,_)=>
+        {
+            if(card.HoveredUrl is {} link){openLinkItem.Tag=link;openLinkItem.Header="打开链接："+(link.Length>42?link[..42]+"…":link);openLinkItem.Visibility=Visibility.Visible;}
+            else{openLinkItem.Tag=null;openLinkItem.Visibility=Visibility.Collapsed;}
+        };
         card.ContextMenu=menu;
         var tab=new TabItem{Header=plan.Name,ToolTip=plan.RemoteExecution?.Host??plan.Cwd,Content=dock,Tag=plan.Id};
         tab.SetResourceReference(TabItem.ForegroundProperty,"Ink");
@@ -285,15 +313,6 @@ public partial class MainWindow
         resize.Tick+=async(_,_)=>{resize.Stop();await ResizeEmbeddedAsync(view);};
         card.SizeChanged+=(_,_)=>{if(!view.Finished&&!view.Stop.IsCancellationRequested){resize.Stop();resize.Start();}};
         card.PreviewMouseDown+=(_,_)=>card.Focus();
-        card.PreviewKeyDown+=(_,e)=>
-        {
-            if(e.Key==Key.V&&Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            {
-                e.Handled=true;
-                try{if(!card.Paste(Clipboard.GetText()))statusText.Text=card.RejectedPaste;}
-                catch(System.Runtime.InteropServices.COMException){statusText.Text="剪贴板忙，请重试。";}
-            }
-        };
         if(connect)_=ConnectEmbeddedAsync(plan,view);
         if(attachPane&&windowMode==MainWindowMode.Workbench){AttachWorkbenchPane(plan);RelayoutWorkbench();}
     }

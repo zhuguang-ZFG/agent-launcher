@@ -5,6 +5,8 @@ namespace AgentLauncher.Core;
 public enum TerminalKey { Up, Down, Right, Left, Home, End, Delete, Backspace, Enter, Tab, PageUp, PageDown }
 [Flags]
 public enum TerminalModifiers { None = 0, Shift = 1, Alt = 2, Control = 4 }
+public enum TerminalMouseButton { Left = 0, Middle = 1, Right = 2, None = 3, WheelUp = 64, WheelDown = 65 }
+public enum TerminalMouseAction { Press, Release, Drag, Motion, Wheel }
 
 // 键盘字节、xterm 修饰键参数，以及协商/确认后的粘贴清洗规则。
 public static class TerminalInput
@@ -85,6 +87,24 @@ public static class TerminalInput
             kept.Append(value);
         }
         return Encoding.UTF8.GetBytes(bracketedPaste ? "\u001b[200~" + kept + "\u001b[201~" : kept.ToString());
+    }
+
+    public static byte[] Mouse(TerminalMouseButton button, TerminalMouseAction action, int column1Based, int row1Based, bool sgr, TerminalModifiers modifiers = TerminalModifiers.None)
+    {
+        column1Based = Math.Max(1, column1Based);
+        row1Based = Math.Max(1, row1Based);
+        var code = action == TerminalMouseAction.Release && !sgr ? 3 : (int)button;
+        if (action is TerminalMouseAction.Drag or TerminalMouseAction.Motion) code += 32;
+        if (modifiers.HasFlag(TerminalModifiers.Shift)) code += 4;
+        if (modifiers.HasFlag(TerminalModifiers.Alt)) code += 8;
+        if (modifiers.HasFlag(TerminalModifiers.Control)) code += 16;
+        if (sgr)
+        {
+            var suffix = action == TerminalMouseAction.Release ? 'm' : 'M';
+            return Encoding.ASCII.GetBytes($"\u001b[<{code};{column1Based};{row1Based}{suffix}");
+        }
+        if (column1Based > 223 || row1Based > 223 || code > 223) return [];
+        return [0x1B, (byte)'[', (byte)'M', (byte)(32 + code), (byte)(32 + column1Based), (byte)(32 + row1Based)];
     }
 
     private static byte[] Esc(char introducer, char final) => [0x1B, (byte)introducer, (byte)final];

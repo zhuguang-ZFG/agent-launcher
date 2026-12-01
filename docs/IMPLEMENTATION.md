@@ -1980,3 +1980,33 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 新增回归先在旧实现复现失败后转绿：`ManagedStopApiChecks` 批量停止先排空健康兄弟条目再抛出未确认错误；`TaskStopChecks` 跨包监控退让保留守护 Job、存活父进程拒绝释放与已退出父进程确认释放；`TaskStopUiChecks` 未确认停止确认退出、取消后暴露仅关闭窗口入口及关闭时收起浮动通知；`launcher-entry.test.mjs` 新增 `-ReplaceShortcut` 备份并重写桌面快捷方式与图标校验。同步修正 `EmbeddedUiChecks` `close-window` 阶段在 `OnLastWindowClose` 关闭调度器前同步落盘完成状态，消除 CI 四核环境下后台延续未写完状态文件即退出进程的竞态。
 
 在 Windows x64 / .NET SDK 8.0.419 及隔离 `AgentLauncher-tests-*` 根下，冻结源码单次无跳过完整执行 `scripts/test.ps1` **退出 0（总耗时 1,141.28 秒）**：入口检查、终端模型 **21/0**、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **805/0（68.949 秒）**、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。未关闭项仍按上文边界披露（物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理）。
+
+## 126. 内嵌终端复制粘贴、中文输入法与交互渲染全面升级（2026-12-01）
+
+针对实机反馈“嵌入的 cmd 不能复制粘贴、功能有限”，排查并完成四项升级：
+
+- 中文输入法快捷键与复制粘贴体系修复：定位到开启中文输入法时 WPF `KeyEventArgs.Key` 为 `Key.ImeProcessed`、真实按键位于 `e.ImeProcessedKey`，此前直接比较 `e.Key` 导致 `Ctrl+C`、`Ctrl+V`、`Ctrl+F`、`Ctrl+A..Z` 全部失效；同时 `MainWindow.Embedded.cs` 存在重复的 `PreviewKeyDown` 粘贴拦截绕过了多行确认弹窗。现由 `TerminalCard.ResolveEffectiveKey` 统一解包 `Key.ImeProcessed` / `Key.System`，移除重复拦截，并在无 `Ctrl/Alt` 的拼音组合态将退格、回车与候选键交还给输入法。补齐 `Ctrl+C`（有选区复制并清选区，无选区发送 `0x03`）、`Ctrl+Shift+C`、`Ctrl+Insert`、`Ctrl+V`、`Ctrl+Shift+V`、`Shift+Insert`、`Ctrl+Shift+A` 全选及 `Ctrl+Shift+Up/Down/Home/End` 回看快捷键；工具条新增「全选」与本机「打开目录」。
+- 选区与经典右键交互：`TerminalText.WordRange` / `LineRange` 支持双击选词（识别路径/标识符及连续汉字宽字符）、三击选整行、双击/三击按词或按行拖拽扩选、`Shift+左键` 扩选。鼠标右键采用经典 `cmd` / Windows Terminal 快捷模式：未按 `Shift` 右键单击时，有选区直接复制并清除选区，无选区直接粘贴；`Shift + 右键` 或键盘菜单键打开完整上下文菜单（含打开悬停链接、复制、粘贴、全选、搜索、回到最新）。
+- 256 色、24-bit 真彩色、SGR 样式与线上变长编解码：`TerminalScreen` 支持 `38;5;n` / `48;5;n` 256 色、`38;2;r;g;b` / `48;2;r;g;b`（含 `38:2::r:g:b` 冒号子参数）真彩色、暗淡（`2`）、下划线（`4`）、反显（`7`）、显式黑底区分与光标显隐（`?25h/l`）。`TerminalWire` 对常规 16 色格子保持 6 字节行程编码不变，仅对带扩展颜色或样式的格子使用 `Width=3` 变长扩展编码，单帧上限调至 524,288 字节（200×60 双屏极端逐格不同真彩色最坏情况实测 428,450 字节）。`TerminalCard` 使用上限 512 的冻结画刷缓存渲染扩展色、反显、暗淡与下划线。
+- 跨行 URL 识别、输入法光标跟随与 TUI 鼠标支持：`TerminalText.FindUrlAt` 识别折行跨行的 `http://` / `https://` 链接（保留配对括号、剥离句末标点并校验协议白名单），悬停显示下划线与手型光标，`Ctrl + 左键` 在默认浏览器打开。`TerminalCard` 保持自身键盘焦点不变，通过 `imm32.dll`（`ImmSetCompositionWindow` / `ImmSetCandidateWindow`）将系统输入法候选框定位到终端光标像素坐标并内联渲染预编辑串。支持 DEC `?1000/?1002/?1003` 与 `?1006` SGR 鼠标点击/拖拽/滚轮序列转发；按住 `Shift` 始终强制本地选区与滚轮回看。
+
+验证环境为 Windows x64 / .NET SDK 8.0.419，使用全新的 `AgentLauncher-tests-*` 隔离目录：
+
+- 首轮执行 `scripts/test.ps1` 在未改动的入口脚本测试 `tests/launcher-entry.test.mjs` 第 11 例遇到一次 `spawnSync powershell.exe ETIMEDOUT`（单进程启动超 30 秒），依规保留失败记录且未放宽测试超时。
+- 同一冻结源码在全新运行时目录无跳过重跑完整 `scripts/test.ps1` **退出 0（约 1,250 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**（新增 `ET19`–`ET24`）、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **811/0**（新增 `ET25`–`ET28`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。
+- 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview` `Passed=true`。多输入法实机人工盲测、物理多屏/DPI/Narrator 与真实四 Agent 长稳推理仍按既有边界披露。
+
+## 126. 内嵌终端复制粘贴、中文输入法与交互渲染全面升级（2026-12-01）
+
+针对实机反馈“嵌入的 cmd 不能复制粘贴、功能有限”，排查并完成四项升级：
+
+- 中文输入法快捷键与复制粘贴体系修复：定位到开启中文输入法时 WPF `KeyEventArgs.Key` 为 `Key.ImeProcessed`、真实按键位于 `e.ImeProcessedKey`，此前直接比较 `e.Key` 导致 `Ctrl+C`、`Ctrl+V`、`Ctrl+F`、`Ctrl+A..Z` 全部失效；同时 `MainWindow.Embedded.cs` 存在重复的 `PreviewKeyDown` 粘贴拦截绕过了多行确认弹窗。现由 `TerminalCard.ResolveEffectiveKey` 统一解包 `Key.ImeProcessed` / `Key.System`，移除重复拦截，并在无 `Ctrl/Alt` 的拼音组合态将退格、回车与候选键交还给输入法。补齐 `Ctrl+C`（有选区复制并清选区，无选区发送 `0x03`）、`Ctrl+Shift+C`、`Ctrl+Insert`、`Ctrl+V`、`Ctrl+Shift+V`、`Shift+Insert`、`Ctrl+Shift+A` 全选及 `Ctrl+Shift+Up/Down/Home/End` 回看快捷键；工具条新增「全选」与本机「打开目录」。
+- 选区与经典右键交互：`TerminalText.WordRange` / `LineRange` 支持双击选词（识别路径/标识符及连续汉字宽字符）、三击选整行、双击/三击按词或按行拖拽扩选、`Shift+左键` 扩选。鼠标右键采用经典 `cmd` / Windows Terminal 快捷模式：未按 `Shift` 右键单击时，有选区直接复制并清除选区，无选区直接粘贴；`Shift + 右键` 或键盘菜单键打开完整上下文菜单（含打开悬停链接、复制、粘贴、全选、搜索、回到最新）。
+- 256 色、24-bit 真彩色、SGR 样式与线上变长编解码：`TerminalScreen` 支持 `38;5;n` / `48;5;n` 256 色、`38;2;r;g;b` / `48;2;r;g;b`（含 `38:2::r:g:b` 冒号子参数）真彩色、暗淡（`2`）、下划线（`4`）、反显（`7`）、显式黑底区分与光标显隐（`?25h/l`）。`TerminalWire` 对常规 16 色格子保持 6 字节行程编码不变，仅对带扩展颜色或样式的格子使用 `Width=3` 变长扩展编码，单帧上限调至 524,288 字节（200×60 双屏极端逐格不同真彩色最坏情况实测 428,450 字节）。`TerminalCard` 使用上限 512 的冻结画刷缓存渲染扩展色、反显、暗淡与下划线。
+- 跨行 URL 识别、输入法光标跟随与 TUI 鼠标支持：`TerminalText.FindUrlAt` 识别折行跨行的 `http://` / `https://` 链接（保留配对括号、剥离句末标点并校验协议白名单），悬停显示下划线与手型光标，`Ctrl + 左键` 在默认浏览器打开。`TerminalCard` 保持自身键盘焦点不变，通过 `imm32.dll`（`ImmSetCompositionWindow` / `ImmSetCandidateWindow`）将系统输入法候选框定位到终端光标像素坐标并内联渲染预编辑串。支持 DEC `?1000/?1002/?1003` 与 `?1006` SGR 鼠标点击/拖拽/滚轮序列转发；按住 `Shift` 始终强制本地选区与滚轮回看。
+
+验证环境为 Windows x64 / .NET SDK 8.0.419，使用全新的 `AgentLauncher-tests-*` 隔离目录：
+
+- 首轮执行 `scripts/test.ps1` 在未改动的入口脚本测试 `tests/launcher-entry.test.mjs` 第 11 例遇到一次 `spawnSync powershell.exe ETIMEDOUT`（单进程启动超 30 秒），依规保留失败记录且未放宽测试超时。
+- 同一冻结源码在全新运行时目录无跳过重跑完整 `scripts/test.ps1` **退出 0（约 1,250 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**（新增 `ET19`–`ET24`）、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **811/0**（新增 `ET25`–`ET28`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。
+- 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview` `Passed=true`。多输入法实机人工盲测、物理多屏/DPI/Narrator 与真实四 Agent 长稳推理仍按既有边界披露。
