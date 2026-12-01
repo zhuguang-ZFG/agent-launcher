@@ -594,6 +594,11 @@ public partial class MainWindow
             check("workbench terminal tools use ToolbarButton for readable enabled contrast",
                 toolButtons.Length == 5
                 && toolButtons.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
+            var titleActions = ReviewFind<Button>(toolRoot)
+                .Where(button => AutomationProperties.GetName(button) is var name && (name == toolPlan.Name + " 中断" || name == toolPlan.Name + " 菜单"))
+                .ToArray();
+            check("ACC-U16 pane title actions share the toolbar style instead of muted text on the header",
+                titleActions.Length == 2 && titleActions.All(button => Equals(button.Style, FindResource("ToolbarButton"))));
 
             ResetWorkbenchForChecks();
             var finishedPlan = FakePlan(1, "已结束连接");

@@ -35,6 +35,24 @@ public partial class MainWindow
             var response = await Ipc.EnsureAsync(new("reconcile", Guid.NewGuid()));
             await RefreshAsync();
             if (response.Ok) ProgressText.Text = response.Message;
+            else if (response.Message.Contains("派生进程无法枚举核对", StringComparison.Ordinal))
+            {
+                var releasePrompt = "自动核对未放行：\n" + response.Message + "\n\n如果已确认相关项目没有残留后台子工具仍在运行，是否写入人工核对记录（operator-release.json）并释放这些已退出的陈旧占用？";
+#if INTEGRATION_TESTS
+                var releaseConfirmed = TestConfirm?.Invoke(releasePrompt, "确认释放陈旧占用", MessageBoxButton.YesNo)
+                    ?? (backgroundFixtureForChecks || uiChecksStarted ? MessageBoxResult.No : MessageBox.Show(this, releasePrompt, "确认释放陈旧占用", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No));
+#else
+                var releaseConfirmed = MessageBox.Show(this, releasePrompt, "确认释放陈旧占用", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+#endif
+                if (releaseConfirmed == MessageBoxResult.Yes)
+                {
+                    response = await Ipc.EnsureAsync(new("release-lost-jobs", Guid.NewGuid(), Release: new("Gone", "用户在界面确认原父进程已退出且无残留子工具", true)));
+                    await RefreshAsync();
+                    if (response.Ok) { ErrorText.Text = ""; ProgressText.Text = response.Message; }
+                    else ErrorText.Text = response.Message;
+                }
+                else ErrorText.Text = response.Message;
+            }
             else ErrorText.Text = response.Message;
         }
         finally { ReconcileButton.IsEnabled = true; }

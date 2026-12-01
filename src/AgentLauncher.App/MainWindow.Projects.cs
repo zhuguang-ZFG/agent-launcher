@@ -26,6 +26,9 @@ public partial class MainWindow
     private static string ProjectDirectory(Draft draft, Slot slot) =>
         string.IsNullOrWhiteSpace(slot.Directory) ? draft.Project : slot.Directory;
 
+    private static string RemovedProjectName(Slot slot) =>
+        string.IsNullOrWhiteSpace(slot.Directory) ? slot.DisplayName : ProjectName(slot.Directory);
+
     private bool UseProjectDirectory(Guid id, bool copy)
     {
         if (!CanEditSlot(id)) return false;
@@ -166,7 +169,6 @@ public partial class MainWindow
             if (!draft.Slots.Any(slot => slot.Enabled || !IsBlankSlot(slot) || slot.RequiresDirectory || slot.RemoteDirectory is not null)) draft.Project = "";
         })) return false;
         RememberRemoval(removed, index);
-        ProgressText.Text = "已从启动列表移除，项目文件和正在运行的终端保留。";
         return true;
     }
 
@@ -253,10 +255,11 @@ public partial class MainWindow
                 headerRow.Children.Add(folderIcon);
                 headerRow.Children.Add(new TextBlock { Text = projectName, ToolTip = projectName, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center });
                 title.Children.Add(headerRow);
-                var path = new TextBlock { Text = directory.Length > 0 ? directory : "选择文件夹，或将项目拖进窗口。", FontSize = 12,
+                var path = new TextBlock { FontSize = 12,
                     FontFamily = directory.Length > 0 ? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei") : FontFamily,
-                    TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = directory.Length > 0 ? directory : null, Margin = new Thickness(0, 4, 0, 0) };
-                AutomationProperties.SetHelpText(path, directory);
+                    Margin = new Thickness(0, 4, 0, 0) };
+                if (directory.Length > 0) PathLabel.Bind(path, directory);
+                else { path.Text = "选择文件夹，或将项目拖进窗口。";path.TextWrapping = TextWrapping.NoWrap;path.TextTrimming = TextTrimming.CharacterEllipsis;AutomationProperties.SetHelpText(path, ""); }
                 path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
                 title.Children.Add(path);
                 var select = new ToggleButton
@@ -293,7 +296,7 @@ public partial class MainWindow
                 agent.SelectionChanged += (_, _) => { if (!rendering && agent.SelectedValue is string selected) SetProjectAgent(id, selected); };
                 agent.DropDownClosed += (_, _) => QueueProjectRowsRefresh();
                 footerBar.Children.Add(agent);
-                var more = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 3, 8, 3), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：打开文件夹、复制路径、更换文件夹、程序参数、移除" };
+                var more = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), FontSize = 14, MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 0, 8, 2), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：打开文件夹、复制路径、更换文件夹、程序参数、移除" };
                 AutomationProperties.SetName(more, "项目设置 " + id);
                 KeyboardNavigation.SetTabIndex(more, 3);
                 var menu = new ContextMenu();
@@ -314,8 +317,12 @@ public partial class MainWindow
                 more.Click += (_, _) => { menu.PlacementTarget = more;menu.IsOpen = true; };
                 Grid.SetColumn(more, 2);
                 footer.Children.Add(more);
-                var stateText = remote ? LocalOnlyMessage : ready ? "可以启动" : directory.Length == 0 ? "先选择项目文件夹" : SlotChipReason(slot);
-                var statusBadge = new Border { Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center, ToolTip = stateText };
+                // A checked failure keeps its complete reason on a full-width line below the row; the narrow status
+                // column only names the state so long CLI or folder messages cannot squeeze the Agent selector.
+                var repairReason = !remote && !ready && directory.Length > 0 && chipStatus.TryGetValue(id, out var checkedStatus) && !checkedStatus.Ready
+                    ? checkedStatus.Reason : null;
+                var stateText = remote ? LocalOnlyMessage : ready ? "可以启动" : directory.Length == 0 ? "先选择项目文件夹" : repairReason is not null ? StartPageSurface.NeedsRepair : SlotChipReason(slot);
+                var statusBadge = new Border { Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center, ToolTip = repairReason ?? stateText };
                 var statusInner = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
                 var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
                 dot.SetResourceReference(Shape.FillProperty, !remote && ready ? "StatusOk" : !remote && directory.Length == 0 ? "StatusOff" : "StatusWait");
@@ -347,6 +354,32 @@ public partial class MainWindow
                 cardBody.SizeChanged += (_, _) => ArrangeFooter();
                 ArrangeFooter();
                 cardBody.Children.Add(footer);
+                if (repairReason is not null)
+                {
+                    var repairLine = new DockPanel { Margin = new Thickness(12, 0, 12, 10) };
+                    if (Agents.IsSupported(slot.AgentId))
+                    {
+                        var directoryProblem = StartPageSurface.IsDirectoryProblem(repairReason);
+                        var fix = new Button
+                        {
+                            Content = directoryProblem ? "更换文件夹…" : "程序与参数…", Style = (Style)FindResource("ToolbarButton"),
+                            MinHeight = 28, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top,
+                            IsEnabled = CanEditSlot(id), ToolTip = directoryProblem ? "为这个项目重新选择文件夹" : "检查或更换这个项目使用的 Agent 程序与参数"
+                        };
+                        AutomationProperties.SetName(fix, "修复项目 " + id);
+                        KeyboardNavigation.SetTabIndex(fix, 4);
+                        fix.Click += (_, _) => { if (directoryProblem) ChooseSlotDirectory(id); else EditSlot(id); };
+                        DockPanel.SetDock(fix, Dock.Right);
+                        repairLine.Children.Add(fix);
+                    }
+                    var reason = new TextBlock { Text = repairReason, FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                    reason.SetResourceReference(TextBlock.ForegroundProperty, "StatusWaitInk");
+                    repairLine.Children.Add(reason);
+                    cardBody.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    Grid.SetRow(repairLine, 2);
+                    Grid.SetColumnSpan(repairLine, 2);
+                    cardBody.Children.Add(repairLine);
+                }
                 row.Child = cardBody;
                 row.AllowDrop = true;
                 row.Drop += async (_, e) =>

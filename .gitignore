@@ -6,3 +6,5 @@ artifacts/
 
 .worktrees/
 .superpowers/
+.dotnet-cli/
+.local-appdata/

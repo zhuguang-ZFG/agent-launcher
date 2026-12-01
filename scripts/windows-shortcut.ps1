@@ -14,6 +14,7 @@ namespace AgentLauncher.Entry
         public string TargetPath { get; set; }
         public string Arguments { get; set; }
         public string WorkingDirectory { get; set; }
+        public string IconLocation { get; set; }
     }
 
     public static class Shortcut
@@ -28,10 +29,13 @@ namespace AgentLauncher.Entry
                 StringBuilder target = new StringBuilder(32768);
                 StringBuilder arguments = new StringBuilder(32768);
                 StringBuilder directory = new StringBuilder(32768);
+                StringBuilder icon = new StringBuilder(32768);
+                int iconIndex;
                 link.GetPath(target, target.Capacity, IntPtr.Zero, 4); // SLGP_RAWPATH; do not resolve or launch.
                 link.GetArguments(arguments, arguments.Capacity);
                 link.GetWorkingDirectory(directory, directory.Capacity);
-                return new ShortcutInfo { TargetPath = target.ToString(), Arguments = arguments.ToString(), WorkingDirectory = directory.ToString() };
+                link.GetIconLocation(icon, icon.Capacity, out iconIndex);
+                return new ShortcutInfo { TargetPath = target.ToString(), Arguments = arguments.ToString(), WorkingDirectory = directory.ToString(), IconLocation = icon.ToString() };
             }
             finally { Marshal.FinalReleaseComObject(instance); }
         }

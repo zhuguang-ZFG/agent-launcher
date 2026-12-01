@@ -355,6 +355,9 @@ public partial class MainWindow
     }
     protected override void OnClosed(EventArgs e)
     {
+        timer.Stop();taskTimer.Stop();
+        SessionNotifier.For(this).Reset();
+        foreach(var owned in OwnedWindows.Cast<Window>().Where(w=>w.IsVisible).ToArray())try{owned.Close();}catch{}
         foreach(var id in embeddedViews.Keys.ToArray())RemoveEmbedded(id);
         base.OnClosed(e);
     }

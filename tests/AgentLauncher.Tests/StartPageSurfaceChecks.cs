@@ -36,5 +36,20 @@ internal static class StartPageSurfaceChecks
             Assert(StartPageSurface.CheckingCapacity == "正在检查", "checking");
             Assert(StartPageSurface.PartialLaunchLine(4, 2, "内存不足") == "当前运行 4 / 最多 " + WorkbenchLayout.MaxPanes + "，还差 2，因为内存不足", "partial");
         });
+
+        Test("UX removal line names the undone project and counts pending removals", () =>
+        {
+            Assert(StartPageSurface.RemovalLine("前端工作台", 1) == "已移除「前端工作台」，项目文件保留。", "single");
+            Assert(StartPageSurface.RemovalLine("前端工作台", 3) == "已移除「前端工作台」等 3 个项目，项目文件保留。", "several");
+            Assert(StartPageSurface.NeedsRepair == "需要处理", "repair badge");
+        });
+
+        Test("UX directory problems are recognised only by their exact reasons", () =>
+        {
+            Assert(StartPageSurface.IsDirectoryProblem(StartPageSurface.DirectoryMissing), "missing");
+            Assert(StartPageSurface.IsDirectoryProblem(StartPageSurface.DirectoryUnavailable), "unavailable");
+            Assert(StartPageSurface.DirectoryUnavailable.Contains("目录不可用"), "unavailable keeps the searchable phrase");
+            Assert(!StartPageSurface.IsDirectoryProblem("未找到 Claude Code · 目录不可用"), "a CLI error keeps the program repair path");
+        });
     }
 }

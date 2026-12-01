@@ -532,21 +532,22 @@ public partial class MainWindow : Window
             foreach(var slot in draft.Slots)
             {
                 var position=draft.Slots.IndexOf(slot)+1;
-                string detail;string? resolvedPath=null;var ready=true;
-                try{resolvedPath=await ResolveCommandLabelAsync(slot);detail="程序与目录就绪";}
+                string detail;string? resolvedPath=null;var ready=true;var commandReady=false;
+                try{resolvedPath=await ResolveCommandLabelAsync(slot);detail="程序与目录就绪";commandReady=true;}
                 catch(Exception e)when(e is not OutOfMemoryException)
                 {
                     detail=e.Message;ready=false;
                     if(slot.Enabled)errors.Add($"第 {position} 项：{detail}");
                 }
+                // A resolved CLI must not be reported as "ready" next to a directory failure.
                 var directory=string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory;
-                if(string.IsNullOrWhiteSpace(directory)){detail+=" · 未设置工作目录";ready=false;}
+                if(string.IsNullOrWhiteSpace(directory)){detail=commandReady?StartPageSurface.DirectoryMissing:detail+" · 未设置工作目录";ready=false;}
                 else
                 {
                     try{await Task.Run(()=>PhysicalDirectory.Resolve(directory));}
                     catch(Exception e)when(e is not OutOfMemoryException)
                     {
-                        detail+=" · 目录不可用";ready=false;
+                        detail=commandReady?StartPageSurface.DirectoryUnavailable:detail+" · 目录不可用";ready=false;
                         if(slot.Enabled)errors.Add($"第 {position} 项目录不可用：{e.Message}");
                     }
                 }
@@ -693,9 +694,25 @@ public partial class MainWindow : Window
         return ResourcePolicy.Evaluate(memory,policy,reserved,requested);
     }
     private string? commError;
+    private Task? nextResourceRefreshTask;
     private async Task RefreshAsync()
     {
-        if(resourceRefreshTask is {} pending){await pending;return;}
+        if(resourceRefreshTask is {} pending)
+        {
+            if(pending.IsCompleted){await pending;return;}
+            var queued=nextResourceRefreshTask??=WaitAndRefreshAsync(pending);
+            await queued;return;
+        }
+        await RunSingleRefreshAsync();
+    }
+    private async Task WaitAndRefreshAsync(Task pending)
+    {
+        try{try{await pending;}catch{}}
+        finally{nextResourceRefreshTask=null;}
+        await RunSingleRefreshAsync();
+    }
+    private async Task RunSingleRefreshAsync()
+    {
         var task=RefreshMonitorAsync();resourceRefreshTask=task;
         try{await task;}finally{if(ReferenceEquals(resourceRefreshTask,task))resourceRefreshTask=null;}
     }
@@ -703,7 +720,8 @@ public partial class MainWindow : Window
     private void RenderMonitorStatus(){SyncWorkbenchPanesFromStatus();RenderSessions();RenderRail();UpdateLaunch();SessionNotifier.For(this).Observe(status?.Entries,config.NotifyOnSessionEventsEnabled);}
     private void RenderSessions()
     {
-        UndoProjectRemovalButton.Visibility=undoRemovals.Count>0?Visibility.Visible:Visibility.Collapsed;
+        ProjectRemovalNotice.Visibility=undoRemovals.Count>0?Visibility.Visible:Visibility.Collapsed;
+        if(undoRemovals.Count>0)ProjectRemovalText.Text=StartPageSurface.RemovalLine(RemovedProjectName(undoRemovals[0].Slot),undoRemovals.Count);
         UndoProjectRemovalButton.IsEnabled=CanEditSlots;
         var entries=status?.Entries??[];var signature=string.Join("|",entries.Select(e=>$"{e.Plan.Id}:{e.State}:{e.Detail}:{(e.State=="Pending"&&DateTimeOffset.UtcNow-e.Created>TimeSpan.FromSeconds(10))}:{(e.State=="Settled"&&e.Plan.Kind=="agent"&&FindLinkedRun(e.Plan.Id)!=null)}"));
         var blockedTools=entries.Count(ToolRecovery.CanOffer);
@@ -718,10 +736,10 @@ public partial class MainWindow : Window
         var live=visible.Where(e=>!Store.IsTerminal(e)).ToArray();
         ActiveNow.Visibility=live.Length>0?Visibility.Visible:Visibility.Collapsed;
         ActiveNowHint.Text=live.Any(e=>e.Plan.RemoteExecution!=null)
-            ?"旧远程记录保留原状态，请在原主机手动核对。关闭窗口会继续后台运行；「结束任务并退出」只停止本机任务。"
-            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭窗口会继续后台运行；需要结束任务时，请在快捷操作或托盘菜单选择「结束任务并退出」。";
-        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭窗口会继续后台运行，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
-        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭窗口会继续后台运行，项目文件与历史保留。",Foreground=(Brush)FindResource("Muted")});
+            ?"旧远程记录保留原状态，请在原主机手动核对。关闭窗口会停止本机任务。"
+            :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭窗口会停止受管任务；如需继续运行，请选择「后台运行」。";
+        if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭窗口会停止任务；如需继续运行，请选择「后台运行」。",Foreground=(Brush)FindResource("Muted")});
+        else if(live.Length>0&&live.Length==visible.Length&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="更早的记录会显示在这里。关闭窗口会停止任务；如需继续运行，请选择「后台运行」。",Foreground=(Brush)FindResource("Muted")});
         foreach(var e in visible)
         {
             var row=new StackPanel{Tag=e.Plan.Id,Focusable=true,Margin=new(0,0,0,8)};
@@ -1203,8 +1221,9 @@ public partial class MainWindow : Window
         Set("StatusOk",palette.StatusOk);
         Set("StatusWait",palette.StatusWait);
         Set("StatusBad",palette.StatusBad);
-        Set("ErrorInk",palette.StatusBad);
-        Set("WarningInk",palette.StatusWait);
+        // Status dot colors are too light for light-theme text (2.5–3.4:1); text uses darker inks that reach 4.5:1.
+        Set("ErrorInk",dark?palette.StatusBad:"#CF222E");
+        Set("WarningInk",dark?palette.StatusWait:"#7D4E00");
         Set("Raised",dark?"#232733":"#F0F3FA");
         Set("Selected",dark?"#1E2A3F":"#E7F0FE");
         Set("ChipSelected",dark?"#152033":"#F3F8FF");
@@ -1247,6 +1266,6 @@ public partial class MainWindow : Window
     {
         if(closing||sessionEnding||Dispatcher.HasShutdownStarted)return;e.Cancel=true;
         if(closeRequested)return;
-        EnterBackground();
+        _=StopAndExitAsync();
     }
 }

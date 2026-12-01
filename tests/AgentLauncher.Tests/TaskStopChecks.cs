@@ -162,6 +162,44 @@ internal static class TaskStopChecks
                 await ManagedTaskStop.StopAsync(second.Id);Assert(Alive(one)&&!Alive(two),"invalid first inbox starved second stop");
                 Assert((await Entry(first)).Detail.Contains("停止请求"),"invalid inbox not reported on first attempt");await ManagedTaskStop.StopAsync(first.Id);
             });
+            await Test("R34 monitor retires cleanly on cross-package upgrade while custody retains live Job",async()=>
+            {
+                var plan=Item("upgrade-live");await Reserve(plan);Start(plan);var receipt=await Started(plan);
+                var oldMonitor=PinMonitor();
+                var retire=await Ipc.SendAsync(new("retire-for-upgrade",Guid.NewGuid()));
+                Assert(retire.Ok,"monitor refused safe upgrade handoff: "+retire.Message);
+                await oldMonitor.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                Assert(oldMonitor.ExitCode==0&&Alive(receipt),"old monitor did not exit cleanly or killed live task");
+                using(var preserved=new Job(Store.JobName(plan.Id),openOnly:true))Assert(preserved.Members().Contains(receipt.Pid),"custody lost live Job handle across monitor upgrade");
+                var refreshed=await Ipc.EnsureMonitorAsync();PinMonitor();
+                Assert(refreshed.Ok,"new monitor failed to assume authority after upgrade: "+refreshed.Message);
+                await ManagedTaskStop.StopAsync(plan.Id);
+                Assert(!Alive(receipt)&&Store.IsTerminal(await Entry(plan)),"new monitor did not drain preserved task");
+            });
+            await Test("R34 operator-confirmed lost-job release requires dead parent and unblocks new launches",async()=>
+            {
+                using var liveParent=Process.Start(new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false,CreateNoWindow=true,ArgumentList={"--hold","20000"}})!;
+                workers.Add(liveParent);
+                var lostPlan=Item("lost-handle-item");
+                var lostEntry=new ControlEntry{Plan=lostPlan,Digest=Store.Digest(lostPlan),State="Started",StopRequestedAt=DateTimeOffset.UtcNow,StopError="任务停止未确认：该尝试的资源组句柄丢失",Detail="lost handle"};
+                var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))??new Ledger{BootId=Store.BootId()};
+                ledger.Entries.Add(lostEntry);Store.Save(Store.FilePath("control.json"),ledger);
+                Store.Save(Store.ReceiptPath(lostPlan.Id),new Receipt("Started",liveParent.Id,liveParent.StartTime.ToUniversalTime().ToFileTimeUtc(),null,"已启动进程（不代表任务完成）",DateTimeOffset.UtcNow));
+                var oldMonitor=PinMonitor();oldMonitor.Kill();await oldMonitor.WaitForExitAsync();
+                var blockedStatus=await Ipc.EnsureMonitorAsync();PinMonitor();
+                Assert(!blockedStatus.Ok&&blockedStatus.ReconcileOffered==true,"lost-handle entry did not block launches with reconcile offered");
+                var unconfirmed=await Ipc.SendAsync(new("release-lost-jobs",Guid.NewGuid(),Release:new("Gone","missing confirm",false)));
+                Assert(!unconfirmed.Ok&&!Store.IsTerminal(await Entry(lostPlan)),"unconfirmed operator release was accepted");
+                var whileAlive=await Ipc.SendAsync(new("release-lost-jobs",Guid.NewGuid(),Release:new("Gone","parent still running",true)));
+                Assert(!whileAlive.Ok&&!Store.IsTerminal(await Entry(lostPlan)),"operator release settled an entry whose recorded parent is still alive");
+                liveParent.Kill();await liveParent.WaitForExitAsync();
+                var autoReconcile=await Ipc.SendAsync(new("reconcile",Guid.NewGuid()));
+                Assert(!autoReconcile.Ok&&!Store.IsTerminal(await Entry(lostPlan)),"automatic reconcile settled an unprovable tree without reboot");
+                var released=await Ipc.SendAsync(new("release-lost-jobs",Guid.NewGuid(),Release:new("Gone","已核对父进程与子工具均已退出",true)));
+                Assert(released.Ok&&Store.IsTerminal(await Entry(lostPlan)),"operator release did not settle dead-parent lost-handle entry: "+released.Message);
+                Assert(File.Exists(Store.OperatorReleasePath(lostPlan.Id)),"operator release did not persist operator-release.json before settling");
+                await ManagedTaskStop.StopAsync();
+            });
         }
         finally
         {

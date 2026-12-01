@@ -37,7 +37,7 @@ public sealed class TaskReviewWindow : Window
     private int changeNotificationPending;
     private bool freshnessDirty;
 
-    private readonly TextBlock statusText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.DimGray };
+    private readonly TextBlock statusText = new() { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock runText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock workspaceText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
     private readonly TextBlock baseText = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, FontFamily = new FontFamily("Consolas, Courier New") };
@@ -47,11 +47,11 @@ public sealed class TaskReviewWindow : Window
     private readonly TextBlock diffTitle = new() { FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 4) };
     private readonly TextBox diffBox = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Courier New"), FontSize = 12, Height = 220 };
     private readonly ComboBox profilesCombo = new() { MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 8, 4) };
-    private readonly TextBlock commandPreview = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, FontFamily = new FontFamily("Consolas, Courier New"), Margin = new Thickness(0, 4, 0, 8), Foreground = Brushes.DimGray };
+    private readonly TextBlock commandPreview = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, FontFamily = new FontFamily("Consolas, Courier New"), Margin = new Thickness(0, 4, 0, 8) };
     private readonly StackPanel resultPanel = new();
     private readonly TextBox resultOutput = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas, Courier New"), FontSize = 12, Height = 140, Visibility = Visibility.Collapsed };
     private readonly TextBox commitMessage = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 64, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly TextBlock commitPreview = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 6, 0, 8), Foreground = Brushes.DimGray };
+    private readonly TextBlock commitPreview = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 6, 0, 8) };
     private readonly TextBox prTitle = new() { MinHeight = 32 };
     private readonly TextBox prBody = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 80, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private readonly StackPanel ciPanel = new();
@@ -98,6 +98,9 @@ public sealed class TaskReviewWindow : Window
         AutomationProperties.SetAutomationId(this, "TaskReviewWindow");
         AutomationProperties.SetName(this, "审查改动 " + task.Name);
         statusText.Foreground = (Brush)FindResource("Muted");
+        // Fixed DimGray falls to about 3.2:1 on the dark surface; secondary text follows the theme instead.
+        commandPreview.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        commitPreview.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         prTitle.Text = task.Name;
         prBody.Text = (task.Description.Length > 0 ? task.Description + "\n\n" : "") + "任务尝试：" + run.AttemptId;
         Content = BuildContent();
@@ -819,7 +822,7 @@ public sealed class TaskReviewWindow : Window
         }
         if (snapshot is null) return;
         var appearance = ReviewWindowPolicy.CiAppearance(ciReport, snapshot.HeadSha);
-        var tone = appearance.Green ? new SolidColorBrush(Color.FromRgb(0x1E, 0x7B, 0x34))
+        var tone = appearance.Green ? (Brush)FindResource("StatusOkInk")
             : appearance.Error ? (Brush)FindResource("ErrorInk")
             : appearance.Warning ? (Brush)FindResource("WarningInk")
             : (Brush)FindResource("Muted");

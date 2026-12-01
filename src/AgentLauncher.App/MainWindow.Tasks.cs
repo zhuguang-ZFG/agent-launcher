@@ -385,7 +385,7 @@ public partial class MainWindow
             return;
         }
         if (!await UpdateTasksAsync(book => TaskBookOps.Enqueue(book, id, command, fingerprint), "入队失败")) return;
-        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；普通关闭窗口后队列继续后台执行；「结束任务并退出」才会停止运行并暂停等待项。";
+        QueueStatusText.Text = "已加入队列。点「执行队列」后开始；关闭启动器会停止受管任务并暂停等待项；如需继续，请先选择「后台运行」。";
         if (queueEnabled) await PumpQueueAsync();
     }
 

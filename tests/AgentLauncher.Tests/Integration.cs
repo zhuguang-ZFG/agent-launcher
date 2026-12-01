@@ -539,6 +539,31 @@ else:
                 }
                 finally{try{survivor.Process.Kill();await survivor.Process.WaitForExitAsync();}catch(System.InvalidOperationException){}}
             }
+            var stoppedLostItem=Item("lost-after-stop-intent",["--hold","1"]);
+            const string stoppedLostError="任务停止未确认：Job 句柄丢失";
+            var stoppedLostEntry=new ControlEntry{Plan=stoppedLostItem,Digest=Store.Digest(stoppedLostItem),State="Creating",StopRequestedAt=DateTimeOffset.UtcNow,StopError=stoppedLostError,Detail=stoppedLostError};
+            using(var monitor=(IDisposable)Activator.CreateInstance(type,true)!)
+            {
+                Field("sample").SetValue(monitor,new MemorySnapshot(16*ResourcePolicy.GiB,12*ResourcePolicy.GiB,32*ResourcePolicy.GiB,24*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow));
+                Field("ledger").SetValue(monitor,new Ledger{Entries=[stoppedLostEntry]});
+                Field("ledgerPath").SetValue(monitor,Path.Combine(Store.Root,"reconcile-stop-"+Guid.NewGuid().ToString("N")+".json"));
+                Field("root").SetValue(monitor,new Job(isolatedRoot+"-stop",root:true));
+                var refresh=type.GetMethod("Refresh",flags)??throw new MissingMethodException(type.FullName,"Refresh");
+                refresh.Invoke(monitor,[false]);
+                var status=(Response)(type.GetMethod("Status",flags)??throw new MissingMethodException(type.FullName,"Status")).Invoke(monitor,null)!;
+                Assert(status.ReconcileOffered==true&&!Store.IsTerminal(stoppedLostEntry)&&stoppedLostEntry.StopRequestedAt is not null,"lost Job after durable stop intent hid safe reconciliation or released unknown occupancy");
+                var reconcile=(Response)(type.GetMethod("Handle",flags)??throw new MissingMethodException(type.FullName,"Handle")).Invoke(monitor,[new Request("reconcile",Guid.NewGuid())])!;
+                Assert(!reconcile.Ok&&stoppedLostEntry.State=="Creating"&&stoppedLostEntry.StopRequestedAt is not null&&stoppedLostEntry.StopError==stoppedLostError&&!string.Equals(stoppedLostEntry.Detail,stoppedLostError,StringComparison.Ordinal)&&!Store.IsTerminal(stoppedLostEntry),"explicit reconciliation must refuse a stopped attempt with a missing Job and no tree-exit receipt while retaining its stop intent and occupancy");
+                var previousFailAt=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT");
+                try
+                {
+                    Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT","StopJobProbeAccessDenied");
+                    refresh.Invoke(monitor,[false]);
+                }
+                finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT",previousFailAt);}
+                status=(Response)(type.GetMethod("Status",flags)??throw new MissingMethodException(type.FullName,"Status")).Invoke(monitor,null)!;
+                Assert(status.ReconcileOffered!=true&&status.AdmissionBlockedReason?.Contains("Win32 5")==true&&stoppedLostEntry.State=="Creating"&&stoppedLostEntry.StopRequestedAt is not null&&stoppedLostEntry.StopError==stoppedLostError&&!Store.IsTerminal(stoppedLostEntry),"indeterminate Job probe must keep stop authority and occupancy while withholding reconciliation without terminating refresh: "+(status.AdmissionBlockedReason??"<no blocked reason>"));
+            }
         });
         await Test("R-pool-handle-lost reconcile keeps unprovable pool charged and discloses retention",async()=>{
             var type=System.Reflection.Assembly.LoadFrom(Store.WorkerPath.Replace(".exe",".dll",StringComparison.OrdinalIgnoreCase)).GetType("AgentLauncher.Worker.Monitor",true)!;

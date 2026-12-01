@@ -41,10 +41,12 @@ public partial class MainWindow
             RemoveProjectRow(legacyId);await saveTask;await commandCheckTask;
             check("F04 removing the last inherited project clears its fallback without deleting its folder", config.Draft.Project.Length == 0
                 && !config.Draft.Slots.Any(slot => slot.Enabled) && !config.Draft.Slots.Any(slot => slot.Id == legacyId)
-                && !ReviewFind<TextBlock>(AgentChipPanel).Any(text => text.Text.Contains(directories[0]) || text.Text == Path.GetFileName(directories[0]))
+                && !ReviewFind<TextBlock>(AgentChipPanel).Any(text => text.Text.Contains(directories[0]) || PathLabelFor(text, directories[0]) || text.Text == Path.GetFileName(directories[0]))
                 && Directory.Exists(directories[0]));
             check("F04 removing the last project exposes an enabled undo action", UndoProjectRemovalButton.IsVisible && UndoProjectRemovalButton.IsEnabled
                 && undoRemovals.Count == removalCountBefore + 1);
+            check("F04 the removal notice beside the list names the removed project", ProjectRemovalNotice.IsVisible
+                && ProjectRemovalText.Text == StartPageSurface.RemovalLine(ProjectName(directories[0]), undoRemovals.Count));
             UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await saveTask;await commandCheckTask;
             check("F04 visible undo restores the removed project identity configuration and inherited folder", config.Draft.Slots.SingleOrDefault(slot => slot.Id == legacyId) is { } restored
                 && JsonSerializer.Serialize(restored, Store.Json) == JsonSerializer.Serialize(legacyBefore, Store.Json)
@@ -164,7 +166,7 @@ public partial class MainWindow
             check("ACC-U07 external running projects remain visible beside the editable project list", RunningProjectsSection.IsVisible
                 && RunningProjectsList.Children.Count == 2 && ChooseProjectButton.IsEnabled
                 && RunningProjectsList.Children.OfType<FrameworkElement>().Select(row => row.Tag).OfType<Guid>().ToHashSet().SetEquals(fixturePlans.Select(plan => plan.Id))
-                && directories.All(directory => ReviewFind<TextBlock>(RunningProjectsList).Any(text => text.Text == directory)));
+                && directories.All(directory => ReviewFind<TextBlock>(RunningProjectsList).Any(text => ShowsPath(text, directory))));
 
             var attemptIds = fixturePlans.Select(plan => plan.Id).ToHashSet();
             windowMode = MainWindowMode.StartPage;runningProjectsSignature = "";RunningProjectsList.Children.Clear();ApplyWindowMode();RenderRunningProjects();UpdateLaunch();

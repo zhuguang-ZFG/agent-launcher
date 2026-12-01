@@ -74,7 +74,7 @@ public partial class MainWindow
                 $"本次勾选 {items.Count} 项：\n{names}\n\n"
                 + $"默认仅执行这 {items.Count} 项，并发沿用队列设置 {taskBook?.MaxRunning ?? QueuePolicy.DefaultMaxRunning}；已有 {pending} 个等待项不会由本窗口派发。\n\n"
                 + "选择「整个队列」才会同时执行已有等待项；可在任务队列调整并发。\n"
-                + "普通关闭窗口后队列继续后台执行；「结束任务并退出」才会停止任务并暂停后续派发。\n"
+                + "关闭启动器会停止受管任务并暂停后续派发；如需继续运行，请先选择「后台运行」。\n"
                 + "任务说明需复制到对应终端；程序、参数、目录与资源按当前设置保存。同仓库独立目录仍会创建 worktree。",
                 choices: new() { ["scope"] = [("batch", $"仅本批次 · {items.Count} 项（推荐）"), ("all", $"整个队列 · 新增 {items.Count} 项 + 已有 {pending} 项")] },
                 applyLabel: "确认范围并启动");
