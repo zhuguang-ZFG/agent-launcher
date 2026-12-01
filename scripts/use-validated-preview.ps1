@@ -1,4 +1,4 @@
-param([string]$PackageDirectory = (Join-Path $PSScriptRoot '../artifacts/preview'), [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'), [switch]$CheckOnly)
+param([string]$PackageDirectory = (Join-Path $PSScriptRoot '../artifacts/preview'), [string]$DesktopDirectory = [Environment]::GetFolderPath('Desktop'), [switch]$CheckOnly, [switch]$ReplaceShortcut)
 $ErrorActionPreference = 'Stop'
 function Get-PackageSha256([string]$Path) {
     $stream = [IO.File]::OpenRead($Path)
@@ -40,7 +40,7 @@ $reuseShortcut = $false
 if (Test-Path -LiteralPath $shortcutPath) {
     $existing = [AgentLauncher.Entry.Shortcut]::Read($shortcutPath)
     if ($existing.TargetPath -notmatch 'AgentLauncher|powershell' -and $existing.Arguments -notmatch 'AgentLauncher|Launch.ps1') { throw 'The desktop shortcut has an unexpected target; it was not replaced.' }
-    $reuseShortcut = -not $resuming -and $existing.TargetPath -eq $entry -and $existing.Arguments -eq '' -and $existing.WorkingDirectory -eq $repository
+    $reuseShortcut = -not $ReplaceShortcut -and -not $resuming -and $existing.TargetPath -eq $entry -and $existing.Arguments -eq '' -and $existing.WorkingDirectory -eq $repository
     if (-not $reuseShortcut) {
         $rollbackShortcut = Join-Path $backupRoot ('before-'+[guid]::NewGuid().ToString('N')+'.lnk')
         Copy-Item -LiteralPath $shortcutPath -Destination $rollbackShortcut

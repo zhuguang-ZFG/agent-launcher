@@ -177,22 +177,38 @@ public partial class MainWindow
             case "close-window":
             {
                 var closed=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                Closed+=(_,_)=>closed.TrySetResult();
+                Exception? closeError=null;
+                Closed+=(_,_)=>
+                {
+                    try
+                    {
+                        var stoppedReceipt=Store.Read<Receipt>(Store.ReceiptPath(id));
+                        var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))??throw new IOException("窗口关闭后账本缺失");
+                        var stoppedEntry=ledger.Entries.SingleOrDefault(entry=>entry.Plan.Id==id);
+                        var agentAlive=false;
+                        try
+                        {
+                            using var agent=System.Diagnostics.Process.GetProcessById(receipt.Pid);
+                            agentAlive=!agent.HasExited&&agent.StartTime.ToUniversalTime().ToFileTimeUtc()==receipt.ProcessTime;
+                        }
+                        catch(ArgumentException){}
+                        catch(InvalidOperationException){}
+                        if(!closing||stoppedReceipt?.Phase!="Finished"||stoppedEntry is null||!Store.IsTerminal(stoppedEntry)||agentAlive)
+                            throw new IOException("关闭窗口后未完成受管 Agent 停止并确认退出。");
+                        // OnLastWindowClose shuts down the Dispatcher as soon as OnClosed returns; persist synchronously first.
+                        Store.Save(statePath,new{Stage=stage,Attempt=id,AgentPid=receipt.Pid,WindowCloseStoppedTask=true,State=stoppedEntry.State,Phase=stoppedReceipt.Phase,ExitCode=stoppedReceipt.ExitCode,SameAgentAlive=agentAlive,StartedAt=DateTimeOffset.UtcNow});
+                    }
+                    catch(Exception ex)when(ex is not OutOfMemoryException)
+                    {
+                        closeError=ex;
+                        Store.Save(statePath+".error.json",new{Stage=stage,Error=ex.ToString()});
+                        Environment.ExitCode=1;
+                    }
+                    finally{closed.TrySetResult();}
+                };
                 Close();
                 await closed.Task.WaitAsync(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
-                var stoppedReceipt=Store.Read<Receipt>(Store.ReceiptPath(id));
-                var ledger=Store.Read<Ledger>(Store.FilePath("control.json"))??throw new IOException("窗口关闭后账本缺失");
-                var stoppedEntry=ledger.Entries.SingleOrDefault(entry=>entry.Plan.Id==id);
-                var agentAlive=false;
-                try
-                {
-                    using var agent=System.Diagnostics.Process.GetProcessById(receipt.Pid);
-                    agentAlive=!agent.HasExited&&agent.StartTime.ToUniversalTime().ToFileTimeUtc()==receipt.ProcessTime;
-                }
-                catch(ArgumentException){}
-                if(!closing||stoppedReceipt?.Phase!="Finished"||stoppedEntry is null||!Store.IsTerminal(stoppedEntry)||agentAlive)
-                    throw new IOException("关闭窗口后未完成受管 Agent 停止并确认退出。");
-                Store.Save(statePath,new{Stage=stage,Attempt=id,AgentPid=receipt.Pid,WindowCloseStoppedTask=true,State=stoppedEntry.State,Phase=stoppedReceipt.Phase,ExitCode=stoppedReceipt.ExitCode,SameAgentAlive=agentAlive,StartedAt=DateTimeOffset.UtcNow});
+                if(closeError is not null)throw closeError;
                 return "close-window";
             }
             default: // crash-wait / worker-exit：保持 UI 运行，由外部脚本完成打击动作。

@@ -81,10 +81,11 @@ try {
     $ledger=Get-Content -LiteralPath (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'control.json') -Raw -Encoding UTF8 | ConvertFrom-Json
     $entries=@($ledger.Entries | Where-Object { $_.Plan.Id -eq $closed.Attempt })
     $sameAgentAlive=$false
-    try{$agent=Get-Process -Id $closed.AgentPid -ErrorAction Stop;$sameAgentAlive=-not $agent.HasExited -and $agent.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $receipt.ProcessTime}catch [Microsoft.PowerShell.Commands.ProcessCommandException]{}
+    try{$agent=Get-Process -Id $closed.AgentPid -ErrorAction Stop;$sameAgentAlive=-not $agent.HasExited -and $agent.StartTime.ToUniversalTime().ToFileTimeUtc() -eq $receipt.ProcessTime}catch [Microsoft.PowerShell.Commands.ProcessCommandException]{}catch [System.InvalidOperationException]{}
     $passed=$closed.WindowCloseStoppedTask -eq $true -and $entries.Count -eq 1 -and $entries[0].State -eq 'Settled' -and $receipt.Phase -eq 'Finished' -and -not $sameAgentAlive
-    [ordered]@{Passed=$passed;WindowCloseStoppedTask=$closed.WindowCloseStoppedTask;Attempt=$closed.Attempt;State=$entries[0].State;Phase=$receipt.Phase;ExitCode=$receipt.ExitCode;SameAgentAlive=$sameAgentAlive;AppExitCode=$p.ExitCode} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $root 'artifacts/close-ui.json') -Encoding UTF8
-    if(-not $passed){throw 'Closing the launcher must stop and confirm the managed Agent before exiting'}
+    $closeSummary=[ordered]@{Passed=$passed;WindowCloseStoppedTask=$closed.WindowCloseStoppedTask;Attempt=$closed.Attempt;State=if($entries.Count -gt 0){$entries[0].State}else{$null};Phase=$receipt.Phase;ExitCode=$receipt.ExitCode;SameAgentAlive=$sameAgentAlive;AppExitCode=$p.ExitCode} | ConvertTo-Json -Compress
+    $closeSummary | Set-Content -LiteralPath (Join-Path $root 'artifacts/close-ui.json') -Encoding UTF8
+    if(-not $passed){throw ('Closing the launcher must stop and confirm the managed Agent before exiting: '+$closeSummary)}
   }
   & node --test (Join-Path $root 'tests/prototype.test.cjs')
   if($LASTEXITCODE -ne 0){throw 'Prototype model tests failed'}

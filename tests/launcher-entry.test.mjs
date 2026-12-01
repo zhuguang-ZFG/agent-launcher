@@ -60,7 +60,9 @@ try {
     $folder=$shell.Namespace([IO.Path]::GetDirectoryName($Path))
     $item=$folder.ParseName([IO.Path]::GetFileName($Path))
     $link=$item.GetLink
-    @{Target=$link.Path;Arguments=$link.Arguments;Directory=$link.WorkingDirectory}|ConvertTo-Json
+    $icon=''
+    [void]$link.GetIconLocation([ref]$icon)
+    @{Target=$link.Path;Arguments=$link.Arguments;Directory=$link.WorkingDirectory;Icon=$icon}|ConvertTo-Json
 } finally {
     foreach($instance in @($link,$item,$folder,$shell)){if($null -ne $instance){[void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($instance)}}
 }
@@ -316,3 +318,22 @@ for (const blockRollback of [false, true]) {
         assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
     });
 }
+
+test('R17 -ReplaceShortcut backs up and replaces an already-matching desktop entry with fresh icon', () => {
+    const f = fixture(); const first = f.makePackage('first'); const second = f.makePackage('second');
+    let result = ps(f.select, ['-PackageDirectory', first, '-DesktopDirectory', f.desktop]);
+    assert.equal(result.status, 0, result.stderr);
+    const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+    const originalShortcut = readFileSync(shortcut);
+    result = ps(f.select, ['-PackageDirectory', second, '-DesktopDirectory', f.desktop, '-ReplaceShortcut']);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Desktop entry updated:/);
+    const backupRoot = join(f.workspace, 'artifacts/launcher-entry-backups');
+    const backups = readdirSync(backupRoot).filter(name => name.startsWith('before-') && name.endsWith('.lnk'));
+    assert.equal(backups.length, 1);
+    assert.deepEqual(readFileSync(join(backupRoot, backups[0])), originalShortcut);
+    const read = ps(f.readLink, [shortcut]);
+    assert.equal(read.status, 0, read.stderr);
+    const link = JSON.parse(read.stdout);
+    assert.equal(resolve(link.Icon).toLowerCase(), resolve(join(second, 'AgentLauncher.App.exe')).toLowerCase());
+});
