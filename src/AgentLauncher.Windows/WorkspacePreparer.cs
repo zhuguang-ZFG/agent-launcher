@@ -126,16 +126,18 @@ public sealed class WorkspacePreparer
     }
     private static bool ValidText(string? value)=>!string.IsNullOrWhiteSpace(value)&&!value.Contains('\0');
     private static bool AbsolutePath(string? value)=>ValidText(value)&&Path.IsPathFullyQualified(value!);
+    private static string EffectiveDirectoryMode(Draft draft,Slot slot)=>slot.DirectoryModeOverride??draft.DirectoryMode;
     public async Task<List<LaunchItem>> PrepareAsync(Draft draft,Action<string> progress,Func<string,Task<bool>> confirmHead,CancellationToken ct,IReadOnlyList<WorkspaceIdentity>? activeWorkspaces=null,bool forceIsolated=false,string? expectedWorkspaceKey=null,Configuration? configuration=null)
     {
         var resourceSettings=(draft.Resource??new ResourceSettings()).Copy();
         draft.Validate();
+        var customAgents=configuration?.CustomAgents;
         var active=draft.Slots.Where(s=>s.Enabled).ToArray();if(active.Length==0)throw new IOException("先勾选本次启动项。");
         if(active.Any(slot=>slot.RemoteHostId is not null))throw new IOException(ExecutionSupport.LocalOnlyMessage);
         // A single quick-launch input can demand a worktree even when it is the only item for its workspace.
         // Refuse anything else before the preparation lock or any record exists, so it can never fan out to other slots.
         if(forceIsolated&&active.Length!=1)throw new IOException("强制独立目录一次只能准备一个启动项。");
-        if(forceIsolated&&draft.DirectoryMode!="isolated")throw new IOException("强制独立目录只能用于“独立工作目录”模式。");
+        if(forceIsolated&&EffectiveDirectoryMode(draft,active[0])!="isolated")throw new IOException("强制独立目录只能用于“独立工作目录”模式。");
         if(expectedWorkspaceKey!=null&&active.Length!=1)throw new IOException("核对源工作区身份时一次只能准备一个启动项。");
         Directory.CreateDirectory(Store.Root);
         if(active.Any(s=>s.RequiresDirectory&&string.IsNullOrWhiteSpace(s.Directory)))throw new IOException("通用组合中有需要单独指定的工作目录，请先在对应 Agent 详情中选择文件夹。");
@@ -147,6 +149,8 @@ public sealed class WorkspacePreparer
         {
             ct.ThrowIfCancellationRequested();var cwd=PhysicalDirectory.Resolve(string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory).Path;
             var position=draft.Slots.IndexOf(slot)+1;
+            var displayName=!string.IsNullOrWhiteSpace(slot.CustomName)?slot.CustomName:Agents.Get(slot.AgentId,customAgents).Name;
+            var slotMode=EffectiveDirectoryMode(draft,slot);
             
             // 远程执行：如果槽位配置了远程主机，生成 RemoteExecution spec，跳过本地资源字段
             RemoteExecutionSpec? remoteSpec=null;
@@ -154,7 +158,7 @@ public sealed class WorkspacePreparer
             {
                 var remoteHost=configuration?.RemoteHosts.FirstOrDefault(h=>h.Id==remoteHostId);
                 if(remoteHost==null)throw new IOException($"远程主机未配置（ID：{remoteHostId}），请先在设置中添加。");
-                if(string.IsNullOrWhiteSpace(slot.RemoteDirectory))throw new IOException($"远程槽位「{slot.DisplayName}」未指定远程工作目录。");
+                if(string.IsNullOrWhiteSpace(slot.RemoteDirectory))throw new IOException($"远程槽位「{displayName}」未指定远程工作目录。");
                 if(!remoteHost.Supports(slot.AgentId))throw new IOException($"远程主机「{remoteHost.Name}」不支持 Agent「{slot.AgentId}」（可用：{string.Join(", ",remoteHost.AvailableAgents)}）。");
                 
                 // 远程槽位：不解析本地命令（远程主机上可能没有同名 CLI），只取参数
@@ -188,18 +192,23 @@ public sealed class WorkspacePreparer
                 );
                 
                 // 远程执行：不设置本地资源字段（PlanningBytes/ResourceMode/PoolId），不受本地 Job 限制
-                plans.Add(new(Guid.NewGuid(),batch,position,slot.DisplayName,cwd,PhysicalDirectory.Workspace(cwd),false,resolvedCommand,0,SourceSlotId:slot.Id,AgentId:slot.AgentId,RemoteExecution:remoteSpec));
+                plans.Add(new(Guid.NewGuid(),batch,position,displayName,cwd,PhysicalDirectory.Workspace(cwd),false,resolvedCommand,0,SourceSlotId:slot.Id,AgentId:slot.AgentId,RemoteExecution:remoteSpec));
             }
             else
             {
                 // 本地执行：正常设置资源字段
-                plans.Add(new(Guid.NewGuid(),batch,position,slot.DisplayName,cwd,PhysicalDirectory.Workspace(cwd),draft.DirectoryMode=="shared",Commands.Resolve(slot.AgentId,slot.Current),effectiveResource.JobMemoryLimit,PlanningBytes:effectiveResource.PlanningBytes,ResourceMode:effectiveResource.Mode,SourceSlotId:slot.Id,AgentId:slot.AgentId,PoolId:poolId));
+                plans.Add(new(Guid.NewGuid(),batch,position,displayName,cwd,PhysicalDirectory.Workspace(cwd),slotMode=="shared",Commands.Resolve(slot.AgentId,slot.Current,customAgents),effectiveResource.JobMemoryLimit,PlanningBytes:effectiveResource.PlanningBytes,ResourceMode:effectiveResource.Mode,SourceSlotId:slot.Id,AgentId:slot.AgentId,PoolId:poolId));
             }
+        }
+        foreach(var workspaceGroup in plans.GroupBy(p=>p.Workspace.Key).Where(g=>g.Count()>1))
+        {
+            var groupModes=workspaceGroup.Select(p=>EffectiveDirectoryMode(draft,draft.Slots[p.Position-1])).Distinct(StringComparer.Ordinal).ToArray();
+            if(groupModes.Length>1)throw new IOException("同一项目的多个 Agent 目录方式不一致，请统一选择共用文件夹或独立 worktree。");
         }
         // The enqueue-time source identity can go stale if the project directory is replaced; refuse before any preparation/Git write.
         if(expectedWorkspaceKey!=null&&!StringComparer.Ordinal.Equals(expectedWorkspaceKey,plans[0].Workspace.Key))throw new IOException("源工作区物理身份与进入队列时不一致，已停止准备；请重新确认项目目录。");
         var defaultRoot=Store.FilePath("worktrees");var worktreeRoot=defaultRoot;var nondefaultRoot=false;
-        var isolatedGroups=plans.GroupBy(p=>p.Workspace.Key).Where(g=>(g.Count()>1||forceIsolated)&&draft.DirectoryMode=="isolated").ToArray();
+        var isolatedGroups=plans.GroupBy(p=>p.Workspace.Key).Where(g=>(g.Count()>1||forceIsolated)&&EffectiveDirectoryMode(draft,draft.Slots[g.First().Position-1])=="isolated").ToArray();
         if(isolatedGroups.Length>0)
         {
             var physicalDefault=Directory.Exists(defaultRoot)?PhysicalDirectory.Resolve(defaultRoot):null;
@@ -230,27 +239,28 @@ public sealed class WorkspacePreparer
             if(record.Digest!=digest)throw new IOException("准备记录摘要不符，禁止重放。");
             if(!StructurallyValid(record,plans))throw new IOException($"准备记录损坏，禁止重放：{preparationPath}");
             // Reject batch target collisions and changed prepared-directory identities before the repair/baseline/completed writes below.
-            EnsureBatchTargetsDistinct(plans,record.Original[0].BatchId,worktreeRoot,draft.DirectoryMode,activeWorkspaces,forceIsolated);
-            EnsureExistingTargetsStable(record,worktreeRoot,record.Original[0].BatchId,draft.DirectoryMode,forceIsolated);
+            EnsureBatchTargetsDistinct(draft,plans,record.Original[0].BatchId,worktreeRoot,activeWorkspaces,forceIsolated);
+            EnsureExistingTargetsStable(draft,record,worktreeRoot,record.Original[0].BatchId,forceIsolated);
             var repaired=false;
             // The draft digest still matches, so slot order is authoritative; keep worktree mapping but re-resolve commands so shim/entry updates are honored.
             for(var i=0;i<record.Original.Count;i++)
             {
                 var plan=record.Original[i];var slot=draft.Slots[plan.Position-1];
                 // 远程计划：命令来自远端 Agent 名与参数，不做本地命令解析（本机可能没有该 CLI）
-                var fresh=plan.RemoteExecution is null?Commands.Resolve(slot.AgentId,slot.Current):new CommandSpec(slot.AgentId,slot.Current.Arguments,"remote");
+                var fresh=plan.RemoteExecution is null?Commands.Resolve(slot.AgentId,slot.Current,customAgents):new CommandSpec(slot.AgentId,slot.Current.Arguments,"remote");
                 if(plan.Command.Executable!=fresh.Executable||!plan.Command.Arguments.SequenceEqual(fresh.Arguments)||plan.Command.Adapter!=fresh.Adapter||plan.SourceSlotId!=slot.Id||plan.AgentId!=slot.AgentId){record.Original[i]=plan with{Command=fresh,SourceSlotId=slot.Id,AgentId=slot.AgentId};repaired=true;}
             }
             foreach(var id in record.Completed.Keys.ToArray()){var mapped=record.Original.Single(p=>p.Id==id);var completed=record.Completed[id];if(completed.Command.Executable!=mapped.Command.Executable||!completed.Command.Arguments.SequenceEqual(mapped.Command.Arguments)||completed.Command.Adapter!=mapped.Command.Adapter||completed.SourceSlotId!=mapped.SourceSlotId||completed.AgentId!=mapped.AgentId){record.Completed[id]=completed with{Command=mapped.Command,SourceSlotId=mapped.SourceSlotId,AgentId=mapped.AgentId};repaired=true;}}
             if(record.SchemaVersion!=1||repaired){record.SchemaVersion=1;Store.Save(preparationPath,record);}
             effective=record.Original.Select(p=>record.Completed.GetValueOrDefault(p.Id)??p).ToList();
         }
-        if(record==null){EnsureBatchTargetsDistinct(plans,batch,worktreeRoot,draft.DirectoryMode,activeWorkspaces,forceIsolated);record=new(){SchemaVersion=1,Digest=digest,Original=plans};Store.Save(preparationPath,record);}
+        if(record==null){EnsureBatchTargetsDistinct(draft,plans,batch,worktreeRoot,activeWorkspaces,forceIsolated);record=new(){SchemaVersion=1,Digest=digest,Original=plans};Store.Save(preparationPath,record);}
         plans=effective??record.Original.ToList();batch=record.Original[0].BatchId;
         foreach(var group in record.Original.GroupBy(p=>p.Workspace.Key).Where(g=>g.Count()>1||forceIsolated).ToArray())
         {
-            if(draft.DirectoryMode=="shared")continue;
-            if(draft.DirectoryMode=="prepared")throw new IOException("已有目录必须分别指向不同工作目录，请在各项参数中设置目录。");
+            var groupMode=EffectiveDirectoryMode(draft,draft.Slots[group.First().Position-1]);
+            if(groupMode=="shared")continue;
+            if(groupMode=="prepared")throw new IOException("已有目录必须分别指向不同工作目录，请在各项参数中设置目录。");
             if(git.Length==0)throw new IOException("未找到 Git，不能创建独立工作目录。");
             var root=group.First().Workspace.Path;
             if(!Directory.Exists(Path.Combine(root,".git"))&&!File.Exists(Path.Combine(root,".git")))throw new IOException(forceIsolated?"强制独立目录需要 Git 仓库，或改用共享目录。":"同目录多 Agent 需要 Git worktree，或明确选择共享目录。");
@@ -310,10 +320,11 @@ public sealed class WorkspacePreparer
         }).ToList();
 
     }
-    private static void EnsureBatchTargetsDistinct(IReadOnlyList<LaunchItem> plans,Guid batch,string worktreeRoot,string mode,IReadOnlyList<WorkspaceIdentity>? activeWorkspaces,bool forceIsolated=false)
+    private static void EnsureBatchTargetsDistinct(Draft draft,IReadOnlyList<LaunchItem> plans,Guid batch,string worktreeRoot,IReadOnlyList<WorkspaceIdentity>? activeWorkspaces,bool forceIsolated=false)
     {
-        if(mode!="isolated")return;
-        var isolated=plans.GroupBy(p=>p.Workspace.Key).Where(g=>g.Count()>1||forceIsolated).SelectMany(g=>g).Select(p=>p.Id).ToHashSet();
+        var isolated=plans.GroupBy(p=>p.Workspace.Key)
+            .Where(g=>(g.Count()>1||forceIsolated)&&EffectiveDirectoryMode(draft,draft.Slots[g.First().Position-1])=="isolated")
+            .SelectMany(g=>g).Select(p=>p.Id).ToHashSet();
         // Direct slots never write a worktree, so only isolated targets can mutate disk before the monitor's reserve check.
         if(isolated.Count==0)return;
         // Compare the eventual prepared workspace (actual worktree target), never the destination root: a direct sibling under that root may be valid.
@@ -342,10 +353,9 @@ public sealed class WorkspacePreparer
             }
         }
     }
-    private static void EnsureExistingTargetsStable(PreparationRecord record,string worktreeRoot,Guid batch,string mode,bool forceIsolated=false)
+    private static void EnsureExistingTargetsStable(Draft draft,PreparationRecord record,string worktreeRoot,Guid batch,bool forceIsolated=false)
     {
-        if(mode!="isolated")return;
-        foreach(var group in record.Original.GroupBy(p=>p.Workspace.Key).Where(g=>g.Count()>1||forceIsolated))
+        foreach(var group in record.Original.GroupBy(p=>p.Workspace.Key).Where(g=>(g.Count()>1||forceIsolated)&&EffectiveDirectoryMode(draft,draft.Slots[g.First().Position-1])=="isolated"))
         {
             var root=group.First().Workspace.Path;var baseline=record.Baselines.GetValueOrDefault(group.Key);
             foreach(var plan in group)

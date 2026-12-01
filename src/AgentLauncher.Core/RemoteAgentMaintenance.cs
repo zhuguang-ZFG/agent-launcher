@@ -17,7 +17,7 @@ public static class RemoteAgentMaintenance
 
     // 远程主机上的 agent CLI 命令名（与 SshRunnerBackend.Create 的 AgentType 键一致）。
     public static string CatalogId(string id)=>id=="qodercli"?"qoder":id;
-    public static string? AgentCommand(string agentType)=>Agents.IsSupported(agentType)?Agents.Get(agentType).Command:null;
+    public static string? AgentCommand(string agentType)=>Agents.IsSupported(agentType)&&Agents.Get(agentType).Command is {Length:>0} cmd?cmd:null;
 
     public static string? VersionCommandFor(string agentType)=>AgentCommand(agentType) is {} command?command+" --version":null;
 

@@ -10,7 +10,7 @@ internal static class ResourcePolicyChecks
         Test("ACC-P02 v1 four-slot config disables memory limits and keeps user fields", () =>
         {
             var raw = """
-            {"SchemaVersion":1,"Draft":{"SchemaVersion":1,"Revision":3,"Project":"","DirectoryMode":"isolated","Layout":"vertical","Slots":[{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1","Enabled":true,"AgentId":"pi","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2","Enabled":false,"AgentId":"codex","Directory":"D:\\proj\\keep","Note":"keep","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3","Enabled":false,"AgentId":"pi","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4","Enabled":false,"AgentId":"hermes","Directory":"","Note":"","Profiles":{}}]}}
+            {"SchemaVersion":1,"Draft":{"SchemaVersion":1,"Revision":3,"Project":"","DirectoryMode":"isolated","Layout":"vertical","Slots":[{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1","Enabled":true,"AgentId":"hermes","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2","Enabled":false,"AgentId":"codex","Directory":"D:\\proj\\keep","Note":"keep","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3","Enabled":false,"AgentId":"pi","Directory":"","Note":"","Profiles":{}},{"Id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4","Enabled":false,"AgentId":"hermes","Directory":"","Note":"","Profiles":{}}]}}
             """;
             var path = Path.Combine(temp, "legacy-v1.json");
             File.WriteAllText(path, raw);
@@ -21,7 +21,7 @@ internal static class ResourcePolicyChecks
             if (accepted.Draft.SchemaVersion != ConfigurationCompatibility.CurrentSchemaVersion) throw new Exception("draft schema not upgraded");
             if (accepted.Draft.Slots.Count != 4) throw new Exception("slot count changed");
             if (accepted.Draft.Slots[1].Directory != @"D:\proj\keep" || accepted.Draft.Slots[1].Note != "keep") throw new Exception("user fields rewritten");
-            if (accepted.Draft.Slots[1].AgentId != "codex" || accepted.Draft.Slots[0].Enabled || accepted.Draft.Slots[0].AgentId != "pi") throw new Exception("retired slot was not disabled safely");
+            if (accepted.Draft.Slots[1].AgentId != "codex" || accepted.Draft.Slots[0].Enabled || accepted.Draft.Slots[0].AgentId != "hermes") throw new Exception("retired slot was not disabled safely");
             if (accepted.Draft.Resource.Mode != ResourcePolicy.UnlimitedMode) throw new Exception("memory limits remained enabled");
             if (accepted.Draft.Resource.JobMemoryLimit != ResourcePolicy.DefaultJobMemoryLimit) throw new Exception("job cap default lost");
             if (accepted.Draft.Resource.PlanningBytes != ResourcePolicy.DefaultPlanningBytes) throw new Exception("planning default lost");
@@ -682,7 +682,7 @@ internal static class ResourcePolicyChecks
             catch (InvalidDataException) { rejected = true; }
             if (!rejected) throw new Exception("agent plan without AgentId was accepted");
             rejected = false;
-            try { ResourcePolicy.ValidateLaunchItem(Item("retired-agent", []) with { AgentId = "pi" }, policy, total); }
+            try { ResourcePolicy.ValidateLaunchItem(Item("retired-agent", []) with { AgentId = "hermes" }, policy, total); }
             catch (InvalidDataException) { rejected = true; }
             if (!rejected) throw new Exception("retired Agent launch was accepted");
             var git = Item("git", []) with { Kind = "git", Budget = ResourcePolicy.GitJobMemoryLimit, PlanningBytes = ResourcePolicy.DefaultGitPlanningBytes };
@@ -694,7 +694,7 @@ internal static class ResourcePolicyChecks
             };
             ResourcePolicy.ValidateLaunchItem(remote, policy, total);
             string? remoteTypeError = null;
-            try { ResourcePolicy.ValidateLaunchItem(remote with { RemoteExecution = remote.RemoteExecution! with { AgentType = "pi" } }, policy, total); }
+            try { ResourcePolicy.ValidateLaunchItem(remote with { RemoteExecution = remote.RemoteExecution! with { AgentType = "hermes" } }, policy, total); }
             catch (InvalidDataException e) { remoteTypeError = e.Message; }
             if (remoteTypeError != "Agent 类型已移除，请选择当前受支持的本机 Agent。") throw new Exception("retired remote Agent type did not hit its own guard: " + remoteTypeError);
             string? mismatchError = null;

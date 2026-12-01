@@ -78,6 +78,14 @@ public static class ConfigurationCompatibility
         Upgrade(config.Draft);
         if (config.LastEdited != null) Upgrade(config.LastEdited);
         if (config.Templates != null) foreach (var template in config.Templates.Values) Upgrade(template);
+        config.CustomAgents ??= [];
+        foreach (var custom in config.CustomAgents)
+        {
+            if (custom is null) throw new InvalidDataException("配置版本或结构不支持，未修改原配置。");
+            custom.Validate();
+        }
+        if (config.CustomAgents.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != config.CustomAgents.Count)
+            throw new InvalidDataException("自定义 Agent 模板标识重复，未修改原配置。");
         config.SchemaVersion = CurrentSchemaVersion;
         config.Draft.Validate();
         config.LastEdited?.Validate();
