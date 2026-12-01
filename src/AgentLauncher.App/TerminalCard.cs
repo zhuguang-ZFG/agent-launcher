@@ -16,6 +16,13 @@ public sealed class TerminalCard : FrameworkElement
     public const double CellWidth = 8;
     public const double CellHeight = 18;
     public const double FontSize = 13;
+    public const int MinZoomPercent = 75;
+    public const int MaxZoomPercent = 200;
+
+    public int ZoomPercent { get; private set; } = 100;
+    public double CurrentFontSize => Math.Round(FontSize * ZoomPercent / 100.0, 2);
+    public double CurrentCellWidth => ZoomPercent == 100 ? CellWidth : Math.Max(5.0, Math.Round(CellWidth * ZoomPercent / 100.0, 1));
+    public double CurrentCellHeight => ZoomPercent == 100 ? CellHeight : Math.Max(12.0, Math.Round(CellHeight * ZoomPercent / 100.0, 1));
 
     // SGR 30-37 / 90-97 的 16 色；索引 1 是红色。画格子只用这张表或扩展色缓存，不画整行纯文本。
     private static readonly Brush[] Palette =
@@ -88,6 +95,9 @@ public sealed class TerminalCard : FrameworkElement
     public event Action? SearchRequested;
     public event Action<int>? NavigateTab;
     public event Action<string>? OpenUrlRequested;
+    public event Action? ZoomChanged;
+    public event Action? AttentionSignaled;
+    public event Action? UserInteracted;
 
     public TerminalCard()
     {
@@ -122,11 +132,37 @@ public sealed class TerminalCard : FrameworkElement
             ReturnToLive(); if (restore) RequestRead(top, search);
         }
         else if (page is not null && page.TopLine < FirstLine) RequestRead(FirstLine);
+        if (previous is not null && snapshot.BellCount > previous.BellCount && snapshot.ExitCode is null)
+            AttentionSignaled?.Invoke();
         if (IsKeyboardFocused) UpdateImeWindowPosition();
         ViewportChanged?.Invoke();
         InvalidateMeasure();
         InvalidateVisual();
         return true;
+    }
+
+    public void SetZoomPercent(int percent)
+    {
+        var clamped = Math.Clamp(percent, MinZoomPercent, MaxZoomPercent);
+        if (clamped == ZoomPercent) return;
+        ZoomPercent = clamped;
+        glyphs.Clear();
+        InvalidateMeasure();
+        InvalidateVisual();
+        if (IsKeyboardFocused) UpdateImeWindowPosition();
+        ViewportChanged?.Invoke();
+        ZoomChanged?.Invoke();
+    }
+
+    public void AdjustZoom(int deltaPercent) => SetZoomPercent(ZoomPercent + deltaPercent);
+    public void ResetZoom() => SetZoomPercent(100);
+
+    public void ClearScreen()
+    {
+        ReturnToLive();
+        ClearSelection();
+        UserInteracted?.Invoke();
+        Input?.Invoke([0x0C]);
     }
 
     public bool ShowReadback(TerminalReadback readback)
@@ -244,15 +280,17 @@ public sealed class TerminalCard : FrameworkElement
     protected override Size MeasureOverride(Size availableSize)
     {
         var snapshot = Applied;
-        if (snapshot is null) return new Size(CellWidth * 80, CellHeight * 4);
-        return new Size(CellWidth * snapshot.Columns, CellHeight * snapshot.Rows);
+        var cw = CurrentCellWidth; var ch = CurrentCellHeight;
+        if (snapshot is null) return new Size(cw * 80, ch * 4);
+        return new Size(cw * snapshot.Columns, ch * snapshot.Rows);
     }
 
     protected override void OnRender(DrawingContext drawing)
     {
         var snapshot = Applied;
-        var width = ActualWidth > 0 ? ActualWidth : CellWidth * 80;
-        var height = ActualHeight > 0 ? ActualHeight : CellHeight * 4;
+        var cw = CurrentCellWidth; var ch = CurrentCellHeight; var fs = CurrentFontSize;
+        var width = ActualWidth > 0 ? ActualWidth : cw * 80;
+        var height = ActualHeight > 0 ? ActualHeight : ch * 4;
         drawing.DrawRectangle(Background, null, new Rect(0, 0, width, height));
         if (snapshot is null) return;
         var pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
@@ -283,7 +321,7 @@ public sealed class TerminalCard : FrameworkElement
                 }
                 var span = Math.Max(1, run);
                 var (fgBrush, bgBrush) = ResolveCellBrushes(cell);
-                var origin = new Rect(column * CellWidth, row * CellHeight, span * CellWidth, CellHeight);
+                var origin = new Rect(column * cw, row * ch, span * cw, ch);
                 if (bgBrush is not null) drawing.DrawRectangle(bgBrush, null, origin);
                 for (var offset = 0; offset < run; offset++)
                 {
@@ -294,17 +332,17 @@ public sealed class TerminalCard : FrameworkElement
                     {
                         if (glyphs.Count >= MaximumCachedGlyphs) glyphs.Clear();
                         var formatted = new FormattedText(char.ConvertFromUtf32(next.Codepoint), culture, FlowDirection.LeftToRight,
-                            next.Bold ? BoldFace : Regular, FontSize, fgBrush, pixelsPerDip);
+                            next.Bold ? BoldFace : Regular, fs, fgBrush, pixelsPerDip);
                         glyph = new DrawingGroup();
                         using (var context = glyph.Open()) context.DrawText(formatted, new Point());
                         glyph.Freeze(); glyphs.Add(key, glyph);
                     }
-                    drawing.PushTransform(new TranslateTransform((column + offset) * CellWidth, row * CellHeight));
+                    drawing.PushTransform(new TranslateTransform((column + offset) * cw, row * ch));
                     drawing.DrawDrawing(glyph);
                     drawing.Pop();
                 }
                 if (cell.HasStyle(TerminalStyle.Underline))
-                    drawing.DrawRectangle(fgBrush, null, new Rect(column * CellWidth, row * CellHeight + CellHeight - 2, span * CellWidth, 1.2));
+                    drawing.DrawRectangle(fgBrush, null, new Rect(column * cw, row * ch + ch - 2, span * cw, 1.2));
                 column += span;
             }
         }
@@ -315,14 +353,14 @@ public sealed class TerminalCard : FrameworkElement
                 var left = Math.Max(urlStart, row * columns) - row * columns;
                 var right = Math.Min(urlEnd, (row + 1) * columns) - row * columns;
                 if (right > left)
-                    drawing.DrawRectangle(HoveredUrlBrush, null, new Rect(left * CellWidth, row * CellHeight + CellHeight - 2, (right - left) * CellWidth, 1.4));
+                    drawing.DrawRectangle(HoveredUrlBrush, null, new Rect(left * cw, row * ch + ch - 2, (right - left) * cw, 1.4));
             }
         }
         if (page is { MatchLine: >= 0, MatchColumn: >= 0 } match)
         {
             var row = match.MatchLine - match.TopLine;
             if (row >= 0 && row < rows) drawing.DrawRectangle(MatchHighlightBrush, null,
-                new Rect(match.MatchColumn * CellWidth, row * CellHeight, Math.Min(match.MatchLength, columns - Math.Min(columns, match.MatchColumn)) * CellWidth, CellHeight));
+                new Rect(match.MatchColumn * cw, row * ch, Math.Min(match.MatchLength, columns - Math.Min(columns, match.MatchColumn)) * cw, ch));
         }
         if (HasSelection)
         {
@@ -330,23 +368,23 @@ public sealed class TerminalCard : FrameworkElement
             for (var row = start / columns; row <= (end - 1) / columns; row++)
             {
                 var left = Math.Max(start, row * columns) - row * columns; var right = Math.Min(end, (row + 1) * columns) - row * columns;
-                drawing.DrawRectangle(SelectionHighlightBrush, null, new Rect(left * CellWidth, row * CellHeight, (right - left) * CellWidth, CellHeight));
+                drawing.DrawRectangle(SelectionHighlightBrush, null, new Rect(left * cw, row * ch, (right - left) * cw, ch));
             }
         }
         if (snapshot.CursorVisible && !IsReadingHistory && selectedCells is null)
         {
-            var cursor = new Rect(snapshot.CursorColumn * CellWidth, snapshot.CursorRow * CellHeight, CellWidth, CellHeight);
+            var cursor = new Rect(snapshot.CursorColumn * cw, snapshot.CursorRow * ch, cw, ch);
             drawing.DrawRectangle(null, new Pen(CursorBrush, 1), cursor);
         }
         if (!string.IsNullOrEmpty(imeCompositionText) && !IsReadingHistory)
         {
-            var formatted = new FormattedText(imeCompositionText, culture, FlowDirection.LeftToRight, Regular, FontSize, Palette[15], pixelsPerDip);
-            var x = Math.Clamp(snapshot.CursorColumn * CellWidth, 0, Math.Max(0, width - formatted.Width - 4));
-            var y = Math.Clamp(snapshot.CursorRow * CellHeight, 0, Math.Max(0, height - CellHeight));
-            var boxWidth = Math.Max(CellWidth, formatted.Width + 4);
-            drawing.DrawRectangle(ImeSurfaceBrush, null, new Rect(x, y, boxWidth, CellHeight));
+            var formatted = new FormattedText(imeCompositionText, culture, FlowDirection.LeftToRight, Regular, fs, Palette[15], pixelsPerDip);
+            var x = Math.Clamp(snapshot.CursorColumn * cw, 0, Math.Max(0, width - formatted.Width - 4));
+            var y = Math.Clamp(snapshot.CursorRow * ch, 0, Math.Max(0, height - ch));
+            var boxWidth = Math.Max(cw, formatted.Width + 4);
+            drawing.DrawRectangle(ImeSurfaceBrush, null, new Rect(x, y, boxWidth, ch));
             drawing.DrawText(formatted, new Point(x + 2, y));
-            drawing.DrawRectangle(ImeUnderlineBrush, null, new Rect(x, y + CellHeight - 2, boxWidth, 1.5));
+            drawing.DrawRectangle(ImeUnderlineBrush, null, new Rect(x, y + ch - 2, boxWidth, 1.5));
         }
     }
 
@@ -360,6 +398,9 @@ public sealed class TerminalCard : FrameworkElement
         if (ctrl && !alt)
         {
             if (key == Key.Tab) { NavigateTab?.Invoke(shift ? -1 : 1); return true; }
+            if (key is Key.OemPlus or Key.Add) { AdjustZoom(10); return true; }
+            if (key is Key.OemMinus or Key.Subtract) { AdjustZoom(-10); return true; }
+            if (key is Key.D0 or Key.NumPad0 && !shift) { ResetZoom(); return true; }
             if (key == Key.F && !shift) { SearchRequested?.Invoke(); return true; }
             if (key == Key.V) { PasteRequested?.Invoke(); return true; }
             if (key == Key.Insert && !shift) { CopyRequested?.Invoke(); return true; }
@@ -392,6 +433,7 @@ public sealed class TerminalCard : FrameworkElement
             bytes = [(byte)(1 + (int)key - (int)Key.A)];
         if (bytes is null) return false;
         ReturnToLive();
+        UserInteracted?.Invoke();
         Input?.Invoke(bytes);
         return true;
     }
@@ -426,6 +468,7 @@ public sealed class TerminalCard : FrameworkElement
         if (sanitized is null || sanitized.Length == 0) { e.Handled = true; return; }
         e.Handled = true;
         ReturnToLive();
+        UserInteracted?.Invoke();
         Input?.Invoke(sanitized);
     }
 
@@ -469,8 +512,8 @@ public sealed class TerminalCard : FrameworkElement
     {
         var cells = DisplayCells;
         if (cells.Length == 0 || DisplayColumns <= 0) { ClearHoveredUrl(); return; }
-        var col = (int)(position.X / CellWidth);
-        var row = (int)(position.Y / CellHeight);
+        var col = (int)(position.X / CurrentCellWidth);
+        var row = (int)(position.Y / CurrentCellHeight);
         if (col < 0 || col >= DisplayColumns || row < 0 || row >= DisplayRows) { ClearHoveredUrl(); return; }
         var found = TerminalText.FindUrlAt(cells, DisplayColumns, row * DisplayColumns + col);
         var newUrl = found?.Url;
@@ -498,6 +541,11 @@ public sealed class TerminalCard : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         e.Handled = true;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+        {
+            AdjustZoom(e.Delta > 0 ? 10 : -10);
+            return;
+        }
         if (ShouldForwardMouseToPty(Keyboard.Modifiers))
         {
             var button = e.Delta > 0 ? TerminalMouseButton.WheelUp : TerminalMouseButton.WheelDown;
@@ -507,21 +555,21 @@ public sealed class TerminalCard : FrameworkElement
         ScrollLines(e.Delta > 0 ? -3 : 3);
     }
 
-    private int CellBoundary(Point position) => Math.Clamp((int)(position.Y / CellHeight), 0, DisplayRows - 1) * DisplayColumns + Math.Clamp((int)Math.Round(position.X / CellWidth), 0, DisplayColumns);
+    private int CellBoundary(Point position) => Math.Clamp((int)(position.Y / CurrentCellHeight), 0, DisplayRows - 1) * DisplayColumns + Math.Clamp((int)Math.Round(position.X / CurrentCellWidth), 0, DisplayColumns);
 
     private int CellIndexAt(Point position)
     {
         var cells = DisplayCells;
         if (cells.Length == 0) return 0;
-        var row = Math.Clamp((int)(position.Y / CellHeight), 0, Math.Max(0, DisplayRows - 1));
-        var col = Math.Clamp((int)(position.X / CellWidth), 0, Math.Max(0, DisplayColumns - 1));
+        var row = Math.Clamp((int)(position.Y / CurrentCellHeight), 0, Math.Max(0, DisplayRows - 1));
+        var col = Math.Clamp((int)(position.X / CurrentCellWidth), 0, Math.Max(0, DisplayColumns - 1));
         return Math.Clamp(row * DisplayColumns + col, 0, cells.Length - 1);
     }
 
     private (int Column1Based, int Row1Based) MouseGridCell1Based(Point position)
     {
-        var col = Math.Clamp((int)(position.X / CellWidth) + 1, 1, Math.Max(1, DisplayColumns));
-        var row = Math.Clamp((int)(position.Y / CellHeight) + 1, 1, Math.Max(1, DisplayRows));
+        var col = Math.Clamp((int)(position.X / CurrentCellWidth) + 1, 1, Math.Max(1, DisplayColumns));
+        var row = Math.Clamp((int)(position.Y / CurrentCellHeight) + 1, 1, Math.Max(1, DisplayRows));
         return (col, row);
     }
 
@@ -533,6 +581,7 @@ public sealed class TerminalCard : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         Focus();
+        UserInteracted?.Invoke();
         var position = e.GetPosition(this);
         UpdateHoveredUrl(position);
         if (Keyboard.Modifiers == ModifierKeys.Control && HoveredUrl is { } url && !ShouldForwardMouseToPty(Keyboard.Modifiers))
@@ -699,6 +748,7 @@ public sealed class TerminalCard : FrameworkElement
         if (sanitized is null) { RejectedPaste = TerminalInput.MultilinePasteRejected; return false; }
         RejectedPaste = null;
         ReturnToLive();
+        UserInteracted?.Invoke();
         if (sanitized.Length > 0) Input?.Invoke(sanitized);
         return true;
     }
@@ -708,11 +758,12 @@ public sealed class TerminalCard : FrameworkElement
         try
         {
             if (Applied is not { } snapshot || PresentationSource.FromVisual(this) is not HwndSource source || source.Handle == IntPtr.Zero || source.RootVisual is null) return;
-            var cursorDip = new Point(snapshot.CursorColumn * CellWidth, snapshot.CursorRow * CellHeight);
+            var cw = CurrentCellWidth; var ch = CurrentCellHeight;
+            var cursorDip = new Point(snapshot.CursorColumn * cw, snapshot.CursorRow * ch);
             var windowDip = TransformToAncestor(source.RootVisual).Transform(cursorDip);
             var transform = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
             var topLeftPx = transform.Transform(windowDip);
-            var bottomRightPx = transform.Transform(new Point(windowDip.X + CellWidth, windowDip.Y + CellHeight));
+            var bottomRightPx = transform.Transform(new Point(windowDip.X + cw, windowDip.Y + ch));
 
             var himc = ImmGetContext(source.Handle);
             if (himc == IntPtr.Zero) return;
