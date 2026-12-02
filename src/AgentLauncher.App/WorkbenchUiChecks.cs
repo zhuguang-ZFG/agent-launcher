@@ -843,6 +843,77 @@ public partial class MainWindow
             var slashSlot = new Slot { Id = Guid.NewGuid(), AgentId = "slash", Directory = slashRoot + System.IO.Path.DirectorySeparatorChar };
             check("matching directory with a trailing slash cannot replace a different source",
                 FindExitedWorkbenchPane(slashSlot) is null);
+
+            ResetWorkbenchForChecks();
+            var adProject = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Store.Root, "ad-ui-proj")).FullName;
+            var adSlot = new Slot { Enabled = true, AgentId = "codex", Directory = adProject };
+            config = new Configuration { EmbeddedTerminal = true, Draft = new Draft { Project = "", Slots = [adSlot] } };
+            var customTpl = CustomAgentTemplate.Create("MyCustomCLI", Environment.ProcessPath!, ["--fast"]);
+            config.CustomAgents.Add(customTpl);
+            ApplyWindowMode();
+            Render();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("AD05 start page terminal pill and custom agent button keep TabIndex after Settings and surface custom template in choices",
+                TerminalModePill.Visibility == Visibility.Visible
+                && CustomAgentTemplatesButton.Visibility == Visibility.Visible
+                && KeyboardNavigation.GetTabIndex(TerminalModePill) > KeyboardNavigation.GetTabIndex(StartPageSettingsButton)
+                && KeyboardNavigation.GetTabIndex(CustomAgentTemplatesButton) > KeyboardNavigation.GetTabIndex(StartPageSettingsButton)
+                && ChoicesForSlot(adSlot).Any(choice => choice.Id == customTpl.Id && choice.Name == "MyCustomCLI"));
+            ToggleTerminalModePill();
+            check("AD05 clicking terminal mode pill flips EmbeddedTerminal cleanly", !config.EmbeddedTerminal);
+            ToggleTerminalModePill();
+            check("AD05 clicking terminal mode pill restores EmbeddedTerminal", config.EmbeddedTerminal);
+
+            var addedSibling = AddProjectSiblingAgentCore(adSlot.Id, "kimi", "shared");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("AD06 adding sibling agent on same project sets DirectoryModeOverride and renders calm mode tag",
+                addedSibling
+                && config.Draft.Slots.Count == 2
+                && config.Draft.Slots.All(s => s.DirectoryModeOverride == "shared")
+                && ReviewFind<TextBlock>(AgentChipPanel).Any(t => t.Text.Contains("共用文件夹", StringComparison.Ordinal)));
+            ToggleProjectDirectoryMode(adSlot.Id);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("AD06 toggling project directory mode updates all siblings to isolated worktree",
+                config.Draft.Slots.All(s => s.DirectoryModeOverride == "isolated")
+                && ReviewFind<TextBlock>(AgentChipPanel).Any(t => t.Text.Contains("独立 worktree", StringComparison.Ordinal)));
+
+            ResetWorkbenchForChecks();
+            var wtFocusDir = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Store.Root, "ad-wt-pane")).FullName;
+            var attnPlanA = FakePlan(1, "主窗格甲") with { Cwd = adProject };
+            var attnPlanB = FakePlan(2, "待批窗格乙") with { Cwd = wtFocusDir };
+            EnterWorkbench([attnPlanA, attnPlanB]);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            var paneA = workbenchPanes.Single(p => p.Id == attnPlanA.Id);
+            var paneB = workbenchPanes.Single(p => p.Id == attnPlanB.Id);
+            FocusWorkbenchPane(paneB);
+            var (shellCmd, shellCwd) = ResolveCompanionShellSpec();
+            OpenPaneMenu(paneB, paneB.MenuButton);
+            var paneMenuHeaders = paneB.MenuButton.ContextMenu?.Items.OfType<MenuItem>().Select(m => m.Header as string).ToArray() ?? [];
+            if (paneB.MenuButton.ContextMenu is { } openCtx) openCtx.IsOpen = false;
+            check("AD07 companion shell resolves focused pane worktree directory and pane menu exposes shell action",
+                paneMenuHeaders.Contains("在此目录打开命令行")
+                && System.IO.File.Exists(shellCmd.Executable)
+                && string.Equals(shellCwd, wtFocusDir, StringComparison.OrdinalIgnoreCase));
+
+            FocusWorkbenchPane(paneA);
+            var screenB = new TerminalScreen(40, 4);
+            paneB.Card.Show(screenB.Snapshot());
+            check("AD08 attention jump pill stays hidden when no pane needs attention",
+                !paneB.NeedsAttention && AttentionJumpButton.Visibility == Visibility.Collapsed);
+            screenB.Feed("\x1b]9;Waiting for approval\x07");
+            paneB.Card.Show(screenB.Snapshot());
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("AD08 unfocused pane receiving OSC 9 lights up NeedsAttention badge and top jump pill",
+                paneB.NeedsAttention
+                && paneB.AttentionBadge.Visibility == Visibility.Visible
+                && AttentionJumpButton.Visibility == Visibility.Visible);
+            JumpToAttentionPaneClick(AttentionJumpButton, new RoutedEventArgs());
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("AD08 jumping to waiting pane focuses it and immediately clears NeedsAttention and hides top pill",
+                focusedPaneId == paneB.Id
+                && !paneB.NeedsAttention
+                && paneB.AttentionBadge.Visibility == Visibility.Collapsed
+                && AttentionJumpButton.Visibility == Visibility.Collapsed);
         }
         finally
         {

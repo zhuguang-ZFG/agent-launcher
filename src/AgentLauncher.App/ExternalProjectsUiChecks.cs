@@ -21,7 +21,7 @@ public partial class MainWindow
         var previousTimer = timer.IsEnabled;timer.Stop();
         try
         {
-            check("ACC-U07 a new configuration defaults to external Windows Terminal", !new Configuration().EmbeddedTerminal);
+            check("ACC-U07 a new configuration defaults to embedded workbench terminal", new Configuration().EmbeddedTerminal);
             config = new() { EmbeddedTerminal = false };readOnly = false;
             var active = config.Draft.Slots.Single(slot => slot.Enabled);active.Directory = Store.Root;
             var available = new Slot { Enabled = true, Directory = Store.Root + "\\another-project" };config.Draft.Slots.Add(available);

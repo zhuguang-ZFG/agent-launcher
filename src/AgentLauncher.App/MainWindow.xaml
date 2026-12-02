@@ -46,6 +46,7 @@
          <MenuItem Header="添加 Agent" Click="AddClick"/>
          <MenuItem Header="编辑 Agent" Click="EditSelectedClick"/>
          <MenuItem Header="补齐本机 Agent" Click="InstalledAgentsClick"/>
+         <MenuItem Header="自定义 Agent 模板…" Click="CustomAgentsClick"/>
         </MenuItem>
         <MenuItem Header="项目配置">
          <MenuItem Header="工作目录" Click="WorkspacesClick"/>
@@ -87,7 +88,12 @@
         </DockPanel>
         <TextBlock x:Name="ProjectFolderPath" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
         <TextBlock x:Name="ProjectAddHint" Text="可一次选择多个文件夹，也可以把它们拖进窗口。" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
-        <Border Height="1" Background="{DynamicResource SubtleLine}" Margin="0,16,0,16"/>
+        <WrapPanel x:Name="StartPageQuickBar" Margin="0,10,0,0" VerticalAlignment="Center">
+         <TextBlock x:Name="EnvironmentSummaryText" Text="正在检测本机 CLI…" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,2,12,2"/>
+         <Button x:Name="TerminalModePill" Content="终端：内置工作台" Style="{StaticResource ToolbarButton}" Padding="10,2" MinHeight="26" FontSize="12" Margin="0,2,8,2" Click="TerminalModePillClick" KeyboardNavigation.TabIndex="91" ToolTip="切换启动后的终端打开方式：内置工作台并排查看，或外置 Windows Terminal"/>
+         <Button x:Name="CustomAgentTemplatesButton" Content="自定义 Agent" Style="{StaticResource ToolbarButton}" Padding="10,2" MinHeight="26" FontSize="12" Margin="0,2,0,2" Click="CustomAgentsClick" KeyboardNavigation.TabIndex="92" ToolTip="添加或管理自定义命令行 Agent 模板"/>
+        </WrapPanel>
+        <Border Height="1" Background="{DynamicResource SubtleLine}" Margin="0,14,0,16"/>
         <Border x:Name="ProjectRemovalNotice" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite">
          <DockPanel>
           <Button DockPanel.Dock="Right" x:Name="UndoProjectRemovalButton" Content="撤销" Style="{StaticResource ToolbarButton}" Margin="12,0,0,0" VerticalAlignment="Center" Click="UndoProjectRemovalClick" ToolTip="恢复最近移除的项目，及其 Agent、参数与文件夹" AutomationProperties.Name="撤销移除项目"/>
@@ -125,7 +131,8 @@
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="11" Padding="10,3" Margin="0,0,8,0" VerticalAlignment="Center">
        <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextWrapping="NoWrap"/>
       </Border>
-      <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource ToolbarButton}" Padding="8,2" MinHeight="26" MinWidth="30" Margin="0,0,6,0" ToolTip="添加窗格" AutomationProperties.Name="添加窗格" FontSize="14" FontWeight="SemiBold" Click="AddPaneClick"/>
+      <Button x:Name="AttentionJumpButton" Content="1 个待确认" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="JumpToAttentionPaneClick" ToolTip="聚焦正在等待确认或输入的窗格"/>
+      <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource ToolbarButton}" Padding="8,2" MinHeight="26" MinWidth="30" Margin="0,0,6,0" ToolTip="添加窗格或在当前目录打开命令行" AutomationProperties.Name="添加窗格" FontSize="14" FontWeight="SemiBold" Click="AddPaneClick"/>
       <Button Content="设置" Style="{StaticResource ToolbarButton}" Click="SettingsClick" AutomationProperties.AutomationId="WorkbenchSettings" Padding="10,3" MinHeight="26" FontSize="12"/>
       <Button x:Name="BackToStartButton" Content="回到起步页" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" Margin="6,0,0,0" Visibility="Collapsed" FontSize="12" Click="BackToStartClick"/>
      </WrapPanel>

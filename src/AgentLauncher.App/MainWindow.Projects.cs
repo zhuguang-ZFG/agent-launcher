@@ -71,12 +71,113 @@ public partial class MainWindow
 
     private string PreferredProjectAgent()
     {
+        var customs = config.CustomAgents;
         var configured = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot)
-            && Agents.IsSupported(slot.AgentId) && (slot.Current.Executable.Length > 0 || discoveredInstalls.GetValueOrDefault(slot.AgentId)?.Length > 0));
+            && Agents.IsSupported(slot.AgentId, customs) && (slot.Current.Executable.Length > 0 || Agents.IsCustomId(slot.AgentId) || discoveredInstalls.GetValueOrDefault(slot.AgentId)?.Length > 0));
         return configured?.AgentId
-            ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id) && discoveredInstalls.GetValueOrDefault(id)?.Length > 0)
-            ?? Agents.All.FirstOrDefault(agent => discoveredInstalls.GetValueOrDefault(agent.Id)?.Length > 0)?.Id
+            ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id, customs) && (Agents.IsCustomId(id) || discoveredInstalls.GetValueOrDefault(id)?.Length > 0))
+            ?? Agents.Catalog(customs).FirstOrDefault(agent => discoveredInstalls.GetValueOrDefault(agent.Id)?.Length > 0 || Agents.IsCustomId(agent.Id))?.Id
             ?? "omp";
+    }
+
+    private static string NormalizeProjectDir(string path) =>
+        string.IsNullOrWhiteSpace(path) ? "" : path.TrimEnd(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+
+    private static bool HasGitRepositoryMarker(string directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory)) return false;
+        var gitPath = System.IO.Path.Combine(directory, ".git");
+        return Directory.Exists(gitPath) || File.Exists(gitPath);
+    }
+
+    private Slot[] SiblingSlotsForDirectory(string directory)
+    {
+        var norm = NormalizeProjectDir(directory);
+        if (norm.Length == 0) return [];
+        return config.Draft.Slots
+            .Where(s => !IsRemoteSlot(s) && string.Equals(NormalizeProjectDir(ProjectDirectory(config.Draft, s)), norm, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+    }
+
+    private bool AddProjectSiblingAgentCore(Guid sourceSlotId, string agentId, string directoryMode)
+    {
+        if (!CanAddSlot || !Agents.IsSupported(agentId, config.CustomAgents) || directoryMode is not ("shared" or "isolated")) return false;
+        var source = config.Draft.Slots.FirstOrDefault(s => s.Id == sourceSlotId);
+        if (source is null || IsRemoteSlot(source)) return false;
+        var directory = ProjectDirectory(config.Draft, source);
+        if (string.IsNullOrWhiteSpace(directory)) return false;
+        var norm = NormalizeProjectDir(directory);
+        var added = new Slot { Enabled = true, AgentId = agentId, Directory = directory, DirectoryModeOverride = directoryMode };
+        if (!Edit(draft =>
+        {
+            var lastIdx = draft.Slots.FindLastIndex(s => !IsRemoteSlot(s) && string.Equals(NormalizeProjectDir(ProjectDirectory(draft, s)), norm, StringComparison.OrdinalIgnoreCase));
+            foreach (var sibling in draft.Slots.Where(s => !IsRemoteSlot(s) && string.Equals(NormalizeProjectDir(ProjectDirectory(draft, s)), norm, StringComparison.OrdinalIgnoreCase)))
+                sibling.DirectoryModeOverride = directoryMode;
+            draft.Slots.Insert(lastIdx >= 0 ? lastIdx + 1 : draft.Slots.Count, added);
+        })) return false;
+        config.RecentAgents.Remove(agentId);
+        config.RecentAgents.Insert(0, agentId);
+        config.RecentAgents = config.RecentAgents.Take(9).ToList();
+        QueueSave();
+        ProgressText.Text = directoryMode == "isolated"
+            ? $"已为 {ProjectName(directory)} 再加一个 {Agents.Get(agentId, config.CustomAgents).Name}（独立 Git worktree）。"
+            : $"已为 {ProjectName(directory)} 再加一个 {Agents.Get(agentId, config.CustomAgents).Name}（共用同一文件夹）。";
+        return true;
+    }
+
+    private bool ToggleProjectDirectoryMode(Guid sourceSlotId)
+    {
+        if (!CanEditSlots) return false;
+        var source = config.Draft.Slots.FirstOrDefault(s => s.Id == sourceSlotId);
+        if (source is null || IsRemoteSlot(source)) return false;
+        var directory = ProjectDirectory(config.Draft, source);
+        var norm = NormalizeProjectDir(directory);
+        if (norm.Length == 0) return false;
+        var current = source.DirectoryModeOverride ?? (config.Draft.DirectoryMode == "shared" ? "shared" : "isolated");
+        var next = current == "shared" ? "isolated" : "shared";
+        if (!Edit(draft =>
+        {
+            foreach (var sibling in draft.Slots.Where(s => !IsRemoteSlot(s) && string.Equals(NormalizeProjectDir(ProjectDirectory(draft, s)), norm, StringComparison.OrdinalIgnoreCase)))
+                sibling.DirectoryModeOverride = next;
+        })) return false;
+        QueueSave();
+        ProgressText.Text = next == "isolated"
+            ? $"已将 {ProjectName(directory)} 切换为独立 Git worktree。"
+            : $"已将 {ProjectName(directory)} 切换为共用同一文件夹。";
+        return true;
+    }
+
+    private void OpenAddSiblingAgentDialog(Guid sourceSlotId)
+    {
+        if (!CanAddSlot) { ErrorText.Text = $"最多同时配置 {ResourcePolicy.MaxSlots} 个启动项。"; return; }
+        var source = config.Draft.Slots.FirstOrDefault(s => s.Id == sourceSlotId);
+        if (source is null || IsRemoteSlot(source)) return;
+        var directory = ProjectDirectory(config.Draft, source);
+        if (string.IsNullOrWhiteSpace(directory)) return;
+        var choices = AgentChoices();
+        var defaultAgent = choices.FirstOrDefault(c => c.Id != source.AgentId && (discoveredInstalls.GetValueOrDefault(c.Id)?.Length > 0 || Agents.IsCustomId(c.Id)))?.Id
+            ?? choices.FirstOrDefault(c => c.Id != source.AgentId)?.Id
+            ?? PreferredProjectAgent();
+        var existingOverride = SiblingSlotsForDirectory(directory).Select(s => s.DirectoryModeOverride).FirstOrDefault(m => m is "shared" or "isolated");
+        var defaultMode = existingOverride ?? (HasGitRepositoryMarker(directory) ? "isolated" : "shared");
+        var dialog = new FormWindow(this, "在此项目再加一个 Agent · " + ProjectName(directory),
+            [("agent", "并行运行的 Agent", defaultAgent, false),
+             ("mode", "目录方式", defaultMode, false)],
+            "独立 Git worktree 会为每个 Agent 自动创建互不干扰的分支工作树；共用同一文件夹则直接读写当前目录（适用于非 Git 文件夹或协同查看）。",
+            choices: new()
+            {
+                ["agent"] = choices.Select(c => (c.Id, c.Label)).ToArray(),
+                ["mode"] = [("isolated", "独立 Git worktree（互不干扰，需 Git 仓库）"), ("shared", "共用同一文件夹（直接读写当前目录）")]
+            },
+            applyLabel: "添加 Agent");
+        dialog.Height = Math.Min(400 * UiScale.Value, SystemParameters.WorkArea.Height - 32);
+        dialog.ApplyAsync = form =>
+        {
+            if (!AddProjectSiblingAgentCore(sourceSlotId, form.Values["agent"], form.Values["mode"]))
+                throw new InvalidOperationException("无法添加并行 Agent，请检查配置上限。");
+            return Task.FromResult(true);
+        };
+        dialog.ShowDialog();
     }
 
     private async Task ChooseProjectFoldersAsync(bool launchAfterAdding = false)
@@ -144,7 +245,7 @@ public partial class MainWindow
 
     private bool SetProjectAgent(Guid id, string agentId)
     {
-        if (!CanEditSlot(id) || !Agents.IsSupported(agentId)) return false;
+        if (!CanEditSlot(id) || !Agents.IsSupported(agentId, config.CustomAgents)) return false;
         var slot = config.Draft.Slots.Single(item => item.Id == id);
         if(IsRemoteSlot(slot)){ErrorText.Text=LocalOnlyMessage;return false;}
         if (!ChoicesForSlot(slot).Any(choice => choice.Id == agentId)) return false;
@@ -253,7 +354,22 @@ public partial class MainWindow
                 folderIcon.SetResourceReference(Shape.StrokeProperty, slot.Enabled ? "Accent" : "Muted");
                 DockPanel.SetDock(folderIcon, Dock.Left);
                 headerRow.Children.Add(folderIcon);
+                var siblings = directory.Length > 0 && !remote ? SiblingSlotsForDirectory(directory) : [];
+                var effectiveMode = slot.DirectoryModeOverride ?? (config.Draft.DirectoryMode == "shared" ? "shared" : "isolated");
                 headerRow.Children.Add(new TextBlock { Text = projectName, ToolTip = projectName, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center });
+                if (siblings.Length >= 2)
+                {
+                    var modeTag = new TextBlock
+                    {
+                        Text = effectiveMode == "shared" ? " · 共用文件夹" : " · 独立 worktree",
+                        FontSize = 12,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        TextWrapping = TextWrapping.NoWrap,
+                        ToolTip = effectiveMode == "shared" ? "同一项目的多个 Agent 共用同一个文件夹" : "同一项目的多个 Agent 各自使用独立 Git worktree"
+                    };
+                    modeTag.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                    headerRow.Children.Add(modeTag);
+                }
                 title.Children.Add(headerRow);
                 var path = new TextBlock { FontSize = 12,
                     FontFamily = directory.Length > 0 ? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei") : FontFamily,
@@ -290,13 +406,15 @@ public partial class MainWindow
                 KeyboardNavigation.SetTabIndex(choose, 1);
                 choose.Click += (_, _) => ChooseSlotDirectory(id);
                 if (directory.Length == 0) footerBar.Children.Add(choose);
-                var agent = new ComboBox { Tag = id, Width = 148, MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 2, 6, 2), DisplayMemberPath = "Name", SelectedValuePath = "Id", ItemsSource = ChoicesForSlot(slot), SelectedValue = slot.AgentId, IsEnabled = CanEditSlot(id) && !remote, ToolTip = remote ? LocalOnlyMessage : "选择负责这个项目的 Agent" };
+                var itemTipStyle = new Style(typeof(ComboBoxItem), TryFindResource(typeof(ComboBoxItem)) as Style);
+                itemTipStyle.Setters.Add(new Setter(ToolTipProperty, new System.Windows.Data.Binding("Label")));
+                var agent = new ComboBox { Tag = id, Width = 148, MinHeight = 30, Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 2, 6, 2), DisplayMemberPath = "Name", SelectedValuePath = "Id", ItemsSource = ChoicesForSlot(slot), SelectedValue = slot.AgentId, ItemContainerStyle = itemTipStyle, IsEnabled = CanEditSlot(id) && !remote, ToolTip = remote ? LocalOnlyMessage : "选择负责这个项目的 Agent" };
                 AutomationProperties.SetName(agent, "项目 Agent " + id);
                 KeyboardNavigation.SetTabIndex(agent, 2);
                 agent.SelectionChanged += (_, _) => { if (!rendering && agent.SelectedValue is string selected) SetProjectAgent(id, selected); };
                 agent.DropDownClosed += (_, _) => QueueProjectRowsRefresh();
                 footerBar.Children.Add(agent);
-                var more = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), FontSize = 14, MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 0, 8, 2), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：打开文件夹、复制路径、更换文件夹、程序参数、移除" };
+                var more = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), FontSize = 14, MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 0, 8, 2), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：在此项目再加 Agent、打开文件夹、复制路径、程序参数、移除" };
                 AutomationProperties.SetName(more, "项目设置 " + id);
                 KeyboardNavigation.SetTabIndex(more, 3);
                 var menu = new ContextMenu();
@@ -309,6 +427,25 @@ public partial class MainWindow
                 }
                 Option("打开文件夹", "打开项目文件夹 ", () => UseProjectDirectory(id, false), !remote && directory.Length > 0);
                 Option("复制完整路径", "复制项目路径 ", () => UseProjectDirectory(id, true), !remote && directory.Length > 0);
+                if (!remote && directory.Length > 0)
+                {
+                    menu.Items.Add(new Separator());
+                    var addSibling = new MenuItem { Header = "在此项目再加一个 Agent…", IsEnabled = CanEditSlots && CanAddSlot };
+                    AutomationProperties.SetName(addSibling, "同项目新增 Agent " + id);
+                    addSibling.Click += (_, _) => OpenAddSiblingAgentDialog(id);
+                    menu.Items.Add(addSibling);
+                    if (siblings.Length >= 2)
+                    {
+                        var toggleMode = new MenuItem
+                        {
+                            Header = effectiveMode == "shared" ? "切换此项目为独立 Git worktree" : "切换此项目为共用同一文件夹",
+                            IsEnabled = CanEditSlots
+                        };
+                        AutomationProperties.SetName(toggleMode, "切换项目目录方式 " + id);
+                        toggleMode.Click += (_, _) => ToggleProjectDirectoryMode(id);
+                        menu.Items.Add(toggleMode);
+                    }
+                }
                 menu.Items.Add(new Separator());
                 Option("更换文件夹…", "项目文件夹 ", () => ChooseSlotDirectory(id));
                 Option("程序与参数…", "项目高级设置 ", () => EditSlot(id));
@@ -357,7 +494,7 @@ public partial class MainWindow
                 if (repairReason is not null)
                 {
                     var repairLine = new DockPanel { Margin = new Thickness(12, 0, 12, 10) };
-                    if (Agents.IsSupported(slot.AgentId))
+                    if (Agents.IsSupported(slot.AgentId, config.CustomAgents))
                     {
                         var directoryProblem = StartPageSurface.IsDirectoryProblem(repairReason);
                         var fix = new Button

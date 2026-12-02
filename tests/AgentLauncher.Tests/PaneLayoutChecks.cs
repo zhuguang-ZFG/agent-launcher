@@ -94,7 +94,7 @@ internal static class PaneLayoutChecks
         });
         Test("ACC-T01 every pane receives its Agent color and old names retain their color",()=>
         {
-            var colors=new Dictionary<string,string>{{"omp","#D19A66"},{"codex","#E5C07B"},{"claude","#C678DD"},{"agy","#56B6C2"}};
+            var colors=new Dictionary<string,string>{{"omp","#D19A66"},{"codex","#E5C07B"},{"claude","#C678DD"},{"agy","#56B6C2"},{"cursor","#61AFEF"},{"kimi","#98C379"},{"qoder","#E06C75"}};
             var items=Items(Agents.All.Length);
             for(var i=0;i<items.Length;i++)items[i]=items[i] with{AgentId=Agents.All[i].Id,Name="Codex"};
             CheckColors(items,colors);
@@ -167,7 +167,7 @@ internal static class PaneLayoutChecks
         var panes=PaneCommands(Commands.ComposeTerminalArguments(items,"vertical"));var map=PaneLayout.Map(items.Length,"vertical");
         for(var creation=0;creation<panes.Count;creation++)
         {
-            var index=map.Single(c=>c.CreationOrder==creation).EnabledIndex;var expected=colors[Agents.All[index].Id];
+            var index=map.Single(c=>c.CreationOrder==creation).EnabledIndex;var expected=colors.GetValueOrDefault(Agents.All[index].Id,"#ABB2BF");
             Assert(Value(panes[creation],"--tabColor")==expected,"Agent color follows display text or creation position");
             Assert(Value(panes[creation],"--colorScheme")=="One Half Dark","non-built-in scheme selected");
         }

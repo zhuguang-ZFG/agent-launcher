@@ -93,7 +93,8 @@ public sealed record TerminalSnapshot(
     int HistoryLines = 0,
     int? ExitCode = null,
     int MouseMode = 0,
-    bool SgrMouse = false)
+    bool SgrMouse = false,
+    int BellCount = 0)
 {
     // 不满足这个条件的快照不得应用：卡片按 Columns*Rows 索引格子。
     [JsonIgnore]
@@ -102,10 +103,47 @@ public sealed record TerminalSnapshot(
         Primary.Length == Columns * Rows && Alternate.Length == Columns * Rows &&
         HistoryLines is >= 0 and <= TerminalScreen.MaxScrollbackLines && TruncatedLines >= 0 &&
         CursorColumn >= 0 && CursorColumn <= Columns && CursorRow >= 0 && CursorRow < Rows &&
-        MouseMode is 0 or 1000 or 1002 or 1003;
+        MouseMode is 0 or 1000 or 1002 or 1003 && BellCount >= 0;
 
     [JsonIgnore]
     public TerminalCell[] Visible => Active == ScreenId.Alternate ? Alternate : Primary;
+}
+
+public static class TerminalAttention
+{
+    private static readonly string[] PromptTokens =
+    [
+        "(y/n)", "[y/n]", "[y/N]", "[Y/n]",
+        "Allow ", "Approve ", "Do you want to ", "Would you like to ",
+        "是否允许", "是否继续", "确认执行"
+    ];
+
+    public static bool LooksLikePrompt(TerminalSnapshot snapshot)
+    {
+        if (snapshot is not { IsWellFormed: true } || snapshot.ExitCode is not null) return false;
+        var cells = snapshot.Visible;
+        var cols = snapshot.Columns;
+        var startRow = Math.Max(0, snapshot.CursorRow - 2);
+        var endRow = Math.Min(snapshot.Rows - 1, snapshot.CursorRow + 1);
+        var builder = new StringBuilder();
+        for (var row = startRow; row <= endRow; row++)
+        {
+            if (row > startRow) builder.Append('\n');
+            for (var col = 0; col < cols; col++)
+            {
+                var cell = cells[row * cols + col];
+                if (cell.IsContinuation) continue;
+                builder.Append(cell.Codepoint == 0 ? ' ' : char.ConvertFromUtf32(cell.Codepoint));
+            }
+        }
+        var window = builder.ToString();
+        foreach (var token in PromptTokens)
+        {
+            var comparison = token is "[y/N]" or "[Y/n]" ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            if (window.Contains(token, comparison)) return true;
+        }
+        return false;
+    }
 }
 
 public sealed class TerminalScreen
@@ -166,6 +204,9 @@ public sealed class TerminalScreen
     private int _sequenceLength;
     private int _oscBytes;
     private bool _oscEscape;
+    private int _oscCode;
+    private bool _oscReadingCode;
+    private int _bellCount;
     private int _utf8Length;
     private int _utf8Need;
 
@@ -223,7 +264,7 @@ public sealed class TerminalScreen
         AdvanceGeneration();
         return new TerminalSnapshot(_generation, _active, _columns, _rows, Current.CursorColumn, Current.CursorRow,
             _cursorVisible, _applicationCursor, _truncatedLines, (TerminalCell[])_primary.Cells.Clone(), (TerminalCell[])_alternate.Cells.Clone(), _generationSaturated,
-            _bracketedPaste, _active == ScreenId.Primary ? _history.Count : 0, null, ActiveMouseMode, _sgrMouse);
+            _bracketedPaste, _active == ScreenId.Primary ? _history.Count : 0, null, ActiveMouseMode, _sgrMouse, _bellCount);
     }
 
     // 测试和诊断用：把当前屏幕渲染成文本，跳过宽字符占位格并去掉每行尾部空白。
@@ -350,6 +391,7 @@ public sealed class TerminalScreen
         switch (value)
         {
             case 0x1B: _state = ParseState.Escape; return;
+            case 0x07: if (_bellCount < int.MaxValue) _bellCount++; return;
             case 0x0D: Current.CursorColumn = 0; return;
             case 0x0A: LineFeed(); return;
             case 0x08: if (Current.CursorColumn > 0) Current.CursorColumn--; return;
@@ -366,7 +408,7 @@ public sealed class TerminalScreen
             case ParseState.Escape:
                 if (value is >= 0x20 and <= 0x2F) return;  // 中间字节：ESC ( B、ESC # 8 之类的字符集/表格选择
                 if (value == (byte)'[') { _sequenceLength = 0; _state = ParseState.Csi; return; }
-                if (value == (byte)']') { _oscBytes = 0; _oscEscape = false; _state = ParseState.Osc; return; }
+                if (value == (byte)']') { _oscBytes = 0; _oscEscape = false; _oscCode = -1; _oscReadingCode = true; _state = ParseState.Osc; return; }
                 _state = ParseState.Ground;
                 return;
             case ParseState.Csi:
@@ -380,11 +422,23 @@ public sealed class TerminalScreen
                 if (value is >= 0x40 and <= 0x7E) { DispatchCsi(value); _state = ParseState.Ground; return; }
                 return;  // CSI 中的控制字节被忽略，不改变解析状态
             case ParseState.Osc:
-                // 全部 OSC 收集后丢弃：不改剪贴板、不开 URL、不启动程序。
+                // 全部 OSC 正文丢弃：不改剪贴板、不开 URL、不启动程序；仅识别标准通知码 9 / 99 / 777 计数。
                 if (_oscBytes == MaxSequenceBytes) { _state = ParseState.DiscardOsc; return; }
                 _oscBytes++;
-                if (value == 0x07) { _state = ParseState.Ground; _oscEscape = false; return; }
-                if (_oscEscape && value == (byte)'\\') { _state = ParseState.Ground; _oscEscape = false; return; }
+                if (value == 0x07 || (_oscEscape && value == (byte)'\\'))
+                {
+                    if (_oscCode is 9 or 99 or 777 && _bellCount < int.MaxValue) _bellCount++;
+                    _state = ParseState.Ground;
+                    _oscEscape = false;
+                    return;
+                }
+                if (_oscReadingCode)
+                {
+                    if (value is >= (byte)'0' and <= (byte)'9')
+                        _oscCode = _oscCode < 0 ? value - '0' : Math.Min(9999, _oscCode * 10 + (value - '0'));
+                    else
+                        _oscReadingCode = false;
+                }
                 _oscEscape = value == 0x1B;
                 return;
             case ParseState.DiscardCsi:

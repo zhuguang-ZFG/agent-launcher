@@ -221,9 +221,10 @@ public partial class MainWindow
     private async Task<string> ResolveCommandLabelAsync(Slot slot)
     {
         RequireLocalSlot(slot);
+        var customs = config.CustomAgents.ToArray();
         var key = (slot.AgentId, slot.Current.Executable);
         if (commandLabelCache.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.At < TimeSpan.FromSeconds(60)) return cached.Path;
-        var command = await Task.Run(() => Commands.Resolve(slot.AgentId, slot.Current));
+        var command = await Task.Run(() => Commands.Resolve(slot.AgentId, slot.Current, customs));
         if (commandLabelCache.Count >= 128) commandLabelCache.Clear();
         commandLabelCache[key] = (DateTimeOffset.UtcNow, command.Executable);
         return command.Executable;
@@ -238,6 +239,7 @@ public partial class MainWindow
     private async Task CheckFreshCommandsAsync(Draft draft,CancellationToken ct=default)
     {
         draft.Validate();
+        var customs=config.CustomAgents.ToArray();
         var selected=draft.Slots.Where(slot=>slot.Enabled).ToArray();
         if(selected.Length==0)throw new IOException("先选择本次启动的项目。");
         var errors=new List<string>();
@@ -251,7 +253,7 @@ public partial class MainWindow
                 await Task.Run(()=>
                 {
                     ct.ThrowIfCancellationRequested();
-                    Commands.Resolve(slot.AgentId,slot.Current);
+                    Commands.Resolve(slot.AgentId,slot.Current,customs);
                     PhysicalDirectory.Resolve(string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory);
                 },ct);
             }

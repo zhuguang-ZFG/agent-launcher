@@ -23,7 +23,7 @@ public static class ProjectLaunchList
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(verifiedFolders);
         source.Validate();
-        if (!Agents.IsSupported(preferredAgentId)) throw new ArgumentException("请选择 Omp、Codex 或 Claude Code。", nameof(preferredAgentId));
+        if (!Agents.IsSupported(preferredAgentId)) throw new ArgumentException("请选择受支持的本机 Agent。", nameof(preferredAgentId));
         if (verifiedFolders.Any(folder => string.IsNullOrWhiteSpace(folder) || folder.Contains('\0') || !Path.IsPathFullyQualified(folder)))
             throw new ArgumentException("请选择有效的项目文件夹。", nameof(verifiedFolders));
 

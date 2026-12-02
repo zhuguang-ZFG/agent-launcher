@@ -1,23 +1,85 @@
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace AgentLauncher.Core;
 
 public sealed record AgentDefinition(string Id, string Name, string Command);
+public sealed class CustomAgentTemplate
+{
+    [JsonRequired] public string Id { get; set; } = "";
+    [JsonRequired] public string Name { get; set; } = "";
+    [JsonRequired] public string Executable { get; set; } = "";
+    public string[] DefaultArguments { get; set; } = [];
+    public AgentDefinition ToDefinition() => new(Id, Name, Executable);
+    public CustomAgentTemplate Copy() => new() { Id = Id, Name = Name, Executable = Executable, DefaultArguments = [.. DefaultArguments ?? []] };
+    public void Validate()
+    {
+        if (!Agents.IsCustomId(Id) || string.IsNullOrWhiteSpace(Name) || Name.Length > 40 || Name.Contains('\0'))
+            throw new InvalidDataException("自定义 Agent 模板标识或名称无效。");
+        if (string.IsNullOrWhiteSpace(Executable) || Executable.Contains('\0') || DefaultArguments == null || DefaultArguments.Any(a => a == null || a.Contains('\0')))
+            throw new InvalidDataException("自定义 Agent 模板命令或默认参数无效。");
+    }
+    public static CustomAgentTemplate Create(string name, string executable, string[]? defaultArguments = null)
+    {
+        var trimmed = (name ?? "").Trim();
+        var slug = Regex.Replace(trimmed.ToLowerInvariant(), @"[^a-z0-9]+", "-").Trim('-');
+        if (slug.Length == 0) slug = "agent";
+        if (slug.Length > 18) slug = slug[..18].TrimEnd('-');
+        var id = $"user-{slug}-{Guid.NewGuid().ToString("N")[..6]}";
+        var item = new CustomAgentTemplate { Id = id, Name = trimmed, Executable = (executable ?? "").Trim(), DefaultArguments = [.. defaultArguments ?? []] };
+        item.Validate();
+        return item;
+    }
+}
 public static class Agents
 {
-    public static readonly AgentDefinition[] All = [new("omp", "Omp", "omp"), new("codex", "Codex", "codex"), new("claude", "Claude Code", "claude"), new("agy", "Antigravity", "agy")];
-    // Retired identities remain readable for old configuration and task history; they are never launchable.
-    public static readonly AgentDefinition[] Retired =
+    public static readonly AgentDefinition[] All =
     [
-        new("pi", "Pi", "pi"), new("gemini", "Gemini CLI", "gemini"), new("opencode", "OpenCode", "opencode"),
-        new("hermes", "Hermes", "hermes"), new("kimi", "Kimi", "kimi"), new("qoder", "Qoder", "qodercli"),
-        new("qodercli", "Qoder", "qodercli"), new("custom", "自定义", "")
+        new("omp", "Omp", "omp"),
+        new("codex", "Codex", "codex"),
+        new("claude", "Claude Code", "claude"),
+        new("cursor", "Cursor CLI", "cursor-agent"),
+        new("agy", "Antigravity", "agy"),
+        new("pi", "Pi", "pi"),
+        new("kimi", "Kimi", "kimi"),
+        new("qoder", "Qoder", "qoder"),
+        new("qwen", "Qwen", "qwen"),
+        new("gemini", "Gemini", "gemini"),
+        new("opencode", "OpenCode", "opencode"),
+        new("aider", "Aider", "aider"),
+        new("kiro", "Kiro", "kiro-cli"),
+        new("copilot", "Copilot", "copilot")
     ];
-    public static bool IsSupported(string? id) => All.Any(agent => agent.Id == id);
+    public static readonly AgentDefinition[] Aliases = [new("qodercli", "Qoder", "qodercli"), new("custom", "自定义", "")];
+    // Retired identities remain readable for old configuration and task history; they are never launchable.
+    public static readonly AgentDefinition[] Retired = [new("hermes", "Hermes", "hermes")];
+    public static bool IsCustomId(string? id) => !string.IsNullOrEmpty(id) && Regex.IsMatch(id, @"^user-[a-z0-9][a-z0-9-]{0,30}$", RegexOptions.CultureInvariant);
+    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
+        All.Any(agent => agent.Id == id) || Aliases.Any(agent => agent.Id == id) || (IsCustomId(id) && (customAgents is null || customAgents.Any(c => c.Id == id)));
     public static bool IsKnown(string? id) => IsSupported(id) || Retired.Any(agent => agent.Id == id);
-    public static AgentDefinition Get(string id) => All.FirstOrDefault(agent => agent.Id == id)
+    public static AgentDefinition Get(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
+        All.FirstOrDefault(agent => agent.Id == id)
+        ?? Aliases.FirstOrDefault(agent => agent.Id == id)
+        ?? customAgents?.FirstOrDefault(agent => agent.Id == id)?.ToDefinition()
         ?? Retired.FirstOrDefault(agent => agent.Id == id)
-        ?? throw new InvalidDataException("未知 Agent。");
+        ?? (IsCustomId(id) ? new AgentDefinition(id, id[5..], "") : throw new InvalidDataException("未知 Agent。"));
+    public static IReadOnlyList<AgentDefinition> Catalog(IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
+        customAgents is { Count: > 0 } ? [.. All, .. customAgents.Select(c => c.ToDefinition())] : All;
+    public static string[] CommandCandidates(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null)
+    {
+        if (IsCustomId(id))
+        {
+            var custom = customAgents?.FirstOrDefault(a => a.Id == id)?.Executable;
+            return string.IsNullOrWhiteSpace(custom) ? [] : [custom];
+        }
+        return id switch
+        {
+            "qoder" or "qodercli" => ["qoder", "qodercli"],
+            "cursor" => ["cursor-agent"],
+            "kiro" => ["kiro-cli", "kiro"],
+            _ => Get(id).Command is { Length: > 0 } cmd ? [cmd] : []
+        };
+    }
     public static int RetiredCount(Draft draft) => draft?.Slots?.Count(slot => slot != null && !IsSupported(slot.AgentId)) ?? 0;
 }
 public sealed class AgentProfile
@@ -38,9 +100,10 @@ public sealed class Slot
     public string Note { get; set; } = "";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public Guid? RemoteHostId { get; set; }  // 远程主机 ID（引用 Configuration.RemoteHosts，稳定 ID 不会孤立）
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? RemoteDirectory { get; set; }  // 远程工作目录（如 /home/agent/work）
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? DirectoryModeOverride { get; set; }
     [JsonRequired] public Dictionary<string, AgentProfile> Profiles { get; set; } = [];
     [JsonIgnore] public AgentProfile Current => Profiles.GetValueOrDefault(AgentId) ?? new();
-    public Slot Copy() => new() { Id = Id, Enabled = Enabled, AgentId = AgentId, CustomName = CustomName, Directory = Directory, RequiresDirectory = RequiresDirectory, Note = Note, RemoteHostId = RemoteHostId, RemoteDirectory = RemoteDirectory, Profiles = Profiles.ToDictionary(p => p.Key, p => p.Value.Copy()) };
+    public Slot Copy() => new() { Id = Id, Enabled = Enabled, AgentId = AgentId, CustomName = CustomName, Directory = Directory, RequiresDirectory = RequiresDirectory, Note = Note, RemoteHostId = RemoteHostId, RemoteDirectory = RemoteDirectory, DirectoryModeOverride = DirectoryModeOverride, Profiles = Profiles.ToDictionary(p => p.Key, p => p.Value.Copy()) };
     public Slot Duplicate()
     {
         var duplicate = Copy();
@@ -87,6 +150,7 @@ public sealed class Draft
         foreach (var slot in Slots)
         {
             if(!Agents.IsKnown(slot.AgentId)||(slot.Enabled&&!Agents.IsSupported(slot.AgentId))||slot.Profiles==null||slot.Directory==null||slot.Note==null)throw new InvalidDataException("Agent 配置不完整或包含已移除的类型。");
+            if(slot.DirectoryModeOverride is not null and not ("shared" or "isolated"))throw new InvalidDataException("项目目录方式仅支持 shared 或 isolated。");
             if(slot.CustomName?.Contains('\0')==true)throw new InvalidDataException("Agent 名称不能包含 NUL。");
             foreach (var p in slot.Profiles.Values) if(p==null||p.Executable==null||p.Arguments==null||p.Arguments.Any(a=>a==null||a.Contains('\0')))throw new InvalidDataException("程序/参数缺失或含 NUL。");
         }
@@ -99,7 +163,7 @@ public sealed class Configuration
     public Draft? LastEdited { get; set; }
     public bool ManuallyEdited { get; set; } = true;
     public Dictionary<string, Draft> Templates { get; set; } = [];
-    public bool EmbeddedTerminal { get; set; }
+    public bool EmbeddedTerminal { get; set; } = true;
     public string TerminalPath { get; set; } = "";
     public string WorktreeDirectory { get; set; } = "";
     public bool MinimizeAfterLaunch { get; set; }
@@ -107,6 +171,7 @@ public sealed class Configuration
     public int TextScalePercent { get; set; } = 100;
     public List<string> RecentProjects { get; set; } = [];
     public List<string> RecentAgents { get; set; } = [];
+    public List<CustomAgentTemplate> CustomAgents { get; set; } = [];
     public List<RemoteHost> RemoteHosts { get; set; } = [];  // 远程主机配置（VPS）
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NotifyOnSessionEvents { get; set; }
     [JsonIgnore] public bool NotifyOnSessionEventsEnabled => NotifyOnSessionEvents ?? true;

@@ -234,10 +234,8 @@ public partial class MainWindow
         }
         Tool("复制","选区后 Ctrl+C / Ctrl+Insert / 右键复制；无选区时 Ctrl+C 发送中断",Copy);
         Tool("粘贴","Ctrl+V / Ctrl+Shift+V / Shift+Insert / 无选区右键粘贴",Paste);
-        Tool("全选","Ctrl+Shift+A 全选当前屏内容",SelectAll);
         Tool("搜索","Ctrl+F 搜索保留的终端输出",Search);
         Tool("回到最新","Esc 返回最新输出；Shift+PageUp/PageDown 回看",()=>{card.ReturnToLive();card.Focus();});
-        if(plan.RemoteExecution is null)Tool("打开目录","在资源管理器打开当前工作目录",OpenFolder);
         var reconnect=Tool("重新连接","重新连接已有终端，不会新建或停止 Agent",()=>OpenEmbedded(plan));reconnect.IsEnabled=false;
         var historyText=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
         var connectingText=new TextBlock{Text="正在连接…",FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
@@ -253,6 +251,7 @@ public partial class MainWindow
             updatingScroll=true;scroll.Maximum=card.HistoryLines;scroll.ViewportSize=card.Applied?.Rows??4;scroll.LargeChange=scroll.ViewportSize;
             scroll.Value=Math.Clamp(card.TopLine-card.FirstLine,0,card.HistoryLines);updatingScroll=false;
             historyText.Text=card.IsReadingHistory?$"回看 · {card.HistoryLines} 行历史":"实时 · 右键复制/粘贴";
+            if(card.ZoomPercent!=100)historyText.Text+=$" · {card.ZoomPercent}%";
             if(card.FirstLine>0)historyText.Text+=$" · 已截去 {card.FirstLine} 行";
             if(card.SearchStatus is {} searchStatus){statusText.Text=searchStatus;searchStatusShown=true;}
             else if(searchStatusShown)
@@ -269,7 +268,9 @@ public partial class MainWindow
         var openLinkItem=new MenuItem{Header="在浏览器打开链接",Visibility=Visibility.Collapsed};
         openLinkItem.Click+=(_,_)=>{if(openLinkItem.Tag is string link)OpenUrl(link);};
         menu.Items.Add(openLinkItem);
-        foreach(var command in new (string Label,Action Run)[]{("复制所选输出",Copy),("粘贴",Paste),("全选当前屏",SelectAll),("搜索输出",Search),("回到最新",card.ReturnToLive)})
+        var contextCommands=new List<(string Label,Action Run)>{("复制所选输出",Copy),("粘贴",Paste),("全选当前屏",SelectAll),("清屏 (Ctrl+L)",()=>{card.ClearScreen();card.Focus();}),("搜索输出",Search),("回到最新",card.ReturnToLive)};
+        if(plan.RemoteExecution is null)contextCommands.Add(("打开工作目录",OpenFolder));
+        foreach(var command in contextCommands)
         {var item=new MenuItem{Header=command.Label};item.Click+=(_,_)=>command.Run();menu.Items.Add(item);}
         menu.Opened+=(_,_)=>
         {
@@ -312,6 +313,7 @@ public partial class MainWindow
         var resize=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(120)};
         resize.Tick+=async(_,_)=>{resize.Stop();await ResizeEmbeddedAsync(view);};
         card.SizeChanged+=(_,_)=>{if(!view.Finished&&!view.Stop.IsCancellationRequested){resize.Stop();resize.Start();}};
+        card.ZoomChanged+=()=>{if(!view.Finished&&!view.Stop.IsCancellationRequested){resize.Stop();resize.Start();}};
         card.PreviewMouseDown+=(_,_)=>card.Focus();
         if(connect)_=ConnectEmbeddedAsync(plan,view);
         if(attachPane&&windowMode==MainWindowMode.Workbench){AttachWorkbenchPane(plan);RelayoutWorkbench();}
@@ -320,8 +322,8 @@ public partial class MainWindow
     private static async Task ResizeEmbeddedAsync(PaneView view)
     {
         if(view.Client is not {} client || !view.Card.IsVisible)return;
-        var columns=Math.Clamp((int)(view.Card.ActualWidth/TerminalCard.CellWidth),TerminalScreen.MinColumns,TerminalScreen.MaxColumns);
-        var rows=Math.Clamp((int)(view.Card.ActualHeight/TerminalCard.CellHeight),TerminalScreen.MinRows,TerminalScreen.MaxRows);
+        var columns=Math.Clamp((int)(view.Card.ActualWidth/view.Card.CurrentCellWidth),TerminalScreen.MinColumns,TerminalScreen.MaxColumns);
+        var rows=Math.Clamp((int)(view.Card.ActualHeight/view.Card.CurrentCellHeight),TerminalScreen.MinRows,TerminalScreen.MaxRows);
         try{await client.SendResizeAsync(columns,rows,view.Stop.Token);}
         catch(Exception e)when(e is IOException or OperationCanceledException or ObjectDisposedException){}
     }

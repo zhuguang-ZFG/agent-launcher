@@ -87,6 +87,26 @@ public partial class MainWindow
             &&uxCard.ForwardMouseButton(TerminalMouseButton.Left,TerminalMouseAction.Press,new Point(16,20),ModifierKeys.None)
             &&Encoding.ASCII.GetString(uxSent[^1])=="\u001b[<0;3;2M";
         check("ET28 URL 悬停识别与 TUI 鼠标转发及 Shift 本地逃逸",urlOk&&forwardOk);
+
+        var zoomCard=new TerminalCard();
+        var zoomEvents=0;var attentionEvents=0;var interactedEvents=0;
+        zoomCard.ZoomChanged+=()=>zoomEvents++;
+        zoomCard.AttentionSignaled+=()=>attentionEvents++;
+        zoomCard.UserInteracted+=()=>interactedEvents++;
+        var attnScreen=new TerminalScreen(20,4);
+        zoomCard.Show(attnScreen.Snapshot());
+        attnScreen.Feed("\x07");
+        zoomCard.Show(attnScreen.Snapshot());
+        var zoomInOk=zoomCard.HandleKeyCommand(Key.OemPlus,Key.None,Key.None,ModifierKeys.Control)&&zoomCard.ZoomPercent==110&&zoomCard.CurrentCellWidth>TerminalCard.CellWidth;
+        zoomCard.SetZoomPercent(500);
+        var clampMaxOk=zoomCard.ZoomPercent==200;
+        zoomCard.SetZoomPercent(20);
+        var clampMinOk=zoomCard.ZoomPercent==75;
+        var zoomResetOk=zoomCard.HandleKeyCommand(Key.D0,Key.None,Key.None,ModifierKeys.Control)&&zoomCard.ZoomPercent==100&&zoomCard.CurrentCellWidth==TerminalCard.CellWidth&&zoomCard.CurrentCellHeight==TerminalCard.CellHeight;
+        var clearSent=new List<byte[]>();zoomCard.Input+=clearSent.Add;
+        zoomCard.ClearScreen();
+        check("ET29 终端字号缩放 (75%-200%)、一键清屏与待确认信号回调",
+            zoomInOk&&clampMaxOk&&clampMinOk&&zoomResetOk&&zoomEvents>=4&&attentionEvents==1&&clearSent.Count==1&&clearSent[0].SequenceEqual(new byte[]{0x0C})&&interactedEvents>=1);
     }
 
     private async Task CheckEmbeddedAsync(string report)

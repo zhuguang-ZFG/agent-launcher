@@ -285,13 +285,38 @@ public static partial class Commands
     public static IReadOnlyList<string> InstallSearchDirs()
     {
         var dirs=new List<string>();
-        void Add(string path){if(Path.IsPathFullyQualified(path)&&Directory.Exists(path))dirs.Add(path);}
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"npm"));
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"pnpm"));
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Yarn","bin"));
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),"scoop","shims"));
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".bun","bin"));
-        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".local","bin"));
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Add(string? path)
+        {
+            if(string.IsNullOrWhiteSpace(path))return;
+            var trimmed=path.Trim().Trim('"');
+            if(Path.IsPathFullyQualified(trimmed)&&Directory.Exists(trimmed))
+            {
+                var full=Path.GetFullPath(trimmed);
+                if(seen.Add(full))dirs.Add(full);
+            }
+        }
+        var appData=Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localAppData=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var userProfile=Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        Add(Path.Combine(appData,"npm"));
+        Add(Path.Combine(localAppData,"pnpm"));
+        Add(Path.Combine(localAppData,"Yarn","bin"));
+        Add(Path.Combine(userProfile,"scoop","shims"));
+        Add(Path.Combine(userProfile,".bun","bin"));
+        Add(Path.Combine(userProfile,".local","bin"));
+        Add(Path.Combine(userProfile,".cargo","bin"));
+        Add(Path.Combine(localAppData,"agy","bin"));
+        Add(Path.Combine(userProfile,".pi","agent","bin"));
+        Add(Path.Combine(localAppData,"AnthropicClaude"));
+        Add(Path.Combine(localAppData,"Programs","claude"));
+        Add(Path.Combine(localAppData,"Programs","cursor","resources","app","bin"));
+        Add(Path.Combine(localAppData,"Programs","Qoder","bin"));
+        var volta=Environment.GetEnvironmentVariable("VOLTA_HOME");
+        if(!string.IsNullOrWhiteSpace(volta))Add(Path.Combine(volta.Trim().Trim('"'),"bin"));
+        else Add(Path.Combine(localAppData,"Volta","bin"));
+        Add(Environment.GetEnvironmentVariable("FNM_MULTISHELL_PATH"));
+        Add(Environment.GetEnvironmentVariable("NVM_SYMLINK"));
         return dirs;
     }
     private static IEnumerable<string> SearchDirs(IReadOnlyList<string>? extra)
@@ -317,6 +342,15 @@ public static partial class Commands
             }
     }
     public static IReadOnlyList<string> DiscoverInstalls(string name,IReadOnlyList<string>? extraDirs=null)=>EnumerateInstalls(name,extraDirs).ToArray();
+    public static IReadOnlyList<string> DiscoverAgentInstalls(string agentId,IReadOnlyList<string>? extraDirs=null,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
+    {
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var list=new List<string>();
+        foreach(var candidate in Agents.CommandCandidates(agentId,customAgents))
+            foreach(var hit in EnumerateInstalls(candidate,extraDirs))
+                if(seen.Add(hit))list.Add(hit);
+        return list;
+    }
     private static bool IsNodeExecutable(string path)
     {
         var name=Path.GetFileName(path);
@@ -335,25 +369,37 @@ public static partial class Commands
         !string.IsNullOrWhiteSpace(profile.Executable)&&IsNodeExecutable(profile.Executable)&&profile.Arguments.Length>0&&
         Path.GetExtension(profile.Arguments[0]).ToLowerInvariant() is ".js" or ".cjs" or ".mjs"?1:0;
 
-    public static CommandSpec ProbeCommand(string agentId,AgentProfile profile)
+    public static CommandSpec ProbeCommand(string agentId,AgentProfile profile,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
     {
-        var resolved=OmpMemoryGuard.Detach(Resolve(agentId,profile));
+        var resolved=OmpMemoryGuard.Detach(Resolve(agentId,profile,customAgents));
         return resolved with{Arguments=resolved.Adapter=="node-shim"?[resolved.Arguments[0]]:[]};
     }
-    public static CommandSpec Resolve(string agentId,AgentProfile profile)
+    public static CommandSpec Resolve(string agentId,AgentProfile profile,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
     {
         if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
-        var agent=Agents.Get(agentId);
-        var input=string.IsNullOrWhiteSpace(profile.Executable)?agent.Command:profile.Executable;
-        var path=FindExe(input)??throw new FileNotFoundException($"未找到 {agent.Name} 命令，请选择程序位置。");
+        var agent=Agents.Get(agentId,customAgents);
+        var customTemplate=Agents.IsCustomId(agentId)?customAgents?.FirstOrDefault(a=>a.Id==agentId):null;
+        var effectiveArguments=profile.Arguments.Length>0||customTemplate is null?profile.Arguments:customTemplate.DefaultArguments;
+        string? path=null;
+        if(!string.IsNullOrWhiteSpace(profile.Executable))
+            path=FindExe(profile.Executable);
+        else
+        {
+            foreach(var candidate in Agents.CommandCandidates(agentId,customAgents))
+            {
+                path=FindExe(candidate);
+                if(path!=null)break;
+            }
+        }
+        if(path==null)throw new FileNotFoundException($"未找到 {agent.Name} 命令，请选择程序位置。");
         if(Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase))
         {
-            var command=new CommandSpec(path,profile.Arguments,"exe");
+            var command=new CommandSpec(path,effectiveArguments,"exe");
             if(IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==1)
             {
-                var entryScript=profile.Arguments[0];
+                var entryScript=effectiveArguments[0];
                 if(!Path.IsPathFullyQualified(entryScript)||!File.Exists(entryScript))throw new IOException("Node.exe 的入口脚本必须是已存在的绝对路径；请在第一个参数中选择完整脚本路径。");
-                command=new(path,[Path.GetFullPath(entryScript),..profile.Arguments.Skip(1)],"node-shim");
+                command=new(path,[Path.GetFullPath(entryScript),..effectiveArguments.Skip(1)],"node-shim");
             }
             // Node-backed agents still need an explicit entry script; an arbitrary Node REPL is not the selected CLI.
             if(agentId=="omp"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
@@ -378,9 +424,8 @@ CALL :find_dp0
         {
             var native=Path.Combine(folder,"node_modules","@anthropic-ai","claude-code","bin","claude.exe");
             if(!File.Exists(native))throw new FileNotFoundException("Claude 原生入口不存在，请修复该 CLI 安装。");
-            return new(native,[..profile.Arguments],"exe");
+            return new(native,[..effectiveArguments],"exe");
         }
-        // Full-template matching avoids translating arbitrary wrappers with hidden setup semantics.
         string? script=null;
 
         const string npmShim="""
@@ -405,10 +450,57 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         var matches=System.Text.RegularExpressions.Regex.Matches(text,"\"%dp0%\\\\([^\"]+\\.(?:js|cjs|mjs))\"");
         var candidates=matches.Select(m=>m.Groups[1].Value).Distinct().ToArray();
         if(candidates.Length==1&&text==npmShim.Replace("{ENTRY}",candidates[0]).Replace("\r\n","\n"))script=Path.GetFullPath(Path.Combine(folder,candidates[0]));
-        if(script==null||!File.Exists(script))throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
-        // The npm shim prefers a sibling node.exe; otherwise it resolves node through PATH.
-        var node=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
-        return new(node,[script,..profile.Arguments],"node-shim");
+        if(script!=null&&File.Exists(script))
+        {
+            var siblingNode=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
+            return new(siblingNode,[script,..effectiveArguments],"node-shim");
+        }
+        if(TryResolveSafeCmdWrapper(text,folder,effectiveArguments,out var genericResolved))
+            return genericResolved;
+        throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
+    }
+    private static bool TryResolveSafeCmdWrapper(string normalizedText,string folder,string[] arguments,out CommandSpec resolved)
+    {
+        resolved=default!;
+        var lines=normalizedText.Split('\n').Select(l=>l.Trim()).Where(l=>l.Length>0).ToArray();
+        if(lines.Length==0||lines.Length>24)return false;
+        for(var i=0;i<lines.Length-1;i++)
+        {
+            var line=lines[i];
+            if(line.Equals("@echo off",StringComparison.OrdinalIgnoreCase))continue;
+            if(line.StartsWith("rem ",StringComparison.OrdinalIgnoreCase)||line.Equals("rem",StringComparison.OrdinalIgnoreCase)||line.StartsWith("::",StringComparison.Ordinal))continue;
+            if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^(?:setlocal(?:\s+(?:enableextensions|enabledelayedexpansion))*|endlocal|exit\s+/b|\)|\)\s*else\s*\()$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))continue;
+            if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^:[A-Za-z0-9_-]+$"))continue;
+            if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^(?:goto|call)\s+:?[A-Za-z0-9_-]+$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))continue;
+            if(line.IndexOfAny(['&','|','>','<','`'])>=0)return false;
+            if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^set\s+(?:""[A-Za-z0-9_]+=[^""]+""|[A-Za-z0-9_]+=\S+)$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))continue;
+            if(System.Text.RegularExpressions.Regex.IsMatch(line,@"^if\s+(?:not\s+)?exist\s+""?[^""]+""?\s+(?:\(|set\s+(?:""[A-Za-z0-9_]+=[^""]+""|[A-Za-z0-9_]+=\S+))$",System.Text.RegularExpressions.RegexOptions.IgnoreCase))continue;
+            return false;
+        }
+        var last=lines[^1];
+        const string npmTailPrefix="endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & ";
+        if(last.StartsWith(npmTailPrefix,StringComparison.OrdinalIgnoreCase))last=last[npmTailPrefix.Length..].Trim();
+        if(last.IndexOfAny(['&','|','>','<','`'])>=0)return false;
+
+        var exeMatch=System.Text.RegularExpressions.Regex.Match(last,@"^@?""?(?:%~dp0|%dp0%)[\\/]?([^""]+\.exe)""?\s+%\*$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if(exeMatch.Success)
+        {
+            var targetExe=Path.GetFullPath(Path.Combine(folder,exeMatch.Groups[1].Value.Replace('/',Path.DirectorySeparatorChar)));
+            if(!File.Exists(targetExe))throw new FileNotFoundException("包装脚本指向的原生程序不存在："+targetExe);
+            resolved=new(targetExe,[..arguments],"exe");
+            return true;
+        }
+
+        var nodeMatch=System.Text.RegularExpressions.Regex.Match(last,@"^@?(?:""?(?:%node%|%_prog%|node(?:\.exe)?|(?:%~dp0|%dp0%)[\\/]?node\.exe)""?)\s+""?(?:%~dp0|%dp0%)[\\/]?([^""]+\.(?:js|cjs|mjs))""?\s+%\*$",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if(nodeMatch.Success)
+        {
+            var scriptPath=Path.GetFullPath(Path.Combine(folder,nodeMatch.Groups[1].Value.Replace('/',Path.DirectorySeparatorChar)));
+            if(!File.Exists(scriptPath))return false;
+            var nodeExe=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
+            resolved=new(nodeExe,[scriptPath,..arguments],"node-shim");
+            return true;
+        }
+        return false;
     }
     public static string Terminal(string explicitPath)
     {

@@ -24,7 +24,7 @@ internal static class RemoteHostEditorChecks
         {
             assert(RemoteHostEditor.Validate(" VPS ", " 10.0.0.1 ", "65535", "omp, codex, , claude ") is null, "valid form rejected");
             assert(RemoteHostEditor.ParseAgents("omp, codex, , claude ").SequenceEqual(new[] { "omp", "codex", "claude" }), "agent parsing lost entries");
-            assert(RemoteHostEditor.Validate("VPS", "10.0.0.1", "22", "pi") == "可用 Agent 中含有不支持的类型。", "retired Agent accepted");
+            assert(RemoteHostEditor.Validate("VPS", "10.0.0.1", "22", "hermes") == "可用 Agent 中含有不支持的类型。", "retired Agent accepted");
         });
 
         test("H4 sync mode round trips all values and preserves fallback on unknown text", () =>

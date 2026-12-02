@@ -23,12 +23,15 @@ public partial class MainWindow
     private async Task AddInstalledAgentsCoreAsync(IReadOnlyList<string>? searchDirs)
     {
         var directories = searchDirs ?? Commands.InstallSearchDirs();
-        var installs = await Task.Run(() => Agents.All
+        var customs = config.CustomAgents.ToArray();
+        var catalog = Agents.Catalog(customs);
+        var installs = await Task.Run(() => catalog
             .Where(agent => agent.Command.Length > 0)
-            .ToDictionary(agent => agent.Id, agent => Commands.DiscoverInstalls(agent.Command, directories).ToArray()));
+            .ToDictionary(agent => agent.Id, agent => Commands.DiscoverAgentInstalls(agent.Id, directories, customs).ToArray()));
         discoveredInstalls = installs;
         RefreshAgentChoices();
-        var found = Agents.All.Where(agent => installs.GetValueOrDefault(agent.Id)?.Length > 0).Select(agent => agent.Name).ToArray();
+        UpdateStartPageQuickBar();
+        var found = catalog.Where(agent => installs.GetValueOrDefault(agent.Id)?.Length > 0).Select(agent => agent.Name).ToArray();
         DiscoveryStatus.Text = found.Length == 0
             ? "没有找到本机 CLI；可在详情中选择已安装的程序"
             : "已找到 " + string.Join("、", found) + " · 补齐时按任务使用频率优先，版本与登录状态未验证";
@@ -38,7 +41,7 @@ public partial class MainWindow
             .GroupBy(task => RemoteAgentMaintenance.CatalogId(task.AgentId))
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase)
             ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var catalogOrder = Agents.All.Select((agent, index) => (agent.Id, index))
+        var catalogOrder = catalog.Select((agent, index) => (agent.Id, index))
             .ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.OrdinalIgnoreCase);
         var present = config.Draft.Slots
             .Where(slot => slot.Enabled || !IsBlankSlot(slot))
@@ -82,7 +85,7 @@ public partial class MainWindow
             }
             else
             {
-                skipped.Add(Agents.Get(agentId).Name);
+                skipped.Add(Agents.Get(agentId, customs).Name);
                 continue;
             }
             present.Add(agentId);
@@ -116,7 +119,7 @@ public partial class MainWindow
                     }
                 }
             })) return;
-        var names = targets.Select(target => Agents.Get(target.AgentId).Name).ToArray();
+        var names = targets.Select(target => Agents.Get(target.AgentId, customs).Name).ToArray();
         var message = $"已补齐 {string.Join("、", names)}；只改了空白槽位，其他配置保持不变。";
         if (skipped.Count > 0) message += " 槽位已达上限，未加入：" + string.Join("、", skipped) + "。";
         ProgressText.Text = message;
@@ -163,7 +166,7 @@ public partial class MainWindow
     private FormWindow CreateSlotNameDialog(Slot slot)
     {
         var dialog = new FormWindow(this, "重命名 Agent", [("name", "分工名称（留空使用 Agent 名称）", slot.CustomName ?? "", false)],
-            $"Agent 类型：{Agents.Get(slot.AgentId).Name}。例如「前端开发」「接口实现」「代码审查」。名称用于配置和后续启动记录，分工指令仍需在终端中输入。", applyLabel: "保存名称");
+            $"Agent 类型：{Agents.Get(slot.AgentId, config.CustomAgents).Name}。例如「前端开发」「接口实现」「代码审查」。名称用于配置和后续启动记录，分工指令仍需在终端中输入。", applyLabel: "保存名称");
         dialog.Height = Math.Min(360 * UiScale.Value, SystemParameters.WorkArea.Height - 32);
         dialog.Loaded += (_, _) => FindLogical(dialog).OfType<TextBox>().FirstOrDefault()?.SelectAll();
         return dialog;
@@ -194,11 +197,13 @@ public partial class MainWindow
 
     private CheckBox CreateSlotToggle(Slot slot, int position, bool inRail)
     {
+        var supported = Agents.IsSupported(slot.AgentId, config.CustomAgents);
+        var agentName = Agents.Get(slot.AgentId, config.CustomAgents).Name;
         var toggle = new CheckBox
         {
-            IsChecked = slot.Enabled, IsEnabled = CanEditSlots && Agents.IsSupported(slot.AgentId) && (!IsRemoteSlot(slot) || slot.Enabled), Tag = slot.Id,
+            IsChecked = slot.Enabled, IsEnabled = CanEditSlots && supported && (!IsRemoteSlot(slot) || slot.Enabled), Tag = slot.Id,
             VerticalAlignment = VerticalAlignment.Center, MinHeight = 36,
-            ToolTip = $"{position:00} · {slot.DisplayName} · {Agents.Get(slot.AgentId).Name}\n"+(IsRemoteSlot(slot)?LocalOnlyMessage+" 可取消勾选此旧配置。":Agents.IsSupported(slot.AgentId)?"勾选加入本次启动；取消勾选不结束已运行的会话":"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。")
+            ToolTip = $"{position:00} · {slot.DisplayName} · {agentName}\n"+(IsRemoteSlot(slot)?LocalOnlyMessage+" 可取消勾选此旧配置。":supported?"勾选加入本次启动；取消勾选不结束已运行的会话":"此 Agent 类型已移除，不能启动；请先改选已支持的本机 Agent。")
         };
         AutomationProperties.SetName(toggle, $"第 {position} 项{(inRail ? "侧栏" : "")}本次启动");
         // UIA TogglePattern raises Checked/Unchecked without Click. Both controls share the same guarded transaction.
