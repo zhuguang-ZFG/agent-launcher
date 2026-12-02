@@ -107,6 +107,19 @@ public partial class MainWindow
         zoomCard.ClearScreen();
         check("ET29 终端字号缩放 (75%-200%)、一键清屏与待确认信号回调",
             zoomInOk&&clampMaxOk&&clampMinOk&&zoomResetOk&&zoomEvents>=4&&attentionEvents==1&&clearSent.Count==1&&clearSent[0].SequenceEqual(new byte[]{0x0C})&&interactedEvents>=1);
+
+        var tuiScreen=new TerminalScreen(20,5);
+        tuiScreen.Feed("HDR\r\n甲乙丙丁\r\nl2\r\nl3\r\nFTR\u001b[2;4r\u001b[2;2H\u001b[2@\u001b[3;9mXY\u001b[0m");
+        var tuiCard=new TerminalCard();
+        var tuiKeys=new List<byte[]>();tuiCard.Input+=tuiKeys.Add;
+        var shownOk=tuiCard.Show(tuiScreen.Snapshot());
+        var altEnterOk=tuiCard.HandleKeyCommand(Key.System,Key.None,Key.Enter,ModifierKeys.Alt)&&tuiKeys[^1].SequenceEqual(new byte[]{0x1B,0x0D});
+        var altWordOk=tuiCard.HandleKeyCommand(Key.System,Key.None,Key.B,ModifierKeys.Alt)&&tuiKeys[^1].SequenceEqual(new byte[]{0x1B,(byte)'b'});
+        var altF4Passthrough=!tuiCard.HandleKeyCommand(Key.System,Key.None,Key.F4,ModifierKeys.Alt);
+        var f5Ok=tuiCard.HandleKeyCommand(Key.F5,Key.None,Key.None,ModifierKeys.None)&&Encoding.ASCII.GetString(tuiKeys[^1])=="\u001b[15~";
+        check("ET36 TUI 滚动区宽字符快照渲染、斜体删除线样式与 Alt/Fn 快捷键转发（保留 Alt+F4）",
+            shownOk&&tuiScreen.CellAt(1,1).HasStyle(TerminalStyle.Italic)&&tuiScreen.CellAt(1,1).HasStyle(TerminalStyle.Strikethrough)
+            &&altEnterOk&&altWordOk&&altF4Passthrough&&f5Ok);
     }
 
     private async Task CheckEmbeddedAsync(string report)
