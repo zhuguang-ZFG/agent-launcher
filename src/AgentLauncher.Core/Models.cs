@@ -54,7 +54,8 @@ public static class Agents
     // Retired identities remain readable for old configuration and task history; they are never launchable.
     public static readonly AgentDefinition[] Retired = [new("hermes", "Hermes", "hermes")];
     public static bool IsCustomId(string? id) => !string.IsNullOrEmpty(id) && Regex.IsMatch(id, @"^user-[a-z0-9][a-z0-9-]{0,30}$", RegexOptions.CultureInvariant);
-    public static bool IsSupported(string? id) => All.Any(agent => agent.Id == id) || Aliases.Any(agent => agent.Id == id) || IsCustomId(id);
+    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
+        All.Any(agent => agent.Id == id) || Aliases.Any(agent => agent.Id == id) || (IsCustomId(id) && (customAgents is null || customAgents.Any(c => c.Id == id)));
     public static bool IsKnown(string? id) => IsSupported(id) || Retired.Any(agent => agent.Id == id);
     public static AgentDefinition Get(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
         All.FirstOrDefault(agent => agent.Id == id)

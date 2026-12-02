@@ -84,7 +84,7 @@ public partial class MainWindow
             var menuButton = FindLogical(AgentChipPanel).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "项目设置 " + idle.Id);
             menuButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             check("ACC-U09 secondary folder and configuration actions are in the project menu", menuButton.ContextMenu is {IsOpen:true} menu
-                && menu.Items.OfType<MenuItem>().Select(item => item.Header as string).SequenceEqual(["打开文件夹","复制完整路径","更换文件夹…","程序与参数…","移除项目"]));
+                && menu.Items.OfType<MenuItem>().Select(item => item.Header as string).SequenceEqual(["打开文件夹","复制完整路径","在此项目再加一个 Agent…","切换此项目为共用同一文件夹","更换文件夹…","程序与参数…","移除项目"]));
             menuButton.ContextMenu!.IsOpen = false;
         }
         finally

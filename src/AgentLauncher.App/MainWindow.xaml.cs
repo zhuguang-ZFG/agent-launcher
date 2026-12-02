@@ -305,6 +305,7 @@ public partial class MainWindow : Window
             var active=config.Draft.Slots.Where(s=>s.Enabled).ToArray();
             RenderMultipanePreview(active);Layout.IsEnabled=active.Length==2;
             PaneCount.Text=$"{active.Length} 个窗格";ArrangePanels();
+            UpdateStartPageQuickBar();
             RenderAgentChips();
             UpdateLaunch();
             RenderRail();
@@ -370,11 +371,28 @@ public partial class MainWindow : Window
         ConfigColumn.Width=new GridLength(1,GridUnitType.Star);SummaryColumn.Width=new GridLength(0);
         ConfigurationPanel.Margin=new(0);
     }
-    private AgentChoice[] AgentChoices()=>Agents.All.OrderBy(a=>config.RecentAgents.Contains(a.Id)?0:discoveredInstalls.GetValueOrDefault(a.Id)?.Length>0?1:2).ThenBy(a=>config.RecentAgents.Contains(a.Id)?config.RecentAgents.IndexOf(a.Id):int.MaxValue).Select(a=>new AgentChoice(a.Id,a.Name,a.Name+(discoveredInstalls.TryGetValue(a.Id,out var paths)?paths.Length>0?" · 找到命令":" · 未找到":""))).ToArray();
+    private AgentChoice[] AgentChoices()
+    {
+        var catalog = Agents.Catalog(config.CustomAgents);
+        return catalog
+            .OrderBy(a =>
+            {
+                var ready = discoveredInstalls.GetValueOrDefault(a.Id)?.Length > 0 || Agents.IsCustomId(a.Id);
+                return ready && config.RecentAgents.Contains(a.Id) ? 0 : ready ? 1 : config.RecentAgents.Contains(a.Id) ? 2 : 3;
+            })
+            .ThenBy(a => config.RecentAgents.Contains(a.Id) ? config.RecentAgents.IndexOf(a.Id) : int.MaxValue)
+            .Select(a => new AgentChoice(
+                a.Id,
+                a.Name,
+                a.Name + (discoveredInstalls.TryGetValue(a.Id, out var paths)
+                    ? (paths.Length > 0 ? " · 找到命令" : " · 未找到")
+                    : Agents.IsCustomId(a.Id) ? " · 自定义" : "")))
+            .ToArray();
+    }
     private AgentChoice[] ChoicesForSlot(Slot slot)
     {
         var choices=AgentChoices().ToList();
-        if(!Agents.IsSupported(slot.AgentId))choices.Insert(0,new( slot.AgentId,Agents.Get(slot.AgentId).Name,Agents.Get(slot.AgentId).Name+"（已移除，不能启动）"));
+        if(!Agents.IsSupported(slot.AgentId,config.CustomAgents)){var name=Agents.Get(slot.AgentId,config.CustomAgents).Name;choices.Insert(0,new(slot.AgentId,name,name+"（已移除，不能启动）"));}
         return choices.ToArray();
     }
     private static string SelectedKey(Slot slot)=>"local:"+slot.AgentId;
@@ -441,11 +459,11 @@ public partial class MainWindow : Window
         var dot=new Ellipse{Width=12,Height=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(2,0,0,0)};ApplyRailDot(dot,slot);Grid.SetRowSpan(dot,2);row.Children.Add(dot);
         var number=new TextBlock{Text=$"{position:00}",FontFamily=new FontFamily("Consolas"),FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(6,0,6,0),TextWrapping=TextWrapping.NoWrap};number.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(number,1);Grid.SetRowSpan(number,2);row.Children.Add(number);
         var name=new TextBlock{Text=slot.DisplayName,FontSize=13,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};name.SetResourceReference(TextBlock.ForegroundProperty,"Ink");Grid.SetColumn(name,2);row.Children.Add(name);
-        var retired=IsRemoteSlot(slot)||!Agents.IsSupported(slot.AgentId);
-        var status=new TextBlock{Text=IsRemoteSlot(slot)?"远程已停用 · 不可启动":retired?"已移除 · 不可启动":slot.Enabled?"正在检查…":"未勾选",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,2,0,0),TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName};status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(status,2);Grid.SetRow(status,1);row.Children.Add(status);
+        var retired=IsRemoteSlot(slot)||!Agents.IsSupported(slot.AgentId,config.CustomAgents);
+        var status=new TextBlock{Text=IsRemoteSlot(slot)?"远程已停用 · 不可启动":retired?"已移除 · 不可启动":slot.Enabled?"正在检查…":"未勾选",FontSize=12,VerticalAlignment=VerticalAlignment.Center,Margin=new(0,2,0,0),TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis,ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选已支持的本机 Agent。":slot.DisplayName};status.SetResourceReference(TextBlock.ForegroundProperty,"Muted");Grid.SetColumn(status,2);Grid.SetRow(status,1);row.Children.Add(status);
         railLabels[slot.Id]=status;railNames[slot.Id]=name;railDots[slot.Id]=dot;
         var source=CreateSourceBadge(slot);source.Margin=new(6,0,2,0);Grid.SetColumn(source,3);Grid.SetRowSpan(source,2);row.Children.Add(source);railSources[slot.Id]=source;
-        var button=new Button{Content=row,Tag=slot.Id,Padding=new(6,7,6,7),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Brushes.Transparent,BorderThickness=new(0),ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选 Omp、Codex 或 Claude Code。":slot.DisplayName+" · "+Agents.Get(slot.AgentId).Name+(position<=9?$" · Alt+{position}":"")};
+        var button=new Button{Content=row,Tag=slot.Id,Padding=new(6,7,6,7),HorizontalContentAlignment=HorizontalAlignment.Stretch,Background=Brushes.Transparent,BorderThickness=new(0),ToolTip=IsRemoteSlot(slot)?LocalOnlyMessage:retired?"此 Agent 类型已移除，不能启动；请先改选已支持的本机 Agent。":slot.DisplayName+" · "+Agents.Get(slot.AgentId,config.CustomAgents).Name+(position<=9?$" · Alt+{position}":"")};
         AutomationProperties.SetName(button,$"第 {position} 项 Agent 行");
         if(selectedSlotId==slot.Id)button.SetResourceReference(Button.BackgroundProperty,"Selected");
         button.Click+=(_,_)=>NavigateToSlot(slot.Id);
@@ -479,8 +497,8 @@ public partial class MainWindow : Window
             AutomationProperties.SetName(button,$"第 {position} 项更多操作");
             var items=new List<(MenuItem Item,Func<bool> Enabled)>();
             Menu("上移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>0)(d.Slots[i-1],d.Slots[i])=(d.Slots[i],d.Slots[i-1]);}),()=>position>1);Menu("下移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>=0&&i<d.Slots.Count-1)(d.Slots[i+1],d.Slots[i])=(d.Slots[i],d.Slots[i+1]);}),()=>position<Owner.config.Draft.Slots.Count);Menu("移除",()=>{var owner=Owner;var index=owner.config.Draft.Slots.FindIndex(s=>s.Id==slot.Id);if(index<0)return;var removed=owner.config.Draft.Slots[index];if(!owner.Edit(d=>d.Slots.RemoveAll(s=>s.Id==removed.Id)))return;owner.ProgressText.Text="已移除配置，不影响现有会话。";owner.SessionExpander.IsExpanded=true;owner.RememberRemoval(removed,index);},()=>Owner.config.Draft.Slots.Count>1);
-            Menu("将此项 Agent 应用到后续窗格",()=>Owner.ApplyAgentToSlots(slot.Id,false),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId)&&position<Owner.config.Draft.Slots.Count);
-            Menu("将此项 Agent 应用到全部窗格",()=>Owner.ApplyAgentToSlots(slot.Id,true),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId)&&Owner.config.Draft.Slots.Count>1);
+            Menu("将此项 Agent 应用到后续窗格",()=>Owner.ApplyAgentToSlots(slot.Id,false),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId,Owner.config.CustomAgents)&&position<Owner.config.Draft.Slots.Count);
+            Menu("将此项 Agent 应用到全部窗格",()=>Owner.ApplyAgentToSlots(slot.Id,true),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId,Owner.config.CustomAgents)&&Owner.config.Draft.Slots.Count>1);
             menu.Items.Add(new Separator());
             Menu("复制此项配置",()=>Owner.DuplicateSlot(slot.Id),()=>!IsRemoteSlot(slot)&&Owner.CanAddSlot&&Owner.CanEditSlot(slot.Id));
             Menu("重命名…",()=>Owner.RenameSlot(slot.Id),()=>Owner.CanEditSlot(slot.Id));
@@ -499,9 +517,14 @@ public partial class MainWindow : Window
         commandLabelCache.Clear();
         try
         {
-            discoveredInstalls=await Task.Run(()=>{var directories=Commands.InstallSearchDirs();return Agents.All.Where(a=>a.Command.Length>0).ToDictionary(a=>a.Id,a=>Commands.DiscoverInstalls(a.Command,directories).ToArray());});
-            var found=Agents.All.Where(a=>discoveredInstalls.GetValueOrDefault(a.Id)?.Length>0).Select(a=>a.Name).ToArray();
-            DiscoveryStatus.Text=found.Length==0?"没有找到本机 CLI；可在详情中选择已安装的程序":"已找到 "+string.Join("、",found)+" · 选中后随终端自动加载，版本与登录状态未验证";RefreshAgentChoices();
+            var customs=config.CustomAgents.ToArray();
+            var catalog=Agents.Catalog(customs);
+            discoveredInstalls=await Task.Run(()=>{var directories=Commands.InstallSearchDirs();return catalog.Where(a=>a.Command.Length>0).ToDictionary(a=>a.Id,a=>Commands.DiscoverAgentInstalls(a.Id,directories,customs).ToArray());});
+            var found=catalog.Where(a=>discoveredInstalls.GetValueOrDefault(a.Id)?.Length>0).Select(a=>a.Name).ToArray();
+            DiscoveryStatus.Text=found.Length==0?"没有找到本机 CLI；可在详情中选择已安装的程序":"已找到 "+string.Join("、",found)+" · 选中后随终端自动加载，版本与登录状态未验证";
+            RefreshAgentChoices();
+            UpdateStartPageQuickBar();
+            RenderAgentChips();
             try{discoveredTerminals=await Task.Run(()=>TerminalDiscovery.Installs().ToArray());}
             catch(Exception ex)when(ex is not OutOfMemoryException){DiscoveryStatus.Text+="；Terminal 查询未完成："+ex.Message;}
             await CheckCommandsAsync();
@@ -798,8 +821,10 @@ public partial class MainWindow : Window
     private void SetConfigLocked(bool locked)
     {
         ProjectPath.IsEnabled=!locked;Recent.IsEnabled=!locked;Templates.IsEnabled=!locked;AgentSearch.IsEnabled=!locked;SlotList.IsEnabled=!locked;DirectoryMode.IsEnabled=!locked;
-        foreach(var toggle in FindLogical(RailSlots).OfType<CheckBox>()){var slot=toggle.Tag is Guid id?config.Draft.Slots.FirstOrDefault(s=>s.Id==id):null;toggle.IsEnabled=!locked&&CanEditSlots&&slot!=null&&Agents.IsSupported(slot.AgentId);}
+        foreach(var toggle in FindLogical(RailSlots).OfType<CheckBox>()){var slot=toggle.Tag is Guid id?config.Draft.Slots.FirstOrDefault(s=>s.Id==id):null;toggle.IsEnabled=!locked&&CanEditSlots&&slot!=null&&Agents.IsSupported(slot.AgentId,config.CustomAgents);}
         ChooseProjectButton.IsEnabled=!locked;AgentChipPanel.IsEnabled=!locked;SaveTemplateButton.IsEnabled=!locked;DiscoverButton.IsEnabled=!locked&&!discovering;AddButton.IsEnabled=!locked&&CanAddSlot;InstalledAgentsButton.IsEnabled=!locked&&CanEditSlots;Layout.IsEnabled=!locked&&!config.EmbeddedTerminal&&config.Draft.Slots.Count(s=>s.Enabled)==2;
+        if(TerminalModePill is not null)TerminalModePill.IsEnabled=!locked&&!readOnly;
+        if(CustomAgentTemplatesButton is not null)CustomAgentTemplatesButton.IsEnabled=!locked&&!readOnly;
         // A monitor refresh can rebuild rows while busy. Refresh their own enabled state when the launch lock changes.
         RenderAgentChips();
     }
@@ -1096,7 +1121,200 @@ public partial class MainWindow : Window
     }
     private static string[] PresetArguments(AgentProfile profile,string[] preset)=>[..profile.Arguments.Take(Commands.ProfileProgramArgumentCount(profile)),..preset];
     private async void ResourceClick(object sender,RoutedEventArgs e)=>await GuardAsync(ShowResourceSettingsAsync);
-    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("terminal","终端窗口",config.EmbeddedTerminal?"embedded":"external",false),("terminalPath","Windows Terminal 路径（留空自动查找）",config.TerminalPath,false),("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["terminal"]=[("external","Windows Terminal（推荐）"),("embedded","启动器内")],["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates});
+    private void UpdateStartPageQuickBar()
+    {
+        if (TerminalModePill is not null)
+        {
+            TerminalModePill.Content = config.EmbeddedTerminal ? "终端：内置工作台" : "终端：Windows Terminal";
+            TerminalModePill.IsEnabled = !readOnly && !busy;
+        }
+        if (CustomAgentTemplatesButton is not null)
+        {
+            CustomAgentTemplatesButton.Content = config.CustomAgents.Count > 0
+                ? $"自定义 Agent ({config.CustomAgents.Count})"
+                : "自定义 Agent";
+            CustomAgentTemplatesButton.IsEnabled = !readOnly && !busy;
+        }
+        if (EnvironmentSummaryText is not null)
+        {
+            if (discoveredInstalls.Count == 0 && !discovering)
+            {
+                EnvironmentSummaryText.Text = "自动识别本机 CLI";
+                EnvironmentSummaryText.ToolTip = null;
+            }
+            else if (discoveredInstalls.Count > 0)
+            {
+                var found = Agents.Catalog(config.CustomAgents)
+                    .Where(a => discoveredInstalls.GetValueOrDefault(a.Id)?.Length > 0 || Agents.IsCustomId(a.Id))
+                    .Select(a => a.Name)
+                    .ToArray();
+                EnvironmentSummaryText.Text = found.Length == 0
+                    ? "未在常见位置找到 CLI · 可添加自定义 Agent"
+                    : found.Length <= 5
+                        ? "已就绪：" + string.Join("、", found)
+                        : $"已就绪：{string.Join("、", found.Take(5))} 等 {found.Length} 款";
+                EnvironmentSummaryText.ToolTip = found.Length == 0 ? null : "已检测到：" + string.Join("、", found);
+            }
+        }
+    }
+
+    private void TerminalModePillClick(object sender, RoutedEventArgs e) => ToggleTerminalModePill();
+
+    private void ToggleTerminalModePill()
+    {
+        if (readOnly || busy) return;
+        config.EmbeddedTerminal = !config.EmbeddedTerminal;
+        QueueSave();
+        Render();
+        ProgressText.Text = config.EmbeddedTerminal
+            ? "已切换为内置工作台：启动后在窗口内并排查看终端。"
+            : "已切换为外置 Windows Terminal。";
+    }
+
+    private void CustomAgentsClick(object sender, RoutedEventArgs e) => ManageCustomAgents();
+
+    private void ManageCustomAgents(Window? owner = null)
+    {
+        if (readOnly || busy) { ErrorText.Text = "当前配置不可编辑。"; return; }
+        var window = new Window
+        {
+            Owner = owner ?? this,
+            Title = "自定义 Agent 模板",
+            Width = Math.Min(520 * UiScale.Value, SystemParameters.WorkArea.Width - 32),
+            MaxHeight = SystemParameters.WorkArea.Height - 48,
+            SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        window.SetResourceReference(BackgroundProperty, "Page");
+        window.SetResourceReference(ForegroundProperty, "Ink");
+        var root = new StackPanel { Margin = new Thickness(20) };
+        root.Children.Add(new TextBlock
+        {
+            Text = "添加任意命令行 Agent 模板后，即可在所有项目的 Agent 下拉框中直接选用（支持 .exe、.cmd 包装器及 PATH 命令名）。",
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            Margin = new Thickness(0, 0, 0, 14)
+        });
+        ((TextBlock)root.Children[0]).SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var listPanel = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        root.Children.Add(listPanel);
+
+        var nameBox = new TextBox { Margin = new Thickness(0, 4, 0, 10) };
+        Hint.SetText(nameBox, "例如：DeepSeek CLI（最多 18 个字符）");
+        var cmdBox = new TextBox();
+        Hint.SetText(cmdBox, "例如：deepseek 或 C:\\Tools\\my-agent.exe");
+        var browseBtn = new Button { Content = "浏览…", Style = (Style)FindResource("ToolbarButton"), Margin = new Thickness(8, 0, 0, 0), Padding = new Thickness(10, 4, 10, 4) };
+        browseBtn.Click += (_, _) =>
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = "选择 Agent 程序或脚本", Filter = "可执行程序 (*.exe;*.cmd)|*.exe;*.cmd|所有文件 (*.*)|*.*", CheckFileExists = true };
+            if (dlg.ShowDialog(window) == true) cmdBox.Text = dlg.FileName;
+        };
+        var cmdRow = new DockPanel { Margin = new Thickness(0, 4, 0, 10) };
+        DockPanel.SetDock(browseBtn, Dock.Right);
+        cmdRow.Children.Add(browseBtn);
+        cmdRow.Children.Add(cmdBox);
+
+        var argsBox = new TextBox { Margin = new Thickness(0, 4, 0, 10) };
+        Hint.SetText(argsBox, "可选默认参数（以空格分隔，如 --chat --color）");
+        var formError = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 10) };
+        formError.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
+
+        void RebuildList()
+        {
+            listPanel.Children.Clear();
+            if (config.CustomAgents.Count == 0) return;
+            foreach (var item in config.CustomAgents.ToArray())
+            {
+                var card = new Border { CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 0, 6) };
+                card.SetResourceReference(Border.BackgroundProperty, "Surface");
+                card.SetResourceReference(Border.BorderBrushProperty, "Line");
+                var dock = new DockPanel();
+                var remove = new Button { Content = "移除", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 2, 8, 2), FontSize = 12, Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                remove.Click += (_, _) =>
+                {
+                    config.CustomAgents.RemoveAll(c => c.Id == item.Id);
+                    commandLabelCache.Clear();
+                    QueueSave();
+                    RefreshAgentChoices();
+                    Render();
+                    RebuildList();
+                };
+                DockPanel.SetDock(remove, Dock.Right);
+                dock.Children.Add(remove);
+                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                info.Children.Add(new TextBlock { Text = item.Name, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+                var cmdSummary = item.Executable + (item.DefaultArguments.Length == 0 ? "" : " " + string.Join(" ", item.DefaultArguments));
+                var sub = new TextBlock { Text = cmdSummary, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
+                sub.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                info.Children.Add(sub);
+                dock.Children.Add(info);
+                card.Child = dock;
+                listPanel.Children.Add(card);
+            }
+        }
+        RebuildList();
+
+        var formCard = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(14) };
+        formCard.SetResourceReference(Border.BackgroundProperty, "Surface");
+        formCard.SetResourceReference(Border.BorderBrushProperty, "Line");
+        var formStack = new StackPanel();
+        formStack.Children.Add(new TextBlock { Text = "新增自定义模板", FontWeight = FontWeights.SemiBold, FontSize = 13, Margin = new Thickness(0, 0, 0, 8) });
+        formStack.Children.Add(new TextBlock { Text = "显示名称", FontSize = 12 });
+        formStack.Children.Add(nameBox);
+        formStack.Children.Add(new TextBlock { Text = "命令或程序路径", FontSize = 12 });
+        formStack.Children.Add(cmdRow);
+        formStack.Children.Add(new TextBlock { Text = "默认参数（可选）", FontSize = 12 });
+        formStack.Children.Add(argsBox);
+        formStack.Children.Add(formError);
+
+        var actions = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+        var closeBtn = new Button { Content = "完成", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(14, 5, 14, 5), HorizontalAlignment = HorizontalAlignment.Right };
+        closeBtn.Click += (_, _) => window.Close();
+        var addBtn = new Button { Content = "添加模板", Style = (Style)FindResource("PrimaryButton"), Padding = new Thickness(14, 5, 14, 5), Margin = new Thickness(0, 0, 8, 0) };
+        addBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                var name = nameBox.Text.Trim();
+                var cmd = cmdBox.Text.Trim();
+                if (name.Length == 0) throw new InvalidDataException("请填写显示名称。");
+                if (name.Length > 18) throw new InvalidDataException("显示名称请控制在 18 个字符以内，以便在项目行完整显示。");
+                if (cmd.Length == 0) throw new InvalidDataException("请填写命令名或程序路径。");
+                if (config.CustomAgents.Count >= 32) throw new InvalidDataException("最多添加 32 个自定义 Agent 模板。");
+                var parsedArgs = argsBox.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                var created = CustomAgentTemplate.Create(name, cmd, parsedArgs);
+                while (config.CustomAgents.Any(c => string.Equals(c.Id, created.Id, StringComparison.OrdinalIgnoreCase)))
+                    created = CustomAgentTemplate.Create(name, cmd, parsedArgs);
+                created.Validate();
+                config.CustomAgents.Add(created);
+                commandLabelCache.Clear();
+                QueueSave();
+                nameBox.Text = "";
+                cmdBox.Text = "";
+                argsBox.Text = "";
+                formError.Visibility = Visibility.Collapsed;
+                RebuildList();
+                await DiscoverCatalogAsync();
+                Render();
+                ProgressText.Text = $"已添加自定义 Agent「{created.Name}」，可在项目下拉框中直接选择。";
+            }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or IOException)
+            {
+                formError.Text = ex.Message;
+                formError.Visibility = Visibility.Visible;
+            }
+        };
+        DockPanel.SetDock(closeBtn, Dock.Right);
+        actions.Children.Add(closeBtn);
+        actions.Children.Add(addBtn);
+        formStack.Children.Add(actions);
+        formCard.Child = formStack;
+        root.Children.Add(formCard);
+        window.Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = root };
+        window.ShowDialog();
+    }
+
+    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("terminal","终端窗口",config.EmbeddedTerminal?"embedded":"external",false),("terminalPath","Windows Terminal 路径（留空自动查找）",config.TerminalPath,false),("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["terminal"]=[("embedded","内置工作台（推荐）"),("external","Windows Terminal")],["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["自定义 Agent"]=ManageCustomAgents,["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates});
     private async void SettingsClick(object sender,RoutedEventArgs e)=>await GuardAsync(()=>
     {
         if(applyingSettings)return Task.CompletedTask;applyingSettings=true;

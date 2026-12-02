@@ -373,9 +373,10 @@ public partial class MainWindow
         try
         {
             var profile=await TaskDelivery.PrepareAsync(task);
+            var customs=config.CustomAgents.ToArray();
             (command, fingerprint) = await Task.Run(() =>
             {
-                var spec = Commands.Resolve(task.AgentId, profile);
+                var spec = Commands.Resolve(task.AgentId, profile, customs);
                 return (spec, AgentProbe.Fingerprint(spec));
             });
         }
@@ -557,7 +558,8 @@ public partial class MainWindow
             return;
         }
         CommandSpec resolved;
-        try { resolved = await Task.Run(() => Commands.Resolve(task.AgentId, profile)); }
+        var customs = config.CustomAgents.ToArray();
+        try { resolved = await Task.Run(() => Commands.Resolve(task.AgentId, profile, customs)); }
         catch (Exception e) when (e is IOException or FileNotFoundException or UnauthorizedAccessException) { await HoldEntryAsync(entry, "命令无法解析：" + e.Message); return; }
         var fingerprint = await Task.Run(() => AgentProbe.Fingerprint(resolved));
         var workspace = PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(Path.GetFullPath(entry.Project)).Path);
@@ -578,7 +580,7 @@ public partial class MainWindow
             try
             {
                 profile.Arguments = [.. profile.Arguments, .. preset.Fill(entry.SessionRef).Arguments];
-                resolved = await Task.Run(() => Commands.Resolve(task.AgentId, profile));
+                resolved = await Task.Run(() => Commands.Resolve(task.AgentId, profile, customs));
                 fingerprint = await Task.Run(() => AgentProbe.Fingerprint(resolved));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { await HoldEntryAsync(entry, "无法准备续接命令：" + e.Message); return; }
@@ -876,11 +878,12 @@ public partial class MainWindow
         if (profile.Arguments.Any(IsResumeArgument)) { ErrorText.Text = "任务参数已包含续接/继续参数，请先在任务编辑中移除后再登记会话。"; return; }
         string fingerprint;
         WorkspaceIdentity workspace;
+        var customs = config.CustomAgents.ToArray();
         try
         {
             (_, fingerprint, workspace) = await Task.Run(() =>
             {
-                var spec = Commands.Resolve(task.AgentId, profile);
+                var spec = Commands.Resolve(task.AgentId, profile, customs);
                 return (spec, AgentProbe.Fingerprint(spec), PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(Path.GetFullPath(task.Project)).Path));
             });
         }
@@ -891,7 +894,7 @@ public partial class MainWindow
         try { capability = await AgentProbe.ProbeCapabilityAsync(task.AgentId, profile, task.Project, TimeSpan.FromSeconds(8)); }
         catch (Exception e) when (e is not OutOfMemoryException) { ErrorText.Text = "无法核对 Agent 版本，不能登记会话：" + e.Message; return; }
         var preset = await ResumeCapability.CheckAsync(task.AgentId,profile,task.Project,capability);
-        if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
+        if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId, customs).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
         var sessions=await Task.Run(()=>SessionDiscovery.Find(task.AgentId,task.Project));
         var actions=new Dictionary<string,Action<Window>>();
             if(task.AgentId=="omp")actions["选择会话文件…"]=owner=>{var pick=new Microsoft.Win32.OpenFileDialog{Title="选择原会话文件",Filter="会话文件 (*.jsonl)|*.jsonl",CheckFileExists=true};if(pick.ShowDialog(owner)==true)((FormWindow)owner).SetValue("session",pick.FileName);};
@@ -902,7 +905,7 @@ public partial class MainWindow
         {
             var session = form.Values["session"].Trim();
             if (SessionProblem(session) is { Length: > 0 } problem) throw new InvalidDataException(problem);
-            if (AgentProbe.Fingerprint(await Task.Run(() => Commands.Resolve(task.AgentId, profile))) != fingerprint) throw new IOException("登记期间程序已变化，请重新核对。");
+            if (AgentProbe.Fingerprint(await Task.Run(() => Commands.Resolve(task.AgentId, profile, customs))) != fingerprint) throw new IOException("登记期间程序已变化，请重新核对。");
             var saved = await UpdateTasksAsync(book => TaskBookOps.RegisterSession(book, run.AttemptId, session, workspace.Key, fingerprint, reverified: changedProgram), "会话登记失败");
             if (!saved) form.SetError(ErrorText.Text);
             else QueueStatusText.Text = "已登记会话；续接会核对工作目录、程序指纹和已验证版本。";
@@ -929,7 +932,8 @@ public partial class MainWindow
         if (profile.Arguments.Any(IsResumeArgument)) { ErrorText.Text = "任务参数已包含续接/继续参数，请先在任务编辑中移除后再续接。"; return; }
         string fingerprint;
         WorkspaceIdentity workspace;
-        try { (_, fingerprint, workspace) = await Task.Run(() => { var spec = Commands.Resolve(task.AgentId, profile); return (spec, AgentProbe.Fingerprint(spec), PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(Path.GetFullPath(task.Project)).Path)); }); }
+        var customs = config.CustomAgents.ToArray();
+        try { (_, fingerprint, workspace) = await Task.Run(() => { var spec = Commands.Resolve(task.AgentId, profile, customs); return (spec, AgentProbe.Fingerprint(spec), PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(Path.GetFullPath(task.Project)).Path)); }); }
         catch (Exception e) when (e is not OutOfMemoryException) { ErrorText.Text = "无法准备续接命令：" + e.Message; return; }
         if(previous.ProgramFingerprint!=fingerprint&&previous.ReverifiedFingerprint!=fingerprint)
         {
@@ -942,7 +946,7 @@ public partial class MainWindow
         try { capability = await AgentProbe.ProbeCapabilityAsync(task.AgentId, profile, task.Project, TimeSpan.FromSeconds(8)); }
         catch (Exception e) when (e is not OutOfMemoryException) { ErrorText.Text = "无法核对 Agent 版本，不能续接：" + e.Message; return; }
         var preset = await ResumeCapability.CheckAsync(task.AgentId,profile,task.Project,capability);
-        if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
+        if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId, customs).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
         var ask = new FormWindow(this, "续接会话", [("session", preset.ValueLabel ?? "会话标识", registered, false), ("scope", "执行范围", "batch", false)],
             TaskUsability.SessionGuide(task.AgentId) + $"\n\n续接会核对原工作目录和程序；已验证版本 {capability.Version}。默认只执行这次续接，其他等待项暂停。修改会话标识后，将与本次入队一起保存。",
             choices: new() { ["scope"] = [("batch", "只续接此任务"), ("all", "续接并执行整个队列")] }, applyLabel: "续接并入队");
@@ -953,7 +957,7 @@ public partial class MainWindow
             if (SessionProblem(session) is { Length: > 0 } problem) throw new InvalidDataException(problem);
             var resumeProfile = profile.Copy();
             resumeProfile.Arguments = [.. resumeProfile.Arguments, .. preset.Fill(session).Arguments];
-            var resumeCommand = await Task.Run(() => Commands.Resolve(task.AgentId, resumeProfile));
+            var resumeCommand = await Task.Run(() => Commands.Resolve(task.AgentId, resumeProfile, customs));
             var resumeFingerprint = await Task.Run(() => AgentProbe.Fingerprint(resumeCommand));
             if (!string.Equals(resumeFingerprint, fingerprint, StringComparison.Ordinal)) throw new IOException("准备续接命令期间 Agent 程序已变化，请稍后重试。");
             var saved = await UpdateTasksAsync(book =>

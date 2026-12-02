@@ -21,8 +21,8 @@ public partial class MainWindow
 
         // Reuse the readiness signal already computed by DiscoverCatalogAsync/AgentChoices: a program is ready when
         // discovery found an install for it. Keep the source agent available so the default is always valid.
-        var options = Agents.All
-            .Where(agent => agent.Command.Length > 0 && (discoveredInstalls.GetValueOrDefault(agent.Id)?.Length > 0 || agent.Id == original.AgentId))
+        var options = Agents.Catalog(config.CustomAgents)
+            .Where(agent => agent.Command.Length > 0 && (discoveredInstalls.GetValueOrDefault(agent.Id)?.Length > 0 || Agents.IsCustomId(agent.Id) || agent.Id == original.AgentId))
             .Select(agent => (agent.Id, agent.Name)).ToArray();
         var defaultAgent = options.Any(option => option.Id == original.AgentId) ? original.AgentId : options.FirstOrDefault().Id;
         if (defaultAgent is null) { ErrorText.Text = "没有程序与目录就绪的 Agent，请先运行程序发现。"; return; }

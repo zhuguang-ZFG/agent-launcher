@@ -30,6 +30,14 @@ public partial class MainWindow
         public required Button StopButton;
         public required Button MenuButton;
         public required Button RestartButton;
+        public required Border AttentionBadge;
+        public bool NeedsAttention;
+        public DateTimeOffset LastOutputAt;
+        public bool PromptCheckedForCurrentIdle;
+        public TerminalCard? BoundCard;
+        public Action? OnCardAttention;
+        public Action? OnCardInteract;
+        public Action? OnCardViewport;
         public required TextBlock ExitReasonText;
         public required FrameworkElement ExitOverlay;
         public required Grid Body;
@@ -189,6 +197,8 @@ public partial class MainWindow
         pane.Card = view.Card;
         pane.TerminalContent = TakeEmbeddedContent(view);
         if (pane.TerminalContent is not null) pane.Body.Children.Insert(0, pane.TerminalContent);
+        BindWorkbenchPaneCard(pane);
+        ClearPaneAttention(pane);
         AutomationProperties.SetName(pane.Root, plan.Name + " 窗格");
         AutomationProperties.SetName(pane.TitleBar, plan.Name + " 标题");
         SetWorkbenchPaneStatus(pane, WorkbenchPaneStatus.Starting, "");
@@ -251,8 +261,23 @@ public partial class MainWindow
             Margin = new Thickness(0, 0, 8, 0)
         };
         placeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var attentionLabel = new TextBlock { Text = "待确认", FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        attentionLabel.SetResourceReference(TextBlock.ForegroundProperty, "StatusWaitInk");
+        var attentionBadge = new Border
+        {
+            Child = attentionLabel,
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(7, 1, 7, 1),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            ToolTip = "此窗格发出了提示或正在等待确认，点击聚焦处理"
+        };
+        attentionBadge.SetResourceReference(Border.BackgroundProperty, "StatusWaitBg");
+        attentionBadge.SetResourceReference(Border.BorderBrushProperty, "StatusWait");
         // Title actions share the terminal toolbar style: Ink text and a visible edge stay readable on the header.
-        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "查看命令与路径，或结束任务并关闭" };
+        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "在此目录打开命令行、查看命令与路径，或结束任务并关闭" };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
         var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
@@ -260,10 +285,12 @@ public partial class MainWindow
         DockPanel.SetDock(statusDot, Dock.Left);
         DockPanel.SetDock(stopButton, Dock.Right);
         DockPanel.SetDock(menuButton, Dock.Right);
+        DockPanel.SetDock(attentionBadge, Dock.Right);
         DockPanel.SetDock(placeText, Dock.Right);
         titleDock.Children.Add(statusDot);
         titleDock.Children.Add(stopButton);
         titleDock.Children.Add(menuButton);
+        titleDock.Children.Add(attentionBadge);
         titleDock.Children.Add(placeText);
         titleDock.Children.Add(titleRow);
         var titleChrome = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Child = titleDock };
@@ -327,11 +354,13 @@ public partial class MainWindow
             StopButton = stopButton,
             MenuButton = menuButton,
             RestartButton = restartButton,
+            AttentionBadge = attentionBadge,
             ExitReasonText = exitReason,
             ExitOverlay = overlay,
             Body = body,
             TerminalContent = content
         };
+        BindWorkbenchPaneCard(pane);
         titleBar.MouseDoubleClick += (_, _) => ToggleMaximizeWorkbenchPane(pane);
         titleBar.MouseLeftButtonDown += (_, _) => FocusWorkbenchPane(pane);
         root.PreviewMouseDown += (_, _) => FocusWorkbenchPane(pane);
@@ -346,6 +375,7 @@ public partial class MainWindow
     {
         var pane = workbenchPanes.FirstOrDefault(item => item.Id == id);
         if (pane is null) return;
+        UnbindWorkbenchPaneCard(pane);
         workbenchPanes.Remove(pane);
         WorkbenchHost.Children.Remove(pane.Root);
         if (maximizedPaneId == id) maximizedPaneId = null;
@@ -426,7 +456,8 @@ public partial class MainWindow
         BackToStartButton.Visibility = WorkbenchLayout.ShowBackToStart(windowMode, CountActiveWorkbenchPanes()) ? Visibility.Visible : Visibility.Collapsed;
         var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
         AddPaneButton.IsEnabled = windowMode == MainWindowMode.Workbench && !full;
-        AddPaneButton.ToolTip = full ? StartPageSurface.CapDenied : "添加项目并启动";
+        AddPaneButton.ToolTip = full ? StartPageSurface.CapDenied : "添加项目并启动，或在当前目录打开命令行";
+        UpdateAttentionJumpButton();
         RefreshPaneChrome();
     }
 
@@ -447,7 +478,10 @@ public partial class MainWindow
         {
             if (!keepIds.Contains(id)) RemoveEmbedded(id);
         }
+        foreach (var pane in workbenchPanes.Where(pane => !keepIds.Contains(pane.Id)).ToArray())
+            UnbindWorkbenchPaneCard(pane);
         workbenchPanes.RemoveAll(pane => !keepIds.Contains(pane.Id));
+        UpdateAttentionJumpButton();
         if (WorkbenchHost is not null)
         {
             foreach (var child in WorkbenchHost.Children.OfType<UIElement>().ToArray())
@@ -484,6 +518,10 @@ public partial class MainWindow
         var addProject = new MenuItem { Header = "添加项目文件夹并启动…", IsEnabled = CanEditSlots };
         addProject.Click += (_, _) => _ = GuardAsync(() => ChooseProjectFoldersAsync(launchAfterAdding: true));
         menu.Items.Add(addProject);
+        var openShellHere = new MenuItem { Header = "在当前窗格目录打开命令行", IsEnabled = workbenchPanes.Count > 0 || !string.IsNullOrWhiteSpace(config.Draft.Project) };
+        openShellHere.Click += (_, _) => OpenCompanionShell();
+        menu.Items.Add(openShellHere);
+        menu.Items.Add(new Separator());
         foreach (var slot in AddableWorkbenchSlots())
         {
             var item = new MenuItem { Header = ProjectName(ProjectDirectory(config.Draft, slot)) + " · " + slot.DisplayName, Tag = slot.Id };
@@ -559,6 +597,7 @@ public partial class MainWindow
     private void FocusWorkbenchPane(WorkbenchPaneView pane)
     {
         focusedPaneId = pane.Id;
+        ClearPaneAttention(pane);
         ApplyPaneFocusBorders();
         pane.Card.Focus();
         pane.Root.BringIntoView();
@@ -631,8 +670,147 @@ public partial class MainWindow
         foreach (var pane in workbenchPanes)
         {
             var focused = pane.Id == focusedPaneId;
-            pane.Root.BorderThickness = new Thickness(focused ? 2 : 1);
-            pane.Root.SetResourceReference(Border.BorderBrushProperty, focused ? "Accent" : "Line");
+            var attention = !focused && pane.NeedsAttention;
+            pane.Root.BorderThickness = new Thickness(focused || attention ? 2 : 1);
+            pane.Root.SetResourceReference(Border.BorderBrushProperty, focused ? "Accent" : attention ? "StatusWait" : "Line");
+        }
+    }
+
+    private void BindWorkbenchPaneCard(WorkbenchPaneView pane)
+    {
+        UnbindWorkbenchPaneCard(pane);
+        pane.BoundCard = pane.Card;
+        pane.OnCardAttention = () =>
+        {
+            if (windowMode != MainWindowMode.Workbench || !IsActiveWorkbenchStatus(pane.Status) || focusedPaneId == pane.Id) return;
+            SetPaneAttention(pane, true);
+        };
+        pane.OnCardInteract = () => ClearPaneAttention(pane);
+        pane.OnCardViewport = () =>
+        {
+            pane.LastOutputAt = DateTimeOffset.UtcNow;
+            pane.PromptCheckedForCurrentIdle = false;
+        };
+        pane.Card.AttentionSignaled += pane.OnCardAttention;
+        pane.Card.UserInteracted += pane.OnCardInteract;
+        pane.Card.ViewportChanged += pane.OnCardViewport;
+    }
+
+    private static void UnbindWorkbenchPaneCard(WorkbenchPaneView pane)
+    {
+        if (pane.BoundCard is not { } card) return;
+        if (pane.OnCardAttention is { } onAttn) card.AttentionSignaled -= onAttn;
+        if (pane.OnCardInteract is { } onInteract) card.UserInteracted -= onInteract;
+        if (pane.OnCardViewport is { } onView) card.ViewportChanged -= onView;
+        pane.BoundCard = null;
+        pane.OnCardAttention = null;
+        pane.OnCardInteract = null;
+        pane.OnCardViewport = null;
+    }
+
+    private void SetPaneAttention(WorkbenchPaneView pane, bool needsAttention)
+    {
+        if (pane.NeedsAttention == needsAttention) return;
+        pane.NeedsAttention = needsAttention;
+        pane.AttentionBadge.Visibility = needsAttention ? Visibility.Visible : Visibility.Collapsed;
+        ApplyPaneFocusBorders();
+        UpdateAttentionJumpButton();
+    }
+
+    private void ClearPaneAttention(WorkbenchPaneView pane) => SetPaneAttention(pane, false);
+
+    private void UpdateAttentionJumpButton()
+    {
+        if (AttentionJumpButton is null) return;
+        var waiting = workbenchPanes.Where(p => p.NeedsAttention && IsActiveWorkbenchStatus(p.Status)).ToArray();
+        if (windowMode != MainWindowMode.Workbench || waiting.Length == 0)
+        {
+            AttentionJumpButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+        AttentionJumpButton.Content = $"{waiting.Length} 个待确认";
+        AttentionJumpButton.ToolTip = "点击聚焦待确认窗格：" + string.Join("、", waiting.Select(p => p.Plan.Name));
+        AttentionJumpButton.SetResourceReference(Control.BackgroundProperty, "StatusWaitBg");
+        AttentionJumpButton.SetResourceReference(Control.BorderBrushProperty, "StatusWait");
+        AttentionJumpButton.SetResourceReference(Control.ForegroundProperty, "StatusWaitInk");
+        AttentionJumpButton.Visibility = Visibility.Visible;
+    }
+
+    private void JumpToAttentionPaneClick(object sender, RoutedEventArgs e)
+    {
+        var target = workbenchPanes.FirstOrDefault(p => p.NeedsAttention && IsActiveWorkbenchStatus(p.Status));
+        if (target is null) { UpdateAttentionJumpButton(); return; }
+        if (maximizedPaneId is { } maxId && maxId != target.Id) maximizedPaneId = target.Id;
+        RelayoutWorkbench();
+        FocusWorkbenchPane(target);
+    }
+
+    private void EvaluateIdlePanePrompts()
+    {
+        if (windowMode != MainWindowMode.Workbench) return;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var pane in workbenchPanes)
+        {
+            if (pane.NeedsAttention || pane.PromptCheckedForCurrentIdle || pane.LastOutputAt == default) continue;
+            if (!IsActiveWorkbenchStatus(pane.Status) || focusedPaneId == pane.Id) continue;
+            if (now - pane.LastOutputAt < TimeSpan.FromMilliseconds(1500)) continue;
+            pane.PromptCheckedForCurrentIdle = true;
+            if (pane.Card.Applied is { } applied && TerminalAttention.LooksLikePrompt(applied))
+                SetPaneAttention(pane, true);
+        }
+    }
+
+    private (CommandSpec Shell, string Cwd) ResolveCompanionShellSpec(WorkbenchPaneView? sourcePane = null)
+    {
+        var target = sourcePane
+            ?? (focusedPaneId is { } fid ? workbenchPanes.FirstOrDefault(p => p.Id == fid) : null)
+            ?? workbenchPanes.FirstOrDefault();
+        var cwd = target is null
+            ? config.Draft.Project
+            : (!string.IsNullOrWhiteSpace(target.Plan.Cwd) ? target.Plan.Cwd : target.Plan.Workspace.Path);
+        var exe = ResolveLocalShellExecutable();
+        return (new CommandSpec(exe, [], "exe"), cwd);
+    }
+
+    private static string ResolveLocalShellExecutable()
+    {
+        var pwsh = Commands.DiscoverInstalls("pwsh", Commands.InstallSearchDirs()).FirstOrDefault(p => p.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(pwsh) && System.IO.File.Exists(pwsh)) return pwsh;
+        var winPs = System.IO.Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        if (System.IO.File.Exists(winPs)) return winPs;
+        var comSpec = Environment.GetEnvironmentVariable("ComSpec");
+        if (!string.IsNullOrWhiteSpace(comSpec) && System.IO.File.Exists(comSpec)) return comSpec;
+        return System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    }
+
+    private void OpenCompanionShellClick(object sender, RoutedEventArgs e) => OpenCompanionShell();
+
+    private void OpenCompanionShell(WorkbenchPaneView? sourcePane = null)
+    {
+        try
+        {
+            var (shell, cwd) = ResolveCompanionShellSpec(sourcePane);
+            if (string.IsNullOrWhiteSpace(cwd) || !System.IO.Directory.Exists(cwd))
+                throw new System.IO.IOException("当前没有可用的工作目录，请先确认项目文件夹存在。");
+            var wt = discoveredTerminals.FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && System.IO.File.Exists(p));
+            if (!string.IsNullOrWhiteSpace(wt))
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(wt) { UseShellExecute = false, WorkingDirectory = cwd };
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(cwd);
+                System.Diagnostics.Process.Start(psi)?.Dispose();
+            }
+            else
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(shell.Executable) { UseShellExecute = true, WorkingDirectory = cwd };
+                System.Diagnostics.Process.Start(psi)?.Dispose();
+            }
+            ErrorText.Text = "";
+            ProgressText.Text = "已在工作目录打开命令行：" + ProjectName(cwd);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            ErrorText.Text = "无法打开命令行：" + ex.Message;
         }
     }
 
@@ -641,6 +819,7 @@ public partial class MainWindow
         pane.Status = status;
         if (reason is not null) pane.ExitReason = reason;
         var exited = status == WorkbenchPaneStatus.Exited;
+        if (!IsActiveWorkbenchStatus(status)) ClearPaneAttention(pane);
         pane.StopButton.Visibility = exited ? Visibility.Collapsed : Visibility.Visible;
         pane.ExitOverlay.Visibility = exited ? Visibility.Visible : Visibility.Collapsed;
         if (exited && embeddedViews.TryGetValue(pane.Id, out var embedded)) SetConnectingHint(embedded, false);
@@ -690,8 +869,25 @@ public partial class MainWindow
     {
         var menu = new ContextMenu();
         var command = pane.Plan.Command.Executable + (pane.Plan.Command.Arguments.Length == 0 ? "" : " " + string.Join(" ", pane.Plan.Command.Arguments));
+        var cwd = string.IsNullOrWhiteSpace(pane.Plan.Cwd) ? pane.Plan.Workspace.Path : pane.Plan.Cwd;
         menu.Items.Add(new MenuItem { Header = "命令：" + command, IsEnabled = false });
-        menu.Items.Add(new MenuItem { Header = "路径：" + (string.IsNullOrWhiteSpace(pane.Plan.Cwd) ? pane.Plan.Workspace.Path : pane.Plan.Cwd), IsEnabled = false });
+        menu.Items.Add(new MenuItem { Header = "路径：" + cwd, IsEnabled = false });
+        menu.Items.Add(new Separator());
+        var openShell = new MenuItem { Header = "在此目录打开命令行", IsEnabled = !string.IsNullOrWhiteSpace(cwd) };
+        openShell.Click += (_, _) => OpenCompanionShell(pane);
+        menu.Items.Add(openShell);
+        var openFolder = new MenuItem { Header = "打开所在文件夹", IsEnabled = !string.IsNullOrWhiteSpace(cwd) };
+        openFolder.Click += (_, _) =>
+        {
+            try
+            {
+                if (!System.IO.Directory.Exists(cwd)) throw new System.IO.IOException("工作目录不存在或无法访问。");
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cwd) { UseShellExecute = true })?.Dispose();
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or System.ComponentModel.Win32Exception) { ErrorText.Text = "无法打开文件夹：" + ex.Message; }
+        };
+        menu.Items.Add(openFolder);
+        menu.Items.Add(new Separator());
         if (maximizedPaneId == pane.Id)
         {
             var restore = new MenuItem { Header = "回到网格" };
@@ -709,6 +905,7 @@ public partial class MainWindow
 
     private void SyncWorkbenchPanesFromStatus()
     {
+        EvaluateIdlePanePrompts();
         if (workbenchPanes.Count == 0 || status?.Entries is not { Length: > 0 } entries) return;
         var changed = false;
         foreach (var pane in workbenchPanes)
@@ -750,13 +947,14 @@ public partial class MainWindow
         var source = target.Copy();
         var directory = string.IsNullOrWhiteSpace(source.Directory) ? draft.Project : source.Directory;
         var revision = draft.Revision;
+        var customs = config.CustomAgents.ToArray();
         bool matches;
         try
         {
             matches = await Task.Run(() => !IsRemoteSlot(source) && source.AgentId == pane.Plan.AgentId
                 && PhysicalDirectory.Resolve(directory).Key == PhysicalDirectory.Resolve(pane.Plan.Cwd).Key
                 && PhysicalDirectory.Workspace(directory).Key == pane.Plan.Workspace.Key
-                && SameCommand(Commands.Resolve(source.AgentId, source.Current), pane.Plan.Command));
+                && SameCommand(Commands.Resolve(source.AgentId, source.Current, customs), pane.Plan.Command));
         }
         catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException or InvalidOperationException)
         {
@@ -893,7 +1091,7 @@ public partial class MainWindow
         config.Draft.Slots.Count(slot => slot.Enabled && IsSlotReady(slot) && !SlotIsRunning(slot.Id));
 
     private bool IsSlotReady(Slot slot) =>
-        !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId) && chipStatus.TryGetValue(slot.Id, out var status) && status.Ready;
+        !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId, config.CustomAgents) && chipStatus.TryGetValue(slot.Id, out var status) && status.Ready;
 
     private string SlotChipReason(Slot slot) =>
         IsRemoteSlot(slot) ? LocalOnlyMessage : chipStatus.TryGetValue(slot.Id, out var status) ? status.Reason : (commandsChecking ? "正在检查" : "暂不清楚");

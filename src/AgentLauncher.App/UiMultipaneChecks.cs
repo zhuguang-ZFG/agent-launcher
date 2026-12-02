@@ -105,7 +105,7 @@ public partial class MainWindow
             var dropRevision=config.Draft.Revision;var dropSnapshot=JsonSerializer.Serialize(config.Draft,Store.Json);var rejected=false;
             try{await ApplyDroppedDirectoriesAsync([..dropped,Store.Root],null,dropRevision);}catch(IOException){rejected=true;}
             check("ACC-L02 seventeenth dropped directory leaves configuration untouched",rejected&&config.Draft.Revision==dropRevision&&JsonSerializer.Serialize(config.Draft,Store.Json)==dropSnapshot);
-            var retiredSlot=config.Draft.Slots[0];retiredSlot.AgentId="pi";retiredSlot.Enabled=false;Render();
+            var retiredSlot=config.Draft.Slots[0];retiredSlot.AgentId="hermes";retiredSlot.Enabled=false;Render();
             var retiredRail=railLabels[retiredSlot.Id];
             var retiredToggle=FindLogical(RailSlots).OfType<CheckBox>().Single(toggle=>toggle.Tag is Guid id&&id==retiredSlot.Id);
             check("ACC-R02 retired slots are visibly marked and disabled in the rail",!retiredSlot.Enabled&&!retiredToggle.IsEnabled&&retiredRail.Text.Contains("已移除")&&retiredRail.Text.Contains("不可启动"));

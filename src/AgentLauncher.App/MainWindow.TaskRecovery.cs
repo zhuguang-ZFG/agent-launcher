@@ -207,7 +207,8 @@ public partial class MainWindow
             var evidence = await Task.Run(() => TaskRecoveryReader.Inspect(task.Id, old.Id));
             if (!evidence.CanReplaceIntent) throw new IOException("原尝试尚不能证明已结束，保持原排队项与占用。 " + evidence.Failure);
             var profile = await TaskDelivery.PrepareAsync(task);
-            var command = await Task.Run(() => Commands.Resolve(task.AgentId, profile));
+            var customs = config.CustomAgents.ToArray();
+            var command = await Task.Run(() => Commands.Resolve(task.AgentId, profile, customs));
             var fingerprint = await Task.Run(() => AgentProbe.Fingerprint(command));
             var workspace = await Task.Run(() => PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(task.Project).Path));
             if (old.QuickLaunch is { } source && source.WorkspaceKey != workspace.Key) throw new IOException("项目物理身份已改变，请先编辑并核对任务目录。");

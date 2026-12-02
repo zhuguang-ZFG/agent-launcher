@@ -62,7 +62,8 @@ public partial class MainWindow
         {
             await saveTask;
             if (!SaveHealthy || closeRequested) return;
-            var (items, destination) = await Task.Run(() => CaptureQuickQueue(snapshot, worktreeRoot));
+            var customs = config.CustomAgents.ToArray();
+            var (items, destination) = await Task.Run(() => CaptureQuickQueue(snapshot, worktreeRoot, customs));
             if (closeRequested) return;
             var pending = taskBook?.Queue.Count ?? 0;
             var names = string.Join(Environment.NewLine, items.Select(item =>
@@ -106,7 +107,7 @@ public partial class MainWindow
         await PumpQueueAsync();
     }
 
-    private static (IReadOnlyList<QuickLaunchItem> Items, string Destination) CaptureQuickQueue(Draft snapshot, string worktreeRoot)
+    private static (IReadOnlyList<QuickLaunchItem> Items, string Destination) CaptureQuickQueue(Draft snapshot, string worktreeRoot, IReadOnlyList<CustomAgentTemplate>? customAgents = null)
     {
         snapshot.Validate();
         var items = new List<QuickLaunchItem>();
@@ -119,7 +120,7 @@ public partial class MainWindow
             if (!Path.IsPathFullyQualified(path)) throw new IOException("队列任务需要存在的本地绝对目录。");
             var project = PhysicalDirectory.Resolve(path).Path;
             var workspace = PhysicalDirectory.Workspace(project);
-            var command = Commands.Resolve(slot.AgentId, slot.Current);
+            var command = Commands.Resolve(slot.AgentId, slot.Current, customAgents);
             var identity = (command.Executable.ToUpperInvariant(), command.Adapter,
                 command.Adapter == "node-shim" ? command.Arguments[0].ToUpperInvariant() : "");
             if (!fingerprints.TryGetValue(identity, out var fingerprint))
