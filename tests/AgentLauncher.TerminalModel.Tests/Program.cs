@@ -432,5 +432,131 @@ Check("ET24", "TUI 鼠标 SGR 1006 与传统 X10 序列编码及坐标上限保�
     return (ok, $"press={press} release={release} ctrlDrag={ctrlDrag} wheelUp={wheelUp} x10Len={x10.Length}/{x10Overflow.Length}");
 });
 
+Check("ET30", "DECSTBM 局部滚动区、IND/NEL/RI 反向索引与主屏历史隔离", () =>
+{
+    var screen = new TerminalScreen(16, 5);
+    screen.Feed("HEADER\r\nline-1\r\nline-2\r\nline-3\r\nFOOTER");
+    // 锁定第 2..4 行（1-based: 2;4）为滚动区，顶栏第 1 行与底栏第 5 行固定不动
+    screen.Feed("\u001b[2;4r\u001b[4;1H\r\nline-4\u001bEline-5");
+    var s1 = screen.Snapshot();
+    var linesAfterUp = screen.VisibleText().Split('\n');
+    // ESC M (RI) 在滚动区顶行第 2 行向下反滚 1 行，腾出空白后写入 top-ins
+    screen.Feed("\u001b[2;1H\u001bMtop-ins");
+    var linesAfterRi = screen.VisibleText().Split('\n');
+    var ok = s1.HistoryLines == 0
+        && linesAfterUp[0].TrimEnd() == "HEADER"
+        && linesAfterUp[1].TrimEnd() == "line-3"
+        && linesAfterUp[2].TrimEnd() == "line-4"
+        && linesAfterUp[3].TrimEnd() == "line-5"
+        && linesAfterUp[4].TrimEnd() == "FOOTER"
+        && linesAfterRi[0].TrimEnd() == "HEADER"
+        && linesAfterRi[1].TrimEnd() == "top-ins"
+        && linesAfterRi[2].TrimEnd() == "line-3"
+        && linesAfterRi[3].TrimEnd() == "line-4"
+        && linesAfterRi[4].TrimEnd() == "FOOTER";
+    return (ok, $"hist={s1.HistoryLines} up=[{string.Join("|", linesAfterUp.Select(x => x.TrimEnd()))}] ri=[{string.Join("|", linesAfterRi.Select(x => x.TrimEnd()))}]");
+});
+
+Check("ET31", "IL/DL 插删行、SU/SD 整区滚屏与背景色擦除 (BCE)", () =>
+{
+    var screen = new TerminalScreen(14, 5);
+    screen.Feed("TOP\r\nA\r\nB\r\nC\r\nBOT");
+    screen.Feed("\u001b[2;4r\u001b[2;1H\u001b[48;2;30;40;50m\u001b[1LINS\u001b[0m");
+    var afterIl = screen.VisibleText().Split('\n');
+    var bceCell = screen.CellAt(5, 1); // INS 右侧被 IL 新插入填充的空白格应携带显式背景色
+    screen.Feed("\u001b[3;1H\u001b[1M"); // 删除第 3 行 ("A")，第 4 行 ("B") 上移
+    var afterDl = screen.VisibleText().Split('\n');
+    screen.Feed("\u001b[1S"); // 滚动区整体上滚 1 行
+    var afterSu = screen.VisibleText().Split('\n');
+    screen.Feed("\u001b[1T"); // 滚动区整体下滚 1 行
+    var afterSd = screen.VisibleText().Split('\n');
+    var ok = afterIl[0].TrimEnd() == "TOP" && afterIl[1].TrimEnd() == "INS" && afterIl[2].TrimEnd() == "A" && afterIl[3].TrimEnd() == "B" && afterIl[4].TrimEnd() == "BOT"
+        && bceCell.BackgroundColor == TerminalColor.FromRgb(30, 40, 50)
+        && afterDl[1].TrimEnd() == "INS" && afterDl[2].TrimEnd() == "B" && afterDl[3].TrimEnd() == "" && afterDl[4].TrimEnd() == "BOT"
+        && afterSu[1].TrimEnd() == "B" && afterSu[4].TrimEnd() == "BOT"
+        && afterSd[1].TrimEnd() == "" && afterSd[2].TrimEnd() == "B" && afterSd[4].TrimEnd() == "BOT";
+    return (ok, $"il=[{string.Join("|", afterIl.Select(x => x.TrimEnd()))}] dl=[{string.Join("|", afterDl.Select(x => x.TrimEnd()))}] bce={bceCell.BackgroundColor:X8}");
+});
+
+Check("ET32", "ICH/DCH/ECH/REP 字符级编辑与中文宽字符边界防裂格保护", () =>
+{
+    var screen = new TerminalScreen(10, 3);
+    // 10 列宽写入 4 个汉字（占 0..7 列）：甲(0,1) 乙(2,3) 丙(4,5) 丁(6,7)
+    screen.Feed("甲乙丙丁");
+    // 光标移到第 2 列（1-based: 2，即 '甲' 的右半格 continuation），插入 3 个空白格 (ICH)：
+    // 左端被切开的 '甲'(0,1) 清为空白（原 col 1 空白右移到 col 4），右端挤到末列 col 9 的半个 '丁' 也自动清为空白！
+    screen.Feed("\u001b[1;2H\u001b[3@XYZ");
+    var snap1 = screen.Snapshot();
+    var text1 = screen.VisibleText().Split('\n')[0].TrimEnd();
+    var rightEdgeClean = screen.CellAt(9, 0) == TerminalCell.Empty;
+    // 第 2 行测试 DCH 删除踩中宽字符半格，以及 ECH 原地擦除与 REP 重复字符
+    screen.Feed("\u001b[2;1H甲乙丙丁\u001b[2;2H\u001b[2P");
+    var snap2 = screen.Snapshot();
+    var text2 = screen.VisibleText().Split('\n')[1].TrimEnd();
+    screen.Feed("\u001b[3;1H-\u001b[4b\u001b[3;2H\u001b[2X");
+    var text3 = screen.VisibleText().Split('\n')[2].TrimEnd();
+    var ok = snap1.IsWellFormed && rightEdgeClean && text1 == " XYZ 乙丙"
+        && snap2.IsWellFormed && text2 == "  丙丁"
+        && text3 == "-  --";
+    return (ok, $"well={snap1.IsWellFormed}/{snap2.IsWellFormed} edge={rightEdgeClean} t1='{text1}' t2='{text2}' t3='{text3}'");
+});
+
+Check("ET33", "DECSC/DECRC 与 CSI s/u 光标样式存取、VPA/CNL/CPL、?7l 禁折行与 CSI 3J 清历史", () =>
+{
+    var screen = new TerminalScreen(10, 4);
+    screen.Feed("h1\r\nh2\r\nh3\r\nh4\r\nh5"); // 产生 1 行历史
+    var histBefore = screen.Snapshot().HistoryLines;
+    screen.Feed("\u001b[3J"); // 清空回滚历史，保留当前可视屏
+    var histAfter = screen.Snapshot().HistoryLines;
+    screen.Feed("\u001b[2J\u001b[1;4H\u001b[38;2;10;20;30m\u001b7\u001b[3;1H\u001b[0mTEMP\u001b8Z");
+    var zCell = screen.CellAt(3, 0);
+    // VPA (CSI 2d 保持当前列第 5 列 -> 0-based col 4, row 1), CNL (CSI 1E 到下一行首), ?7l 禁自动换行写超长行钉在末列
+    screen.Feed("\u001b[2dV\u001b[1E\u001b[?7l0123456789XYZ\u001b[?7h");
+    var lines = screen.VisibleText().Split('\n');
+    var ok = histBefore == 1 && histAfter == 0
+        && zCell.Codepoint == 'Z' && zCell.ForegroundColor == TerminalColor.FromRgb(10, 20, 30)
+        && screen.CellAt(4, 1).Codepoint == 'V'
+        && lines[2] == "012345678Z";
+    return (ok, $"hist={histBefore}->{histAfter} z={ (char)zCell.Codepoint }/{zCell.ForegroundColor:X8} v={(char)screen.CellAt(4, 1).Codepoint} l2='{lines[2]}'");
+});
+
+Check("ET34", "SGR 3/9 斜体删除线编解码与 >4;2m / >1u / 2 q 私有前缀隔离", () =>
+{
+    var screen = new TerminalScreen(12, 2);
+    // TUI 启动常发 >4;2m (modifyOtherKeys)、>1u (Kitty 键盘) 与 2 q (光标形状)，绝不能污染普通 SGR 或光标位置
+    screen.Feed("\u001b[>4;2m\u001b[>1u\u001b[2 qN\u001b[3;9mI\u001b[23;29mP");
+    var snap = screen.Snapshot();
+    var decoded = TerminalWire.Decode(TerminalWire.EncodeSnapshot(snap))?.Snapshot;
+    var nCell = decoded?.Primary[0] ?? default;
+    var iCell = decoded?.Primary[1] ?? default;
+    var pCell = decoded?.Primary[2] ?? default;
+    var ok = decoded is not null
+        && nCell.Codepoint == 'N' && nCell.Style == 0
+        && iCell.Codepoint == 'I' && iCell.HasStyle(TerminalStyle.Italic) && iCell.HasStyle(TerminalStyle.Strikethrough)
+        && pCell.Codepoint == 'P' && pCell.Style == 0;
+    return (ok, $"nStyle={nCell.Style} iStyle={iCell.Style} pStyle={pCell.Style}");
+});
+
+Check("ET35", "TUI 组合键 Alt+Enter、Alt/Ctrl+Backspace、Insert 与 F1-F12 编码", () =>
+{
+    var altEnter = TerminalInput.Key(TerminalKey.Enter, false, TerminalModifiers.Alt);
+    var altBs = TerminalInput.Key(TerminalKey.Backspace, false, TerminalModifiers.Alt);
+    var ctrlBs = TerminalInput.Key(TerminalKey.Backspace, false, TerminalModifiers.Control);
+    var ins = System.Text.Encoding.ASCII.GetString(TerminalInput.Key(TerminalKey.Insert, false));
+    var f1 = System.Text.Encoding.ASCII.GetString(TerminalInput.Key(TerminalKey.F1, false));
+    var shiftF2 = System.Text.Encoding.ASCII.GetString(TerminalInput.Key(TerminalKey.F2, false, TerminalModifiers.Shift));
+    var f5 = System.Text.Encoding.ASCII.GetString(TerminalInput.Key(TerminalKey.F5, false));
+    var ctrlF12 = System.Text.Encoding.ASCII.GetString(TerminalInput.Key(TerminalKey.F12, false, TerminalModifiers.Control));
+    var ok = altEnter.SequenceEqual(new byte[] { 0x1B, 0x0D })
+        && altBs.SequenceEqual(new byte[] { 0x1B, 0x7F })
+        && ctrlBs.SequenceEqual(new byte[] { 0x08 })
+        && ins == "\u001b[2~"
+        && f1 == "\u001bOP"
+        && shiftF2 == "\u001b[1;2Q"
+        && f5 == "\u001b[15~"
+        && ctrlF12 == "\u001b[24;5~";
+    return (ok, $"f1={f1} sF2={shiftF2} f5={f5} cF12={ctrlF12}");
+});
+
 Console.WriteLine($"SUMMARY executed={executed} failed={failures}");
 return failures == 0 ? 0 : 1;

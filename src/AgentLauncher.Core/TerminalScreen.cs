@@ -16,7 +16,9 @@ public static class TerminalStyle
     public const byte Underline = 2;
     public const byte Inverse = 4;
     public const byte ExplicitBackground = 8;
-    public const byte Mask = Dim | Underline | Inverse | ExplicitBackground;
+    public const byte Italic = 16;
+    public const byte Strikethrough = 32;
+    public const byte Mask = Dim | Underline | Inverse | ExplicitBackground | Italic | Strikethrough;
 }
 
 public static class TerminalColor
@@ -166,16 +168,29 @@ public sealed class TerminalScreen
         public TerminalCell[] Cells;
         public int CursorColumn;
         public int CursorRow;
+        public int ScrollTop;
+        public int ScrollBottom;
+        public bool OriginMode;
         public byte Foreground = 7;
         public byte Background;
         public bool Bold;
         public uint ForegroundColor;
         public uint BackgroundColor;
         public byte Style;
-        public Screen(int cells)
+        public int SavedCursorColumn;
+        public int SavedCursorRow;
+        public byte SavedForeground = 7;
+        public byte SavedBackground;
+        public bool SavedBold;
+        public uint SavedForegroundColor;
+        public uint SavedBackgroundColor;
+        public byte SavedStyle;
+        public bool SavedOriginMode;
+        public Screen(int columns, int rows)
         {
-            Cells = new TerminalCell[cells];
+            Cells = new TerminalCell[columns * rows];
             Array.Fill(Cells, TerminalCell.Empty);
+            ScrollBottom = rows - 1;
         }
     }
 
@@ -207,6 +222,8 @@ public sealed class TerminalScreen
     private int _oscCode;
     private bool _oscReadingCode;
     private int _bellCount;
+    private int _lastCodepoint;
+    private byte _escIntermediate;
     private int _utf8Length;
     private int _utf8Need;
 
@@ -216,8 +233,8 @@ public sealed class TerminalScreen
         if (rows is < 1 or > MaxRows) throw new ArgumentOutOfRangeException(nameof(rows), "行数超出模型上限。");
         _columns = columns;
         _rows = rows;
-        _primary = new Screen(columns * rows);
-        _alternate = new Screen(columns * rows);
+        _primary = new Screen(columns, rows);
+        _alternate = new Screen(columns, rows);
     }
 
     public int Columns => _columns;
@@ -309,6 +326,10 @@ public sealed class TerminalScreen
         screen.Cells = resized;
         screen.CursorColumn = Math.Min(screen.CursorColumn, columns);
         screen.CursorRow = Math.Min(screen.CursorRow, rows - 1);
+        screen.ScrollTop = 0;
+        screen.ScrollBottom = rows - 1;
+        screen.SavedCursorColumn = Math.Min(screen.SavedCursorColumn, columns);
+        screen.SavedCursorRow = Math.Min(screen.SavedCursorRow, rows - 1);
     }
 
     private static void NormalizeWideCells(TerminalCell[] cells, int columns)
@@ -390,11 +411,16 @@ public sealed class TerminalScreen
     {
         switch (value)
         {
-            case 0x1B: _state = ParseState.Escape; return;
+            case 0x1B: _escIntermediate = 0; _state = ParseState.Escape; return;
             case 0x07: if (_bellCount < int.MaxValue) _bellCount++; return;
             case 0x0D: Current.CursorColumn = 0; return;
-            case 0x0A: LineFeed(); return;
-            case 0x08: if (Current.CursorColumn > 0) Current.CursorColumn--; return;
+            case 0x0A:
+            case 0x0B:
+            case 0x0C: LineFeed(); return;
+            case 0x08:
+                if (Current.CursorColumn >= _columns) Current.CursorColumn = _columns - 1;
+                if (Current.CursorColumn > 0) Current.CursorColumn--;
+                return;
             case 0x09: Current.CursorColumn = Math.Min(_columns - 1, (Current.CursorColumn / 8 + 1) * 8); return;
         }
         if (value < 0x20 || value == 0x7F) return;
@@ -406,9 +432,19 @@ public sealed class TerminalScreen
         switch (_state)
         {
             case ParseState.Escape:
-                if (value is >= 0x20 and <= 0x2F) return;  // 中间字节：ESC ( B、ESC # 8 之类的字符集/表格选择
+                if (value is >= 0x20 and <= 0x2F) { _escIntermediate = value; return; } // 中间字节：ESC ( B、ESC # 8 之类的字符集/表格选择
+                if (_escIntermediate != 0) { _escIntermediate = 0; _state = ParseState.Ground; return; }
                 if (value == (byte)'[') { _sequenceLength = 0; _state = ParseState.Csi; return; }
                 if (value == (byte)']') { _oscBytes = 0; _oscEscape = false; _oscCode = -1; _oscReadingCode = true; _state = ParseState.Osc; return; }
+                switch ((char)value)
+                {
+                    case '7': SaveCursor(Current); break;
+                    case '8': RestoreCursor(Current); break;
+                    case 'D': LineFeed(); break;
+                    case 'E': Current.CursorColumn = 0; LineFeed(); break;
+                    case 'M': ReverseIndex(); break;
+                    case 'c': FullReset(); break;
+                }
                 _state = ParseState.Ground;
                 return;
             case ParseState.Csi:
@@ -455,10 +491,10 @@ public sealed class TerminalScreen
     private void DispatchCsi(byte final)
     {
         var index = 0;
-        var isPrivate = false;
+        byte privatePrefix = 0;
         if (index < _sequenceLength && _sequence[index] is (byte)'?' or (byte)'<' or (byte)'=' or (byte)'>')
         {
-            isPrivate = _sequence[index] == '?';
+            privatePrefix = _sequence[index];
             index++;
         }
         Span<int> parameters = stackalloc int[32];
@@ -467,6 +503,7 @@ public sealed class TerminalScreen
         var current = 0;
         var hasDigits = false;
         var nextIsSub = false;
+        byte intermediate = 0;
         for (; index < _sequenceLength; index++)
         {
             var value = _sequence[index];
@@ -484,27 +521,51 @@ public sealed class TerminalScreen
                 nextIsSub = value == (byte)':';
                 continue;
             }
+            if (value is >= 0x20 and <= 0x2F) intermediate = value;
             break;  // 中间字节之后不再读取参数
         }
         if ((hasDigits || nextIsSub) && count < parameters.Length) { parameters[count] = hasDigits ? current : 0; subParams[count] = nextIsSub; count++; }
 
-        if (isPrivate)
+        if (privatePrefix != 0)
         {
-            // 未列出的 DEC 私有模式不执行。
-            if (final is (byte)'h' or (byte)'l') SetPrivateModes(parameters[..count], final == (byte)'h');
+            // 仅处理无中间字节的 DEC ?h / ?l 私有模式；避免 >4;2m (modifyOtherKeys) 或 >1u (Kitty 键盘协议) 误触普通 SGR/光标。
+            if (privatePrefix == (byte)'?' && intermediate == 0 && final is (byte)'h' or (byte)'l')
+                SetPrivateModes(parameters[..count], final == (byte)'h');
+            return;
+        }
+        if (intermediate != 0)
+        {
+            if (intermediate == (byte)'!' && final == (byte)'p') SoftReset();
             return;
         }
         switch ((char)final)
         {
             case 'A': MoveCursor(0, -Param(parameters, count, 0, 1)); return;
-            case 'B': MoveCursor(0, Param(parameters, count, 0, 1)); return;
-            case 'C': MoveCursor(Param(parameters, count, 0, 1), 0); return;
+            case 'B':
+            case 'e': MoveCursor(0, Param(parameters, count, 0, 1)); return;
+            case 'C':
+            case 'a': MoveCursor(Param(parameters, count, 0, 1), 0); return;
             case 'D': MoveCursor(-Param(parameters, count, 0, 1), 0); return;
+            case 'E': Current.CursorColumn = 0; MoveCursor(0, Param(parameters, count, 0, 1)); return;
+            case 'F': Current.CursorColumn = 0; MoveCursor(0, -Param(parameters, count, 0, 1)); return;
             case 'H':
             case 'f': SetCursor(Param(parameters, count, 0, 1), Param(parameters, count, 1, 1)); return;
-            case 'G': SetCursor(Current.CursorRow + 1, Param(parameters, count, 0, 1)); return;
+            case 'G':
+            case '`': SetHorizontalPosition(Param(parameters, count, 0, 1)); return;
+            case 'd': SetVerticalPosition(Param(parameters, count, 0, 1)); return;
             case 'J': EraseInDisplay(Param(parameters, count, 0, 0)); return;
             case 'K': EraseInLine(Param(parameters, count, 0, 0)); return;
+            case 'L': InsertLines(Param(parameters, count, 0, 1)); return;
+            case 'M': DeleteLines(Param(parameters, count, 0, 1)); return;
+            case '@': InsertCharacters(Param(parameters, count, 0, 1)); return;
+            case 'P': DeleteCharacters(Param(parameters, count, 0, 1)); return;
+            case 'X': EraseCharacters(Param(parameters, count, 0, 1)); return;
+            case 'S': ScrollRegionUp(Current, Param(parameters, count, 0, 1), commitHistory: false); return;
+            case 'T': ScrollRegionDown(Current, Param(parameters, count, 0, 1)); return;
+            case 'b': RepeatLastCharacter(Param(parameters, count, 0, 1)); return;
+            case 'r': SetScrollRegion(Param(parameters, count, 0, 1), Param(parameters, count, 1, _rows)); return;
+            case 's': SaveCursor(Current); return;
+            case 'u': RestoreCursor(Current); return;
             case 'm': SetGraphics(parameters[..count], subParams[..count]); return;
         }
     }
@@ -522,37 +583,121 @@ public sealed class TerminalScreen
             switch (parameters[i])
             {
                 case 1: _applicationCursor = set; break;
+                case 6:
+                    Current.OriginMode = set;
+                    Current.CursorColumn = 0;
+                    Current.CursorRow = set ? Current.ScrollTop : 0;
+                    break;
+                case 7: _autoWrap = set; break;
                 case 25: _cursorVisible = set; break;
                 case 1000: _mouse1000 = set; break;
                 case 1002: _mouse1002 = set; break;
                 case 1003: _mouse1003 = set; break;
                 case 1006: _sgrMouse = set; break;
                 case 2004: _bracketedPaste = set; break;
+                case 47:
+                case 1047:
+                    if (set) EnterAlternate(savePrimaryCursor: false);
+                    else LeaveAlternate(restorePrimaryCursor: false);
+                    break;
                 case 1049:
-                    if (set) EnterAlternate();
-                    else LeaveAlternate();
+                    if (set) EnterAlternate(savePrimaryCursor: true);
+                    else LeaveAlternate(restorePrimaryCursor: true);
                     break;
             }
         }
     }
 
-    private void EnterAlternate()
+    private void EnterAlternate(bool savePrimaryCursor)
     {
+        if (savePrimaryCursor) SaveCursor(_primary);
         if (_active == ScreenId.Alternate) return;
         Array.Fill(_alternate.Cells, TerminalCell.Empty);
         _alternate.CursorColumn = 0;
         _alternate.CursorRow = 0;
-        // 主屏的光标、SGR 和格子都留在 _primary 里；离开备用屏即回到它们。
+        _alternate.ScrollTop = 0;
+        _alternate.ScrollBottom = _rows - 1;
+        _alternate.OriginMode = false;
+        ResetGraphics(_alternate);
         _active = ScreenId.Alternate;
     }
 
-    private void LeaveAlternate()
+    private void LeaveAlternate(bool restorePrimaryCursor)
     {
-        if (_active == ScreenId.Primary) return;
-        Array.Fill(_alternate.Cells, TerminalCell.Empty);
-        _alternate.CursorColumn = 0;
-        _alternate.CursorRow = 0;
+        if (_active != ScreenId.Primary)
+        {
+            Array.Fill(_alternate.Cells, TerminalCell.Empty);
+            _alternate.CursorColumn = 0;
+            _alternate.CursorRow = 0;
+            _alternate.ScrollTop = 0;
+            _alternate.ScrollBottom = _rows - 1;
+            _alternate.OriginMode = false;
+            _active = ScreenId.Primary;
+        }
+        if (restorePrimaryCursor) RestoreCursor(_primary);
+    }
+
+    private static void SaveCursor(Screen screen)
+    {
+        screen.SavedCursorColumn = screen.CursorColumn;
+        screen.SavedCursorRow = screen.CursorRow;
+        screen.SavedForeground = screen.Foreground;
+        screen.SavedBackground = screen.Background;
+        screen.SavedBold = screen.Bold;
+        screen.SavedForegroundColor = screen.ForegroundColor;
+        screen.SavedBackgroundColor = screen.BackgroundColor;
+        screen.SavedStyle = screen.Style;
+        screen.SavedOriginMode = screen.OriginMode;
+    }
+
+    private void RestoreCursor(Screen screen)
+    {
+        screen.CursorColumn = Math.Clamp(screen.SavedCursorColumn, 0, _columns);
+        screen.CursorRow = Math.Clamp(screen.SavedCursorRow, 0, _rows - 1);
+        screen.Foreground = screen.SavedForeground;
+        screen.Background = screen.SavedBackground;
+        screen.Bold = screen.SavedBold;
+        screen.ForegroundColor = screen.SavedForegroundColor;
+        screen.BackgroundColor = screen.SavedBackgroundColor;
+        screen.Style = screen.SavedStyle;
+        screen.OriginMode = screen.SavedOriginMode;
+    }
+
+    private void SoftReset()
+    {
+        var screen = Current;
+        _autoWrap = true;
+        _applicationCursor = false;
+        _cursorVisible = true;
+        screen.OriginMode = false;
+        screen.ScrollTop = 0;
+        screen.ScrollBottom = _rows - 1;
+        ResetGraphics(screen);
+    }
+
+    private void FullReset()
+    {
         _active = ScreenId.Primary;
+        _autoWrap = true;
+        _applicationCursor = false;
+        _bracketedPaste = false;
+        _cursorVisible = true;
+        _mouse1000 = _mouse1002 = _mouse1003 = _sgrMouse = false;
+        _lastCodepoint = 0;
+        ResetScreenState(_primary);
+        ResetScreenState(_alternate);
+    }
+
+    private void ResetScreenState(Screen screen)
+    {
+        Array.Fill(screen.Cells, TerminalCell.Empty);
+        screen.CursorColumn = 0;
+        screen.CursorRow = 0;
+        screen.ScrollTop = 0;
+        screen.ScrollBottom = _rows - 1;
+        screen.OriginMode = false;
+        ResetGraphics(screen);
+        SaveCursor(screen);
     }
 
     private void SetGraphics(ReadOnlySpan<int> parameters, ReadOnlySpan<bool> subParams)
@@ -568,11 +713,15 @@ public sealed class TerminalScreen
                 case 0: ResetGraphics(screen); break;
                 case 1: screen.Bold = true; break;
                 case 2: screen.Style |= TerminalStyle.Dim; break;
+                case 3: screen.Style |= TerminalStyle.Italic; break;
                 case 4: screen.Style |= TerminalStyle.Underline; break;
                 case 7: screen.Style |= TerminalStyle.Inverse; break;
+                case 9: screen.Style |= TerminalStyle.Strikethrough; break;
                 case 22: screen.Bold = false; screen.Style = (byte)(screen.Style & ~TerminalStyle.Dim); break;
+                case 23: screen.Style = (byte)(screen.Style & ~TerminalStyle.Italic); break;
                 case 24: screen.Style = (byte)(screen.Style & ~TerminalStyle.Underline); break;
                 case 27: screen.Style = (byte)(screen.Style & ~TerminalStyle.Inverse); break;
+                case 29: screen.Style = (byte)(screen.Style & ~TerminalStyle.Strikethrough); break;
                 case >= 30 and <= 37: screen.Foreground = (byte)(value - 30); screen.ForegroundColor = 0; break;
                 case 38:
                 case 48:
@@ -628,60 +777,111 @@ public sealed class TerminalScreen
         screen.Style = 0;
     }
 
+    private static TerminalCell EraseCell(Screen screen) =>
+        (screen.Style & TerminalStyle.ExplicitBackground) == 0 && screen.BackgroundColor == 0 && screen.Background == 0
+            ? TerminalCell.Empty
+            : new TerminalCell(0, 1, 7, screen.Background, false, 0, screen.BackgroundColor, (byte)(screen.Style & TerminalStyle.ExplicitBackground));
+
     private void MoveCursor(int deltaColumns, int deltaRows)
     {
         var screen = Current;
-        screen.CursorColumn = Math.Clamp(screen.CursorColumn + deltaColumns, 0, _columns - 1);
-        screen.CursorRow = Math.Clamp(screen.CursorRow + deltaRows, 0, _rows - 1);
+        var baseColumn = Math.Min(screen.CursorColumn, _columns - 1);
+        screen.CursorColumn = Math.Clamp(baseColumn + deltaColumns, 0, _columns - 1);
+        var minRow = screen.OriginMode ? screen.ScrollTop : 0;
+        var maxRow = screen.OriginMode ? screen.ScrollBottom : _rows - 1;
+        if (screen.CursorRow >= minRow && screen.CursorRow <= maxRow)
+            screen.CursorRow = Math.Clamp(screen.CursorRow + deltaRows, minRow, maxRow);
+        else
+            screen.CursorRow = Math.Clamp(screen.CursorRow + deltaRows, 0, _rows - 1);
     }
 
     private void SetCursor(int row, int column)
     {
         var screen = Current;
-        screen.CursorRow = Math.Clamp(row - 1, 0, _rows - 1);
+        var minRow = screen.OriginMode ? screen.ScrollTop : 0;
+        var maxRow = screen.OriginMode ? screen.ScrollBottom : _rows - 1;
+        screen.CursorRow = Math.Clamp(minRow + row - 1, minRow, maxRow);
         screen.CursorColumn = Math.Clamp(column - 1, 0, _columns - 1);
+    }
+
+    private void SetHorizontalPosition(int column)
+    {
+        Current.CursorColumn = Math.Clamp(column - 1, 0, _columns - 1);
+    }
+
+    private void SetVerticalPosition(int row)
+    {
+        var screen = Current;
+        var minRow = screen.OriginMode ? screen.ScrollTop : 0;
+        var maxRow = screen.OriginMode ? screen.ScrollBottom : _rows - 1;
+        screen.CursorRow = Math.Clamp(minRow + row - 1, minRow, maxRow);
+        screen.CursorColumn = Math.Min(screen.CursorColumn, _columns - 1);
+    }
+
+    private void SetScrollRegion(int topParam, int bottomParam)
+    {
+        var screen = Current;
+        var top = Math.Clamp(topParam, 1, _rows) - 1;
+        var bottom = Math.Clamp(bottomParam, 1, _rows) - 1;
+        if (top >= bottom) return;
+        screen.ScrollTop = top;
+        screen.ScrollBottom = bottom;
+        screen.CursorColumn = 0;
+        screen.CursorRow = screen.OriginMode ? top : 0;
     }
 
     private void EraseInLine(int mode)
     {
         var screen = Current;
         var row = screen.CursorRow;
+        var curCol = Math.Min(screen.CursorColumn, _columns - 1);
         var (start, end) = mode switch
         {
-            0 => (screen.CursorColumn, _columns - 1),
-            1 => (0, screen.CursorColumn),
+            0 => (curCol, _columns - 1),
+            1 => (0, curCol),
             2 => (0, _columns - 1),
             _ => (-1, -1)
         };
         if (start < 0) return;
-        for (var column = start; column <= end; column++) BlankAt(screen, row * _columns + column);
+        var erase = EraseCell(screen);
+        for (var column = start; column <= end; column++) BlankAt(screen, row * _columns + column, erase);
     }
 
     private void EraseInDisplay(int mode)
     {
         var screen = Current;
+        var erase = EraseCell(screen);
         switch (mode)
         {
             case 0:
                 EraseInLine(0);
-                for (var row = screen.CursorRow + 1; row < _rows; row++) BlankRow(screen, row);
+                for (var row = screen.CursorRow + 1; row < _rows; row++) BlankRow(screen, row, erase);
                 return;
             case 1:
                 EraseInLine(1);
-                for (var row = 0; row < screen.CursorRow; row++) BlankRow(screen, row);
+                for (var row = 0; row < screen.CursorRow; row++) BlankRow(screen, row, erase);
                 return;
             case 2:
-                Array.Fill(screen.Cells, TerminalCell.Empty);
+                Array.Fill(screen.Cells, erase);
+                return;
+            case 3:
+                if (ReferenceEquals(screen, _primary))
+                {
+                    _history.Clear();
+                    _historyBytes = 0;
+                }
                 return;
         }
     }
 
-    private void BlankRow(Screen screen, int row)
+    private void BlankRow(Screen screen, int row, TerminalCell fill)
     {
-        for (var column = 0; column < _columns; column++) BlankAt(screen, row * _columns + column);
+        for (var column = 0; column < _columns; column++) BlankAt(screen, row * _columns + column, fill);
     }
 
-    private void BlankAt(Screen screen, int index)
+    private void BlankAt(Screen screen, int index) => BlankAt(screen, index, TerminalCell.Empty);
+
+    private void BlankAt(Screen screen, int index, TerminalCell fill)
     {
         if (index < 0 || index >= screen.Cells.Length) return;
         var existing = screen.Cells[index];
@@ -689,16 +889,149 @@ public sealed class TerminalScreen
         // 覆盖宽字符的半格时，把另一半也落成空白，避免留下没有主体的占位格。
         if (existing.IsContinuation && index > rowStart && screen.Cells[index - 1].Width == 2) screen.Cells[index - 1] = TerminalCell.Empty;
         if (existing.Width == 2 && index + 1 < rowStart + _columns) screen.Cells[index + 1] = TerminalCell.Empty;
-        screen.Cells[index] = TerminalCell.Empty;
+        screen.Cells[index] = fill;
+    }
+
+    private void NormalizeRowWideCells(Screen screen, int row)
+    {
+        var rowStart = row * _columns;
+        for (var col = 0; col < _columns; col++)
+        {
+            var index = rowStart + col;
+            if (screen.Cells[index].IsContinuation && (col == 0 || screen.Cells[index - 1].Width != 2))
+                screen.Cells[index] = TerminalCell.Empty;
+            else if (screen.Cells[index].Width == 2 && (col == _columns - 1 || !screen.Cells[index + 1].IsContinuation))
+                screen.Cells[index] = TerminalCell.Empty;
+        }
+    }
+
+    private void InsertLines(int lines)
+    {
+        var screen = Current;
+        if (screen.CursorRow < screen.ScrollTop || screen.CursorRow > screen.ScrollBottom) return;
+        var height = screen.ScrollBottom - screen.CursorRow + 1;
+        var count = Math.Clamp(lines, 1, height);
+        var moveRows = height - count;
+        if (moveRows > 0)
+            Array.Copy(screen.Cells, screen.CursorRow * _columns, screen.Cells, (screen.CursorRow + count) * _columns, moveRows * _columns);
+        Array.Fill(screen.Cells, EraseCell(screen), screen.CursorRow * _columns, count * _columns);
+    }
+
+    private void DeleteLines(int lines)
+    {
+        var screen = Current;
+        if (screen.CursorRow < screen.ScrollTop || screen.CursorRow > screen.ScrollBottom) return;
+        var height = screen.ScrollBottom - screen.CursorRow + 1;
+        var count = Math.Clamp(lines, 1, height);
+        var moveRows = height - count;
+        if (moveRows > 0)
+            Array.Copy(screen.Cells, (screen.CursorRow + count) * _columns, screen.Cells, screen.CursorRow * _columns, moveRows * _columns);
+        Array.Fill(screen.Cells, EraseCell(screen), (screen.ScrollBottom - count + 1) * _columns, count * _columns);
+    }
+
+    private void InsertCharacters(int count)
+    {
+        var screen = Current;
+        var col = Math.Min(screen.CursorColumn, _columns - 1);
+        var rowStart = screen.CursorRow * _columns;
+        if (screen.Cells[rowStart + col].IsContinuation && col > 0 && screen.Cells[rowStart + col - 1].Width == 2)
+        {
+            screen.Cells[rowStart + col - 1] = TerminalCell.Empty;
+            screen.Cells[rowStart + col] = TerminalCell.Empty;
+        }
+        var n = Math.Clamp(count, 1, _columns - col);
+        var move = _columns - col - n;
+        if (move > 0)
+            Array.Copy(screen.Cells, rowStart + col, screen.Cells, rowStart + col + n, move);
+        Array.Fill(screen.Cells, EraseCell(screen), rowStart + col, n);
+        NormalizeRowWideCells(screen, screen.CursorRow);
+    }
+
+    private void DeleteCharacters(int count)
+    {
+        var screen = Current;
+        var col = Math.Min(screen.CursorColumn, _columns - 1);
+        var rowStart = screen.CursorRow * _columns;
+        var n = Math.Clamp(count, 1, _columns - col);
+        if (screen.Cells[rowStart + col].IsContinuation && col > 0 && screen.Cells[rowStart + col - 1].Width == 2)
+            screen.Cells[rowStart + col - 1] = TerminalCell.Empty;
+        if (col + n < _columns && screen.Cells[rowStart + col + n].IsContinuation)
+            screen.Cells[rowStart + col + n] = TerminalCell.Empty;
+        var move = _columns - col - n;
+        if (move > 0)
+            Array.Copy(screen.Cells, rowStart + col + n, screen.Cells, rowStart + col, move);
+        Array.Fill(screen.Cells, EraseCell(screen), rowStart + _columns - n, n);
+        NormalizeRowWideCells(screen, screen.CursorRow);
+    }
+
+    private void EraseCharacters(int count)
+    {
+        var screen = Current;
+        var col = Math.Min(screen.CursorColumn, _columns - 1);
+        var end = Math.Min(_columns - 1, col + Math.Max(1, count) - 1);
+        var erase = EraseCell(screen);
+        for (var c = col; c <= end; c++) BlankAt(screen, screen.CursorRow * _columns + c, erase);
+    }
+
+    private void RepeatLastCharacter(int count)
+    {
+        if (_lastCodepoint == 0) return;
+        var limit = Math.Clamp(count, 1, _columns * _rows);
+        for (var i = 0; i < limit; i++) PutCodepoint(_lastCodepoint);
+    }
+
+    private void ScrollRegionUp(Screen screen, int lines, bool commitHistory)
+    {
+        var top = screen.ScrollTop;
+        var bottom = screen.ScrollBottom;
+        var height = bottom - top + 1;
+        if (height <= 0) return;
+        var count = Math.Clamp(lines, 1, height);
+        if (commitHistory)
+        {
+            for (var r = 0; r < count; r++)
+                CommitHistory(screen.Cells.AsSpan((top + r) * _columns, _columns));
+        }
+        var moveRows = height - count;
+        if (moveRows > 0)
+            Array.Copy(screen.Cells, (top + count) * _columns, screen.Cells, top * _columns, moveRows * _columns);
+        Array.Fill(screen.Cells, EraseCell(screen), (bottom - count + 1) * _columns, count * _columns);
+    }
+
+    private void ScrollRegionDown(Screen screen, int lines)
+    {
+        var top = screen.ScrollTop;
+        var bottom = screen.ScrollBottom;
+        var height = bottom - top + 1;
+        if (height <= 0) return;
+        var count = Math.Clamp(lines, 1, height);
+        var moveRows = height - count;
+        if (moveRows > 0)
+            Array.Copy(screen.Cells, top * _columns, screen.Cells, (top + count) * _columns, moveRows * _columns);
+        Array.Fill(screen.Cells, EraseCell(screen), top * _columns, count * _columns);
     }
 
     private void LineFeed()
     {
         var screen = Current;
-        if (screen.CursorRow + 1 < _rows) { screen.CursorRow++; return; }
-        if (ReferenceEquals(screen, _primary)) CommitHistory(screen.Cells.AsSpan(0, _columns));
-        Array.Copy(screen.Cells, _columns, screen.Cells, 0, (_rows - 1) * _columns);
-        Array.Fill(screen.Cells, TerminalCell.Empty, (_rows - 1) * _columns, _columns);
+        if (screen.CursorRow == screen.ScrollBottom)
+        {
+            var fullScreenPrimary = ReferenceEquals(screen, _primary) && screen.ScrollTop == 0 && screen.ScrollBottom == _rows - 1;
+            ScrollRegionUp(screen, 1, commitHistory: fullScreenPrimary);
+            return;
+        }
+        if (screen.CursorRow + 1 < _rows) screen.CursorRow++;
+    }
+
+    private void ReverseIndex()
+    {
+        var screen = Current;
+        if (screen.CursorRow == screen.ScrollTop)
+        {
+            ScrollRegionDown(screen, 1);
+            return;
+        }
+        if (screen.CursorRow > 0) screen.CursorRow--;
     }
 
     private void CommitHistory(ReadOnlySpan<TerminalCell> row)
@@ -720,13 +1053,18 @@ public sealed class TerminalScreen
     {
         var width = DisplayWidth(codepoint);
         if (width == 0) return;
+        _lastCodepoint = codepoint;
         var screen = Current;
         if (_autoWrap && screen.CursorColumn + width > _columns)
         {
             screen.CursorColumn = 0;
             LineFeed();
         }
-        // 自动换行关闭时，超出最后一格的字符在格子边界截掉；解析继续消费后面的字节。
+        else if (!_autoWrap && width == 1 && screen.CursorColumn >= _columns)
+        {
+            // 自动换行关闭时，单宽字符覆盖行末最后一列（VT100/xterm 标准语义，供底栏写右下角格不触发滚屏）。
+            screen.CursorColumn = _columns - 1;
+        }
         if (screen.CursorColumn + width > _columns) return;
         var index = screen.CursorRow * _columns + screen.CursorColumn;
         BlankAt(screen, index);

@@ -2,7 +2,11 @@ using System.Text;
 
 namespace AgentLauncher.Core;
 
-public enum TerminalKey { Up, Down, Right, Left, Home, End, Delete, Backspace, Enter, Tab, PageUp, PageDown }
+public enum TerminalKey
+{
+    Up, Down, Right, Left, Home, End, Insert, Delete, Backspace, Enter, Tab, PageUp, PageDown,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12
+}
 [Flags]
 public enum TerminalModifiers { None = 0, Shift = 1, Alt = 2, Control = 4 }
 public enum TerminalMouseButton { Left = 0, Middle = 1, Right = 2, None = 3, WheelUp = 64, WheelDown = 65 }
@@ -18,14 +22,29 @@ public static class TerminalInput
     {
         if (key == TerminalKey.Tab && modifiers.HasFlag(TerminalModifiers.Control)) return []; // 标签导航由 UI 消费。
         if (key == TerminalKey.Tab && modifiers.HasFlag(TerminalModifiers.Shift)) return Esc('[', 'Z');
+        if (key == TerminalKey.Backspace)
+        {
+            var erase = modifiers.HasFlag(TerminalModifiers.Control) ? (byte)0x08 : (byte)0x7F;
+            return modifiers.HasFlag(TerminalModifiers.Alt) ? [0x1B, erase] : [erase];
+        }
+        if (key == TerminalKey.Enter)
+            return modifiers.HasFlag(TerminalModifiers.Alt) ? [0x1B, 0x0D] : [0x0D];
         if (modifiers != TerminalModifiers.None)
         {
-            var final = key switch { TerminalKey.Up => 'A', TerminalKey.Down => 'B', TerminalKey.Right => 'C', TerminalKey.Left => 'D', TerminalKey.Home => 'H', TerminalKey.End => 'F', _ => '\0' };
+            var final = key switch
+            {
+                TerminalKey.Up => 'A', TerminalKey.Down => 'B', TerminalKey.Right => 'C', TerminalKey.Left => 'D',
+                TerminalKey.Home => 'H', TerminalKey.End => 'F',
+                TerminalKey.F1 => 'P', TerminalKey.F2 => 'Q', TerminalKey.F3 => 'R', TerminalKey.F4 => 'S',
+                _ => '\0'
+            };
             var parameter = 1 + (int)modifiers;
             if (final != '\0') return Encoding.ASCII.GetBytes($"\u001b[1;{parameter}{final}");
-            var number = key switch { TerminalKey.Delete => 3, TerminalKey.PageUp => 5, TerminalKey.PageDown => 6, _ => 0 };
+            var number = TildeCode(key);
             if (number != 0) return Encoding.ASCII.GetBytes($"\u001b[{number};{parameter}~");
         }
+        var tilde = TildeCode(key);
+        if (tilde != 0) return Encoding.ASCII.GetBytes($"\u001b[{tilde}~");
         return key switch
         {
             TerminalKey.Up => applicationCursor ? Esc('O', 'A') : Esc('[', 'A'),
@@ -34,15 +53,31 @@ public static class TerminalInput
             TerminalKey.Left => applicationCursor ? Esc('O', 'D') : Esc('[', 'D'),
             TerminalKey.Home => applicationCursor ? Esc('O', 'H') : Esc('[', 'H'),
             TerminalKey.End => applicationCursor ? Esc('O', 'F') : Esc('[', 'F'),
-            TerminalKey.Delete => [0x1B, (byte)'[', (byte)'3', (byte)'~'],
-            TerminalKey.Backspace => [0x7F],
-            TerminalKey.Enter => [0x0D],
+            TerminalKey.F1 => Esc('O', 'P'),
+            TerminalKey.F2 => Esc('O', 'Q'),
+            TerminalKey.F3 => Esc('O', 'R'),
+            TerminalKey.F4 => Esc('O', 'S'),
             TerminalKey.Tab => [0x09],
-            TerminalKey.PageUp => [0x1B, (byte)'[', (byte)'5', (byte)'~'],
-            TerminalKey.PageDown => [0x1B, (byte)'[', (byte)'6', (byte)'~'],
             _ => throw new ArgumentOutOfRangeException(nameof(key))
         };
     }
+
+    private static int TildeCode(TerminalKey key) => key switch
+    {
+        TerminalKey.Insert => 2,
+        TerminalKey.Delete => 3,
+        TerminalKey.PageUp => 5,
+        TerminalKey.PageDown => 6,
+        TerminalKey.F5 => 15,
+        TerminalKey.F6 => 17,
+        TerminalKey.F7 => 18,
+        TerminalKey.F8 => 19,
+        TerminalKey.F9 => 20,
+        TerminalKey.F10 => 21,
+        TerminalKey.F11 => 23,
+        TerminalKey.F12 => 24,
+        _ => 0
+    };
 
     // Ctrl+C 只写一个字节；它不结束 Job，也不结束 ssh.exe。
     public static byte[] Interrupt() => [InterruptByte];

@@ -2009,3 +2009,17 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 
 - 冻结源码单次无跳过完整执行 `scripts/test.ps1 -RuntimeDirectory artifacts/test-runtime-final` **退出 0（耗时 1,080.53 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**、relay、长稳准入、原生 **387/0**（新增 `AD01`–`AD04`）、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **821/0**（新增 `ET29` 与 `AD05`–`AD08`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器全部通过。
 - 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1` `Passed=true`。物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理仍按既有边界披露。
+
+## 128. 内置终端核心 TUI 序列精度、宽字符防裂格与终端组合键补全（2026-12-02）
+
+针对内置工作台承载现代 Agent CLI（Ink / Ratatui / Bubbletea / ConPTY 局部刷新与固定底栏）时的残影、错行与终端组合键缺口，对 `TerminalScreen`、`TerminalInput` 与 `TerminalCard` 做定向精度补强：
+
+- DEC 滚动区与正反向滚屏：`TerminalScreen` 新增每屏独立的 `DECSTBM`（`CSI Pt ; Pb r`）上下滚动边界、`DECOM`（`?6h/l`）原点模式、`IND`（`ESC D`）、`NEL`（`ESC E`）、`RI`（`ESC M` 反向索引）以及 `SU`/`SD`（`CSI S` / `CSI T`）整区上下滚动。仅在主屏全屏滚动时将顶行写入回滚历史；局部滚动区（固定顶栏或底栏状态条）只在区间内移位，不冲刷固定栏也不污染主屏历史。
+- 行列级局部编辑、背景色擦除（BCE）与中文宽字符防裂格：补齐 `IL`/`DL`（`CSI L` / `CSI M` 插删行）、`ICH`/`DCH`/`ECH`（`CSI @` / `CSI P` / `CSI X` 插删擦除字符）与有界 `REP`（`CSI b` 重复字符）。当当前 SGR 含显式背景色时按 BCE 语义填充空白格（默认背景仍保持 `TerminalCell.Empty`）；对踩中中文宽字符半格或挤出右边界的字符编辑执行 `NormalizeRowWideCells`，杜绝孤立 `Width=2` 或 `IsContinuation` 半格。
+- 光标样式存取、私有序列隔离与富样式渲染：支持 `DECSC`/`DECRC`（`ESC 7`/`8`）与 `CSI s/u` 光标及样式保存恢复、`VPA`/`CNL`/`CPL`/`HPA`/`HPR`/`VPR` 行列定位、`?7h/l`（`DECAWM` 自动换行开关，关闭时单宽字符按 VT100 语义覆盖末列）、`?47/?1047/?1049` 备用屏、`CSI 3 J` 清空回滚历史、`DECSTR`/`RIS` 软硬重置；严格隔离 `>` / `<` / `=` 私有前缀与中间字节序列，修复 TUI 启动发送 `\x1b[>4;2m`（`modifyOtherKeys`）误触发普通 `SGR 4;2` 下划线暗淡的问题。`TerminalStyle` 与 `TerminalCard` 新增 `SGR 3/23` 斜体与 `SGR 9/29` 删除线渲染（线上快照最坏帧长保持 428,464 / 524,288 字节不变）。
+- TUI 键盘序列补全：`TerminalInput` 与 `TerminalCard` 补齐 `Alt+Enter`（`ESC CR`，Agent 提示框内换行不提交）、`Alt+Backspace` / `Ctrl+Backspace`（按词删除）、`Alt+A..Z` / `Alt+.`（词级跳转并避免落入系统菜单蜂鸣，同时保留系统 `Alt+F4` 与 `Alt+Space`）、`Insert` 与 `F1`–`F12`（含修饰键参数）。
+
+验证环境为 Windows x64 / .NET SDK 8.0.419，使用全新的 `AgentLauncher-tests-*` 隔离目录：
+
+- 单次无跳过完整执行 `scripts/test.ps1 -RuntimeDirectory artifacts/test-runtime-vt` **退出 0（耗时 1,063.82 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **33/0**（新增 `ET30`–`ET35`）、relay、长稳准入、原生 **387/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **822/0**（新增 `ET36`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器全部通过。
+- 无测试开关正式包 `scripts/build.ps1 -Output artifacts/preview-20261202-vt` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview-20261202-vt` `Passed=true`。内置终端仍为受控 VT 子集而非完整 xterm 模拟器；物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理仍按既有边界披露。

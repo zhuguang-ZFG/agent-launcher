@@ -33,8 +33,11 @@ public sealed class TerminalCard : FrameworkElement
         Frozen(0x3B, 0x8E, 0xEA), Frozen(0xD6, 0x70, 0xD6), Frozen(0x29, 0xB8, 0xDB), Frozen(0xFF, 0xFF, 0xFF)
     ];
 
-    private static readonly Typeface Regular = new(new FontFamily("Cascadia Mono, Consolas, Courier New"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-    private static readonly Typeface BoldFace = new(new FontFamily("Cascadia Mono, Consolas, Courier New"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly FontFamily MonoFamily = new("Cascadia Mono, Consolas, Courier New");
+    private static readonly Typeface Regular = new(MonoFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface BoldFace = new(MonoFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+    private static readonly Typeface ItalicFace = new(MonoFamily, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface BoldItalicFace = new(MonoFamily, FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
     private static readonly Brush CursorBrush = Frozen(0xE5, 0xE5, 0xE5);
     private static readonly Brush DefaultBackground = Frozen(0x12, 0x12, 0x12);
     private static readonly Brush MatchHighlightBrush = FrozenArgb(80, 255, 210, 40);
@@ -45,7 +48,7 @@ public sealed class TerminalCard : FrameworkElement
 
     private const int MaximumCachedGlyphs = 2048;
     private const int MaximumCachedBrushes = 512;
-    private readonly Dictionary<(int Codepoint, Brush Foreground, bool Bold), DrawingGroup> glyphs = new();
+    private readonly Dictionary<(int Codepoint, Brush Foreground, bool Bold, bool Italic), DrawingGroup> glyphs = new();
     private readonly Dictionary<uint, Brush> rgbBrushes = new();
     private double glyphPixelsPerDip;
     private string? glyphCulture;
@@ -327,12 +330,14 @@ public sealed class TerminalCard : FrameworkElement
                 {
                     var next = cells[index + offset];
                     if (next.IsContinuation || next.Codepoint is 0 or 32) continue;
-                    var key = (next.Codepoint, fgBrush, next.Bold);
+                    var italic = next.HasStyle(TerminalStyle.Italic);
+                    var key = (next.Codepoint, fgBrush, next.Bold, italic);
                     if (!glyphs.TryGetValue(key, out var glyph))
                     {
                         if (glyphs.Count >= MaximumCachedGlyphs) glyphs.Clear();
+                        var typeface = next.Bold ? (italic ? BoldItalicFace : BoldFace) : (italic ? ItalicFace : Regular);
                         var formatted = new FormattedText(char.ConvertFromUtf32(next.Codepoint), culture, FlowDirection.LeftToRight,
-                            next.Bold ? BoldFace : Regular, fs, fgBrush, pixelsPerDip);
+                            typeface, fs, fgBrush, pixelsPerDip);
                         glyph = new DrawingGroup();
                         using (var context = glyph.Open()) context.DrawText(formatted, new Point());
                         glyph.Freeze(); glyphs.Add(key, glyph);
@@ -343,6 +348,8 @@ public sealed class TerminalCard : FrameworkElement
                 }
                 if (cell.HasStyle(TerminalStyle.Underline))
                     drawing.DrawRectangle(fgBrush, null, new Rect(column * cw, row * ch + ch - 2, span * cw, 1.2));
+                if (cell.HasStyle(TerminalStyle.Strikethrough))
+                    drawing.DrawRectangle(fgBrush, null, new Rect(column * cw, row * ch + Math.Floor(ch * 0.52), span * cw, 1.1));
                 column += span;
             }
         }
@@ -418,19 +425,31 @@ public sealed class TerminalCard : FrameworkElement
         // 中文输入法正在组合拼音/候选词（无 Ctrl/Alt）时交还给 IME，避免退格/回车/方向键误入终端。
         if (rawKey == Key.ImeProcessed && !ctrl && !alt) return false;
 
+        // 保留系统级窗口快捷键（Alt+F4 关闭窗口、Alt+Space 系统菜单）。
+        if (alt && !ctrl && !shift && key is Key.F4 or Key.Space) return false;
+
         var terminalModifiers = (ctrl ? TerminalModifiers.Control : 0) | (shift ? TerminalModifiers.Shift : 0) | (alt ? TerminalModifiers.Alt : 0);
         var applicationCursor = Applied?.ApplicationCursor == true;
         TerminalKey? special = key switch
         {
             Key.Up => TerminalKey.Up, Key.Down => TerminalKey.Down, Key.Left => TerminalKey.Left, Key.Right => TerminalKey.Right,
-            Key.Home => TerminalKey.Home, Key.End => TerminalKey.End, Key.Delete => TerminalKey.Delete, Key.Back => TerminalKey.Backspace,
-            Key.Enter => TerminalKey.Enter, Key.Tab => TerminalKey.Tab, Key.PageUp => TerminalKey.PageUp, Key.PageDown => TerminalKey.PageDown,
+            Key.Home => TerminalKey.Home, Key.End => TerminalKey.End, Key.Insert => TerminalKey.Insert, Key.Delete => TerminalKey.Delete,
+            Key.Back => TerminalKey.Backspace, Key.Enter => TerminalKey.Enter, Key.Tab => TerminalKey.Tab,
+            Key.PageUp => TerminalKey.PageUp, Key.PageDown => TerminalKey.PageDown,
+            Key.F1 => TerminalKey.F1, Key.F2 => TerminalKey.F2, Key.F3 => TerminalKey.F3, Key.F4 => TerminalKey.F4,
+            Key.F5 => TerminalKey.F5, Key.F6 => TerminalKey.F6, Key.F7 => TerminalKey.F7, Key.F8 => TerminalKey.F8,
+            Key.F9 => TerminalKey.F9, Key.F10 => TerminalKey.F10, Key.F11 => TerminalKey.F11, Key.F12 => TerminalKey.F12,
             _ => null
         };
-        byte[]? bytes = special is { } terminalKey ? TerminalInput.Key(terminalKey, applicationCursor, terminalModifiers) : key == Key.Escape ? [0x1b] : null;
+        byte[]? bytes = special is { } terminalKey ? TerminalInput.Key(terminalKey, applicationCursor, terminalModifiers) : key == Key.Escape ? (alt ? [0x1b, 0x1b] : [0x1b]) : null;
         // Ctrl+C 只写 0x03；它不是停止命令，也不结束 Job 或 ssh.exe。
         if (bytes is null && modifiers == ModifierKeys.Control && key is >= Key.A and <= Key.Z && key != Key.V)
             bytes = [(byte)(1 + (int)key - (int)Key.A)];
+        // Alt+字母 / Alt+. 在 readline 与 Claude/Codex/OpenCode 提示行用于按词跳转/删词，避免落入 WPF 系统菜单蜂鸣。
+        if (bytes is null && alt && !ctrl && key is >= Key.A and <= Key.Z)
+            bytes = [0x1B, (byte)((shift ? 'A' : 'a') + ((int)key - (int)Key.A))];
+        if (bytes is null && alt && !ctrl && key == Key.OemPeriod)
+            bytes = [0x1B, (byte)(shift ? '>' : '.')];
         if (bytes is null) return false;
         ReturnToLive();
         UserInteracted?.Invoke();
