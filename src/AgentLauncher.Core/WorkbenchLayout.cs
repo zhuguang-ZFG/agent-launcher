@@ -93,4 +93,37 @@ public static class WorkbenchLayout
 
     public static bool ShowBackToStart(MainWindowMode mode, int runningOrStartingCount) =>
         mode == MainWindowMode.Workbench && runningOrStartingCount == 0;
+
+    public static int NavigateSpatial(IReadOnlyList<WorkbenchTile> tiles, int currentIndex, int dx, int dy)
+    {
+        if (tiles is null || tiles.Count <= 1 || (uint)currentIndex >= (uint)tiles.Count || (dx == 0) == (dy == 0))
+            return Math.Clamp(currentIndex, 0, Math.Max(0, (tiles?.Count ?? 1) - 1));
+
+        var horizontal = dx != 0;
+        var forward = (horizontal ? dx : dy) > 0;
+        (double Start, double End, double SideStart, double SideEnd) Bounds(WorkbenchTile tile) => horizontal
+            ? (tile.X, tile.X + tile.Width, tile.Y, tile.Y + tile.Height)
+            : (tile.Y, tile.Y + tile.Height, tile.X, tile.X + tile.Width);
+        var current = Bounds(tiles[currentIndex]);
+        var bestIndex = currentIndex;
+        var bestOverlaps = false;
+        var bestScore = double.MaxValue;
+        for (var i = 0; i < tiles.Count; i++)
+        {
+            if (i == currentIndex) continue;
+            var candidate = Bounds(tiles[i]);
+            var gap = forward ? candidate.Start - current.End : current.Start - candidate.End;
+            if (gap < -0.000001) continue;
+            var overlaps = candidate.SideStart < current.SideEnd && current.SideStart < candidate.SideEnd;
+            var centerOffset = Math.Abs((candidate.SideStart + candidate.SideEnd - current.SideStart - current.SideEnd) / 2);
+            var score = Math.Max(0, gap) + centerOffset;
+            if (overlaps && !bestOverlaps || overlaps == bestOverlaps && score < bestScore - 0.000001)
+            {
+                bestIndex = i;
+                bestOverlaps = overlaps;
+                bestScore = score;
+            }
+        }
+        return bestIndex;
+    }
 }

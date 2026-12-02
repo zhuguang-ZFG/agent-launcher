@@ -49,6 +49,20 @@ internal static class WorkbenchLayoutChecks
             Assert(tiles[2] == new WorkbenchTile(2, 504, 404, 496, 396), "third terminal at lower right");
         });
 
+        Test("PW03 spatial navigation follows rectangle edges, overlap and lateral centers", () =>
+        {
+            var split = WorkbenchLayout.Layout(1000, 800, 3).Tiles;
+            int Move(int from, int dx, int dy) => WorkbenchLayout.NavigateSpatial(split, from, dx, dy);
+            Assert(Move(0, 1, 0) == 1 && Move(1, 0, 1) == 2 && Move(2, -1, 0) == 0, "asymmetric neighbors");
+            Assert(Move(0, 0, 1) == 0 && Move(2, 1, 0) == 2, "no wrap at an edge");
+            var narrow = WorkbenchLayout.Layout(600, 800, 16).Tiles;
+            Assert(WorkbenchLayout.NavigateSpatial(narrow, 15, 0, -1) == 14 && WorkbenchLayout.NavigateSpatial(narrow, 8, 1, 0) == 8, "scrolling column");
+            WorkbenchTile[] centers = [new(0, 0, 0, 10, 100), new(1, 20, 0, 10, 10), new(2, 20, 45, 10, 10)];
+            Assert(WorkbenchLayout.NavigateSpatial(centers, 0, 1, 0) == 2, "closest lateral center among overlapping candidates");
+            WorkbenchTile[] overlap = [new(0, 0, 0, 10, 10), new(1, 10, 11, 10, 10), new(2, 3000, 2, 10, 10)];
+            Assert(WorkbenchLayout.NavigateSpatial(overlap, 0, 1, 0) == 2, "an overlapping lateral interval outranks every diagonal");
+        });
+
         Test("ACC-L03 wide odd layouts use the full final row", () =>
         {
             var wide = WorkbenchLayout.Layout(1000, 800, 5);

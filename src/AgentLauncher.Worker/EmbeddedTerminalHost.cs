@@ -14,6 +14,10 @@ internal sealed class EmbeddedTerminalHost
     private int requestedSize;
     private TerminalReadRequest? requestedRead;
     private byte[]? readbackFrame;
+    private TerminalReadRequest? requestedTranscript;
+    private byte[]? transcriptFrame;
+    private TerminalTranscript? transcript;
+    private int transcriptId;
     private int connectedView;
     private int everConnected;
     private int processCompleted;
@@ -85,6 +89,20 @@ internal sealed class EmbeddedTerminalHost
     {
         var read=Interlocked.Exchange(ref requestedRead,null);
         if(read is not null)Volatile.Write(ref readbackFrame,TerminalWire.Frame(TerminalWire.EncodeReadback(screen.Readback(read))));
+        if (Interlocked.Exchange(ref requestedTranscript, null) is not { TranscriptId: { } id } request)
+        {
+            if (Volatile.Read(ref connectedView) == 0) transcript = null;
+            return;
+        }
+        if (request.TopLine == 0)
+        {
+            transcript = screen.CaptureTranscript();
+            transcriptId = id;
+        }
+        if (transcript is null || transcriptId != id) return;
+        var page = transcript.ReadPage(request);
+        Volatile.Write(ref transcriptFrame, TerminalWire.Frame(TerminalWire.EncodeReadback(page)));
+        if (page.TopLine - page.FirstLine == page.HistoryLines) transcript = null;
     }
 
     private async Task ServeAsync(Guid id,ConPtyHost host,CancellationToken stop)
@@ -94,7 +112,9 @@ internal sealed class EmbeddedTerminalHost
             using var pipe=new NamedPipeServerStream(TerminalPipeClient.PipeName(id),PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
             await pipe.WaitForConnectionAsync(stop);
             Volatile.Write(ref readbackFrame, null);
+            Volatile.Write(ref transcriptFrame, null);
             Interlocked.Exchange(ref requestedRead, null);
+            Interlocked.Exchange(ref requestedTranscript, null);
             Volatile.Write(ref connectedView,1);Volatile.Write(ref everConnected,1);
             using var connected=CancellationTokenSource.CreateLinkedTokenSource(stop);
             try
@@ -115,12 +135,15 @@ internal sealed class EmbeddedTerminalHost
     {
         byte[]? sent=null;
         byte[]? readSent=null;
+        byte[]? transcriptSent=null;
         while(!ct.IsCancellationRequested)
         {
             var frame=Volatile.Read(ref latestFrame);
             if(frame!=null && !ReferenceEquals(sent,frame)) { await pipe.WriteAsync(frame,ct); sent=frame; }
             var page=Volatile.Read(ref readbackFrame);
             if(page!=null && !ReferenceEquals(readSent,page)) { await pipe.WriteAsync(page,ct); readSent=page; }
+            var exported = Volatile.Read(ref transcriptFrame);
+            if (exported != null && !ReferenceEquals(transcriptSent, exported)) { await pipe.WriteAsync(exported, ct); transcriptSent = exported; }
             await Task.Delay(40,ct);
         }
     }
@@ -134,7 +157,11 @@ internal sealed class EmbeddedTerminalHost
             {if(Volatile.Read(ref processCompleted)==0)host.WriteInput(bytes);}
             else if(message is {Kind:TerminalWire.ResizeKind,Columns:{} cols,Rows:{} rows} && cols is >=TerminalScreen.MinColumns and <=TerminalScreen.MaxColumns && rows is >=TerminalScreen.MinRows and <=TerminalScreen.MaxRows)
                 Interlocked.Exchange(ref requestedSize,(cols<<16)|rows);
-            else if(message is {Kind:TerminalWire.ReadKind,Request:{IsWellFormed:true} request})Interlocked.Exchange(ref requestedRead,request);
+            else if(message is {Kind:TerminalWire.ReadKind,Request:{IsWellFormed:true} request})
+            {
+                if (request.TranscriptId.HasValue) Interlocked.Exchange(ref requestedTranscript, request);
+                else Interlocked.Exchange(ref requestedRead, request);
+            }
             else break;
         }
     }

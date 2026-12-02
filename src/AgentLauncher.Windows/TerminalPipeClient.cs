@@ -15,6 +15,14 @@ public sealed class TerminalPipeClient : IDisposable, IAsyncDisposable
     private readonly NamedPipeClientStream _stream;
     private readonly SemaphoreSlim _write = new(1, 1);
     private bool _disposed;
+    private sealed record PendingPage(TerminalReadRequest Request, TaskCompletionSource<TerminalReadback> Completion);
+    private PendingPage? _exportPage;
+    private int _nextExportPageId = int.MaxValue;
+    private readonly SemaphoreSlim _readState = new(1, 1);
+    private bool _exporting;
+    private bool _frozenPagesAvailable;
+    private bool _viewportDeferred;
+    private TerminalReadRequest? _pendingViewport;
 
     private TerminalPipeClient(NamedPipeClientStream stream) => _stream = stream;
 
@@ -40,24 +48,126 @@ public sealed class TerminalPipeClient : IDisposable, IAsyncDisposable
     // 读到帧结束、长度非法或管道断开就返回：不重连、不补发历史。
     public async Task PumpAsync(Func<TerminalSnapshot, Task> onSnapshot, CancellationToken cancellation, Func<TerminalReadback, Task>? onReadback = null)
     {
-        while (!cancellation.IsCancellationRequested)
+        try
         {
-            byte[]? payload;
-            try { payload = await TerminalWire.ReadFrameAsync(_stream, cancellation); }
-            catch (Exception error) when (error is IOException or InvalidOperationException or ObjectDisposedException) { return; }
-            if (payload is null) return;
-            var message = TerminalWire.Decode(payload);
-            if (message?.Kind == TerminalWire.SnapshotKind && message.Snapshot is { } snapshot && snapshot.IsWellFormed)
-                await onSnapshot(snapshot);
-            else if (message?.Kind == TerminalWire.ReadbackKind && message.Readback is { } page && onReadback is not null)
-                await onReadback(page);
+            while (!cancellation.IsCancellationRequested)
+            {
+                byte[]? payload;
+                try { payload = await TerminalWire.ReadFrameAsync(_stream, cancellation); }
+                catch (Exception error) when (error is IOException or InvalidOperationException or ObjectDisposedException) { return; }
+                if (payload is null) return;
+                var message = TerminalWire.Decode(payload);
+                if (message?.Snapshot is { IsWellFormed: true } snapshot) await onSnapshot(snapshot);
+                else if (message?.Readback is { } page)
+                {
+                    if (page.RequestId > TerminalReadRequest.MaxViewportId)
+                    {
+                        var pending = Volatile.Read(ref _exportPage);
+                        if (pending is not null && page.RequestId == pending.Request.RequestId &&
+                            (page.TranscriptId is null || page.TranscriptId == pending.Request.TranscriptId))
+                            pending.Completion.TrySetResult(page);
+                        continue;
+                    }
+                    await _readState.WaitAsync(cancellation);
+                    try
+                    {
+                        if (page.TranscriptId.HasValue || _pendingViewport?.RequestId != page.RequestId) continue;
+                        _pendingViewport = null;
+                        _viewportDeferred = false;
+                    }
+                    finally { _readState.Release(); }
+                    if (onReadback is not null) await onReadback(page);
+                }
+            }
+        }
+        finally { Volatile.Read(ref _exportPage)?.Completion.TrySetException(new EndOfStreamException("终端已断开。")); }
+    }
+
+    public async Task<string> ReadTranscriptAsync(CancellationToken cancellation)
+    {
+        await _readState.WaitAsync(cancellation);
+        try
+        {
+            if (_exporting) throw new InvalidOperationException("此终端正在导出。");
+            _exporting = true;
+        }
+        finally { _readState.Release(); }
+        try
+        {
+            var id = _nextExportPageId;
+            var history = new List<string>();
+            TerminalReadback? first = null;
+            var top = 0;
+            while (true)
+            {
+                var request = new TerminalReadRequest(_nextExportPageId, top, TranscriptId: id);
+                _nextExportPageId = _nextExportPageId == TerminalReadRequest.MaxViewportId + 1 ? int.MaxValue : _nextExportPageId - 1;
+                var completion = new TaskCompletionSource<TerminalReadback>(TaskCreationOptions.RunContinuationsAsynchronously);
+                Volatile.Write(ref _exportPage, new PendingPage(request, completion));
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                await WriteAsync(TerminalWire.EncodeRead(request), timeout.Token);
+                var page = await completion.Task.WaitAsync(timeout.Token);
+                if (first is null && page.TranscriptId.HasValue)
+                    await ResumeViewportAsync(exportFinished: false);
+                first ??= page;
+                if (page.TranscriptId != first.TranscriptId) throw new IOException("终端历史读取模式已更改。");
+                if (page.TopLine != first.FirstLine + (long)history.Count || page.FirstLine != first.FirstLine ||
+                    page.HistoryLines != first.HistoryLines || page.Active != first.Active || page.Columns != first.Columns ||
+                    (page.TranscriptId is null && page.Rows != first.Rows))
+                    throw new IOException("历史分页不连续。");
+                var remaining = first.HistoryLines - history.Count;
+                if (remaining == 0)
+                    return TerminalText.BuildTranscript(history, page.Cells, page.Columns);
+                // Older hosts answer with an ordinary viewport that can extend into the live screen.
+                if (page.TranscriptId.HasValue && page.Rows > remaining) throw new IOException("历史分页越界。");
+                for (var row = 0; row < Math.Min(page.Rows, remaining); row++)
+                    history.Add(TerminalText.ExtractLine(page.Cells.AsSpan(row * page.Columns, page.Columns)));
+                top = checked(first.FirstLine + history.Count);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw new TimeoutException("读取终端历史超时。"); }
+        finally
+        {
+            Volatile.Write(ref _exportPage, null);
+            await ResumeViewportAsync(exportFinished: true);
         }
     }
 
-    public Task SendReadAsync(TerminalReadRequest request, CancellationToken cancellation)
+    private async Task ResumeViewportAsync(bool exportFinished)
     {
-        if (!request.IsWellFormed) throw new ArgumentException("历史读取请求超出边界。", nameof(request));
-        return WriteAsync(TerminalWire.EncodeRead(request), cancellation);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Task write;
+        await _readState.WaitAsync();
+        try
+        {
+            if (exportFinished) _exporting = false;
+            else _frozenPagesAvailable = true;
+            // A legacy host has one read mailbox. Export may also have displaced a request sent just before it.
+            if (_pendingViewport is null || (!_viewportDeferred && _frozenPagesAvailable)) return;
+            _viewportDeferred = false;
+            write = WriteAsync(TerminalWire.EncodeRead(_pendingViewport), timeout.Token);
+        }
+        finally { _readState.Release(); }
+        try { await write; }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { Dispose(); }
+    }
+
+    public async Task SendReadAsync(TerminalReadRequest request, CancellationToken cancellation)
+    {
+        if (!request.IsWellFormed || request.TranscriptId.HasValue || request.RequestId > TerminalReadRequest.MaxViewportId)
+            throw new ArgumentException("历史读取请求超出边界。", nameof(request));
+        await _readState.WaitAsync(cancellation);
+        Task write;
+        try
+        {
+            _pendingViewport = request;
+            _viewportDeferred = _exporting && !_frozenPagesAvailable;
+            if (_viewportDeferred) return;
+            write = WriteAsync(TerminalWire.EncodeRead(request), cancellation);
+        }
+        finally { _readState.Release(); }
+        await write;
     }
 
     public async Task SendInputAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellation)

@@ -80,13 +80,25 @@ public partial class MainWindow
             &&bgX is SolidColorBrush {Color:{R:20,G:40,B:60}}
             &&fgY is SolidColorBrush {Color:{R:<100,G:<200}});
 
-        uxCard.UpdateHoveredUrl(new Point(7*TerminalCard.CellWidth+2,2*TerminalCard.CellHeight+4));
-        var urlOk=uxCard.HoveredUrl=="https://example.com/path(1)";
+        uxCard.UpdateHoveredLink(new Point(7*TerminalCard.CellWidth+2,2*TerminalCard.CellHeight+4),ModifierKeys.None);
+        var urlOk=uxCard.HoveredLink is {Kind:TerminalLinkKind.ExternalUrl,Target:"https://example.com/path(1)"};
         uxScreen.Feed("\u001b[?1000h\u001b[?1006h");uxCard.Show(uxScreen.Snapshot());
         var forwardOk=uxCard.ShouldForwardMouseToPty(ModifierKeys.None)&&!uxCard.ShouldForwardMouseToPty(ModifierKeys.Shift)
             &&uxCard.ForwardMouseButton(TerminalMouseButton.Left,TerminalMouseAction.Press,new Point(16,20),ModifierKeys.None)
             &&Encoding.ASCII.GetString(uxSent[^1])=="\u001b[<0;3;2M";
         check("ET28 URL 悬停识别与 TUI 鼠标转发及 Shift 本地逃逸",urlOk&&forwardOk);
+
+        var linkDir = Directory.CreateDirectory(Path.Combine(Store.Root, "pw04-files")).FullName;
+        var sourceFile = Path.Combine(linkDir, "work notes.txt");
+        File.WriteAllText(sourceFile, "");
+        var linkScreen = new TerminalScreen(40, 4);
+        linkScreen.Feed("\"work notes.txt\":12:3: message");
+        var linkCard = new TerminalCard { ResolveLocalPath = token => ResolveTerminalPath(linkDir, token) };
+        linkCard.Show(linkScreen.Snapshot());
+        linkCard.UpdateHoveredLink(new Point(6 * TerminalCard.CellWidth, 4), ModifierKeys.Control);
+        check("PW04 Ctrl 悬停识别带空格的相对文件及行列并忽略网络路径",
+            linkCard.HoveredLink is { Kind: TerminalLinkKind.LocalPath, Line: 12, Column: 3 } local && local.Target == sourceFile
+            && ResolveTerminalPath(linkDir, "absent.txt") is null && ResolveTerminalPath(linkDir, @"\\server\share\a.txt") is null);
 
         var zoomCard=new TerminalCard();
         var zoomEvents=0;var attentionEvents=0;var interactedEvents=0;
@@ -122,6 +134,58 @@ public partial class MainWindow
             &&altEnterOk&&altWordOk&&altF4Passthrough&&f5Ok);
     }
 
+    private static void RaisePaneFileDrop(UIElement target, string[] files)
+    {
+        var data = new DataObject(DataFormats.FileDrop, files);
+        // WPF creates drag arguments inside OLE and has no public constructor for routed-event checks.
+        foreach (var routedEvent in new[] {DragDrop.PreviewDragOverEvent, DragDrop.PreviewDropEvent})
+        {
+            var drag = (DragEventArgs)Activator.CreateInstance(typeof(DragEventArgs),
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+                [data, DragDropKeyStates.None, DragDropEffects.Copy, target, new Point(1, 1)], null)!;
+            drag.RoutedEvent = routedEvent;
+            target.RaiseEvent(drag);
+            if (!drag.Handled || drag.Effects != DragDropEffects.Copy)
+                throw new IOException("PW01 文件拖放未在窗格内处理。");
+        }
+    }
+
+    private async Task CheckPanePasteAsync(PaneView view, Func<string> screenText, Func<Func<bool>, string, Task> waitFor)
+    {
+        var image = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Bgra32, null, new byte[] {3, 5, 7, 255}, 4);
+        var data = new DataObject();
+        data.SetData(DataFormats.Bitmap, image);
+        data.SetData(DataFormats.FileDrop, new[] {@"C:\PW01 file.cs"});
+        data.SetData(DataFormats.UnicodeText, "PW01text");
+        var dir = Path.Combine(Store.Root, "paste images");
+
+        await PasteClipboardDataAsync(view, data, dir);
+        await view.Client!.SendInputAsync(new byte[] {13}, default);
+        await waitFor(() => screenText().Contains("ACK PW01text"), "PW01 文本没有优先于文件和位图");
+        data.SetData(DataFormats.UnicodeText, "");
+        await PasteClipboardDataAsync(view, data, dir);
+        await view.Client.SendInputAsync(new byte[] {13}, default);
+        await waitFor(() => screenText().Contains("ACK \"C:\\PW01 file.cs\""), "PW01 文件路径没有优先于位图");
+        if (Directory.Exists(dir)) throw new IOException("PW01 文本或文件粘贴错误地创建了截图。");
+
+        data.SetData(DataFormats.FileDrop, Array.Empty<string>());
+        await PasteClipboardDataAsync(view, data, dir);
+        var saved = Directory.GetFiles(dir, "paste-*.png").Single();
+        using (var stream = File.OpenRead(saved))
+        {
+            var frame = new PngBitmapDecoder(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
+            if (frame.PixelWidth != 1 || frame.PixelHeight != 1 || !view.Status.Text.Contains(saved))
+                throw new IOException("PW01 截图编码或路径反馈错误。");
+        }
+        await view.Client.SendInputAsync(new byte[] {13}, default);
+        var ack = "ACK \"" + saved + "\"";
+        await waitFor(() => screenText().Contains(ack), "PW01 子进程未收到截图的完整路径");
+
+        RaisePaneFileDrop(view.Card, [@"C:\PW01 drop.cs", @"C:\two.txt"]);
+        await view.Client.SendInputAsync(new byte[] {13}, default);
+        await waitFor(() => screenText().Contains("ACK \"C:\\PW01 drop.cs\" C:\\two.txt"), "PW01 窗格拖放未转发至对应子进程");
+    }
+
     private async Task CheckEmbeddedAsync(string report)
     {
         if(!Store.Root.Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Embedded checks require an isolated test root.");
@@ -153,6 +217,11 @@ public partial class MainWindow
         var view=embeddedViews[id];
         var originalTab=view.Tab;
         view.Client!.Dispose();await WaitFor(()=>view.Finished,"断开后未提供重连");
+        RaisePaneFileDrop(view.Card, [project]);
+        if (!view.Status.Text.Contains("断开")) throw new IOException("PW01 已断开窗格错误地报告拖放成功。");
+        var offline = await ReadPaneTranscriptAsync(view);
+        if (!offline.StartsWith("# 仅导出最后收到的终端画面。", StringComparison.Ordinal) || !offline.Contains("READY"))
+            throw new IOException("PW04 断线导出缺失画面或范围说明。");
         var framesBeforeReconnect=view.Card.View.AppliedCount;
         OpenEmbedded(plan);
         // The client is published before setup returns to live mode; a new frame proves that setup has finished.
@@ -160,13 +229,19 @@ public partial class MainWindow
         if(!ReferenceEquals(originalTab,view.Tab)||embeddedViews.Count!=1)throw new IOException("重连重复创建标签");
         await CheckMixedTerminalNavigationAsync(plan);
         await CheckMalformedTerminalRecoveryAsync(plan);
+        var export = ReadPaneTranscriptAsync(view);
         view.Card.Find("history-0");
         await WaitFor(()=>view.Card.IsReadingHistory&&view.Card.ViewportText.Contains("history-0"),"历史搜索未返回已滚出的输出");
+        var transcript = (await export).Split(Environment.NewLine, StringSplitOptions.None);
+        var expectedLines = Enumerable.Range(0,90).Select(index=>"history-"+index);
+        if (!transcript.Where(line=>line.StartsWith("history-",StringComparison.Ordinal)).SequenceEqual(expectedLines) || !transcript.Contains("READY"))
+            throw new IOException("PW04 导出与搜索并发时丢失、重复或打乱了保留历史。");
         view.Card.Select(0,9);if(view.Card.SelectionText!="history-0")throw new IOException("历史选择复制结果错误");
         view.Card.ReturnToLive();
         if(!view.Card.Paste("中文 Agent"))throw new IOException("输入失败");
         await view.Client!.SendInputAsync(new byte[]{13},default);
         await WaitFor(()=>ScreenText().Contains("ACK 中文 Agent"),"子进程未收到输入");
+        await CheckPanePasteAsync(view, ScreenText, WaitFor);
         UpdateLayout();
         var dpi=VisualTreeHelper.GetDpi(this);
         var bitmap=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
@@ -175,6 +250,11 @@ public partial class MainWindow
         view.Card.Paste("quit");await view.Client.SendInputAsync(new byte[]{13},default);
         await WaitFor(()=>Store.Read<Receipt>(Store.ReceiptPath(id)) is {Phase:"Finished",ExitCode:0},"子进程未正常结束");
         await WaitFor(()=>view.Card.Applied?.ExitCode==0,"未收到终态画面");
+        var exitedPane = workbenchPanes.Single(pane => pane.Id == id);
+        SetWorkbenchPaneStatusForChecks(id, WorkbenchPaneStatus.Exited);
+        RaisePaneFileDrop(exitedPane.ExitOverlay, [project]);
+        if (!view.Status.IsVisible || !view.Status.Text.Contains("进程已结束") || !exitedPane.ExitOverlay.IsVisible)
+            throw new IOException("PW01 已退出窗格覆盖层未隔离拖放或未显示不可输入原因。");
         await view.Client.SendResizeAsync(80,20,default);
         await WaitFor(()=>view.Card.Applied is {Columns:80,Rows:20,ExitCode:0},"已结束输出不能调整尺寸");
         await view.Client.SendInputAsync(Encoding.UTF8.GetBytes("ignored"),default);
@@ -183,7 +263,7 @@ public partial class MainWindow
         RemoveEmbedded(id);
         for(var i=0;i<100&&EmbeddedHostAlive(marker);i++)await Task.Delay(100);
         if(EmbeddedHostAlive(marker))throw new IOException("关闭已结束视图后宿主未退出");
-        Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
+        Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PagedTranscript=true,OfflineTranscript=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
     }
     private sealed record StageState(string Stage,Guid Attempt,int AgentPid);
     // 生命周期门：验证普通窗口关闭会停止受管进程并等待账本确认后退出。

@@ -138,6 +138,11 @@ public static class SyncReviewChecks
                 await File.WriteAllTextAsync(staged,"base\nstaged change\n");await Git(repo,"add","--","staged.txt");
                 var stagedDiff=await WorkspaceInsights.ReadDiffAsync(repo,"staged.txt");
                 Assert(stagedDiff.Ok&&stagedDiff.Text.Contains("+staged change"),"仅暂存改动未回退 --cached");
+                var nested=Directory.CreateDirectory(Path.Combine(repo,"src","nested")).FullName;
+                var nestedChanges=WorkspaceInsights.ReadChanges(nested);
+                var sibling=nestedChanges.Entries.Select(WorkspaceInsights.ChangePath).Single(path=>path=="staged.txt");
+                var siblingDiff=await WorkspaceInsights.ReadDiffAsync(nested,sibling);
+                Assert(siblingDiff.Ok&&siblingDiff.Text.Contains("+staged change"),"PW02 从子目录查看同一工作树其他目录的改动失败");
                 // 干净文件：可读的「无 diff」说明。
                 await File.WriteAllTextAsync(Path.Combine(repo,"clean.txt"),"clean\n");await Git(repo,"add","--","clean.txt");
                 await Git(repo,"-c","user.email=fixture@example.com","-c","user.name=fixture","commit","-qm","clean");

@@ -558,5 +558,98 @@ Check("ET35", "TUI 组合键 Alt+Enter、Alt/Ctrl+Backspace、Insert 与 F1-F12 
     return (ok, $"f1={f1} sF2={shiftF2} f5={f5} cF12={ctrlF12}");
 });
 
+Check("ET37", "拖拽与粘贴文件路径安全引号包裹、多文件分隔且不附带回车", () =>
+{
+    var formatted = TerminalInput.FormatShellPaths(
+    [
+        @"D:\Users\pj\simple.png",
+        @"D:\My Docs\err (1)&test.png",
+        "  \r\n  "
+    ]);
+    var ok = formatted == "D:\\Users\\pj\\simple.png \"D:\\My Docs\\err (1)&test.png\" "
+        && !formatted.Contains('\r') && !formatted.Contains('\n')
+        && TerminalInput.FormatShellPaths(["\0 \r", "a\r\n\u001b\u009bb", "  "]) == "ab "
+        && TerminalInput.FormatShellPaths(["D:\\My Docs\\", "next"]) == "\"D:\\My Docs\\\\\" next "
+        && TerminalInput.FormatShellPaths(["a\\\"b"]) == "\"a\\\\\\\"b\" "
+        && TerminalInput.FormatShellPaths(["", "   "]) == ""
+        && "\"&|<>()[]{}^=;!'+,`~$".All(ch =>
+            TerminalInput.FormatShellPaths(["a" + ch + "b"]) == "\"a" + (ch == '"' ? "\\\"" : ch.ToString()) + "b\" ");
+    return (ok, $"formatted='{formatted}'");
+});
+
+Check("ET38", "工作台网格空间导航、本地路径行列号识别及完整终端日志构建", () =>
+{
+    var layout3 = WorkbenchLayout.Layout(1000, 700, 3).Tiles;
+    var nav3Ok = WorkbenchLayout.NavigateSpatial(layout3, 0, 1, 0) == 1
+        && WorkbenchLayout.NavigateSpatial(layout3, 1, 0, 1) == 2
+        && WorkbenchLayout.NavigateSpatial(layout3, 2, -1, 0) == 0
+        && WorkbenchLayout.NavigateSpatial(layout3, 1, -1, 0) == 0;
+    var layout5 = WorkbenchLayout.Layout(1000, 900, 5).Tiles;
+    var nav5Ok = WorkbenchLayout.NavigateSpatial(layout5, 2, 0, 1) == 4
+        && WorkbenchLayout.NavigateSpatial(layout5, 4, 0, -1) == 2;
+
+    var screen = new TerminalScreen(48, 4);
+    screen.Feed("hist-1\r\nhist-2\r\n报错于 src/Core/App.cs:128:9 请检查\r\n另见 D:\\repo\\test.ts(27,5). 完\r\n尾行");
+    string? FakeResolve(string candidate) => candidate switch
+    {
+        "src/Core/App.cs" => @"D:\repo\src\Core\App.cs",
+        @"D:\repo\test.ts" => @"D:\repo\test.ts",
+        _ => null
+    };
+    var visible = screen.Snapshot().Visible;
+    // 第 2 行（0-based row 1）："报错于 src/Core/App.cs:128:9 请检查" -> col 10 落在 src/Core/App.cs:128:9 上
+    var hitRel = TerminalText.FindLinkAt(visible, 48, 1 * 48 + 10, FakeResolve);
+    // 第 3 行（0-based row 2）："另见 D:\repo\test.ts(27,5). 完" -> col 10 落在 D:\repo\test.ts(27,5) 上
+    var hitAbs = TerminalText.FindLinkAt(visible, 48, 2 * 48 + 10, FakeResolve);
+    var capture = screen.CaptureTranscript();
+    var window = capture.ReadPage(new(1, 0, TranscriptId: 1));
+    var history = Enumerable.Range(0, window.Rows).Select(i => TerminalText.ExtractLine(window.Cells.AsSpan(i * window.Columns, window.Columns))).ToArray();
+    var last = capture.ReadPage(new(2, window.HistoryLines, TranscriptId: 1));
+    var transcript = TerminalText.BuildTranscript(history, last.Cells, last.Columns, "# header");
+    var ok = nav3Ok && nav5Ok
+        && hitRel is { Kind: TerminalLinkKind.LocalPath, Target: @"D:\repo\src\Core\App.cs", Line: 128, Column: 9 }
+        && hitAbs is { Kind: TerminalLinkKind.LocalPath, Target: @"D:\repo\test.ts", Line: 27, Column: 5 }
+        && transcript.Contains("# header") && transcript.Contains("hist-1") && transcript.Contains("尾行");
+    return (ok, $"nav={nav3Ok}/{nav5Ok} rel={hitRel?.Target}:{hitRel?.Line}:{hitRel?.Column} abs={hitAbs?.Target}:{hitAbs?.Line}:{hitAbs?.Column}");
+});
+
+Check("PW04", "本地路径保留文件名中的方括号和空格并剥离诊断标点", () =>
+{
+    var screen = new TerminalScreen(64, 4);
+    screen.Feed("(app/[slug]/page.tsx:42), \"work notes.txt\":7:2: message");
+    var cells = screen.Snapshot().Visible;
+    string? Resolve(string value) => value is "app/[slug]/page.tsx" or "work notes.txt" ? value : null;
+    var bracket = TerminalText.FindLinkAt(cells, 64, 7, Resolve);
+    var quoted = TerminalText.FindLinkAt(cells, 64, 31, Resolve);
+    return (bracket is { Target: "app/[slug]/page.tsx", Line: 42 } && quoted is { Target: "work notes.txt", Line: 7, Column: 2 },
+        $"bracket={bracket} quoted={quoted}");
+});
+
+Check("PW04", "分页日志保留缩放前的完整历史并隔离导出期间的屏幕变化", () =>
+{
+    var screen = new TerminalScreen(25, 4);
+    for (var i = 0; i < 130; i++) screen.Feed($"line-{i:D3}-long-tail\r\n");
+    screen.Resize(8, 4);
+    var frozen = screen.CaptureTranscript();
+    screen.Feed("\u001b[3J\u001b[?1049hnew");
+    var history = new List<string>();
+    var pages = 0;
+    while (true)
+    {
+        var page = frozen.ReadPage(new(++pages, history.Count, TranscriptId: 5));
+        if (!page.IsWellFormed || page.TranscriptId != 5 || pages > 5) return (false, "invalid export page");
+        if (history.Count == page.HistoryLines)
+        {
+            var log = TerminalText.BuildTranscript(history, page.Cells, page.Columns);
+            var alt = screen.CaptureTranscript().ReadPage(new(1, 0, TranscriptId: 6));
+            return (pages > 2 && history.SequenceEqual(Enumerable.Range(0, 127).Select(i => $"line-{i:D3}-long-tail"))
+                && log.EndsWith("line-129" + Environment.NewLine) && !log.Contains("new")
+                && alt.HistoryLines == 0 && alt.Active == ScreenId.Alternate, $"pages={pages} history={history.Count}");
+        }
+        for (var row = 0; row < page.Rows; row++)
+            history.Add(TerminalText.ExtractLine(page.Cells.AsSpan(row * page.Columns, page.Columns)));
+    }
+});
+
 Console.WriteLine($"SUMMARY executed={executed} failed={failures}");
 return failures == 0 ? 0 : 1;

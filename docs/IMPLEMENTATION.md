@@ -2023,3 +2023,21 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 
 - 单次无跳过完整执行 `scripts/test.ps1 -RuntimeDirectory artifacts/test-runtime-vt` **退出 0（耗时 1,063.82 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **33/0**（新增 `ET30`–`ET35`）、relay、长稳准入、原生 **387/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **822/0**（新增 `ET36`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器全部通过。
 - 无测试开关正式包 `scripts/build.ps1 -Output artifacts/preview-20261202-vt` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview-20261202-vt` `Passed=true`。内置终端仍为受控 VT 子集而非完整 xterm 模拟器；物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理仍按既有边界披露。
+
+## 129. 工作台文件输入、Git 状态、跨窗格广播和终端输出导出（2026-12-02）
+
+- **PW01**　把文件拖入窗格会将路径填入该终端，用户按回车后才提交。粘贴依次读取文本、文件列表、截图。截图以 PNG 保存到临时目录，最多保留七天内最近的 100 张。已退出和断开的窗格会显示输入失败原因。
+- **PW02**　工作台每 8 秒在后台读取可见活动窗格的 Git 状态，同一工作目录共用一次查询。窗格菜单可在编辑器中打开实际工作目录，或查看只读差异。从仓库子目录打开差异时使用仓库根目录解析 Git 返回的路径。
+- **PW03**　`Alt+1…9` 按序号聚焦窗格，`Ctrl+Alt+方向键` 按位置切换，最大化时也可切换目标。工作台 `+` 和 `Ctrl+K` 提供多窗格广播，发送对话框默认关闭回车。各接收方按自己的括号粘贴模式编码。某个管道超时时提示送达情况未知，其余窗格继续接收。工作台保留五个操作区子项，待确认提醒按需出现在项目标题旁。
+- **PW04**　连接中的窗格可将保留历史与当前屏导出为 UTF-8 文本。新版 Worker 在开始导出时固定画面，旧版 Worker 使用已有的分页回读。导出期间仍可搜索输出。断线或无法完整读取时，文件首行会标明只含最后收到的画面。`Ctrl+单击` 支持本地路径及行列号，脚本和可执行文件仅在资源管理器中定位。
+
+本轮使用 Windows x64、.NET SDK 8.0.419、Node 24.14 和隔离测试目录。
+
+| 验证 | 实测结果 | 本地记录 |
+|---|---|---|
+| 终端模型和原生回读 | 模型 37/37。原生 PW01 至 PW04 通过，含旧版主机四页回读、取消后的迟到响应，以及导出中的搜索。Git 差异与历史同步 6/6，含子目录差异。 | `artifacts/practical-pack-gate-r3.log`、`artifacts/practical-pack-nested-diff.log` |
+| 工作台交互与内嵌 ConPTY | 实际 WPF 窗口中，Git 标题及菜单 7/7，窗格导航和广播 12/12。真实管道验证默认不回车、取消发送、接收方阻塞和逐窗格结果。内嵌终端和关闭窗口两份报告均为 `Passed=true`。 | `artifacts/practical-pack-pw03/result.json`、`artifacts/practical-pack-pw03/workbench-broadcast.png`、`artifacts/practical-pack-embedded.json`、`artifacts/practical-pack-close.json` |
+| 外部终端和原型 | 使用工作区已有的 Windows Terminal 1.25.3131.0，真实 2 窗格的路径与参数检查、16 窗格同时就绪检查通过。Node 原型及旧资源守卫 20/20。 | `artifacts/practical-pack-terminal-probe.log`、`artifacts/practical-pack-node.log` |
+| 生产包 | `scripts/build.ps1` 生成 App 和 Worker，包清单与 .NET 8 Desktop Runtime 检查通过。真实 Windows Terminal 中，F12 退出、忽略缓冲区回车、正常退出后回车关闭三种情形通过。 | `artifacts/practical-pack-production-build.log`、`artifacts/practical-pack-production-pane.log` |
+| 本机完整门禁 | 无跳过执行 `scripts/test.ps1`。修正临时目录和 Terminal 搜索路径后，原生 390/391，AD03 在创建 Git worktree 时触发磁盘预留保护。单独运行后续集成得到 117 项通过、13 项因同一磁盘检查失败。D 盘预留约 15.05 GB，检查期间可用约 14.2–14.5 GB。 | `artifacts/practical-pack-gate-r3-result.json`、`artifacts/practical-pack-integration.log` |
+| 完整 WPF 与浏览器 | 完整 WPF 一次停在起步页键盘焦点，另一次停在 UX16 最大化窗口切入后台的断言。无头 Edge 的 GPU 子进程退出，CDP 连接失败，浏览器五项未完成。 | `artifacts/pw03-ui-check-c6588014e9564eeea974d1b8860d6c35/ui-exception.json`、`artifacts/practical-pack-full-ui/ui-exception.json`、`artifacts/practical-pack-browser-r2.log` |

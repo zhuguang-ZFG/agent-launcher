@@ -95,19 +95,27 @@ public partial class MainWindow
             var pick=new FormWindow(this,"选择要查看的运行目录",[("directory","运行目录",selected.Path,false)],"同一 Agent 有多个运行目录，请选择对应尝试；不会把源项目当成独立工作目录。",choices:new(){["directory"]=choices.Select(item=>(item.Path,item.Label)).ToArray()});
             if(pick.ShowDialog()!=true)return;selected=choices.Single(item=>item.Path==pick.Values["directory"]);
         }
-        var directory=selected.Path;
-        if(string.IsNullOrWhiteSpace(directory)){ErrorText.Text="查看改动失败：此项尚未设置工作目录，请先选择项目或为此项指定工作目录。";return;}
-        if(!Directory.Exists(directory)){ErrorText.Text="查看改动失败：工作目录不存在或尚未创建："+directory;return;}
-        if(selected.WorkspaceKey is {} expectedKey&&PhysicalDirectory.Workspace(directory).Key!=expectedKey){ErrorText.Text="查看改动失败：运行目录的物理身份已改变，请从历史与诊断核对原尝试。";return;}
+        if(selected.WorkspaceKey is {} expectedKey)
+        {
+            var currentKey=await Task.Run(()=>Directory.Exists(selected.Path)?PhysicalDirectory.Workspace(selected.Path).Key:null);
+            if(currentKey is null){ErrorText.Text="查看改动失败：工作目录不存在或尚未创建："+selected.Path;return;}
+            if(currentKey!=expectedKey){ErrorText.Text="查看改动失败：运行目录的物理身份已改变，请从历史与诊断核对原尝试。";return;}
+        }
         var host=RemoteHostForSlot(slot);
+        var note=host!=null
+            ?$"此项绑定 VPS「{host.Name}」。{LaunchSurface.ChangesAreLocalGit}"
+            :null;
+        await ShowDirectoryChangesAsync(slot.DisplayName,selected.Path,note);
+    }
+
+    internal async Task ShowDirectoryChangesAsync(string title,string directory,string? note=null)
+    {
         var changes=await Task.Run(()=>WorkspaceInsights.ReadChanges(directory));
         if(!changes.Ok){ErrorText.Text="查看改动失败："+changes.Error;return;}
         const int maxRows=400;
-        var note=host!=null
-            ?$"此项绑定 VPS「{host.Name}」。{LaunchSurface.ChangesAreLocalGit}"
-            :"只读核对本机工作目录的改动（git status --porcelain=v1 -b），不修改任何内容。";
+        note??="只读核对本机工作目录的改动（git status --porcelain=v1 -b），不修改任何内容。";
         // B1 逐文件审阅：左侧文件列表，右侧只读等宽 diff。单文件 400 行（ReadDiffAsync）、本次查看累计 2000 行截断并提示。
-        var window=new Window{Owner=this,Title="查看改动 · "+slot.DisplayName,Width=Math.Min(980,SystemParameters.WorkArea.Width-32),Height=Math.Min(700,SystemParameters.WorkArea.Height-32),WindowStartupLocation=WindowStartupLocation.CenterOwner,Style=(Style)Application.Current.Resources[typeof(Window)]};
+        var window=new Window{Owner=this,Title="查看改动 · "+title,Width=Math.Min(980,SystemParameters.WorkArea.Width-32),Height=Math.Min(700,SystemParameters.WorkArea.Height-32),WindowStartupLocation=WindowStartupLocation.CenterOwner,Style=(Style)Application.Current.Resources[typeof(Window)]};
         var root=new DockPanel{Margin=new(24)};
         var footer=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right,Margin=new(0,16,0,0)};DockPanel.SetDock(footer,Dock.Bottom);
         var close=new Button{Content="关闭",IsCancel=true,IsDefault=true,MinWidth=88};footer.Children.Add(close);root.Children.Add(footer);
@@ -125,21 +133,26 @@ public partial class MainWindow
         if(changes.Entries.Length>maxRows)list.Items.Add(new ListBoxItem{Content=$"…（其余 {changes.Entries.Length-maxRows} 项未显示，请在终端运行 git status 查看）",IsEnabled=false});
         Grid.SetColumn(list,0);Grid.SetColumn(diffBox,1);grid.Children.Add(list);grid.Children.Add(diffBox);
         root.Children.Add(grid);window.Content=root;UiScale.Apply(window);
-        var shownLines=0;const int totalCap=2000;var diffGeneration=0;
+        var shownLines=0;const int totalCap=2000;CancellationTokenSource? pendingDiff=null;
+        window.Closed+=(_,_)=>pendingDiff?.Cancel();
         list.SelectionChanged+=async(_,_)=>{
+            pendingDiff?.Cancel();
             if(list.SelectedItem is not ListBoxItem{Tag:string file}||file.Length==0)return;
             if(shownLines>=totalCap){diffBox.Text="本次查看累计已达 2000 行上限，不再加载更多 diff；请重新打开对话框或在终端运行 git diff 查看。";return;}
-            var generation=++diffGeneration;diffBox.Text="正在读取 diff…";
+            using var request=new CancellationTokenSource();
+            pendingDiff=request;diffBox.Text="正在读取 diff…";
             try
             {
-                var diff=await WorkspaceInsights.ReadDiffAsync(directory,file);
-                if(generation!=diffGeneration)return;  // 选择已切换，丢弃过期结果
+                var diff=await Task.Run(()=>WorkspaceInsights.ReadDiffAsync(directory,file,request.Token),request.Token);
+                if(request.IsCancellationRequested)return;
                 var text=diff.Ok?diff.Text:"读取 diff 失败："+diff.Error;
                 var (bounded,capped)=WorkspaceInsights.TruncateLines(text,totalCap-shownLines);
                 diffBox.Text=capped?bounded+"\n…（本次查看累计已达 2000 行上限，其余内容未显示；请在终端运行 git diff 查看）":bounded;
                 shownLines+=CountLines(diffBox.Text);
             }
-            catch(Exception e)when(e is not OutOfMemoryException){if(generation==diffGeneration)diffBox.Text="读取 diff 失败："+e.Message;}
+            catch(OperationCanceledException)when(request.IsCancellationRequested){}
+            catch(Exception e)when(e is not OutOfMemoryException){if(!request.IsCancellationRequested)diffBox.Text="读取 diff 失败："+e.Message;}
+            finally{if(ReferenceEquals(pendingDiff,request))pendingDiff=null;}
         };
         window.ShowDialog();
     }

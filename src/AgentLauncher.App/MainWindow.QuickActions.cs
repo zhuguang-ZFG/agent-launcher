@@ -45,6 +45,8 @@ public partial class MainWindow
         Add("sessions", "查看运行记录", "查看活动会话、退出信息与恢复入口", () => JumpTo(SessionExpander));
         Add("tasks", "查找任务", "任务名称、Agent、备注或项目路径", () => { JumpTo(TaskExpander); TaskSearch.Focus(); TaskSearch.SelectAll(); });
         Add("background", "后台运行", "明确选择后隐藏到通知区域，继续队列、会话通知和 Agent；双击托盘图标返回", EnterBackground, () => !closeRequested);
+        if (windowMode == MainWindowMode.Workbench && !showingManagement)
+            actions.Add(new("broadcast", BroadcastActionTitle, "选择接收提示词的工作台窗格，可选同时按回车", OpenWorkbenchBroadcastAsync, CanBroadcastWorkbenchInput));
         actions.Add(new("stop-and-exit", "结束任务并退出", "暂停队列，结束全部本机 Agent 和工具进程后退出；项目文件与历史保留", StopAndExitAsync, () => !closeRequested));
         if (unverifiedExitError is not null)
             Add("close-window-keep-ledger", "仅关闭窗口（保留占用记录）", "不宣称任务已退出；保留停止请求与账本占用并立即关闭窗口", CloseWindowKeepingOccupancy, () => !closing && !closeRequested);
@@ -65,7 +67,7 @@ public partial class MainWindow
         foreach (var slot in config.Draft.Slots)
         {
             var position = config.Draft.Slots.IndexOf(slot) + 1;
-            Add("slot:" + slot.Id, $"切换到 {position:00} · {slot.DisplayName}", $"{Agents.Get(slot.AgentId).Name} 配置 · {(slot.Enabled ? "已勾选" : "未勾选")}" + (position <= 9 ? $" · Alt+{position}" : ""), () => NavigateToSlot(slot.Id));
+            Add("slot:" + slot.Id, $"切换到 {position:00} · {slot.DisplayName}", $"{Agents.Get(slot.AgentId).Name} 配置 · {(slot.Enabled ? "已勾选" : "未勾选")}" + (position <= 9 && (windowMode == MainWindowMode.StartPage || showingManagement) ? $" · Alt+{position}" : ""), () => NavigateToSlot(slot.Id));
         }
         foreach (var entry in (status?.Entries ?? []).Where(e => e.Plan.Kind == "agent" && !IsRemotePlan(e.Plan) && !Store.IsTerminal(e)).OrderByDescending(e => e.Created))
         {
@@ -159,15 +161,17 @@ public partial class MainWindow
     }
     private void MainKeyDown(object sender, KeyEventArgs e)
     {
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
         var modifiers = EventModifiers(e);
+        if (e.Key == Key.ImeProcessed && (modifiers & (ModifierKeys.Control | ModifierKeys.Alt)) == 0) return;
+        var key = TerminalCard.ResolveEffectiveKey(e.Key, e.ImeProcessedKey, e.SystemKey);
+        if (loading || closeRequested || !IsEnabled || quickActionsOpen) return;
         if (TryHandleWorkbenchFocusKey(key, modifiers, e.IsRepeat))
         { e.Handled = true; return; }
-        if(Keyboard.FocusedElement is TerminalCard)return;
-        if (loading || closeRequested || !IsEnabled || quickActionsOpen) return;
-        if (modifiers == ModifierKeys.Control && key == Key.K)
-        { e.Handled = true; if (!e.IsRepeat) QuickActionsClick(this, new()); }
-        else if (modifiers == ModifierKeys.Control && key == Key.O)
+        var terminalFocused = Keyboard.FocusedElement is TerminalCard;
+        if (modifiers == ModifierKeys.Control && key == Key.K && (!terminalFocused || windowMode == MainWindowMode.Workbench && !showingManagement))
+        { e.Handled = true; if (!e.IsRepeat) QuickActionsClick(this, new()); return; }
+        if (terminalFocused) return;
+        if (modifiers == ModifierKeys.Control && key == Key.O)
         { e.Handled = true; if (!e.IsRepeat) ChooseClick(this, new()); }
         else if (modifiers == ModifierKeys.Control && key == Key.Enter)
         { e.Handled = true; if (!e.IsRepeat && LaunchButton.IsEnabled) LaunchClick(this, new()); }

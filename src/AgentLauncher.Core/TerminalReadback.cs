@@ -3,14 +3,18 @@ using System.Text.Json.Serialization;
 
 namespace AgentLauncher.Core;
 
-public sealed record TerminalReadRequest(int RequestId, int TopLine, string? Search = null, bool Backward = false, int SearchColumn = -1)
+public sealed record TerminalReadRequest(int RequestId, int TopLine, string? Search = null, bool Backward = false, int SearchColumn = -1, int? TranscriptId = null)
 {
+    // The upper half identifies export pages even when an older host omits TranscriptId in its reply.
+    public const int MaxViewportId = int.MaxValue / 2;
+
     [JsonIgnore]
-    public bool IsWellFormed => RequestId > 0 && TopLine >= 0 && SearchColumn is >= -1 and <= TerminalScreen.MaxColumns && (Search is null || Search.Length <= 256);
+    public bool IsWellFormed => RequestId > 0 && TopLine >= 0 && SearchColumn is >= -1 and <= TerminalScreen.MaxColumns && (Search is null || Search.Length <= 256)
+        && (TranscriptId is null || TranscriptId > 0 && Search is null);
 }
 
 public sealed record TerminalReadback(int RequestId, ScreenId Active, int TopLine, int FirstLine, int HistoryLines,
-    int Columns, int Rows, TerminalCell[] Cells, int MatchLine = -1, int MatchColumn = -1, int MatchLength = 0, string? Search = null)
+    int Columns, int Rows, TerminalCell[] Cells, int MatchLine = -1, int MatchColumn = -1, int MatchLength = 0, string? Search = null, int? TranscriptId = null)
 {
     [JsonIgnore]
     public bool IsWellFormed => RequestId > 0 && Active is ScreenId.Primary or ScreenId.Alternate && Columns is > 0 and <= TerminalScreen.MaxColumns && Rows is > 0 and <= TerminalScreen.MaxRows &&
@@ -19,10 +23,51 @@ public sealed record TerminalReadback(int RequestId, ScreenId Active, int TopLin
             cell.Width is >= 0 and <= 2 && cell.Foreground < 16 && cell.Background < 16 &&
             TerminalColor.IsValid(cell.ForegroundColor) && TerminalColor.IsValid(cell.BackgroundColor) && (cell.Style & ~TerminalStyle.Mask) == 0 &&
             (!cell.IsContinuation || cell.Codepoint == 0)) &&
-        (Search is null || Search.Length <= 256) &&
+        (Search is null || Search.Length <= 256) && (TranscriptId is null || TranscriptId > 0 && Search is null) &&
         (MatchLine == -1 ? MatchColumn == -1 && MatchLength == 0 : !string.IsNullOrEmpty(Search) && MatchLine >= TopLine && MatchLine < (long)TopLine + Rows &&
             MatchColumn >= 0 && MatchColumn < Columns && MatchLength > 0 && MatchLength <= Columns - MatchColumn);
 }
+
+// Committed history rows are immutable. Copy the live rows once so all export pages describe the same instant.
+public sealed class TerminalTranscript
+{
+    private readonly TerminalCell[][] lines;
+    private readonly ScreenId active;
+    private readonly int firstLine, historyCount, columns;
+
+    internal TerminalTranscript(ScreenId active, int firstLine, TerminalCell[][] history, TerminalCell[] visible, int screenColumns)
+    {
+        this.active = active;
+        this.firstLine = firstLine;
+        historyCount = history.Length;
+        columns = history.Aggregate(screenColumns, (width, row) => Math.Max(width, row.Length));
+        lines = new TerminalCell[history.Length + visible.Length / screenColumns][];
+        history.CopyTo(lines, 0);
+        for (var row = history.Length; row < lines.Length; row++)
+            lines[row] = visible.AsSpan((row - history.Length) * screenColumns, screenColumns).ToArray();
+    }
+
+    public TerminalReadback ReadPage(TerminalReadRequest request)
+    {
+        var top = Math.Clamp(request.TopLine, firstLine, firstLine + historyCount);
+        var offset = top - firstLine;
+        var rows = offset < historyCount ? Math.Min(TerminalScreen.MaxRows, historyCount - offset) : lines.Length - historyCount;
+        var cells = new TerminalCell[columns * rows];
+        Array.Fill(cells, TerminalCell.Empty);
+        for (var row = 0; row < rows; row++) lines[offset + row].CopyTo(cells, row * columns);
+        return new TerminalReadback(request.RequestId, active, top, firstLine, historyCount, columns, rows, cells, TranscriptId: request.TranscriptId);
+    }
+}
+
+public enum TerminalLinkKind { ExternalUrl, LocalPath }
+
+public readonly record struct TerminalLinkHit(
+    TerminalLinkKind Kind,
+    string Target,
+    int StartIndex,
+    int EndIndex,
+    int? Line = null,
+    int? Column = null);
 
 public static class TerminalText
 {
@@ -104,9 +149,36 @@ public static class TerminalText
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
         && !string.IsNullOrEmpty(uri.Host);
 
-    public static (string Url, int StartIndex, int EndIndex)? FindUrlAt(TerminalCell[] cells, int columns, int index)
+    public static (string Url, int StartIndex, int EndIndex)? FindUrlAt(TerminalCell[] cells, int columns, int index) =>
+        FindLinkAt(cells, columns, index) is { } link ? (link.Target, link.StartIndex, link.EndIndex) : null;
+
+    private static (int Start, int End)? UrlRange(string text, int targetCharIndex)
     {
-        if (cells is null || cells.Length == 0 || columns <= 0 || (uint)index >= (uint)cells.Length) return null;
+        var scan = 0;
+        while (scan < text.Length)
+        {
+            var http = text.IndexOf("http://", scan, StringComparison.OrdinalIgnoreCase);
+            var https = text.IndexOf("https://", scan, StringComparison.OrdinalIgnoreCase);
+            var matchStart = http < 0 ? https : https < 0 ? http : Math.Min(http, https);
+            if (matchStart < 0) break;
+
+            var matchEnd = matchStart;
+            while (matchEnd < text.Length && IsUrlBodyChar(text[matchEnd])) matchEnd++;
+            matchEnd = TrimUrlTrailingPunctuation(text, matchStart, matchEnd);
+
+            if (targetCharIndex >= matchStart && targetCharIndex < matchEnd)
+            {
+                return IsSafeExternalUrl(text[matchStart..matchEnd]) ? (matchStart, matchEnd) : null;
+            }
+            scan = Math.Max(matchStart + 1, matchEnd);
+        }
+        return null;
+    }
+
+    public static TerminalLinkHit? FindLinkAt(TerminalCell[] cells, int columns, int index, Func<string, string?>? resolveExistingPath = null)
+    {
+        if (cells is null || cells.Length == 0 || columns <= 0 || (uint)index >= (uint)cells.Length)
+            return null;
         var rows = cells.Length / columns;
         if (rows <= 0) return null;
         if (index % columns > 0 && cells[index].IsContinuation) index--;
@@ -138,28 +210,116 @@ public static class TerminalText
             }
         }
         if (targetCharIndex < 0) return null;
-
         var text = chars.ToString();
-        var scan = 0;
-        while (scan < text.Length)
+        if (UrlRange(text, targetCharIndex) is { } url)
+            return new TerminalLinkHit(TerminalLinkKind.ExternalUrl, text[url.Start..url.End], cellStarts[url.Start], cellEnds[url.End - 1]);
+        if (resolveExistingPath is null) return null;
+
+        TerminalLinkHit? LocalHit(string raw, int start, int end)
         {
-            var http = text.IndexOf("http://", scan, StringComparison.OrdinalIgnoreCase);
-            var https = text.IndexOf("https://", scan, StringComparison.OrdinalIgnoreCase);
-            var matchStart = http < 0 ? https : https < 0 ? http : Math.Min(http, https);
-            if (matchStart < 0) break;
+            if (raw.Length is 0 or > 1024 || targetCharIndex < start || targetCharIndex >= end) return null;
+            SplitPathLocation(raw, out var path, out var line, out var column);
+            var resolved = resolveExistingPath(path);
+            return string.IsNullOrEmpty(resolved) ? null :
+                new TerminalLinkHit(TerminalLinkKind.LocalPath, resolved, cellStarts[start], cellEnds[end - 1], line, column);
+        }
 
-            var matchEnd = matchStart;
-            while (matchEnd < text.Length && IsUrlBodyChar(text[matchEnd])) matchEnd++;
-            matchEnd = TrimUrlTrailingPunctuation(text, matchStart, matchEnd);
+        for (var start = 0; start <= targetCharIndex; start++)
+        {
+            if (text[start] is not ('"' or '\'')) continue;
+            var close = text.IndexOf(text[start], start + 1);
+            if (close < 0) continue;
+            var end = close + 1;
+            while (end < text.Length && (char.IsAsciiDigit(text[end]) || text[end] is ':' or ',' or '(' or ')')) end++;
+            var suffix = text[(close + 1)..end].TrimEnd(':', ',');
+            if (LocalHit(text[(start + 1)..close] + suffix, start, close + 1 + suffix.Length) is { } quoted) return quoted;
+            start = close;
+        }
+        if (!IsPathTokenChar(text[targetCharIndex])) return null;
 
-            if (targetCharIndex >= matchStart && targetCharIndex < matchEnd)
-            {
-                var candidate = text[matchStart..matchEnd];
-                return IsSafeExternalUrl(candidate) ? (candidate, cellStarts[matchStart], cellEnds[matchEnd - 1]) : null;
-            }
-            scan = Math.Max(matchStart + 1, matchEnd);
+        var tokenStart = targetCharIndex;
+        while (tokenStart > 0 && IsPathTokenChar(text[tokenStart - 1])) tokenStart--;
+        var tokenEnd = targetCharIndex + 1;
+        while (tokenEnd < text.Length && IsPathTokenChar(text[tokenEnd])) tokenEnd++;
+
+        if (LocalHit(text[tokenStart..tokenEnd], tokenStart, tokenEnd) is { } literal) return literal;
+        var trimmedEnd = TrimUrlTrailingPunctuation(text, tokenStart, tokenEnd);
+        if (trimmedEnd != tokenEnd && LocalHit(text[tokenStart..trimmedEnd], tokenStart, trimmedEnd) is { } trimmed) return trimmed;
+        tokenEnd = trimmedEnd;
+        while (tokenStart < tokenEnd && text[tokenStart] is '(' or '[' or '{')
+        {
+            var close = text[tokenStart++] switch { '(' => ')', '[' => ']', _ => '}' };
+            if (tokenStart < tokenEnd && text[tokenEnd - 1] == close) tokenEnd--;
+            if (LocalHit(text[tokenStart..tokenEnd], tokenStart, tokenEnd) is { } enclosed) return enclosed;
         }
         return null;
+    }
+
+    public static string BuildTranscript(IReadOnlyList<string> historyLines, TerminalCell[] visible, int columns, string? header = null)
+    {
+        var sb = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(header)) sb.AppendLine(header);
+        foreach (var line in historyLines) sb.AppendLine(line);
+        var contentLength = sb.Length;
+        for (var offset = 0; offset < visible.Length; offset += columns)
+        {
+            var line = ExtractLine(visible.AsSpan(offset, columns));
+            sb.AppendLine(line);
+            if (line.Length > 0) contentLength = sb.Length;
+        }
+        sb.Length = contentLength;
+        return sb.ToString();
+    }
+
+    private static bool IsPathTokenChar(char ch) =>
+        ch > ' ' && ch is not ('"' or '\'' or '<' or '>' or '|' or '*' or '?' or '`');
+
+    private static void SplitPathLocation(string raw, out string cleanPath, out int? line, out int? column)
+    {
+        cleanPath = raw;
+        line = null;
+        column = null;
+
+        if (raw.EndsWith(')'))
+        {
+            var open = raw.LastIndexOf('(');
+            if (open > 0)
+            {
+                var inside = raw[(open + 1)..^1];
+                var parts = inside.Split(',');
+                if (parts.Length is 1 or 2 && int.TryParse(parts[0], out var pLine) && pLine > 0)
+                {
+                    if (parts.Length == 1)
+                    {
+                        cleanPath = raw[..open];
+                        line = pLine;
+                        return;
+                    }
+                    if (int.TryParse(parts[1], out var pCol) && pCol > 0)
+                    {
+                        cleanPath = raw[..open];
+                        line = pLine;
+                        column = pCol;
+                        return;
+                    }
+                }
+            }
+        }
+
+        var lastColon = raw.LastIndexOf(':');
+        if (lastColon > 0 && int.TryParse(raw[(lastColon + 1)..], out var nLast) && nLast > 0)
+        {
+            var prevColon = raw.LastIndexOf(':', lastColon - 1);
+            if (prevColon > 0 && int.TryParse(raw[(prevColon + 1)..lastColon], out var nFirst) && nFirst > 0)
+            {
+                cleanPath = raw[..prevColon];
+                line = nFirst;
+                column = nLast;
+                return;
+            }
+            cleanPath = raw[..lastColon];
+            line = nLast;
+        }
     }
 
     private static bool RowTouchesRightEdge(TerminalCell[] cells, int columns, int row)
