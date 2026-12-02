@@ -82,6 +82,39 @@ public static class TerminalInput
     // Ctrl+C 只写一个字节；它不结束 Job，也不结束 ssh.exe。
     public static byte[] Interrupt() => [InterruptByte];
 
+    // 将拖入或粘贴的本地文件路径转为单行安全参数串（含空白或特殊元字符时双引号包裹，末尾留空格且绝不附带回车）。
+    public static string FormatShellPaths(IEnumerable<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var builder = new StringBuilder();
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var token = raw.Any(char.IsControl) ? string.Concat(raw.Where(ch => !char.IsControl(ch))) : raw;
+            if (string.IsNullOrWhiteSpace(token)) continue;
+            if (token.Any(ch => char.IsWhiteSpace(ch) || "\"&|<>()[]{}^=;!'+,`~$".Contains(ch)))
+                AppendQuotedPath(builder, token);
+            else
+                builder.Append(token);
+            builder.Append(' ');
+        }
+        return builder.ToString();
+    }
+
+    private static void AppendQuotedPath(StringBuilder output, string path)
+    {
+        output.Append('"');
+        var backslashes = 0;
+        foreach (var ch in path)
+        {
+            if (ch == '\\') { backslashes++; continue; }
+            // Windows argv consumes pairs of backslashes before a literal or closing quote.
+            output.Append('\\', ch == '"' ? backslashes * 2 + 1 : backslashes).Append(ch);
+            backslashes = 0;
+        }
+        output.Append('\\', backslashes * 2).Append('"');
+    }
+
     public static bool RequiresPasteConfirmation(string text, bool bracketedPaste) => !bracketedPaste && (text.Contains('\n') || text.Contains('\r'));
 
     // 未协商 bracketed paste 时，多行必须由用户确认；清洗后才添加可信包裹，剪贴板无法提前关闭它。

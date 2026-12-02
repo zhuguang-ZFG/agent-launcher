@@ -25,6 +25,7 @@ public partial class MainWindow
         public required FrameworkElement TitleBar;
         public required TextBlock TitleText;
         public required TextBlock TitleProjectText;
+        public string GitBadge = "";
         public required TextBlock PlaceText;
         public required Ellipse StatusDot;
         public required Button StopButton;
@@ -50,6 +51,8 @@ public partial class MainWindow
     private bool capDeniedSticky;
     private Guid? maximizedPaneId;
     private Guid? focusedPaneId;
+    private readonly DispatcherTimer paneGitTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private bool paneGitRefreshRunning;
 #if INTEGRATION_TESTS
     private Func<CancellationToken,Task>? workbenchLaunchPreparationForChecks;
 #endif
@@ -171,7 +174,7 @@ public partial class MainWindow
     private void AttachWorkbenchPane(LaunchItem plan, WorkbenchPaneStatus status = WorkbenchPaneStatus.Starting)
     {
         if (workbenchPanes.Any(pane => pane.Id == plan.Id)) return;
-        if (!embeddedViews.ContainsKey(plan.Id)) OpenEmbedded(plan, false);
+        if (!embeddedViews.ContainsKey(plan.Id)) OpenEmbedded(plan, connect: false, attachPane: false);
         if (!embeddedViews.TryGetValue(plan.Id, out var view)) return;
         var pane = CreateWorkbenchPane(plan, view, status);
         WorkbenchHost.Children.Add(pane.Root);
@@ -194,6 +197,7 @@ public partial class MainWindow
         if (pane.TerminalContent is not null) pane.Body.Children.Remove(pane.TerminalContent);
         pane.Id = plan.Id;
         pane.Plan = plan;
+        pane.GitBadge = "";
         pane.Card = view.Card;
         pane.TerminalContent = TakeEmbeddedContent(view);
         if (pane.TerminalContent is not null) pane.Body.Children.Insert(0, pane.TerminalContent);
@@ -277,7 +281,7 @@ public partial class MainWindow
         attentionBadge.SetResourceReference(Border.BackgroundProperty, "StatusWaitBg");
         attentionBadge.SetResourceReference(Border.BorderBrushProperty, "StatusWait");
         // Title actions share the terminal toolbar style: Ink text and a visible edge stay readable on the header.
-        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "在此目录打开命令行、查看命令与路径，或结束任务并关闭" };
+        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "查看代码改动、打开编辑器或管理窗格" };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
         var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
@@ -361,6 +365,10 @@ public partial class MainWindow
             TerminalContent = content
         };
         BindWorkbenchPaneCard(pane);
+        // The exit overlay and scrollbar are siblings of the terminal card within this body.
+        body.AllowDrop = true;
+        body.PreviewDragOver += (_, e) => TerminalCard.HandleFileDragOver(e);
+        body.PreviewDrop += (_, e) => { if (pane.Card.HandleFileDrop(e)) FocusWorkbenchPane(pane); };
         titleBar.MouseDoubleClick += (_, _) => ToggleMaximizeWorkbenchPane(pane);
         titleBar.MouseLeftButtonDown += (_, _) => FocusWorkbenchPane(pane);
         root.PreviewMouseDown += (_, _) => FocusWorkbenchPane(pane);
@@ -384,11 +392,14 @@ public partial class MainWindow
         UpdateWorkbenchChrome();
     }
 
+    private (double Width, double Height) WorkbenchViewportSize() => (
+        Math.Max(WorkbenchScroll?.ViewportWidth > 0 ? WorkbenchScroll.ViewportWidth : WorkbenchHost.ActualWidth, 1),
+        Math.Max(WorkbenchScroll?.ViewportHeight > 0 ? WorkbenchScroll.ViewportHeight : WorkbenchHost.ActualHeight, 1));
+
     private void RelayoutWorkbench()
     {
         if (WorkbenchHost is null || windowMode != MainWindowMode.Workbench) return;
-        var width = Math.Max(WorkbenchScroll?.ViewportWidth > 0 ? WorkbenchScroll.ViewportWidth : WorkbenchHost.ActualWidth, 1);
-        var height = Math.Max(WorkbenchScroll?.ViewportHeight > 0 ? WorkbenchScroll.ViewportHeight : WorkbenchHost.ActualHeight, 1);
+        var (width, height) = WorkbenchViewportSize();
         if (maximizedPaneId is { } maxId && workbenchPanes.FirstOrDefault(item => item.Id == maxId) is { } maximized)
         {
             WorkbenchHost.Width = width;
@@ -454,9 +465,7 @@ public partial class MainWindow
         WorkbenchResource.Text = ResourceObservationText();
         BackToStartButton.Content = StartPageSurface.BackToStart;
         BackToStartButton.Visibility = WorkbenchLayout.ShowBackToStart(windowMode, CountActiveWorkbenchPanes()) ? Visibility.Visible : Visibility.Collapsed;
-        var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
-        AddPaneButton.IsEnabled = windowMode == MainWindowMode.Workbench && !full;
-        AddPaneButton.ToolTip = full ? StartPageSurface.CapDenied : "添加项目并启动，或在当前目录打开命令行";
+        UpdateWorkbenchAddButton();
         UpdateAttentionJumpButton();
         RefreshPaneChrome();
     }
@@ -466,6 +475,62 @@ public partial class MainWindow
 
     private static bool IsActiveWorkbenchStatus(WorkbenchPaneStatus status) =>
         status is WorkbenchPaneStatus.Starting or WorkbenchPaneStatus.Running or WorkbenchPaneStatus.Waiting or WorkbenchPaneStatus.Pressure;
+
+    private static string PaneWorkingDirectory(LaunchItem plan) =>
+        string.IsNullOrWhiteSpace(plan.Cwd) ? plan.Workspace.Path : plan.Cwd;
+
+    private void InitializePaneGitRefresh()
+    {
+        paneGitTimer.Tick += async (_, _) => await RefreshPaneGitSummariesAsync();
+        void SetTimer() => paneGitTimer.IsEnabled = WorkbenchPanel.IsVisible && WindowState != WindowState.Minimized;
+        WorkbenchPanel.IsVisibleChanged += (_, _) => SetTimer();
+        StateChanged += (_, _) => SetTimer();
+        Closed += (_, _) => paneGitTimer.Stop();
+    }
+
+    private bool CanReadPaneGit(WorkbenchPaneView pane)
+    {
+        if (!paneGitTimer.IsEnabled || !pane.Root.IsVisible || !IsActiveWorkbenchStatus(pane.Status) || IsRemotePlan(pane.Plan))
+            return false;
+        var top = Canvas.GetTop(pane.Root);
+        return top < WorkbenchScroll.VerticalOffset + WorkbenchScroll.ViewportHeight
+            && top + pane.Root.ActualHeight > WorkbenchScroll.VerticalOffset;
+    }
+
+    private async Task RefreshPaneGitSummariesAsync()
+    {
+        if (paneGitRefreshRunning || !paneGitTimer.IsEnabled) return;
+        paneGitRefreshRunning = true;
+        try
+        {
+            // Git status covers the whole directory. Shared panes need one bounded read per refresh.
+            var directories = workbenchPanes.Where(CanReadPaneGit)
+                .Select(pane => PaneWorkingDirectory(pane.Plan)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (var directory in directories)
+            {
+                var targets = workbenchPanes.Where(pane => CanReadPaneGit(pane)
+                    && string.Equals(PaneWorkingDirectory(pane.Plan), directory, StringComparison.OrdinalIgnoreCase))
+                    .Select(pane => (Pane: pane, pane.Id)).ToArray();
+                if (targets.Length == 0) continue;
+                string badge;
+                try
+                {
+                    badge = await Task.Run(() => CodeEditors.FormatGitPaneBadge(WorkspaceInsights.ReadChanges(directory)));
+                }
+                catch (Exception e) when (e is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+                {
+                    badge = "";
+                }
+                foreach (var (pane, id) in targets)
+                {
+                    if (pane.Id != id || !CanReadPaneGit(pane)) continue;
+                    pane.GitBadge = badge;
+                    SetPaneProjectTitle(pane);
+                }
+            }
+        }
+        finally { paneGitRefreshRunning = false; }
+    }
 
     private void ClearWorkbenchTiles() => DetachStaleWorkbenchTiles([]);
 
@@ -506,25 +571,27 @@ public partial class MainWindow
     private void AddPaneClick(object sender, RoutedEventArgs e)
     {
         if (windowMode != MainWindowMode.Workbench) return;
-        if (workbenchPanes.Count >= WorkbenchLayout.MaxPanes)
+        var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
+        if (full && !CanBroadcastWorkbenchInput())
         {
-            AddPaneButton.IsEnabled = false;
-            AddPaneButton.ToolTip = StartPageSurface.CapDenied;
             ErrorText.Text = StartPageSurface.CapDenied;
-            UpdateWorkbenchChrome();
+            UpdateWorkbenchAddButton();
             return;
         }
         var menu = new ContextMenu();
-        var addProject = new MenuItem { Header = "添加项目文件夹并启动…", IsEnabled = CanEditSlots };
+        var addProject = new MenuItem { Header = "添加项目文件夹并启动…", IsEnabled = !full && CanEditSlots };
         addProject.Click += (_, _) => _ = GuardAsync(() => ChooseProjectFoldersAsync(launchAfterAdding: true));
         menu.Items.Add(addProject);
-        var openShellHere = new MenuItem { Header = "在当前窗格目录打开命令行", IsEnabled = workbenchPanes.Count > 0 || !string.IsNullOrWhiteSpace(config.Draft.Project) };
+        var openShellHere = new MenuItem { Header = "在当前窗格目录打开命令行", IsEnabled = !full && (workbenchPanes.Count > 0 || !string.IsNullOrWhiteSpace(config.Draft.Project)) };
         openShellHere.Click += (_, _) => OpenCompanionShell();
         menu.Items.Add(openShellHere);
+        var broadcast = new MenuItem { Header = BroadcastActionTitle, IsEnabled = CanBroadcastWorkbenchInput() };
+        broadcast.Click += async (_, _) => await GuardAsync(OpenWorkbenchBroadcastAsync);
+        menu.Items.Add(broadcast);
         menu.Items.Add(new Separator());
         foreach (var slot in AddableWorkbenchSlots())
         {
-            var item = new MenuItem { Header = ProjectName(ProjectDirectory(config.Draft, slot)) + " · " + slot.DisplayName, Tag = slot.Id };
+            var item = new MenuItem { Header = ProjectName(ProjectDirectory(config.Draft, slot)) + " · " + slot.DisplayName, Tag = slot.Id, IsEnabled = !full };
             item.Click += (_, _) => _ = GuardAsync(() => AddOrRestartWorkbenchSlotAsync(slot));
             menu.Items.Add(item);
         }
@@ -596,6 +663,11 @@ public partial class MainWindow
 
     private void FocusWorkbenchPane(WorkbenchPaneView pane)
     {
+        if (maximizedPaneId is { } maximized && maximized != pane.Id)
+        {
+            maximizedPaneId = pane.Id;
+            RelayoutWorkbench();
+        }
         focusedPaneId = pane.Id;
         ClearPaneAttention(pane);
         ApplyPaneFocusBorders();
@@ -615,11 +687,33 @@ public partial class MainWindow
 
     private bool TryHandleWorkbenchFocusKey(Key key, ModifierKeys modifiers, bool isRepeat)
     {
-        if (windowMode != MainWindowMode.Workbench) return false;
-        if (key != Key.Tab || (modifiers & ModifierKeys.Control) == 0) return false;
-        if ((modifiers & ~(ModifierKeys.Control | ModifierKeys.Shift)) != 0) return false;
-        if (!isRepeat) CycleWorkbenchFocus((modifiers & ModifierKeys.Shift) != 0);
-        return true;
+        if (windowMode != MainWindowMode.Workbench || showingManagement) return false;
+        if (modifiers == ModifierKeys.Alt && key is >= Key.D1 and <= Key.D9)
+        {
+            var index = (int)key - (int)Key.D1;
+            if (!isRepeat && index < workbenchPanes.Count) FocusWorkbenchPane(workbenchPanes[index]);
+            return true;
+        }
+        if (modifiers == (ModifierKeys.Control | ModifierKeys.Alt) && key is Key.Up or Key.Down or Key.Left or Key.Right)
+        {
+            if (!isRepeat && workbenchPanes.Count > 0)
+            {
+                var (width, height) = WorkbenchViewportSize();
+                var tiles = WorkbenchLayout.Layout(width, height, workbenchPanes.Count).Tiles;
+                var currentId = maximizedPaneId ?? workbenchPanes.FirstOrDefault(pane => pane.Card.IsKeyboardFocusWithin)?.Id ?? focusedPaneId;
+                var current = Math.Max(0, workbenchPanes.FindIndex(pane => pane.Id == currentId));
+                var dx = key == Key.Left ? -1 : key == Key.Right ? 1 : 0;
+                var dy = key == Key.Up ? -1 : key == Key.Down ? 1 : 0;
+                FocusWorkbenchPane(workbenchPanes[WorkbenchLayout.NavigateSpatial(tiles, current, dx, dy)]);
+            }
+            return true;
+        }
+        if (key == Key.Tab && (modifiers == ModifierKeys.Control || modifiers == (ModifierKeys.Control | ModifierKeys.Shift)))
+        {
+            if (!isRepeat) CycleWorkbenchFocus(modifiers.HasFlag(ModifierKeys.Shift));
+            return true;
+        }
+        return false;
     }
 
     private bool TryToggleStartPageChip(ToggleButton chip)
@@ -740,8 +834,6 @@ public partial class MainWindow
     {
         var target = workbenchPanes.FirstOrDefault(p => p.NeedsAttention && IsActiveWorkbenchStatus(p.Status));
         if (target is null) { UpdateAttentionJumpButton(); return; }
-        if (maximizedPaneId is { } maxId && maxId != target.Id) maximizedPaneId = target.Id;
-        RelayoutWorkbench();
         FocusWorkbenchPane(target);
     }
 
@@ -765,9 +857,7 @@ public partial class MainWindow
         var target = sourcePane
             ?? (focusedPaneId is { } fid ? workbenchPanes.FirstOrDefault(p => p.Id == fid) : null)
             ?? workbenchPanes.FirstOrDefault();
-        var cwd = target is null
-            ? config.Draft.Project
-            : (!string.IsNullOrWhiteSpace(target.Plan.Cwd) ? target.Plan.Cwd : target.Plan.Workspace.Path);
+        var cwd = target is null ? config.Draft.Project : PaneWorkingDirectory(target.Plan);
         var exe = ResolveLocalShellExecutable();
         return (new CommandSpec(exe, [], "exe"), cwd);
     }
@@ -843,13 +933,20 @@ public partial class MainWindow
             var pane = workbenchPanes[i];
             var remote = pane.Plan.RemoteExecution is not null;
             pane.TitleText.Text = pane.Plan.Name;
-            pane.TitleProjectText.Text = ProjectName(pane.Plan.Cwd);
-            var tip = pane.Plan.Name + "\n" + pane.Plan.Cwd;
+            SetPaneProjectTitle(pane);
+            var tip = pane.Plan.Name + "\n" + PaneWorkingDirectory(pane.Plan);
             pane.TitleText.ToolTip = tip;
             pane.TitleProjectText.ToolTip = tip;
             pane.PlaceText.Text = remote ? "远程" : "本机";
             pane.PlaceText.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
         }
+    }
+
+    private static void SetPaneProjectTitle(WorkbenchPaneView pane)
+    {
+        var project = ProjectName(PaneWorkingDirectory(pane.Plan));
+        pane.TitleProjectText.Text = pane.GitBadge.Length > 0 && IsActiveWorkbenchStatus(pane.Status)
+            ? $"{project} · {pane.GitBadge}" : project;
     }
 
     private async Task InterruptWorkbenchPaneAsync(WorkbenchPaneView pane)
@@ -869,23 +966,26 @@ public partial class MainWindow
     {
         var menu = new ContextMenu();
         var command = pane.Plan.Command.Executable + (pane.Plan.Command.Arguments.Length == 0 ? "" : " " + string.Join(" ", pane.Plan.Command.Arguments));
-        var cwd = string.IsNullOrWhiteSpace(pane.Plan.Cwd) ? pane.Plan.Workspace.Path : pane.Plan.Cwd;
+        var cwd = PaneWorkingDirectory(pane.Plan);
         menu.Items.Add(new MenuItem { Header = "命令：" + command, IsEnabled = false });
         menu.Items.Add(new MenuItem { Header = "路径：" + cwd, IsEnabled = false });
         menu.Items.Add(new Separator());
         var openShell = new MenuItem { Header = "在此目录打开命令行", IsEnabled = !string.IsNullOrWhiteSpace(cwd) };
         openShell.Click += (_, _) => OpenCompanionShell(pane);
         menu.Items.Add(openShell);
-        var openFolder = new MenuItem { Header = "打开所在文件夹", IsEnabled = !string.IsNullOrWhiteSpace(cwd) };
-        openFolder.Click += (_, _) =>
+        var hasLocalDirectory = !IsRemotePlan(pane.Plan) && !string.IsNullOrWhiteSpace(cwd);
+        var changes = new MenuItem { Header = "查看代码改动…", IsEnabled = hasLocalDirectory };
+        changes.Click += async (_, _) => await GuardAsync(() => ShowDirectoryChangesAsync(pane.Plan.Name, cwd));
+        menu.Items.Add(changes);
+        var editor = new MenuItem { Header = "在编辑器中打开", IsEnabled = hasLocalDirectory, ToolTip = "在代码编辑器中打开工作目录，未安装编辑器时打开资源管理器" };
+        editor.Click += async (_, _) => await GuardAsync(() => Task.Run(() =>
         {
-            try
-            {
-                if (!System.IO.Directory.Exists(cwd)) throw new System.IO.IOException("工作目录不存在或无法访问。");
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(cwd) { UseShellExecute = true })?.Dispose();
-            }
-            catch (Exception ex) when (ex is System.IO.IOException or System.ComponentModel.Win32Exception) { ErrorText.Text = "无法打开文件夹：" + ex.Message; }
-        };
+            if (!System.IO.Directory.Exists(cwd)) throw new System.IO.DirectoryNotFoundException("工作目录不存在或无法访问：" + cwd);
+            CodeEditors.LaunchEditorOrReveal(cwd);
+        }));
+        menu.Items.Add(editor);
+        var openFolder = new MenuItem { Header = "打开所在文件夹", IsEnabled = !string.IsNullOrWhiteSpace(cwd) };
+        openFolder.Click += async (_, _) => await GuardAsync(() => Task.Run(() => CodeEditors.OpenDirectoryInExplorer(cwd)));
         menu.Items.Add(openFolder);
         menu.Items.Add(new Separator());
         if (maximizedPaneId == pane.Id)
@@ -895,6 +995,9 @@ public partial class MainWindow
             menu.Items.Add(restore);
         }
         var close = new MenuItem { Header = "结束任务并关闭", ToolTip = "结束此项目的 Agent 和工具进程，保留项目文件与历史记录。" };
+        var export = TranscriptMenuItem(pane.Id);
+        export.IsEnabled = embeddedViews.TryGetValue(pane.Id, out var terminal) && terminal.Card.Applied is not null;
+        menu.Items.Add(export);
         close.Click += (_, _) => CloseWorkbenchPane(pane);
         menu.Items.Add(close);
         menu.PlacementTarget = owner;
@@ -1041,7 +1144,7 @@ public partial class MainWindow
     private bool suppressLaunchForChecks;
     private int startPageLaunchClicksForChecks;
 
-    private KeyEventArgs RaiseWindowPreviewKeyDownForChecks(Key key, ModifierKeys modifiers)
+    private KeyEventArgs RaiseWindowPreviewKeyDownForChecks(Key key, ModifierKeys modifiers, bool imeProcessed = false)
     {
         var source = PresentationSource.FromVisual(this)
             ?? throw new InvalidOperationException("窗口尚未挂到 PresentationSource，无法触发 PreviewKeyDown。");
@@ -1049,6 +1152,13 @@ public partial class MainWindow
         {
             RoutedEvent = Keyboard.PreviewKeyDownEvent
         };
+        if (imeProcessed)
+        {
+            // WPF exposes these input-manager transitions only internally. Produce the real Key/ImeProcessedKey pair.
+            var mark = typeof(KeyEventArgs).GetMethod("MarkImeProcessed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("WPF 无法构造输入法处理后的按键。");
+            mark.Invoke(args, null);
+        }
         previewModifiersForChecks = modifiers;
         try
         {

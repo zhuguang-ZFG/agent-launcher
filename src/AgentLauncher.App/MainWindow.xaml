@@ -131,7 +131,6 @@
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="11" Padding="10,3" Margin="0,0,8,0" VerticalAlignment="Center">
        <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextWrapping="NoWrap"/>
       </Border>
-      <Button x:Name="AttentionJumpButton" Content="1 个待确认" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" FontSize="12" Margin="0,0,8,0" Visibility="Collapsed" Click="JumpToAttentionPaneClick" ToolTip="聚焦正在等待确认或输入的窗格"/>
       <Button x:Name="AddPaneButton" Content="+" Style="{StaticResource ToolbarButton}" Padding="8,2" MinHeight="26" MinWidth="30" Margin="0,0,6,0" ToolTip="添加窗格或在当前目录打开命令行" AutomationProperties.Name="添加窗格" FontSize="14" FontWeight="SemiBold" Click="AddPaneClick"/>
       <Button Content="设置" Style="{StaticResource ToolbarButton}" Click="SettingsClick" AutomationProperties.AutomationId="WorkbenchSettings" Padding="10,3" MinHeight="26" FontSize="12"/>
       <Button x:Name="BackToStartButton" Content="回到起步页" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" Margin="6,0,0,0" Visibility="Collapsed" FontSize="12" Click="BackToStartClick"/>
@@ -139,6 +138,7 @@
      <StackPanel x:Name="WorkbenchSummary" VerticalAlignment="Center" Margin="0,0,16,0">
       <DockPanel VerticalAlignment="Center">
        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="{DynamicResource StatusOk}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+       <Button DockPanel.Dock="Right" x:Name="AttentionJumpButton" Content="1 个待确认" Style="{StaticResource ToolbarButton}" Padding="10,3" MinHeight="26" FontSize="12" Margin="8,0,0,0" Visibility="Collapsed" Click="JumpToAttentionPaneClick" ToolTip="聚焦正在等待确认或输入的窗格"/>
        <TextBlock x:Name="WorkbenchProjectTitle" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
       </DockPanel>
       <TextBlock x:Name="WorkbenchResource" FontSize="12" Foreground="{DynamicResource Muted}" Margin="16,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>

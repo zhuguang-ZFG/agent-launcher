@@ -68,7 +68,7 @@ public sealed class TerminalCard : FrameworkElement
     private bool selecting;
     private int selectionGranularity;
     private (int Start, int End) dragOriginRange;
-    private (int Start, int End)? hoveredUrlRange;
+    private (int Start, int End)? hoveredUrlRange => HoveredLink is { } link ? (link.StartIndex, link.EndIndex) : null;
     private string? imeCompositionText;
     private bool suppressNextContextMenu;
     private bool ptyMouseDragging;
@@ -84,7 +84,8 @@ public sealed class TerminalCard : FrameworkElement
     public string SelectionText => selectedCells is null ? "" : TerminalText.Selection(selectedCells, selectedColumns, selectionAnchor, selectionEnd);
     public string ViewportText => TerminalText.Selection(DisplayCells, DisplayColumns, 0, DisplayCells.Length);
     public string? SearchStatus { get; private set; }
-    public string? HoveredUrl { get; private set; }
+    public TerminalLinkHit? HoveredLink { get; private set; }
+    public Func<string, string?>? ResolveLocalPath { get; set; }
     private TerminalCell[] DisplayCells => selectedCells ?? page?.Cells ?? Applied?.Visible ?? [];
     private int DisplayColumns => selectedCells is not null ? selectedColumns : page?.Columns ?? Applied?.Columns ?? 80;
     private int DisplayRows => selectedCells is not null ? selectedRows : page?.Rows ?? Applied?.Rows ?? 4;
@@ -97,14 +98,16 @@ public sealed class TerminalCard : FrameworkElement
     public event Action? PasteRequested;
     public event Action? SearchRequested;
     public event Action<int>? NavigateTab;
-    public event Action<string>? OpenUrlRequested;
+    public event Action<TerminalLinkHit>? OpenLinkRequested;
     public event Action? ZoomChanged;
     public event Action? AttentionSignaled;
     public event Action? UserInteracted;
+    public event Action<string[]>? FilesDropped;
 
     public TerminalCard()
     {
         Focusable = true;
+        AllowDrop = true;
         ClipToBounds = true;
         Cursor = Cursors.IBeam;
         Background = DefaultBackground;
@@ -179,7 +182,7 @@ public sealed class TerminalCard : FrameworkElement
 
     public void ReturnToLive()
     {
-        requestId++; requestedTop = null; pendingRequest = null; page = null; SearchStatus = null; ClearSelection(); ClearHoveredUrl(); InvalidateVisual(); ViewportChanged?.Invoke();
+        NextViewportId(); requestedTop = null; pendingRequest = null; page = null; SearchStatus = null; ClearSelection(); ClearHoveredUrl(); InvalidateVisual(); ViewportChanged?.Invoke();
     }
 
     public void ScrollLines(int lines) => ScrollTo(TopLine + lines);
@@ -198,11 +201,13 @@ public sealed class TerminalCard : FrameworkElement
         RequestRead(repeat ? page!.MatchLine : TopLine, query, backward, repeat ? page!.MatchColumn : -1);
     }
 
+    private int NextViewportId() => requestId = requestId % TerminalReadRequest.MaxViewportId + 1;
+
     private void RequestRead(int top, string? search = null, bool backward = false, int searchColumn = -1)
     {
         if (Applied is null) return;
         ClearSelection(); ClearHoveredUrl(); requestedTop = Math.Clamp(top, FirstLine, FirstLine + HistoryLines);
-        pendingRequest = new TerminalReadRequest(++requestId, Math.Max(0, top), search, backward, searchColumn);
+        pendingRequest = new TerminalReadRequest(NextViewportId(), Math.Max(0, top), search, backward, searchColumn);
         ReadRequested?.Invoke(pendingRequest); ViewportChanged?.Invoke();
     }
 
@@ -520,38 +525,33 @@ public sealed class TerminalCard : FrameworkElement
 
     public bool HandleRightClick(Point position, ModifierKeys modifiers)
     {
-        UpdateHoveredUrl(position);
+        UpdateHoveredLink(position, modifiers);
         if (modifiers.HasFlag(ModifierKeys.Shift)) return false;
         if (HasSelection) { CopyRequested?.Invoke(); ClearSelection(); return true; }
         PasteRequested?.Invoke();
         return true;
     }
 
-    public void UpdateHoveredUrl(Point position)
+    internal void UpdateHoveredLink(Point position, ModifierKeys modifiers)
     {
         var cells = DisplayCells;
         if (cells.Length == 0 || DisplayColumns <= 0) { ClearHoveredUrl(); return; }
         var col = (int)(position.X / CurrentCellWidth);
         var row = (int)(position.Y / CurrentCellHeight);
         if (col < 0 || col >= DisplayColumns || row < 0 || row >= DisplayRows) { ClearHoveredUrl(); return; }
-        var found = TerminalText.FindUrlAt(cells, DisplayColumns, row * DisplayColumns + col);
-        var newUrl = found?.Url;
-        var newRange = found is { } hit ? (hit.StartIndex, hit.EndIndex) : ((int, int)?)null;
-        if (HoveredUrl == newUrl && hoveredUrlRange == newRange) return;
-        HoveredUrl = newUrl;
-        hoveredUrlRange = newRange;
-        Cursor = HoveredUrl is not null && Keyboard.Modifiers.HasFlag(ModifierKeys.Control) ? Cursors.Hand
-            : HoveredUrl is not null ? Cursors.Hand
-            : ShouldForwardMouseToPty(Keyboard.Modifiers) ? Cursors.Arrow : Cursors.IBeam;
-        ToolTip = HoveredUrl is not null ? $"{HoveredUrl}\nCtrl + 左键在浏览器打开 · Shift + 右键更多操作" : null;
+        var found = TerminalText.FindLinkAt(cells, DisplayColumns, row * DisplayColumns + col,
+            modifiers.HasFlag(ModifierKeys.Control) ? ResolveLocalPath : null);
+        if (HoveredLink == found) return;
+        HoveredLink = found;
+        Cursor = found.HasValue ? Cursors.Hand : ShouldForwardMouseToPty(modifiers) ? Cursors.Arrow : Cursors.IBeam;
+        ToolTip = found is { } hit ? hit.Target + (hit.Kind == TerminalLinkKind.ExternalUrl ? "\nCtrl + 左键在浏览器打开" : "\nCtrl + 左键打开文件位置") : null;
         InvalidateVisual();
     }
 
     private void ClearHoveredUrl()
     {
-        if (HoveredUrl is null && hoveredUrlRange is null) return;
-        HoveredUrl = null;
-        hoveredUrlRange = null;
+        if (HoveredLink is null) return;
+        HoveredLink = null;
         ToolTip = null;
         Cursor = ShouldForwardMouseToPty(Keyboard.Modifiers) ? Cursors.Arrow : Cursors.IBeam;
         InvalidateVisual();
@@ -602,10 +602,10 @@ public sealed class TerminalCard : FrameworkElement
         Focus();
         UserInteracted?.Invoke();
         var position = e.GetPosition(this);
-        UpdateHoveredUrl(position);
-        if (Keyboard.Modifiers == ModifierKeys.Control && HoveredUrl is { } url && !ShouldForwardMouseToPty(Keyboard.Modifiers))
+        UpdateHoveredLink(position, Keyboard.Modifiers);
+        if (Keyboard.Modifiers == ModifierKeys.Control && HoveredLink is { } link)
         {
-            OpenUrlRequested?.Invoke(url);
+            OpenLinkRequested?.Invoke(link);
             e.Handled = true;
             return;
         }
@@ -686,7 +686,7 @@ public sealed class TerminalCard : FrameworkElement
             if (cell != lastPtyMouseCell)
                 ForwardMouseButton(TerminalMouseButton.None, TerminalMouseAction.Motion, position, Keyboard.Modifiers);
         }
-        UpdateHoveredUrl(position);
+        UpdateHoveredLink(position, Keyboard.Modifiers);
     }
 
     protected override void OnMouseLeave(MouseEventArgs e)
@@ -766,10 +766,44 @@ public sealed class TerminalCard : FrameworkElement
         var sanitized = TerminalInput.Paste(text, Applied?.BracketedPaste == true, confirmedMultiline);
         if (sanitized is null) { RejectedPaste = TerminalInput.MultilinePasteRejected; return false; }
         RejectedPaste = null;
-        ReturnToLive();
-        UserInteracted?.Invoke();
+        ResumeInput();
         if (sanitized.Length > 0) Input?.Invoke(sanitized);
         return true;
+    }
+
+    internal void ResumeInput()
+    {
+        ReturnToLive();
+        UserInteracted?.Invoke();
+    }
+
+    internal static bool HandleFileDragOver(DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return false;
+        e.Effects = e.AllowedEffects & DragDropEffects.Copy;
+        e.Handled = true;
+        return true;
+    }
+
+    internal bool HandleFileDrop(DragEventArgs e)
+    {
+        if (!HandleFileDragOver(e)) return false;
+        if (e.Effects == DragDropEffects.Copy && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+        {
+            Focus();
+            FilesDropped?.Invoke(paths);
+        }
+        return true;
+    }
+
+    protected override void OnPreviewDragOver(DragEventArgs e)
+    {
+        if (!HandleFileDragOver(e)) base.OnPreviewDragOver(e);
+    }
+
+    protected override void OnPreviewDrop(DragEventArgs e)
+    {
+        if (!HandleFileDrop(e)) base.OnPreviewDrop(e);
     }
 
     private void UpdateImeWindowPosition()

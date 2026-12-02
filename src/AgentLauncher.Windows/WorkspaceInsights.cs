@@ -70,6 +70,11 @@ public static class WorkspaceInsights
         if(!Directory.Exists(root))return WorkspaceFileDiff.Fail("工作目录不存在或尚未创建："+root);
         var git=Commands.FindExe("git.exe");
         if(git is null||!File.Exists(git))return WorkspaceFileDiff.Fail("未找到 Git，无法查看文件 diff。");
+        // Porcelain v1 reports paths relative to the worktree root, including entries outside the pane's subdirectory.
+        var top=await ReviewGit.CaptureAsync(git,root,["rev-parse","--show-toplevel"],cancellation,TimeoutSeconds,64*1024);
+        if(top.TimedOut||top.Truncated||top.Code!=0)return WorkspaceFileDiff.Fail("无法读取 Git 工作区根目录："+ReviewGit.Clean(top.Error));
+        root=Encoding.UTF8.GetString(top.Output).TrimEnd('\r','\n');
+        if(!Path.IsPathFullyQualified(root)||!Directory.Exists(root))return WorkspaceFileDiff.Fail("Git 工作区根目录不存在或无法访问。");
         // 先核对该文件的状态行：未跟踪文件没有 diff；X 位非空说明改动已暂存，工作区 diff 为空时回退 --cached。
         var status=await ReviewGit.CaptureAsync(git,root,["-C",root,"status","--porcelain=v1","--",file],cancellation,TimeoutSeconds,64*1024);
         if(status.TimedOut)return WorkspaceFileDiff.Fail($"Git 状态读取超时（{TimeoutSeconds} 秒），已终止；请稍后重试。");

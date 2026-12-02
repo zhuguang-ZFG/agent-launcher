@@ -219,6 +219,7 @@ public partial class MainWindow
                 Guid.NewGuid(), Guid.NewGuid(), position, name, Store.Root,
                 new WorkspaceIdentity(Store.Root, "workbench-" + position), false,
                 new CommandSpec("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget);
+            await CheckWorkbenchNavigationAndBroadcastAsync(check, resize, FakePlan, folder);
             var entries = new ControlEntry[]
             {
                 new() { Plan = FakePlan(1, "工作台甲"), State = "Started", Detail = "已启动进程" },
@@ -235,6 +236,9 @@ public partial class MainWindow
             check("workbench hosts real terminal cards rather than the static preview",
                 ReviewFind<TerminalCard>(WorkbenchHost).Count() == startedCount
                 && PreviewCard.Visibility != Visibility.Visible);
+
+            ResetWorkbenchForChecks();
+            await CheckPaneGitAsync(check, FakePlan(1, "Git 窗格"), FakePlan(2, "共用窗格"));
 
             config.EmbeddedTerminal = false;
             config.TerminalPath = System.IO.Path.Combine(Store.Root, "missing-wt.exe");
@@ -931,6 +935,75 @@ public partial class MainWindow
             ApplyTheme();
             Render();
         }
+    }
+
+    private async Task CheckPaneGitAsync(Action<string, bool> check, LaunchItem first, LaunchItem second)
+    {
+        var repo = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Store.Root, "PW02 worktree " + first.Id.ToString("N")[..8])).FullName;
+        var git = Commands.FindExe("git.exe") ?? throw new System.IO.IOException("读取工作台 Git 标题需要 Git。");
+        var initialized = await AgentProbe.RunAsync(new(git, ["init", "-q", "-b", "pw02"], "exe"), repo, TimeSpan.FromSeconds(10), 4096);
+        if (initialized.ExitCode != 0 || initialized.TimedOut) throw new System.IO.IOException("无法初始化窗格 Git 测试仓库。");
+        check("PW02 Git polling stops outside the workbench", !paneGitTimer.IsEnabled);
+        EnterWorkbench([first with { Cwd = repo }, second with { Cwd = repo }]);
+        var pane = workbenchPanes.Single(p => p.Id == first.Id);
+        var sibling = workbenchPanes.Single(p => p.Id == second.Id);
+        var project = ProjectName(repo);
+        var clean = project + " · pw02";
+        var dirty = clean + " · 1 项改动";
+        try
+        {
+            WorkbenchScroll.ScrollToTop();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            check("PW02 workspace titles start with the project and use an eight-second timer",
+                pane.TitleProjectText.Text == project && paneGitTimer.IsEnabled && paneGitTimer.Interval == TimeSpan.FromSeconds(8));
+            await RefreshPaneGitSummariesAsync();
+            check("PW02 visible panes sharing a clean worktree show its short branch",
+                pane.TitleProjectText.Text == clean && sibling.TitleProjectText.Text == clean);
+            ToggleMaximizeWorkbenchPane(pane);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            await System.IO.File.WriteAllTextAsync(System.IO.Path.Combine(repo, "edited.txt"), "PW02\n");
+            await RefreshPaneGitSummariesAsync();
+            UpdateWorkbenchChrome();
+            check("PW02 a dirty worktree updates the visible badge and leaves the hidden pane alone",
+                pane.TitleProjectText.Text == dirty && sibling.TitleProjectText.Text == clean);
+            RestoreWorkbenchGrid();
+            SetWorkbenchPaneStatusForChecks(second.Id, WorkbenchPaneStatus.Exited, "已退出");
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+            await RefreshPaneGitSummariesAsync();
+            check("PW02 exited panes keep only the project name", sibling.TitleProjectText.Text == project);
+
+            OpenPaneMenu(pane, pane.MenuButton);
+            var menu = pane.MenuButton.ContextMenu!;
+            var items = menu.Items.OfType<MenuItem>().ToArray();
+            menu.IsOpen = false;
+            var showChanges = items.Single(item => Equals(item.Header, "查看代码改动…"));
+            check("PW02 worktree actions are in the pane menu with the original five toolbar controls",
+                showChanges.IsEnabled && items.Any(item => Equals(item.Header, "在编辑器中打开") && item.IsEnabled)
+                && WorkbenchActions.Children.Count == 5);
+            var inspected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var inspect = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            inspect.Tick += (_, _) =>
+            {
+                var dialog = OwnedWindows.OfType<Window>().FirstOrDefault(window => window.Title == "查看改动 · " + first.Name);
+                if (dialog is null) return;
+                inspect.Stop();
+                try
+                {
+                    var list = ReviewFind<ListBox>(dialog).FirstOrDefault(box => AutomationProperties.GetName(box) == "改动文件列表");
+                    var diff = ReviewFind<TextBox>(dialog).FirstOrDefault(box => AutomationProperties.GetName(box) == "文件 diff");
+                    inspected.TrySetResult(diff?.IsReadOnly == true && list?.Items.OfType<ListBoxItem>().Any(item => Equals(item.Tag, "edited.txt")) == true);
+                }
+                finally { dialog.Close(); }
+            };
+            inspect.Start();
+            try
+            {
+                showChanges.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                check("PW02 pane menu opens the shared read-only diff for its worktree", await inspected.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+            }
+            finally { inspect.Stop(); }
+        }
+        finally { ResetWorkbenchForChecks(); }
     }
 }
 #endif

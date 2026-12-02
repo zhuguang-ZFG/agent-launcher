@@ -76,6 +76,7 @@ public partial class MainWindow : Window
         Loaded+=async (_,_)=>await GuardAsync(LoadAsync);
         timer.Tick+=async (_,_)=>await GuardAsync(PollResourcesAsync);
         taskTimer.Tick+=async (_,_)=>await GuardAsync(PumpQueueAsync);
+        InitializePaneGitRefresh();
         PreviewKeyDown+=MainKeyDown;
         LaunchButton.ToolTip="Ctrl+Enter · 启动已勾选项";RefreshLaunchButton.ToolTip="F5 · 重新检查启动条件";
         Closing+=ClosingWindow;

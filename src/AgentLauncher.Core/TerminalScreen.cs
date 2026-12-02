@@ -304,6 +304,9 @@ public sealed class TerminalScreen
         return text.ToString();
     }
 
+    public TerminalTranscript CaptureTranscript() => new(_active, _active == ScreenId.Primary ? _truncatedLines : 0,
+        _active == ScreenId.Primary ? _history.ToArray() : [], Current.Cells, _columns);
+
     public void Resize(int columns, int rows)
     {
         if (columns is < 1 or > MaxColumns) throw new ArgumentOutOfRangeException(nameof(columns), "列数超出模型上限。");
