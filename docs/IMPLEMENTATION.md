@@ -1996,17 +1996,16 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 - 同一冻结源码在全新运行时目录无跳过重跑完整 `scripts/test.ps1` **退出 0（约 1,250 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**（新增 `ET19`–`ET24`）、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **811/0**（新增 `ET25`–`ET28`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。
 - 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview` `Passed=true`。多输入法实机人工盲测、物理多屏/DPI/Narrator 与真实四 Agent 长稳推理仍按既有边界披露。
 
-## 126. 内嵌终端复制粘贴、中文输入法与交互渲染全面升级（2026-12-01）
+## 127. 本机 Agent 自动发现、按项目目录模式、内置工作台默认化与待确认聚焦精炼（2026-12-02）
 
-针对实机反馈“嵌入的 cmd 不能复制粘贴、功能有限”，排查并完成四项升级：
+围绕“把功能做精、界面干净简单”的产品原则，参考 Orca、T3 Code 与 cmux 的并行工作流完成精炼升级：
 
-- 中文输入法快捷键与复制粘贴体系修复：定位到开启中文输入法时 WPF `KeyEventArgs.Key` 为 `Key.ImeProcessed`、真实按键位于 `e.ImeProcessedKey`，此前直接比较 `e.Key` 导致 `Ctrl+C`、`Ctrl+V`、`Ctrl+F`、`Ctrl+A..Z` 全部失效；同时 `MainWindow.Embedded.cs` 存在重复的 `PreviewKeyDown` 粘贴拦截绕过了多行确认弹窗。现由 `TerminalCard.ResolveEffectiveKey` 统一解包 `Key.ImeProcessed` / `Key.System`，移除重复拦截，并在无 `Ctrl/Alt` 的拼音组合态将退格、回车与候选键交还给输入法。补齐 `Ctrl+C`（有选区复制并清选区，无选区发送 `0x03`）、`Ctrl+Shift+C`、`Ctrl+Insert`、`Ctrl+V`、`Ctrl+Shift+V`、`Shift+Insert`、`Ctrl+Shift+A` 全选及 `Ctrl+Shift+Up/Down/Home/End` 回看快捷键；工具条新增「全选」与本机「打开目录」。
-- 选区与经典右键交互：`TerminalText.WordRange` / `LineRange` 支持双击选词（识别路径/标识符及连续汉字宽字符）、三击选整行、双击/三击按词或按行拖拽扩选、`Shift+左键` 扩选。鼠标右键采用经典 `cmd` / Windows Terminal 快捷模式：未按 `Shift` 右键单击时，有选区直接复制并清除选区，无选区直接粘贴；`Shift + 右键` 或键盘菜单键打开完整上下文菜单（含打开悬停链接、复制、粘贴、全选、搜索、回到最新）。
-- 256 色、24-bit 真彩色、SGR 样式与线上变长编解码：`TerminalScreen` 支持 `38;5;n` / `48;5;n` 256 色、`38;2;r;g;b` / `48;2;r;g;b`（含 `38:2::r:g:b` 冒号子参数）真彩色、暗淡（`2`）、下划线（`4`）、反显（`7`）、显式黑底区分与光标显隐（`?25h/l`）。`TerminalWire` 对常规 16 色格子保持 6 字节行程编码不变，仅对带扩展颜色或样式的格子使用 `Width=3` 变长扩展编码，单帧上限调至 524,288 字节（200×60 双屏极端逐格不同真彩色最坏情况实测 428,450 字节）。`TerminalCard` 使用上限 512 的冻结画刷缓存渲染扩展色、反显、暗淡与下划线。
-- 跨行 URL 识别、输入法光标跟随与 TUI 鼠标支持：`TerminalText.FindUrlAt` 识别折行跨行的 `http://` / `https://` 链接（保留配对括号、剥离句末标点并校验协议白名单），悬停显示下划线与手型光标，`Ctrl + 左键` 在默认浏览器打开。`TerminalCard` 保持自身键盘焦点不变，通过 `imm32.dll`（`ImmSetCompositionWindow` / `ImmSetCandidateWindow`）将系统输入法候选框定位到终端光标像素坐标并内联渲染预编辑串。支持 DEC `?1000/?1002/?1003` 与 `?1006` SGR 鼠标点击/拖拽/滚轮序列转发；按住 `Shift` 始终强制本地选区与滚轮回看。
+- 本机 Agent 自动发现与自定义模板：内置目录扩展至 14 款主流本机 CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），兼容旧配置别名 `qodercli` / `custom`，保留 `hermes` 作为只读退役标识。`Commands.InstallSearchDirs` 扩展常见安装路径（`.pi/agent/bin`、`AnthropicClaude`、`cursor`、`Qoder`、Volta/fnm/nvm、`.cargo/bin` 等），并支持通用单命令 `.cmd` 包装器安全解析（支持 npm `node` shim 与原生 `.exe` 转发，拒绝多命令与串联操作符脚本）。新增 `Configuration.CustomAgents`（`user-*`），启动自动扫描并按就绪状态与最近使用排序项目下拉框。
+- 同项目并行 Agent 目录方式覆写：新增 `Slot.DirectoryModeOverride`（`shared` / `isolated`），`WorkspacePreparer` 支持同一批次内按项目分别应用共用文件夹（支持非 Git 目录多 Agent）与独立 Git worktree。项目行保持单行紧凑布局（`<= 80 DIP`），在项目 `⋯` 菜单提供「在此项目再加一个 Agent…」与目录方式切换，同目录多行时在标题旁安静显示 `· 独立 worktree` / `· 共用文件夹`。
+- 默认内置工作台与精简终端交互：新配置默认 `EmbeddedTerminal = true`，起步页提供轻量终端模式切换胶囊与自定义 Agent 入口（保持原有键盘 Tab 主链路不变）。`TerminalCard` 支持 `Ctrl+滚轮`、`Ctrl++/-`、`Ctrl+0` 字号缩放（75%–200%，随字号动态重算 ConPTY 行列）与 `Ctrl+L` 清屏；工具栏精简为复制、粘贴、搜索、回到最新、重新连接五项高频按钮，低频操作收归右键菜单，工作台窗格 `⋯` 菜单与 `+` 菜单支持在焦点窗格真实目录（含独立 worktree）打开本机伴随命令行。
+- 非焦点窗格「待确认」提醒与一键聚焦：`TerminalScreen` 识别 `BEL` 与标准通知 `OSC 9/99/777`（忽略 `OSC 0` 标题终止符）并提供 `TerminalAttention.LooksLikePrompt` 审批提示识别。非当前焦点的活动窗格触发提醒时显示 2px `StatusWait` 琥珀色边框与窗格标题「待确认」胶囊，顶栏按需显现「N 个待确认」跳转按钮，点击聚焦或输入后立即自动消隐。
 
 验证环境为 Windows x64 / .NET SDK 8.0.419，使用全新的 `AgentLauncher-tests-*` 隔离目录：
 
-- 首轮执行 `scripts/test.ps1` 在未改动的入口脚本测试 `tests/launcher-entry.test.mjs` 第 11 例遇到一次 `spawnSync powershell.exe ETIMEDOUT`（单进程启动超 30 秒），依规保留失败记录且未放宽测试超时。
-- 同一冻结源码在全新运行时目录无跳过重跑完整 `scripts/test.ps1` **退出 0（约 1,250 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**（新增 `ET19`–`ET24`）、relay、长稳准入、原生 **383/0**、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **811/0**（新增 `ET25`–`ET28`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器 **5/0** 全部通过。
-- 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1 -PackageDirectory artifacts/preview` `Passed=true`。多输入法实机人工盲测、物理多屏/DPI/Narrator 与真实四 Agent 长稳推理仍按既有边界披露。
+- 冻结源码单次无跳过完整执行 `scripts/test.ps1 -RuntimeDirectory artifacts/test-runtime-final` **退出 0（耗时 1,080.53 秒）**：入口检查 **14/0**、终端模型 `TerminalModel.Tests` **27/0**、relay、长稳准入、原生 **387/0**（新增 `AD01`–`AD04`）、历史同步 **6/0**、修复 **37/0**、停止 API **15/0**、不限额 **6/0**、本机执行边界、领取归档、任务停止 **11/0**、准入集成 **0 失败**、启动队列、16 Worker 并发、真实 16 窗格 Windows Terminal、完整集成 **0 失败**、完整 WPF `--ui-check` **821/0**（新增 `ET29` 与 `AD05`–`AD08`）、内嵌终端 `--embedded-check`、真实关闭窗口 `--embedded-stage close-window`、Node 原型 **5/0**、旧资源守卫 **15/0** 与无头 Edge 浏览器全部通过。
+- 无测试开关正式包 `scripts/build.ps1` 0 警告 0 错误，`scripts/test-production-pane.ps1` `Passed=true`。物理多屏/DPI/IME/Narrator 人工验收与真实四 Agent 长稳推理仍按既有边界披露。

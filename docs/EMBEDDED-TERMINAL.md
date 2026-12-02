@@ -1,20 +1,22 @@
 # 内置终端：当前实现与边界
 
-本文描述当前本机终端实现合同（2026-11-29 范围更新）。仅支持本机 Agent（Omp、Codex、Claude Code、Antigravity），最多 16 个本机窗格，队列默认并发 4、可选 1–16。VPS 管理、同步、远程轮询、新派发与重新挂接退出产品范围；旧远程配置和未知历史只读保留，不转成本机任务或伪造结束。实际验证结果见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，验收条件见 [ACCEPTANCE.md](ACCEPTANCE.md) §19。它不是完整 VT/xterm 兼容性或所有 CLI、输入法的保证。
+本文描述当前本机终端实现合同（2026-12-02 范围更新）。新配置默认启用内置工作台终端（`EmbeddedTerminal = true`），内置支持 14 款主流本机 Agent CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot）并支持用户添加自定义 Agent 模板（`user-*`），最多 16 个本机窗格，队列默认并发 4、可选 1–16。VPS 管理、同步、远程轮询、新派发与重新挂接退出产品范围；旧远程配置和未知历史只读保留，不转成本机任务或伪造结束。实际验证结果见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，验收条件见 [ACCEPTANCE.md](ACCEPTANCE.md) §19。它不是完整 VT/xterm 兼容性或所有 CLI、输入法的保证。
 
 ## 操作
 
-每次尝试对应一个标签或工作台窗格。工具栏提供复制、粘贴、全选、搜索、回到最新、本机打开目录和重新连接，右侧滚动条显示保留历史的位置。内置模式的配置预览显示标签；设置选择外置 Windows Terminal 后，预览才显示分屏。
+每次尝试对应一个标签或工作台窗格。工具栏精简为复制、粘贴、搜索、回到最新和重新连接五项高频操作（全选、清屏与打开工作目录收归右键上下文菜单，工作台窗格菜单与 `+` 菜单提供在此目录打开伴随命令行），右侧滚动条显示保留历史的位置。非焦点活动窗格收到终端提示（`BEL` 或 `OSC 9/99/777`）或静置出现确认提示时，显示琥珀色边框与「待确认」角标并在顶栏提供一键聚焦胶囊；聚焦或输入后立即消隐。内置模式的配置预览显示标签；设置选择外置 Windows Terminal 后，预览才显示分屏。
 
 | 操作 | 行为 |
 | --- | --- |
 | 滚轮、滚动条、Shift+PageUp/PageDown、Ctrl+Shift+Up/Down/Home/End | 回看保留的主屏输出（TUI 开启鼠标模式时按住 Shift 滚轮回看） |
+| Ctrl+滚轮、Ctrl++ / Ctrl+-、Ctrl+0 | 调整终端字号缩放（75%–200%），并按新单元格尺寸自动重算 ConPTY 行列 |
+| Ctrl+L（或右键菜单清屏） | 向终端发送 `0x0C` 清屏 |
 | 拖动选择、双击选词、三击选行、Shift+左键扩选 | 选取当前视口文本（双击识别路径/标识符与连续汉字；三击选中整行有效内容） |
 | Ctrl+C、Ctrl+Shift+C、Ctrl+Insert | 有选区时 Ctrl+C 复制并清除选区；无选区时 Ctrl+C 向 Agent 发送 `0x03` 中断；Ctrl+Shift+C / Ctrl+Insert 始终执行复制 |
 | Ctrl+V、Ctrl+Shift+V、Shift+Insert | 清洗剪贴板后粘贴；未协商括号粘贴的多行内容先预览确认 |
 | Ctrl+Shift+A | 全选当前视口中的非空白输出 |
 | 鼠标右键（未按 Shift） | 经典终端快捷行为：有选区时直接复制并清除选区；无选区时直接粘贴剪贴板 |
-| Shift + 鼠标右键 / 键盘菜单键 | 打开完整上下文菜单（打开悬停链接、复制、粘贴、全选、搜索、回到最新） |
+| Shift + 鼠标右键 / 键盘菜单键 | 打开完整上下文菜单（打开悬停链接、复制、粘贴、全选、清屏、搜索、回到最新、打开工作目录） |
 | Ctrl + 鼠标左键点击链接 | 识别跨行 `http://` / `https://` URL，悬停高亮下划线并在默认浏览器中安全打开（拒绝非 http/https 协议） |
 | Ctrl+F、Enter、Shift+Enter | 搜索保留输出、下一处、上一处；同一行多个匹配也可循环 |
 | Ctrl+Tab、Ctrl+Shift+Tab | 切换终端标签/窗格，不向 Agent 发送 Tab |
