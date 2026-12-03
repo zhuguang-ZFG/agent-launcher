@@ -72,7 +72,7 @@ public partial class MainWindow
             var revision = config.Draft.Revision;
             var terminalCard = new TerminalCard();
             var terminalTab = new TabItem { Tag = terminalId, Header = "导航焦点检查", Content = terminalCard };
-            embeddedViews.Add(terminalId, new PaneView { Tab = terminalTab, Card = terminalCard, Status = new TextBlock() });
+            embeddedViews.Add(terminalId, new PaneView { Tab = terminalTab, Card = terminalCard, Status = new TextBlock(), Toolbar = new Border() });
             EmbeddedPanel.Visibility = Visibility.Visible;
             EmbeddedTabs.Items.Add(terminalTab); EmbeddedTabs.SelectedItem = terminalTab;
             var sessionButton = RailSessions.Children.OfType<Button>().Single(b => AutomationProperties.GetName(b) == "查看会话 接口服务");

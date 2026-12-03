@@ -1,7 +1,8 @@
-param([Parameter(Mandatory=$true)][string]$RuntimeDirectory)
+param([Parameter(Mandatory=$true)][string]$RuntimeDirectory, [string]$ArtifactDirectory = (Join-Path $PSScriptRoot '../artifacts'))
 $ErrorActionPreference='Stop'
 $runtime=[IO.Path]::GetFullPath($RuntimeDirectory)
-$diagnostics=Join-Path $PSScriptRoot '../artifacts/ci-diagnostics/soak-preflight'
+$artifactDirectory=[IO.Path]::GetFullPath($ArtifactDirectory)
+$diagnostics=Join-Path $artifactDirectory 'ci-diagnostics/soak-preflight'
 $testRoot=Join-Path $env:TEMP ('AgentLauncher-tests-soak-preflight-'+[guid]::NewGuid().ToString('N'))
 $output=Join-Path $testRoot 'evidence'
 $previousTestRoot=$env:AGENT_LAUNCHER_TEST_ROOT

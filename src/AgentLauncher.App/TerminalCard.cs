@@ -70,6 +70,10 @@ public sealed class TerminalCard : FrameworkElement
     private (int Start, int End) dragOriginRange;
     private (int Start, int End)? hoveredUrlRange => HoveredLink is { } link ? (link.StartIndex, link.EndIndex) : null;
     private string? imeCompositionText;
+    private (IntPtr Handle, Int32Rect Bounds)? lastImePosition;
+#if INTEGRATION_TESTS
+    internal Int32Rect? ImeBoundsForChecks => lastImePosition?.Bounds;
+#endif
     private bool suppressNextContextMenu;
     private bool ptyMouseDragging;
     private TerminalMouseButton ptyMouseButton = TerminalMouseButton.None;
@@ -84,6 +88,11 @@ public sealed class TerminalCard : FrameworkElement
     public string SelectionText => selectedCells is null ? "" : TerminalText.Selection(selectedCells, selectedColumns, selectionAnchor, selectionEnd);
     public string ViewportText => TerminalText.Selection(DisplayCells, DisplayColumns, 0, DisplayCells.Length);
     public string? SearchStatus { get; private set; }
+    internal string? SearchFeedback(string query)
+    {
+        if (pendingRequest?.Search is { } pending && pending == query) return "正在搜索…";
+        return pendingRequest is null && page?.Search == query ? SearchStatus : null;
+    }
     public TerminalLinkHit? HoveredLink { get; private set; }
     public Func<string, string?>? ResolveLocalPath { get; set; }
     private TerminalCell[] DisplayCells => selectedCells ?? page?.Cells ?? Applied?.Visible ?? [];
@@ -176,7 +185,7 @@ public sealed class TerminalCard : FrameworkElement
         if (Applied is not { } snapshot || !readback.IsWellFormed || readback.RequestId != requestId || readback.Active != snapshot.Active ||
             readback.Columns != snapshot.Columns || readback.Rows != snapshot.Rows) return false;
         page = readback; requestedTop = null; pendingRequest = null; ClearSelection(); ClearHoveredUrl();
-        SearchStatus = readback.Search is null ? null : readback.MatchLine < 0 ? "未找到匹配输出" : $"找到：第 {readback.MatchLine + 1} 行（Enter 下一处，Shift+Enter 上一处）";
+        SearchStatus = readback.Search is null ? null : readback.MatchLine < 0 ? "未找到匹配输出" : $"找到第 {readback.MatchLine + 1} 行";
         InvalidateVisual(); ViewportChanged?.Invoke(); return true;
     }
 
@@ -288,9 +297,10 @@ public sealed class TerminalCard : FrameworkElement
     protected override Size MeasureOverride(Size availableSize)
     {
         var snapshot = Applied;
-        var cw = CurrentCellWidth; var ch = CurrentCellHeight;
-        if (snapshot is null) return new Size(cw * 80, ch * 4);
-        return new Size(cw * snapshot.Columns, ch * snapshot.Rows);
+        // An older, larger screen must not set the render size of a newly narrowed pane.
+        return new Size(
+            Math.Min(availableSize.Width, CurrentCellWidth * (snapshot?.Columns ?? 80)),
+            Math.Min(availableSize.Height, CurrentCellHeight * (snapshot?.Rows ?? 4)));
     }
 
     protected override void OnRender(DrawingContext drawing)
@@ -471,14 +481,14 @@ public sealed class TerminalCard : FrameworkElement
     private void OnPreviewTextInputStart(object sender, TextCompositionEventArgs e)
     {
         imeCompositionText = e.TextComposition.CompositionText;
-        UpdateImeWindowPosition();
+        UpdateImeWindowPosition(force: true);
         InvalidateVisual();
     }
 
     private void OnPreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
     {
         imeCompositionText = e.TextComposition.CompositionText;
-        UpdateImeWindowPosition();
+        UpdateImeWindowPosition(force: true);
         InvalidateVisual();
     }
 
@@ -499,14 +509,25 @@ public sealed class TerminalCard : FrameworkElement
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
-        UpdateImeWindowPosition();
+        LayoutUpdated += OnImeLayoutUpdated;
+        UpdateImeWindowPosition(force: true);
     }
 
     protected override void OnLostKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
+        LayoutUpdated -= OnImeLayoutUpdated;
+        lastImePosition = null;
         imeCompositionText = null;
         InvalidateVisual();
         base.OnLostKeyboardFocus(e);
+    }
+
+    private void OnImeLayoutUpdated(object? sender, EventArgs e) => UpdateImeWindowPosition();
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (IsKeyboardFocused) UpdateImeWindowPosition(force: true);
     }
 
     public bool ShouldForwardMouseToPty(ModifierKeys modifiers) =>
@@ -559,19 +580,24 @@ public sealed class TerminalCard : FrameworkElement
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
-        e.Handled = true;
+        if (e.Delta == 0) return;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
         {
+            e.Handled = true;
             AdjustZoom(e.Delta > 0 ? 10 : -10);
             return;
         }
         if (ShouldForwardMouseToPty(Keyboard.Modifiers))
         {
             var button = e.Delta > 0 ? TerminalMouseButton.WheelUp : TerminalMouseButton.WheelDown;
-            ForwardMouseButton(button, TerminalMouseAction.Wheel, e.GetPosition(this), Keyboard.Modifiers);
+            e.Handled = ForwardMouseButton(button, TerminalMouseAction.Wheel, e.GetPosition(this), Keyboard.Modifiers);
             return;
         }
-        ScrollLines(e.Delta > 0 ? -3 : 3);
+        var newest = FirstLine + HistoryLines;
+        var target = Math.Clamp(TopLine + (e.Delta > 0 ? -3 : 3), FirstLine, newest);
+        if (target == TopLine && (target != newest || !IsReadingHistory || e.Delta > 0)) return;
+        e.Handled = true;
+        ScrollTo(target);
     }
 
     private int CellBoundary(Point position) => Math.Clamp((int)(position.Y / CurrentCellHeight), 0, DisplayRows - 1) * DisplayColumns + Math.Clamp((int)Math.Round(position.X / CurrentCellWidth), 0, DisplayColumns);
@@ -806,18 +832,20 @@ public sealed class TerminalCard : FrameworkElement
         if (!HandleFileDrop(e)) base.OnPreviewDrop(e);
     }
 
-    private void UpdateImeWindowPosition()
+    private void UpdateImeWindowPosition(bool force = false)
     {
         try
         {
-            if (Applied is not { } snapshot || PresentationSource.FromVisual(this) is not HwndSource source || source.Handle == IntPtr.Zero || source.RootVisual is null) return;
+            if (!IsKeyboardFocused || Applied is not { } snapshot || PresentationSource.FromVisual(this) is not HwndSource source || source.Handle == IntPtr.Zero || source.RootVisual is null) return;
             var cw = CurrentCellWidth; var ch = CurrentCellHeight;
-            var cursorDip = new Point(snapshot.CursorColumn * cw, snapshot.CursorRow * ch);
-            var windowDip = TransformToAncestor(source.RootVisual).Transform(cursorDip);
-            var transform = source.CompositionTarget?.TransformToDevice ?? Matrix.Identity;
-            var topLeftPx = transform.Transform(windowDip);
-            var bottomRightPx = transform.Transform(new Point(windowDip.X + cw, windowDip.Y + ch));
-
+            var cell = new Rect(snapshot.CursorColumn * cw, snapshot.CursorRow * ch, cw, ch);
+            var pixels = TransformToAncestor(source.RootVisual).TransformBounds(cell);
+            pixels.Transform(source.CompositionTarget?.TransformToDevice ?? Matrix.Identity);
+            static int Pixel(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
+            var x = Pixel(pixels.Left); var y = Pixel(pixels.Top);
+            var bounds = new Int32Rect(x, y, Pixel(pixels.Right) - x, Pixel(pixels.Bottom) - y);
+            if (!force && lastImePosition == (source.Handle, bounds)) return;
+            lastImePosition = (source.Handle, bounds);
             var himc = ImmGetContext(source.Handle);
             if (himc == IntPtr.Zero) return;
             try
@@ -825,20 +853,17 @@ public sealed class TerminalCard : FrameworkElement
                 var comp = new CompositionForm
                 {
                     dwStyle = CfsPoint,
-                    ptCurrentPos = new Win32Point { X = (int)Math.Round(topLeftPx.X), Y = (int)Math.Round(topLeftPx.Y) }
+                    ptCurrentPos = new Win32Point { X = bounds.X, Y = bounds.Y }
                 };
                 _ = ImmSetCompositionWindow(himc, ref comp);
                 var cand = new CandidateForm
                 {
                     dwIndex = 0,
                     dwStyle = CfsExclude,
-                    ptCurrentPos = new Win32Point { X = (int)Math.Round(topLeftPx.X), Y = (int)Math.Round(bottomRightPx.Y) },
+                    ptCurrentPos = new Win32Point { X = bounds.X, Y = bounds.Y + bounds.Height },
                     rcArea = new Win32Rect
                     {
-                        Left = (int)Math.Round(topLeftPx.X),
-                        Top = (int)Math.Round(topLeftPx.Y),
-                        Right = (int)Math.Round(bottomRightPx.X),
-                        Bottom = (int)Math.Round(bottomRightPx.Y)
+                        Left = bounds.X, Top = bounds.Y, Right = bounds.X + bounds.Width, Bottom = bounds.Y + bounds.Height
                     }
                 };
                 _ = ImmSetCandidateWindow(himc, ref cand);

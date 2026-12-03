@@ -170,7 +170,7 @@ public partial class MainWindow
                 var command = Commands.Resolve(task.AgentId, task.Profile);
                 var entry = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
                 var draft = new Draft { Revision = configuration.Draft.Revision, Project = entry.Project, DirectoryMode = entry.DirectoryMode, Slots = [new Slot { Id = task.Id, Enabled = true, AgentId = task.AgentId, Profiles = new() { [task.AgentId] = task.Profile.Copy() } }] };
-                var prepared = await new WorkspacePreparer().PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), CancellationToken.None,
+                var prepared = await new WorkspacePreparer(null,_=>(100*ResourcePolicy.GiB,80*ResourcePolicy.GiB)).PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), CancellationToken.None,
                     plans.Select(plan => plan.Workspace).ToArray(), TaskBookOps.RequiresIsolatedWorkspace(entry));
                 var plan = prepared.Single(); plans.Add(plan);
                 var run = TaskBookOps.StartRun(book, entry, plan.Id, plan.BatchId, plan.Workspace.Key, workspacePath: plan.Cwd);

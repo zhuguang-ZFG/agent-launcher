@@ -1,13 +1,63 @@
 #if INTEGRATION_TESTS
 using System.Reflection;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using AgentLauncher.Core;
+using AgentLauncher.Windows;
 
 namespace AgentLauncher.App;
 
 public partial class MainWindow
 {
+    private int CheckTerminalImeGeometry()
+    {
+        var screen = new TerminalScreen(40, 8);
+        screen.Feed("\u001b[3;8H");
+        var card = new TerminalCard();
+        card.Show(screen.Snapshot());
+        var panel = new Border { Padding = new Thickness(16, 12, 0, 0), Child = card };
+        var window = new Window { Owner = this, Content = panel, Width = 520, Height = 300, ShowInTaskbar = false };
+        var previousScale = UiScale.Value;
+        var samples = new List<(string Case, Int32Rect Expected, Int32Rect? Actual)>();
+        void Sample(string name)
+        {
+            window.UpdateLayout();
+            var root = PresentationSource.FromVisual(card)!.RootVisual;
+            var origin = root.PointToScreen(new Point());
+            var cursor = card.Applied!;
+            var cell = new Rect(cursor.CursorColumn * card.CurrentCellWidth, cursor.CursorRow * card.CurrentCellHeight, card.CurrentCellWidth, card.CurrentCellHeight);
+            var start = card.PointToScreen(cell.TopLeft) - origin;
+            var end = card.PointToScreen(cell.BottomRight) - origin;
+            var x = (int)Math.Round(start.X); var y = (int)Math.Round(start.Y);
+            samples.Add((name, new Int32Rect(x, y, (int)Math.Round(end.X) - x, (int)Math.Round(end.Y) - y), card.ImeBoundsForChecks));
+        }
+        try
+        {
+            window.Show();
+            window.Activate();
+            if (Keyboard.Focus(card) != card) throw new System.IO.IOException("ET28 无法聚焦输入法测试窗格。");
+            foreach (var scale in new[] { 100, 125, 150 })
+            {
+                UiScale.Value = scale / 100d;
+                UiScale.Apply(window);
+                Sample($"{scale}% idle");
+                card.SetZoomPercent(125);
+                Sample($"{scale}% pane zoom");
+                card.SetZoomPercent(100);
+            }
+            panel.Padding = new Thickness(37, 23, 0, 0);
+            Sample("150% idle pane moved");
+        }
+        finally { UiScale.Value = previousScale; window.Close(); }
+        Store.Save(Store.FilePath("ime-scale.json"), samples.Select(s => new { s.Case, s.Expected, s.Actual }));
+        var failed = samples.Where(s => s.Actual != s.Expected).ToArray();
+        if (failed.Length > 0) throw new System.IO.IOException("ET28 输入法客户区像素不匹配 " +
+            string.Join(" / ", failed.Select(s => $"{s.Case} expected={s.Expected} actual={s.Actual}")));
+        return samples.Count;
+    }
+
     private static void RunTerminalCellGeometryChecks(Action<string,bool> check)
     {
         static (TerminalCard Card,DrawingGroup Drawing) Render(string text)

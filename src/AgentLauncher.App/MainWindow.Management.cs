@@ -17,9 +17,9 @@ public partial class MainWindow
             ConfigReadOnly=readOnly,Unsaved=saveError!=null,CommandCheckFailed=validationError.Length>0,
             Monitor=status==null?"unavailable":status.Ok?"healthy":"needs-reconciliation",Memory=status?.Memory,
             Sessions=status?.Entries?.GroupBy(e=>new{e.Plan.Kind,e.State}).Select(g=>new{g.Key.Kind,g.Key.State,Count=g.Count()}).ToArray(),
-            Commands=discoveredInstalls.Select(p=>new{Agent=p.Key,Found=p.Value.Length>0,Paths=includePaths?p.Value:null}).ToArray(),
+            Commands=discoveredInstalls.Select(p=>new{Agent=p.Key,Found=p.Value.UsablePaths.Count>0,Status=p.Value.UsablePaths.Count>0?"found":p.Value.Rejection!=null?"unusable":"missing",Paths=includePaths?p.Value.UsablePaths:null}).ToArray(),
             Project=includePaths?config.Draft.Project:null,ConfigPath=includePaths?configPath:null,
-            Notice="不包含对话、启动参数、环境变量或凭据；命令存在不代表已登录/已验证版本。"
+            Notice="不包含对话、启动参数、环境变量、凭据或命令拒绝详情；找到命令不代表已登录或已验证版本。"
         },new JsonSerializerOptions{WriteIndented=true});
     }
     private void ShowDiagnostics(Window owner)

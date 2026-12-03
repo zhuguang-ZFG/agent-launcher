@@ -5,7 +5,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const root=path.resolve(import.meta.dirname,'..');
-const report=path.join(root,'artifacts');
+const report=path.resolve(process.argv[2]??path.join(root,'artifacts'));
 await mkdir(report,{recursive:true});
 const profile=await mkdtemp(path.join(tmpdir(),'AgentLauncher-browser-'));
 const executable='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
@@ -53,7 +53,7 @@ try{
  return results;
 })()`);
  assert.equal(results.length,5);
- const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await writeFile(path.join(root,'artifacts/prototype-browser.png'),Buffer.from(shot.data,'base64'));
+ const shot=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:true});await writeFile(path.join(report,'prototype-browser.png'),Buffer.from(shot.data,'base64'));
  await writeFile(path.join(report,'prototype-browser-results.json'),JSON.stringify({status:'passed',passed:results,version},null,2));console.log(results.map(x=>'PASS '+x).join('\n'));
 }catch(error){
  await writeFile(path.join(report,'prototype-browser-results.json'),JSON.stringify({status:'failed',passed:results,failed:error.message,executable,profile,version,lastMethod,exitCode:browser.exitCode,signal:browser.signalCode,stderr},null,2));

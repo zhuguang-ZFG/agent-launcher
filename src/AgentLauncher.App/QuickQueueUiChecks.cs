@@ -15,7 +15,6 @@ public partial class MainWindow
     {
         var priorConfig = config;
         var priorBook = taskStore.Load();
-        var priorSample = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE");
         var priorImportedCheck=quickQueueImportedForChecks;
         var project = Path.Combine(Store.Root, "quick queue snapshot");
         Directory.CreateDirectory(project);
@@ -34,7 +33,7 @@ public partial class MainWindow
         queueEnabled = false;
         taskTimer.Stop();
         ReviewKillMonitor();
-        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", "1");
+        using var sample = new HealthyUiSample();
         Store.Save(taskStore.FilePath, new TaskBook());
         Store.Save(configPath, config);
         quickQueueImportedForChecks=async ids=>
@@ -135,7 +134,6 @@ public partial class MainWindow
             config = priorConfig;
             Store.Save(configPath, config);
             Store.Save(taskStore.FilePath, priorBook);
-            Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", priorSample);
             ReviewKillMonitor();
             await LoadTasksAsync();
             Render();
@@ -153,11 +151,9 @@ public partial class MainWindow
     {
         var priorConfig = config;
         var priorBook = taskStore.Load();
-        var priorSample = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE");
         queueEnabled = false;
         taskTimer.Stop();
         ReviewKillMonitor();
-        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", "1");
         try
         {
             var project = Path.Combine(Store.Root, "claim recovery");
@@ -250,7 +246,6 @@ public partial class MainWindow
             config = priorConfig;
             Store.Save(configPath, config);
             Store.Save(taskStore.FilePath, priorBook);
-            Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", priorSample);
             ReviewKillMonitor();
             await LoadTasksAsync();
             Render();

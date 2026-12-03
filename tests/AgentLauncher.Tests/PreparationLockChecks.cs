@@ -192,7 +192,7 @@ internal static class PreparationLockChecks
                     Resource = new ResourceSettings { Mode = "practical", CpuRate = ResourcePolicy.DefaultCpuRate },
                     Slots = [new Slot { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new AgentProfile { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } } }]
                 };
-                var plans = await new WorkspacePreparer(destination).PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), default, forceIsolated: true);
+                var plans = await new WorkspacePreparer(destination, _ => (100 * ResourcePolicy.GiB, 80 * ResourcePolicy.GiB)).PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), default, forceIsolated: true);
                 Assert(plans.Single().ResourceMode == "practical" && plans.Single().Budget == ResourcePolicy.DefaultJobMemoryLimit,
                     "current Git policy replaced the Agent's frozen resource policy");
                 Assert(File.Exists(Path.Combine(plans.Single().Cwd, ".git")), "legacy task worktree was not prepared");

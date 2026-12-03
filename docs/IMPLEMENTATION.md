@@ -2041,3 +2041,149 @@ UI 回归新增普通关闭确实请求 stop-all 并等待完成、明确后台�
 | 生产包 | `scripts/build.ps1` 生成 App 和 Worker，包清单与 .NET 8 Desktop Runtime 检查通过。真实 Windows Terminal 中，F12 退出、忽略缓冲区回车、正常退出后回车关闭三种情形通过。 | `artifacts/practical-pack-production-build.log`、`artifacts/practical-pack-production-pane.log` |
 | 本机完整门禁 | 无跳过执行 `scripts/test.ps1`。修正临时目录和 Terminal 搜索路径后，原生 390/391，AD03 在创建 Git worktree 时触发磁盘预留保护。单独运行后续集成得到 117 项通过、13 项因同一磁盘检查失败。D 盘预留约 15.05 GB，检查期间可用约 14.2–14.5 GB。 | `artifacts/practical-pack-gate-r3-result.json`、`artifacts/practical-pack-integration.log` |
 | 完整 WPF 与浏览器 | 完整 WPF 一次停在起步页键盘焦点，另一次停在 UX16 最大化窗口切入后台的断言。无头 Edge 的 GPU 子进程退出，CDP 连接失败，浏览器五项未完成。 | `artifacts/pw03-ui-check-c6588014e9564eeea974d1b8860d6c35/ui-exception.json`、`artifacts/practical-pack-full-ui/ui-exception.json`、`artifacts/practical-pack-browser-r2.log` |
+
+## 130. R17 修复桌面快捷方式时保留已选版本（2026-12-02）
+
+在基于 `d0657a98` 的 Windows x64 工作树上，原激活脚本的 `-CheckOnly` 选中了默认包 `30233c6`，同机启动入口却读到已选包 `d0657a98`。在隔离桌面上重建快捷方式复现了版本回退。另一个复现是在快捷方式被只读占用时强制替换。替换失败后，旧脚本留下中断记录，原版本的启动检查也随之失败。
+
+启动与激活现在共用版本记录和清单指纹校验。普通修复保留已有版本记录，首次安装使用默认包，显式传入 `-PackageDirectory` 可切换版本。新写入的中断记录包含原定包和清单指纹，重试可恢复该次选择。旧记录缺少目标时，脚本提示显式指定包。替换失败后先将快捷方式与备份比对，确认原文件完好即可继续使用现有入口。
+
+- Windows PowerShell 5.1、Node 24.14.0 下，`node --test tests/launcher-entry.test.mjs` 通过 18/18，耗时 265.68 秒。覆盖首次安装、已选版本、损坏清单、旧中断记录、替换失败与回滚。记录在 `artifacts/desktop-repair-r17.log`。
+- 本机实际系统桌面为 `D:\Desktop`。执行无参数激活脚本后，已有快捷方式和版本记录的 SHA-256 均与执行前一致。仓库入口的 `-CheckOnly` 复核了所选 `d0657a98` 包的文件及 .NET 8 Desktop Runtime x64。
+- 终端模型检查通过 37/37。本轮验证范围为桌面入口与终端模型，未执行 `scripts/test.ps1` 全量门禁。
+
+## 131. 四窗格断线重连与缩放后的中文输入法定位（2026-12-02）
+
+终端视图断开后，Worker 继续读取 ConPTY 输出并维护屏幕和历史。有视图连接时才复制双屏并编码画面。每次连接独立持有待发送的帧和回读状态，即使最后一次输出发生在断线期间，静默终端也会在重连后主动发出当前完整画面。
+
+输入法现在按整个光标单元格计算窗口客户区像素坐标，同时考虑窗格字号、应用布局缩放和系统 DPI。焦点窗格在布局或 DPI 变化时刷新定位，相同位置的布局通知会合并。单显示器的 WPF 检查独立使用单元格两角的屏幕坐标作参照。旧版在应用缩放 150%、窗格字号 125% 时给出的避让区是 13 × 28 像素，实际格子为 19 × 42 像素。修复后，100%、125%、150% 应用缩放、窗格字号变化和静默时移动窗格共七个检查全部吻合。
+
+四窗格夹具使用一个 WPF 工作台、四个真实 ConPTY 宿主和四个本地 Node 子进程。每个进程在视图断开后分批写入 2 MiB 正文及独立标记。重连探针读首帧前没有发送输入或尺寸请求。随后工作台恢复四个原窗格，核对保留历史、原宿主和 Agent 的 PID 与启动时间，并用输入让四个 Agent 正常退出。四份回执均为 `Finished / 0`，关闭窗格后四个宿主均退出。
+
+| 四窗格实测 | 旧版 | 修复后第一次 | 修复后第二次 |
+|---|---:|---:|---:|
+| 断开到重连首帧间各宿主生成的完整帧数（含首帧） | 44、45、44、44 | 各 1 | 各 1 |
+| 从允许输出到观测到四个写完标记 | 2.988 秒 | 3.057 秒 | 3.013 秒 |
+| 四个宿主合计私有内存采样峰值 | 82.15 MiB | 81.25 MiB | 80.64 MiB |
+| 四个宿主合计工作集采样峰值 | 188.21 MiB | 186.73 MiB | 183.34 MiB |
+
+内存列只统计四个终端宿主。两次短测的输出耗时都约为三秒，最明确的变化是省去了离线编码。Windows x64、.NET SDK 8.0.419 下，单窗格 8 MiB 排水用时 2.503 秒，重连应用一帧。完整 `--embedded-check` 通过，覆盖重连、异常管道、历史导出、中文输入及终态缩放。关闭窗口后账本为 `Settled`，原进程已退出。生产包通过清单、.NET 8 Desktop Runtime x64 检查及真实 Windows Terminal 的三项 F12 / Enter 退出检查。系统桌面 `D:\Desktop\多 Agent 启动器.lnk` 已通过仓库入口选中新包 `artifacts/preview-terminal-reconnect-20261202`。包清单标记为基于 `d0657a98` 的未提交工作树。
+
+补测了首次连接晚于进程退出的情形。测试保持该次尝试的互斥量，让运行器在启动时以退出码 1 结束。随后首次连接直接读到第 1 代终帧及退出码 1，关闭视图后宿主也以 1 退出。
+
+独立运行 `scripts/test-lifecycle.ps1` 六项全部通过，覆盖中断、断线排水、窗口关闭、WPF 崩溃、重开和 Worker 退出。全量脚本构建出的测试包也单独通过新增的四窗格检查，四份回执均以原进程身份正常结束。记录见 `lifecycle-result.json` 和 `artifacts/drain-four.json`。
+
+本轮无跳过启动 `scripts/test.ps1`，入口 18/18、终端模型 37/37 通过。原生测试 390/391，AD03 创建 Git worktree 时触发目标盘预留检查，脚本在该阶段退出 1。单独运行完整 WPF 检查也在普通任务创建 worktree 时停止，此前通过 140 项。检查时 D 盘可用约 13.75 GB，按卷容量计算的预留为 15.05 GB，检出文件还需要额外空间。另行运行的 Node 原型及资源守卫 20/20、无头 Edge 浏览器 5/5 通过。全量记录为 `full-gate.log`、`full-ui-summary.json`、`prototype.log` 和 `browser.log`。
+
+证据位于 `artifacts/terminal-reconnect-20261202/` 下的 `before-four-shared.json`、`verified-four.json`、`verified-four-repeat.json`、`verified-embedded.json`、`verified-single.json`、`verified-close.json`、`late-first-view.json`、`production-pane.log` 和 `desktop.json`。候选框坐标记录位于各次隔离测试目录的 `ime-scale.json`。本机只有一台显示器，系统输入法实际候选弹窗、物理跨屏 DPI 切换和四个真实模型的长时间推理仍待实机验收。
+
+## 132. R15 目标卷空间预检与已有 worktree 核验（2026-12-02）
+
+Git 新 worktree 创建前现在对目标目录（或最近存在的父目录）调用 `GetDiskFreeSpaceExW`。这会按挂载目录实际所在卷读取当前账户可用容量与可用空间，并反映用户配额约束。保留线仍为 `max(2 GiB, 容量的 5%)`，另加已跟踪 Git 对象的流式大小估算。空间检查通过前不会创建本批次目录或 Git 分支。拒绝提示显示目标路径、当前可用空间、当前账户容量、保留线、估算检出大小和预计缺口。缺口之外的 filter、LFS 展开空间仍不在 Git 对象估算内。
+
+已登记目标存在时，准备流程跳过新建余量门槛，继续核验意图记录、物理目录身份、分支、基线和 Git worktree 登记，以满足 R15 对已有工作区的核对要求。新建仍会先经过原空间门槛。低空间拒绝保留准备记录用于后续重试，不写 worktree 意图、不创建批次目标目录、不创建 Git 分支。
+
+R15 回归使用真实 Windows 空间 API 核验目标目录，并注入 1 GiB 可用空间验证拒绝、缺口文本和拒绝前无目标写入；随后用充足空间创建夹具，再以低空间重放和恢复中断意图，确认这两种已有 worktree 核验都不重新触发新建门槛。worktree 夹具注入模拟容量以避免测试结果依赖测试机剩余空间，产品阈值未改变。最后一次实机采样中，D 盘容量为 `300,912,996,352` 字节、可用 `13,027,831,808` 字节，5% 保留线为 `15,045,649,817` 字节，尚未计入检出估算；未在实机上创建新 worktree。
+
+- Windows x64、.NET SDK 8.0.419，`dotnet build AgentLauncher.sln -c Release --nologo -m:1` 通过，0 警告、0 错误。
+- 原生测试 391/391 通过，包含 AD03。隔离集成 0 项失败，R15、CR02 重放/恢复与 CR12 工作区冲突场景通过。
+- 完整 WPF UI 检查通过 842 项，普通隔离任务两项均创建并绑定各自 worktree。记录在 `artifacts/ui-workspace-space-repeat-20261202/ui-checks.json`。
+- 本轮未重新运行 `scripts/test.ps1` 全量门禁，也未构建或切换系统桌面预览包。原生和集成日志位于 `artifacts/terminal-reconnect-20261202/native-workspace-space.log` 与 `integration-workspace-space.log`。
+
+## 133. ET08 内置终端滚轮与工具栏（2026-12-02）
+
+终端内有历史可翻时，滚轮优先回看输出。无历史或已到相应边界时，滚轮事件交给外层工作台。TUI 开启鼠标模式时仍可接收滚轮，可用 Shift+滚轮或右侧滚动条回看启动器保留的历史。修复前的 WPF 路由回归在无历史窗格拦截滚轮的断言处失败，修复后通过。
+
+复制、粘贴、搜索、回到最新与重连按操作分组。窄窗自动换行。搜索栏显示命中行或无匹配，底栏保留工作目录与连接、退出及操作反馈。状态标签区分实时、回看、连接中、断开和结束。缩放与历史截断提示位于底栏。
+
+- Windows x64、.NET SDK 8.0.419 下，终端模型通过 37/37。隔离 `--embedded-check` 使用真实 ConPTY 验证滚轮回读、返回实时、查找结果、断线重连、中文输入和退出后回看，记录在 `artifacts/test-runtime-terminal-ui/terminal-chrome-91ff0bc1.json`。搜索截图为同目录下的 `terminal-chrome-91ff0bc1.json.search.png`。
+- 独立运行完整 `--ui-check` 通过 851 项，覆盖无历史窗格滚动外层工作台及 920 DIP / 100%、650 DIP / 150%、560 DIP / 150% 布局。记录在 `artifacts/ui-terminal-chrome-3e0caf3d/ui-checks.json`。本轮验证使用 WPF 滚轮事件和隔离子进程，全量 `scripts/test.ps1` 未运行。
+- 预览包 `artifacts/preview-terminal-controls-20261202` 通过清单和 .NET 8 Desktop Runtime x64 检查。系统桌面现有快捷方式通过仓库入口选中该预览包，快捷方式文件的 SHA-256 与选包前一致。
+
+## 134. ET08 分屏终端输出区和窗格放大（2026-12-02）
+
+分屏时，将复制、粘贴、搜索、回到最新和重连收进标题栏「⋯ → 终端操作」。终端输出从标题栏下方开始，底栏保留连接或回看状态、目录和操作反馈。标题栏按钮可放大窗格并恢复分屏，沿用双击标题的交互。保持终端字号。终端卡片按父布局提供的空间测量，避免较大的旧帧撑宽窄窗格、裁掉右侧字符或导致恢复分屏后的行列错误。
+
+Windows x64、.NET SDK 8.0.419 下，测量同一三窗格布局的第二个窗格。下表用窗口逻辑尺寸和应用缩放级别记录终端单元格。纵向堆叠时可滚动工作台查看完整窗格。
+
+| 窗口尺寸与应用缩放 | 改进前分屏行数 | 改进后分屏列 × 行 | 放大窗格列 × 行 |
+| --- | ---: | ---: | ---: |
+| 920 × 760 DIP，100% | 10 | 52 × 12 | 107 × 28 |
+| 650 × 760 DIP，150% | 8 | 46 × 10 | 47 × 12 |
+| 560 × 760 DIP，150% | 6 | 38 × 10 | 40 × 10 |
+
+- 真实 ConPTY 测试中，52 列 × 13 行的分屏放大到 107 列 × 30 行，再恢复到 52 列 × 13 行。三次尺寸均与 WPF 输出区匹配，沿用同一管道连接，子进程正常退出。回归还覆盖滚轮回看、搜索、中文输入和重连。记录见 `artifacts/terminal-split-20261202/embedded-release.json`。
+- 工作台分屏、菜单搜索、放大和恢复的 WPF 断言通过，终端模型 37/37 通过。测量记录见 `artifacts/terminal-split-20261202/before-repeat/terminal-split-sizes.json` 和 `artifacts/terminal-split-20261202/after-repeat-2/terminal-split-sizes.json`。
+- 根因是测试 runner 用 `-WindowStyle Hidden` 启动需要键盘焦点的 WPF 检查：窗口处于 Win32 最小化且不在前台，工作台断言对可见 `ToggleButton` 调用 `Focus()` 仍失败。`scripts/test.ps1` 已改为可见启动 UI 检查。按同一测试发布顺序构建完整隔离运行时、使用 `%TEMP%\AgentLauncher-tests-*` 测试根后，`--ui-check` **退出 0，861/861 通过，62.68 秒**；证据见 `artifacts/terminal-split-20261202/current-runtime-20261203-000825/run5-6fc51b0254334c4b86f7529880b7c11e/report/ui-checks.json`。本轮未执行 `scripts/test.ps1` 全量门禁。
+- 生产预览包 `artifacts/preview-terminal-split-20261202` 通过分发清单和 .NET 8 Desktop Runtime x64 检查。系统桌面「多 Agent 启动器」已选用该包，仓库入口的 `-CheckOnly` 通过。选包证据见 `artifacts/terminal-split-20261202/desktop.json`。
+
+## 135. 全量门禁报告目录隔离（2026-12-03）
+
+为避免复跑完整门禁覆盖 `artifacts` 下的通用报告，`scripts/test.ps1` 新增 `-ArtifactDirectory`。默认值仍为仓库 `artifacts`；未指定 `-RuntimeDirectory` 时，测试运行时默认放在所选产物目录的 `test-runtime` 子目录。Soak preflight、WPF、内嵌终端、关闭窗口、集成诊断和 Edge 浏览器结果及截图统一写入此目录。`test-soak-preflight.ps1` 与 `test-browser.mjs` 的独立默认位置保持不变。README 已记录唯一目录用法。
+
+- 路由回归用例先失败，再随实现通过 **2/2**；`node --check scripts/test-browser.mjs` 与 `git diff --check` 通过。
+- 使用 `powershell -NoProfile -File scripts/test.ps1 -ArtifactDirectory artifacts/isolated-gate-20261203-001` 执行未跳过全门禁；入口 **18/18**、终端模型 **37/37**、ManualRelay **15/15**、原生 **391/391**、同步评审 **6/6**、修复 **37/37**、停止 API **15/15**、集成报告 **0 失败**。WPF `passed` 列为 **861 项**，内嵌、四窗格 drain、关闭窗口报告均 `Passed=true`，Edge 报告 `status=passed`、**5 项**；产物共 **2324 个文件**，均位于上述隔离目录。
+- 门禁执行器在浏览器阶段完成后关闭，但本轮终端会话未保留父 PowerShell 最终退出码；因此记录阶段报告，不据此声称已捕获 `exit 0`。默认 `artifacts` 通用报告未作为本轮输出目标。
+
+## 136. UX18 轻量对比组任务列表（2026-12-03）
+
+任务列表按现有备注前缀识别合法对比组，在可见首个候选的位置显示紧凑状态摘要，并让组内卡片相邻呈现。卡片继续使用原有操作；搜索、备注持久化和队列派发未改。展示时只隐藏严格匹配的内部标记，畸形备注保持原样；单个可见候选不显示组头。
+
+- Windows x64、.NET SDK 8.0.419。实现前隔离报告按预期失败于缺少对比组摘要（当时检查名为 UX10，后因 UX10 已用于快捷导航而改编号为 UX18）；证据见 `artifacts/compare-groups-red/ui/ui-checks.json`。实现后 `--usability-check` **退出 0，53/53 项通过**，其中 UX18 四项均通过，覆盖相邻顺序、完成/失败计数、备注显示与存储、原有入队操作与队列序号，以及单候选无组头。证据见 `artifacts/compare-groups-ux18/usability/usability-checks.json`。
+- 另行执行的组合 WPF `--ui-check` 报告记录 **542 项通过**，随后失败于 `ACC-U07 direct launch is ready with an explicit folder`，因此整套 UI 检查未通过；不把专项通过写成全套通过。报告及 `ui-exception.json` 位于 `artifacts/compare-groups-final/ui/`。本轮未运行 `scripts/test.ps1` 完整门禁。
+- `dotnet build AgentLauncher.sln -c Release --nologo -m:1` 通过，0 警告、0 错误；`git diff --check` 通过。没有修改任务 schema、保存格式、队列排序或执行流程。
+
+## 137. UX19 任务卡片 Agent 色标（2026-12-03）
+
+任务卡片在原有 Agent 名称前显示小圆色色标，复用 Pi、Kimi、Qoder、Codex、Omp 的现有主题色资源；`qodercli` 沿用 Qoder 色，其他类型使用中性色。未改任务数据和派发行为。
+
+- UI 回归 UX19 覆盖五种现有颜色、Qoder CLI 别名和中性色回退，检查卡片实际渲染的 Agent 名称与色标；该项通过。隔离报告位于 `artifacts/agent-color-20261203/usability/`。
+- `dotnet build src/AgentLauncher.App/AgentLauncher.App.csproj -c Release --no-restore --nologo` 通过，0 警告、0 错误。组合 `--usability-check` 已运行 9 项后失败于 UX05「batch dispatch never touches an older higher priority unrelated entry」；因此不记录为整套通过，UX19 已在该失败前通过。
+
+## 138. ACC-U07 与 UX05 的测试前置条件
+
+- **ACC-U07**：§136 的失败运行目录缺少实际用于启动的 `AgentLauncher.Tests.exe`。隔离对照中，缺件时目录、保存和监控均未阻塞，但命令未找到，按钮禁用；补齐文件后专项 **5/5，退出 0**，覆盖真实子进程、退出回执、工作目录和参数，以及旧队列不变。完整 `--ui-check` 现在会在开始断言前报告缺失的配套文件；移除测试 exe 后验证了明确报错并退出 1。
+- **UX05**：以 `AGENT_LAUNCHER_FAIL_MEMORY_SAMPLE=1` 复现了同名断言失败：范围外项未修改、无新尝试，分歧是范围内项收到「资源设置无效」而不是「资源不足」。§137 的原报告没有失败字段值，不能确认当时也是这个触发条件。任务可用性和快启队列检查现在各自使用健康的模拟样本，并在结束后恢复环境；UX05 分别验证范围外条目保持原样、范围内项记录资源拒绝且未创建尝试，并发值保持不变。修改后 `--usability-check` 在默认、继承采样失败、继承低内存三种条件下均 **55/55，退出 0**。
+- 普通 Release App 构建 **0 警告、0 错误**。报告见 `artifacts/acc-u07-ux05-20261203/`。仅调整测试前置条件和断言，没有修改产品启动或队列行为；本轮未运行齐件版完整 `--ui-check` 或 `scripts/test.ps1`，测试变更待独立评审。
+
+## 139. F06 / UX13 本机 Agent 自动识别
+
+自动发现与程序路径留空时使用同一套命令校验。较早的不可用包装不再挡住后面的可用安装；显式指定的程序仍在校验失败时直接报错。常见目录补查覆盖本机 Qoder、独立安装的 Cursor CLI 和 Node.js。已核对的 Pi、Cursor 包装只用于定位实际入口，不运行包装脚本或更新步骤；首页标明只找到了命令，未核对版本、登录或模型运行。
+
+- 用桌面当前所选包对照新预览包，仅解析实际安装，不启动 CLI。旧包在继承 PATH 和系统/用户 PATH 下均只能解析 4 款；新包在继承 PATH、系统/用户 PATH 和完全清空 PATH 三种条件下均解析 **7 款**：Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Qoder。该机仍未在同一范围内找到 Qwen 命令。
+- 相同的三项 F06 回归在旧包上 **0/3，退出 1**，新包上 **3/3**；另有五项程序身份、交付和续接探针回归通过，合计 **8/8，退出 0**。隔离 WPF `--installed-agents-check` **11/11**，覆盖发现、补齐和项目行「可以启动」；`--usability-check` **55/55**，均退出 0。
+- `scripts/build.ps1` 发布预览至 `artifacts/preview-agent-discovery-20261203/`，包清单及 .NET 8 Desktop Runtime x64 检查通过；未改桌面快捷方式或选包记录。实测在 `artifacts/agent-discovery-20261203/`。未运行完整门禁或真实 Agent 登录、推理；新增回归和测试入口待评审。
+
+## 140. F06 / UX13 本机 Agent 检测详情
+
+首页「检测详情」分别列出可用命令、未找到命令和找到但不可用的命令；不可用项显示首个解析失败的原因。修复安装后可就地重新查找，不修改项目配置。项目 Agent 选择器区分未找到与不可用；存在可用安装时，较早的坏包装不会显示为该 Agent 不可用。导出诊断区分状态，但不导出拒绝详情或启动参数。
+
+- 同一 WPF 选择器回归在旧行为上失败（此前 11 项通过，退出 1）。修改后 `--installed-agents-check` **16/16**、`--usability-check` **55/55**，均退出 0。覆盖首页检测详情可见、失败原因和恢复指引、导出脱敏、修复后重新查找且项目配置不变。
+- 原生命令发现和身份专项 **9/9**，退出 0。`scripts/build.ps1` 发布到 `artifacts/preview-discovery-feedback-20261203/`，包清单与 .NET 8 Desktop Runtime x64 检查通过。实测记录与实际 WPF 截图在 `artifacts/discovery-feedback-20261203/`。未切换桌面选包，未运行完整门禁或真实 Agent 登录；新增和修改的回归待评审。
+
+## 141. UX13 首页就地补齐本机 Agent
+
+首页「检测详情」在「重新查找」旁提供「补齐本机 Agent」。从首页补齐后保留项目列表，底部反馈列出实际补齐的 Agent；不自动启动。从配置页补齐仍定位到补齐的槽位。未勾选但已设置独立目录要求或目录方式的项不再被当作空白槽位。
+
+- 两条回归分别在修正前退出 1：自动打开配置页隐藏了首页；只设置目录规则的未勾选项被误判为空白，保存后被勾选。修正后隔离 WPF `--installed-agents-check` **20/20**、`--usability-check` **55/55**、`--design-check` **135/135**，均退出 0。覆盖首页快捷操作和检测详情按钮、重复补齐、原目录配置与勾选状态保留、旧配置页定位及项目交互；结果与截图见 `artifacts/home-agent-fill-20261203/`。
+- 预览包：`artifacts/preview-home-agent-fill-20261203/`。未切换桌面选包，未运行完整门禁或真实 Agent。`task_verify` 无项目/Git 基线，未执行配置检查；新增 WPF 断言待评审。
+
+## 142. 首页 Agent 发现与补齐后的完整门禁和预览包验证（2026-12-03）
+
+对包含 §136–141 改动的当前工作区执行完整门禁，补齐专项验证之后的集成证据。环境为 Windows x64、.NET SDK 8.0.419、Node.js 24.14.0；基线提交 `d0657a9`，工作区含未提交改动。运行前记录了 377 个仓库文件的 SHA-256，门禁与生产打包结束后逐文件核对一致，随后仅补充本节文档。
+
+- **完整门禁退出 0，无跳过阶段**：`powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -ArtifactDirectory artifacts/gate-home-agent-fill-20261203-mx72a3li`。北京时间 12:35:23 开始、12:52:32 结束，约 17 分 10 秒。父 PowerShell 退出码、起止时间和日志路径已写入该目录的 `gate-result.json`，完整输出为 `gate.log`。
+- 入口 **18/18**、产物路由 **2/2**、终端模型 **37/37**、ManualRelay **15/15**、原生 **395/395**、同步评审 **6/6**、修复 **37/37**、停止 API **15/15**、不限额 **6/6**、任务停止 **11/11** 通过。本机执行边界、领取归档、启动队列、16 Worker 与真实 16 窗格 Terminal 检查通过；准入集成和完整集成均 **0 失败**。新增四项 F06 命令发现回归在原生套件中通过。
+- 完整 WPF `--ui-check` **878/878**，包含 ACC-U07、UX05、UX18、UX19 及首页发现/补齐回归。内嵌终端、四窗格进程退出与关闭窗口报告均 `Passed=true`；Node 原型 **5/5**、旧资源守卫 **15/15**、无头 Edge **5/5** 通过。报告和界面截图保存在同一门禁目录下；`ui/ui-checks.json` 为本次完整界面结果。
+- F06 / UX13 的独立只读源码评审未发现阻断问题，覆盖坏包装后的可用安装回退、显式程序拒绝、安装包装只解析不执行、诊断脱敏、首页保留、配置页定位与目录规则保留。评审记录在 `review.md`。另记录一项 **P3 既有测试清理问题**：`RunInstalledAgentsChecksAsync` 恢复 PATH 后仍可能保留 60 秒的命令标签缓存。其后的组合 UI 场景检查只读 Git diff，实际启动也会重新解析命令；后续可补充清缓存和等待恢复检查，不能将此次通过视作已修复该问题。
+- 生产包 `artifacts/preview-verified-home-fill-20261203/` 构建退出 **0**，分发清单、无测试开关和 .NET 8 Desktop Runtime x64 检查通过。`scripts/test-production-pane.ps1` 退出 **0**，实际生产 Worker 的三个 F12/Enter 退出场景均通过；证据为 `artifacts/production-pane-8feb4a7588ac4bebb650b6cf4165c145/result.json`，构建与冒烟日志同时保存在门禁目录。
+
+本轮验证没有覆盖真实 Agent 的登录、模型推理或长时间运行，产品仍按技术预览记录。源码指纹辅助检查初次因 PowerShell JSON 数组被额外包裹而误报，保留了初次报告；修正逐条遍历后 `source-verification.json` 确认 377 个文件无变化，该辅助脚本问题不属于门禁用例失败。
+
+## 143. R17 中断恢复时保留新选包（2026-12-03）
+
+发布前独立评审发现：中断选包 B 后显式重试选择 C，旧恢复记录仍指向 B；再次中断后的普通重试会退回 B。现在显式改选时会先刷盘并原子替换恢复记录中的包路径和清单哈希，保留最初快捷方式备份；同一目标的重试保持原记录不变。
+
+- 新增两条真实 PowerShell / 快捷方式回归，分别在共享选包发布前、发布后模拟中断。旧代码两项均退出 1，失败于普通重试选回旧包；修复后两项通过。覆盖最终选包哈希、快捷方式图标、备份身份以及未完成时拒绝启动。
+- `node --test tests/launcher-entry.test.mjs` **20/20，退出 0**，约 239 秒；原有同目标恢复、旧日志升级、回滚失败、损坏包拒绝和强制快捷方式替换均通过。红/绿证据为 `artifacts/retargeted-activation-{red,green}-20261203.log`，完整入口结果为 `artifacts/launcher-entry-release-20261203.log` 与同名 `-result.json`。`git diff --check` 通过，独立复审无阻断问题。
+- 此追加修复只改选包脚本及其测试；§142 完整本机门禁仍对应修复前工作区，修复后的完整结果以 PR / main 的 `gate` 为准。

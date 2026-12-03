@@ -2,6 +2,8 @@
 using System.IO;
 using System.Text;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -12,8 +14,52 @@ namespace AgentLauncher.App;
 
 public partial class MainWindow
 {
+    private static void RaiseTerminalWheel(TerminalCard card, int delta) =>
+        card.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, delta)
+            { RoutedEvent = Mouse.MouseWheelEvent });
+
+    private static void CheckTerminalMouseWheel(Action<string, bool> check)
+    {
+        var card = new TerminalCard();
+        var parent = new Border { Child = card };
+        var bubbled = 0;
+        parent.MouseWheel += (_, _) => bubbled++;
+        TerminalReadRequest? request = null;
+        card.ReadRequested += value => request = value;
+        void Wheel(int delta) => RaiseTerminalWheel(card, delta);
+
+        var screen = new TerminalScreen(20, 4);
+        card.Show(screen.Snapshot());
+        Wheel(-120);
+        check("ET08 无终端历史时滚轮可传到外层工作台", bubbled == 1 && request is null);
+
+        for (var line = 0; line < 12; line++) screen.Feed($"line-{line:D2}\r\n");
+        card.Show(screen.Snapshot());
+        Wheel(120);
+        check("ET08 滚轮向上请求已滚出的终端历史",
+            bubbled == 1 && request?.TopLine == card.HistoryLines - 3
+            && card.ShowReadback(screen.Readback(request!)) && card.ViewportText.Contains("line-06"));
+        Wheel(-120);
+        check("ET08 滚轮向下可退出回看并恢复实时画面", bubbled == 1 && !card.IsReadingHistory);
+        card.ScrollTo(card.FirstLine);
+        var oldest = request;
+        Wheel(120);
+        check("ET08 到达最旧行后滚轮可传到外层工作台", bubbled == 2 && ReferenceEquals(request, oldest));
+
+        card.ReturnToLive();
+        screen.Feed("\u001b[?1000h\u001b[?1006h");
+        card.Show(screen.Snapshot());
+        byte[]? sent = null;
+        card.Input += bytes => sent = bytes;
+        Wheel(120);
+        check("ET28 实时 TUI 仍可收到鼠标滚轮",
+            bubbled == 2 && !card.IsReadingHistory && sent is not null
+            && Encoding.ASCII.GetString(sent).StartsWith("\u001b[<64;", StringComparison.Ordinal));
+    }
+
     private void RunTerminalUsabilityChecks(Action<string,bool> check)
     {
+        CheckTerminalMouseWheel(check);
         RunTerminalCellGeometryChecks(check);
         var screen=new TerminalScreen(20,4);
         for(var i=0;i<12;i++)screen.Feed($"line-{i:D2}\r\n");
@@ -189,6 +235,8 @@ public partial class MainWindow
     private async Task CheckEmbeddedAsync(string report)
     {
         if(!Store.Root.Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Embedded checks require an isolated test root.");
+        CheckTerminalMouseWheel((name, passed) => { if (!passed) throw new IOException(name); });
+        var imeGeometryCases = CheckTerminalImeGeometry();
         var project=Directory.CreateDirectory(Path.Combine(Store.Root,"project")).FullName;
         var node=Commands.FindExe("node.exe")??throw new IOException("Node fixture missing.");
         const string fixture="process.stdin.setEncoding('utf8');for(let i=0;i<90;i++)console.log('history-'+i);console.log('READY');process.stdin.on('data',s=>{console.log('ACK '+s.trim());if(s.includes('quit'))process.exit(0)});setTimeout(()=>process.exit(2),60000)";
@@ -228,10 +276,37 @@ public partial class MainWindow
         await WaitFor(()=>view.Client is not null&&!view.Finished&&view.Card.View.AppliedCount>framesBeforeReconnect&&ScreenText().Contains("READY"),"失效标签未重连");
         if(!ReferenceEquals(originalTab,view.Tab)||embeddedViews.Count!=1)throw new IOException("重连重复创建标签");
         await CheckMixedTerminalNavigationAsync(plan);
+        var liveTop = view.Card.TopLine;
+        var liveText = view.Card.ViewportText;
+        RaiseTerminalWheel(view.Card, 120);
+        await WaitFor(() => view.Card.TopLine < liveTop
+            && view.Card.ViewportText != liveText && view.Card.ViewportText.Contains("history-"), "ET08 滚轮未从宿主读回历史");
+        RaiseTerminalWheel(view.Card, -120);
+        await WaitFor(() => !view.Card.IsReadingHistory, "ET08 滚轮向下未回到最新输出");
         await CheckMalformedTerminalRecoveryAsync(plan);
+
+        view.Card.HandleKeyCommand(Key.F, Key.None, Key.None, ModifierKeys.Control);
+        var terminalRoot = workbenchPanes.Single(pane => pane.Id == id).Root;
+        var searchBox = ReviewFind<TextBox>(terminalRoot).Single();
+        var nextMatch = ReviewFind<Button>(terminalRoot).Single(button => AutomationProperties.GetName(button) == "下一处");
+        var closeSearch = ReviewFind<Button>(terminalRoot).Single(button => AutomationProperties.GetName(button) == "关闭搜索");
+        var searchStatus = ReviewFind<TextBlock>(terminalRoot)
+            .Single(label => AutomationProperties.GetAutomationId(label) == "TerminalSearchStatus");
+        if (!searchBox.IsVisible || nextMatch.IsEnabled) throw new IOException("ET08 搜索栏未打开或允许空查询");
+        var statusBeforeSearch = view.Status.Text;
+        searchBox.Text = "absent-from-fixture";
+        nextMatch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await WaitFor(() => searchStatus.Text == "未找到匹配输出", "ET08 搜索栏未显示无匹配");
+        searchBox.Text = "history-0";
+        if (searchStatus.Text == "未找到匹配输出") throw new IOException("ET08 新查询仍显示旧结果");
         var export = ReadPaneTranscriptAsync(view);
-        view.Card.Find("history-0");
-        await WaitFor(()=>view.Card.IsReadingHistory&&view.Card.ViewportText.Contains("history-0"),"历史搜索未返回已滚出的输出");
+        nextMatch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await WaitFor(() => view.Card.IsReadingHistory && view.Card.ViewportText.Contains("history-0")
+            && searchStatus.Text.StartsWith("找到第 ", StringComparison.Ordinal), "ET08 历史搜索未返回已滚出的输出或显示命中位置");
+        if (view.Status.Text != statusBeforeSearch) throw new IOException("ET08 搜索覆盖了底部终端状态");
+        SaveTerminalScreenshot(report + ".search.png");
+        closeSearch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (searchBox.IsVisible) throw new IOException("ET08 搜索栏未关闭");
         var transcript = (await export).Split(Environment.NewLine, StringSplitOptions.None);
         var expectedLines = Enumerable.Range(0,90).Select(index=>"history-"+index);
         if (!transcript.Where(line=>line.StartsWith("history-",StringComparison.Ordinal)).SequenceEqual(expectedLines) || !transcript.Contains("READY"))
@@ -242,11 +317,8 @@ public partial class MainWindow
         await view.Client!.SendInputAsync(new byte[]{13},default);
         await WaitFor(()=>ScreenText().Contains("ACK 中文 Agent"),"子进程未收到输入");
         await CheckPanePasteAsync(view, ScreenText, WaitFor);
-        UpdateLayout();
-        var dpi=VisualTreeHelper.GetDpi(this);
-        var bitmap=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
-        bitmap.Render(this);var png=new PngBitmapEncoder();png.Frames.Add(BitmapFrame.Create(bitmap));
-        using(var output=File.Create(report+".png"))png.Save(output);
+        var splitSizes = await CheckEmbeddedSplitResizeAsync(plan, view, WaitFor);
+        SaveTerminalScreenshot(report + ".png");
         view.Card.Paste("quit");await view.Client.SendInputAsync(new byte[]{13},default);
         await WaitFor(()=>Store.Read<Receipt>(Store.ReceiptPath(id)) is {Phase:"Finished",ExitCode:0},"子进程未正常结束");
         await WaitFor(()=>view.Card.Applied?.ExitCode==0,"未收到终态画面");
@@ -263,7 +335,55 @@ public partial class MainWindow
         RemoveEmbedded(id);
         for(var i=0;i<100&&EmbeddedHostAlive(marker);i++)await Task.Delay(100);
         if(EmbeddedHostAlive(marker))throw new IOException("关闭已结束视图后宿主未退出");
-        Store.Save(report,new{Passed=true,Attempt=id,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,HistorySearch=true,HistoryCopy=true,PagedTranscript=true,OfflineTranscript=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,Input="ACK 中文 Agent",Exit=0});
+        Store.Save(report,new{Passed=true,Attempt=id,ImeGeometryCases=imeGeometryCases,RestoredScreen=true,ReconnectedExistingTab=true,ManagementNavigation=true,MalformedResizeRecovery=true,WheelRouting=true,HistorySearch=true,SearchFeedback=true,HistoryCopy=true,PagedTranscript=true,OfflineTranscript=true,PostExitHistory=true,PostExitResize=true,HostExitOnDetach=true,SplitSizes=splitSizes,Input="ACK 中文 Agent",Exit=0});
+    }
+
+    private async Task<object> CheckEmbeddedSplitResizeAsync(LaunchItem plan, PaneView view, Func<Func<bool>, string, Task> waitFor)
+    {
+        var client = view.Client;
+        var pane = workbenchPanes.Single(candidate => candidate.Id == plan.Id);
+        var siblingIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        foreach (var id in siblingIds) AttachWorkbenchPane(plan with { Id = id, Name = "布局测试窗格" });
+        workbenchPanes.Remove(pane);
+        workbenchPanes.Insert(1, pane);
+        try
+        {
+            RelayoutWorkbench();
+            FocusWorkbenchPane(pane);
+            await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            bool SizeMatchesCard() => view.Card.Applied is { } frame && view.Card.IsMeasureValid && view.Card.IsArrangeValid
+                && frame.Columns == (int)(view.Card.ActualWidth / view.Card.CurrentCellWidth)
+                && frame.Rows == (int)(view.Card.ActualHeight / view.Card.CurrentCellHeight)
+                && view.Card.ActualWidth < pane.Body.ActualWidth;
+            await waitFor(SizeMatchesCard, "ET08 ConPTY 未收到分屏的行列尺寸");
+            var split = view.Card.Applied!;
+            pane.MaximizeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await waitFor(() => SizeMatchesCard() && view.Card.Applied!.Rows > split.Rows && view.Card.Applied.Columns >= split.Columns,
+                "ET08 ConPTY 放大后未增加可见行数");
+            var expanded = view.Card.Applied!;
+            pane.MaximizeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await waitFor(() => SizeMatchesCard() && view.Card.Applied is { } frame && frame.Rows == split.Rows
+                && frame.Columns == split.Columns, "ET08 ConPTY 未恢复分屏的行列尺寸");
+            if (!ReferenceEquals(client, view.Client)) throw new IOException("ET08 切换窗格大小时终端连接被替换。");
+            return new { split.Columns, split.Rows, ExpandedColumns = expanded.Columns, ExpandedRows = expanded.Rows };
+        }
+        finally
+        {
+            foreach (var id in siblingIds) RemoveEmbedded(id);
+        }
+    }
+
+    private void SaveTerminalScreenshot(string path)
+    {
+        UpdateLayout();
+        var dpi = VisualTreeHelper.GetDpi(this);
+        var bitmap = new RenderTargetBitmap((int)(ActualWidth * dpi.DpiScaleX), (int)(ActualHeight * dpi.DpiScaleY),
+            dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
+        bitmap.Render(this);
+        var png = new PngBitmapEncoder();
+        png.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = File.Create(path);
+        png.Save(output);
     }
     private sealed record StageState(string Stage,Guid Attempt,int AgentPid);
     // 生命周期门：验证普通窗口关闭会停止受管进程并等待账本确认后退出。
@@ -271,6 +391,7 @@ public partial class MainWindow
     {
         if(!Store.Root.Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Lifecycle stages require an isolated test root.");
         if(stage=="reopen")return await RunReopenStageAsync(statePath);
+        if(stage=="drain-four")return await RunFourPaneDrainAsync(statePath);
         var project=Directory.CreateDirectory(Path.Combine(Store.Root,"project")).FullName;
         var node=Commands.FindExe("node.exe")??throw new IOException("Node fixture missing.");
         var markPath=Path.Combine(Store.Root,"drain-marker.txt").Replace('\\','/');

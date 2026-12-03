@@ -12,30 +12,33 @@ public partial class MainWindow
     // 对标 claude-squad / agent-deck 的“已安装即可用”：扫描一次本机 CLI，把结果填进空白且未勾选的槽位。
     // 只改完全空白的默认槽位；有备注、目录、程序配置或远程主机的槽位一律保留。
     private bool addingInstalledAgents;
-    private async Task AddInstalledAgentsAsync(IReadOnlyList<string>? searchDirs = null)
+    private bool CanFillInstalledAgents => CanEditSlots && !addingInstalledAgents;
+
+    private async Task AddInstalledAgentsAsync()
     {
-        if (!CanEditSlots || addingInstalledAgents) return;
+        if (!CanFillInstalledAgents) return;
+        var startedInManagement = showingManagement;
         addingInstalledAgents = true;
-        try { await AddInstalledAgentsCoreAsync(searchDirs); }
-        finally { addingInstalledAgents = false; }
+        InstalledAgentsButton.IsEnabled = false;
+        try { await AddInstalledAgentsCoreAsync(startedInManagement); }
+        finally
+        {
+            addingInstalledAgents = false;
+            InstalledAgentsButton.IsEnabled = CanFillInstalledAgents;
+        }
     }
 
-    private async Task AddInstalledAgentsCoreAsync(IReadOnlyList<string>? searchDirs)
+    private async Task AddInstalledAgentsCoreAsync(bool startedInManagement)
     {
-        var directories = searchDirs ?? Commands.InstallSearchDirs();
         var customs = config.CustomAgents.ToArray();
         var catalog = Agents.Catalog(customs);
-        var installs = await Task.Run(() => catalog
-            .Where(agent => agent.Command.Length > 0)
-            .ToDictionary(agent => agent.Id, agent => Commands.DiscoverAgentInstalls(agent.Id, directories, customs).ToArray()));
-        discoveredInstalls = installs;
-        RefreshAgentChoices();
-        UpdateStartPageQuickBar();
-        var found = catalog.Where(agent => installs.GetValueOrDefault(agent.Id)?.Length > 0).Select(agent => agent.Name).ToArray();
+        await ScanAgentCatalogAsync(catalog, customs);
+        var installs = discoveredInstalls;
+        var found = catalog.Where(agent => HasDiscoveredCommand(agent.Id)).Select(agent => agent.Name).ToArray();
         DiscoveryStatus.Text = found.Length == 0
-            ? "没有找到本机 CLI；可在详情中选择已安装的程序"
+            ? "没有找到可用的本机 CLI 命令；可在详情中选择实际程序"
             : "已找到 " + string.Join("、", found) + " · 补齐时按任务使用频率优先，版本与登录状态未验证";
-        if (found.Length == 0) { ProgressText.Text = "没有找到本机已安装的 Agent 命令。"; return; }
+        if (found.Length == 0) { ProgressText.Text = "没有找到可用的本机 Agent 命令。"; await CheckCommandsAsync(); return; }
 
         var taskCounts = taskBook?.Tasks
             .GroupBy(task => RemoteAgentMaintenance.CatalogId(task.AgentId))
@@ -49,7 +52,7 @@ public partial class MainWindow
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var blankSlots = config.Draft.Slots.Where(IsBlankSlot).ToList();
         var ranked = installs.Keys
-            .Where(id => installs.GetValueOrDefault(id)?.Length > 0)
+            .Where(id => HasDiscoveredCommand(id))
             .OrderByDescending(id => taskCounts.GetValueOrDefault(id))
             .ThenBy(id => config.RecentAgents.IndexOf(id) is var index && index >= 0 ? index : int.MaxValue)
             .ThenBy(id => catalogOrder.GetValueOrDefault(id))
@@ -96,40 +99,32 @@ public partial class MainWindow
             ProgressText.Text = skipped.Count == 0
                 ? "已安装的 Agent 都已在当前配置中。"
                 : "槽位已达上限，未加入：" + string.Join("、", skipped) + "。";
+            await CheckCommandsAsync();
             return;
         }
 
-        var created = new List<Guid>();
+        Guid lastId = default;
         if (!Edit(draft =>
             {
                 foreach (var (slotId, agentId) in targets)
                 {
-                    if (slotId is { } existing)
-                    {
-                        var slot = draft.Slots.Single(item => item.Id == existing);
-                        slot.AgentId = agentId;
-                        slot.Enabled = true;
-                        slot.CustomName = null;
-                    }
-                    else
-                    {
-                        var slot = new Slot { AgentId = agentId, Enabled = true };
-                        draft.Slots.Add(slot);
-                        created.Add(slot.Id);
-                    }
+                    var slot = slotId is { } existing ? draft.Slots.Single(item => item.Id == existing) : new Slot();
+                    slot.AgentId = agentId;
+                    slot.Enabled = true;
+                    if (slotId is null) draft.Slots.Add(slot);
+                    lastId = slot.Id;
                 }
             })) return;
         var names = targets.Select(target => Agents.Get(target.AgentId, customs).Name).ToArray();
-        var message = $"已补齐 {string.Join("、", names)}；只改了空白槽位，其他配置保持不变。";
+        var message = $"已补齐 {string.Join("、", names)}。已有配置未改动；不会自动启动 Agent。";
         if (skipped.Count > 0) message += " 槽位已达上限，未加入：" + string.Join("、", skipped) + "。";
         ProgressText.Text = message;
-        var lastId = targets[^1].SlotId ?? created.LastOrDefault();
-        if (lastId != Guid.Empty && config.Draft.Slots.FirstOrDefault(slot => slot.Id == lastId) is { } selected) SelectNewSlot(selected.Id);
+        if (startedInManagement && showingManagement) SelectNewSlot(lastId);
     }
 
     private static bool IsBlankSlot(Slot slot) =>
-        !slot.Enabled && slot.Directory.Length == 0 && slot.Note.Length == 0
-        && slot.RemoteHostId is null && slot.RemoteDirectory is null && slot.Profiles.Count == 0 && slot.CustomName is null;
+        !slot.Enabled && slot.Directory.Length == 0 && !slot.RequiresDirectory && slot.DirectoryModeOverride is null
+        && slot.Note.Length == 0 && slot.RemoteHostId is null && slot.RemoteDirectory is null && slot.Profiles.Count == 0 && slot.CustomName is null;
     private bool CanEditSlots => !loading && !busy && !readOnly && !closeRequested;
     private bool CanAddSlot => CanEditSlots && config.Draft.Slots.Count < ResourcePolicy.MaxSlots;
     private bool CanEditSlot(Guid id) => CanEditSlots && !SlotIsRunning(id) && config.Draft.Slots.Any(s => s.Id == id);

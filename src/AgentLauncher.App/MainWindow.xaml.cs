@@ -54,9 +54,10 @@ public partial class MainWindow : Window
 #endif
     private Draft? pendingCommandCheck;
     private string validationError="";
-    private Dictionary<string,string[]> discoveredInstalls=[];
+    private Dictionary<string,AgentInstallDiscovery> discoveredInstalls=[];
     private string[] discoveredTerminals=[];
     private bool discovering;
+    private bool discoveryScanFailed;
     private bool applyingSettings;
     private long projectInputRevision;
     private sealed record AgentChoice(string Id,string Name,string Label,Guid? HostId=null)
@@ -106,8 +107,18 @@ public partial class MainWindow : Window
         if(configMissing){readOnly=true;ErrorText.Text="配置文件丢失，检测到 .bak 备份。请核对后使用「恢复备份」；当前不会写入配置。";}
         loading=false;
         if(arguments.Contains("--external-terminal")&&!readOnly&&config.EmbeddedTerminal){config.EmbeddedTerminal=false;QueueSave();await saveTask;}
-        RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();_=GuardAsync(DiscoverCatalogAsync);await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
+        RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();
+        var initialDiscovery=GuardAsync(DiscoverCatalogAsync);
+        await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
 #if INTEGRATION_TESTS
+        if(arguments is ["--installed-agents-check",var discoveryFolder]&&!uiChecksStarted)
+        {
+            uiChecksStarted=true;
+            await initialDiscovery;
+            try{await RunInstalledAgentsOnlyAsync(discoveryFolder);}
+            catch(Exception e)when(e is not OutOfMemoryException){Store.Save(System.IO.Path.Combine(discoveryFolder,"discovery-exception.json"),new{Error=e.ToString()});Application.Current.Shutdown(1);}
+            return;
+        }
         if(arguments is ["--design-check",var designFolder])
         {
             try{await RunDesignChecksOnlyAsync(designFolder);}
@@ -302,7 +313,7 @@ public partial class MainWindow : Window
             if(selectedSlot is {} shown)DetailTitle.Text=$"{slots.IndexOf(shown)+1:00} · {shown.DisplayName}";else DetailTitle.Text="要一起启动的 Agent";
             RailSlots.Children.Clear();railLabels.Clear();railNames.Clear();railDots.Clear();railSources.Clear();
             for(var i=0;i<slots.Count;i++)AddRailSlot(slots[i],i+1);
-            AddButton.IsEnabled=CanAddSlot;InstalledAgentsButton.IsEnabled=CanEditSlots;
+            AddButton.IsEnabled=CanAddSlot;InstalledAgentsButton.IsEnabled=CanFillInstalledAgents;
             var active=config.Draft.Slots.Where(s=>s.Enabled).ToArray();
             RenderMultipanePreview(active);Layout.IsEnabled=active.Length==2;
             PaneCount.Text=$"{active.Length} 个窗格";ArrangePanels();
@@ -378,16 +389,11 @@ public partial class MainWindow : Window
         return catalog
             .OrderBy(a =>
             {
-                var ready = discoveredInstalls.GetValueOrDefault(a.Id)?.Length > 0 || Agents.IsCustomId(a.Id);
+                var ready = HasDiscoveredCommand(a.Id);
                 return ready && config.RecentAgents.Contains(a.Id) ? 0 : ready ? 1 : config.RecentAgents.Contains(a.Id) ? 2 : 3;
             })
             .ThenBy(a => config.RecentAgents.Contains(a.Id) ? config.RecentAgents.IndexOf(a.Id) : int.MaxValue)
-            .Select(a => new AgentChoice(
-                a.Id,
-                a.Name,
-                a.Name + (discoveredInstalls.TryGetValue(a.Id, out var paths)
-                    ? (paths.Length > 0 ? " · 找到命令" : " · 未找到")
-                    : Agents.IsCustomId(a.Id) ? " · 自定义" : "")))
+            .Select(a => new AgentChoice(a.Id, a.Name, a.Name + AgentDiscoverySuffix(a.Id)))
             .ToArray();
     }
     private AgentChoice[] ChoicesForSlot(Slot slot)
@@ -478,7 +484,7 @@ public partial class MainWindow : Window
         dot.SetResourceReference(Ellipse.FillProperty,!slot.Enabled?"StatusOff":missing?"StatusBad":"StatusOk");
     }
     // Remote metadata is retained for history but never presented as a launch destination.
-    private static string AgentColorKey(string agentId)=>agentId switch{"codex"=>"AgentCodex","omp"=>"AgentOmp",_=>"Accent"};
+    private static string AgentColorKey(string agentId)=>agentId switch{"codex"=>"AgentCodex","omp"=>"AgentOmp","pi"=>"AgentPi","kimi"=>"AgentKimi","qoder" or "qodercli"=>"AgentQoder",_=>"Muted"};
     private void SetAgentColorReference(FrameworkElement element,DependencyProperty property,string agentId){var key=AgentColorKey(agentId);element.SetResourceReference(property,TryFindResource(key)!=null?key:"Accent");}
     private TextBlock CreateSourceBadge(Slot slot)
     {
@@ -511,27 +517,50 @@ public partial class MainWindow : Window
         }
         private MainWindow Owner=>Window.GetWindow(this) as MainWindow ?? throw new InvalidOperationException();
     }
+    private IReadOnlyList<string> DiscoveredPaths(string agentId) => discoveredInstalls.GetValueOrDefault(agentId)?.UsablePaths ?? [];
+    private bool HasDiscoveredCommand(string agentId) => DiscoveredPaths(agentId).Count > 0;
+
+    private string AgentDiscoverySuffix(string agentId) => discoveredInstalls.GetValueOrDefault(agentId) switch
+    {
+        { UsablePaths.Count: > 0 } => " · 找到命令",
+        { Rejection: not null } => " · 命令不可用",
+        not null => " · 未找到命令",
+        _ => Agents.IsCustomId(agentId) ? " · 自定义" : ""
+    };
+
+    private async Task ScanAgentCatalogAsync(IReadOnlyList<AgentDefinition> catalog, IReadOnlyList<CustomAgentTemplate> customs)
+    {
+        discoveredInstalls = await Task.Run(() =>
+        {
+            var directories = Commands.InstallSearchDirs();
+            return catalog.Where(agent => agent.Command.Length > 0)
+                .ToDictionary(agent => agent.Id, agent => Commands.InspectAgentInstalls(agent.Id, directories, customs));
+        });
+        discoveryScanFailed = false;
+        commandLabelCache.Clear();
+        RefreshAgentChoices();
+        UpdateStartPageQuickBar();
+        RenderAgentChips();
+    }
+
     private async void DiscoverClick(object sender,RoutedEventArgs e)=>await GuardAsync(DiscoverCatalogAsync);
     private async Task DiscoverCatalogAsync()
     {
         if(discovering)return;discovering=true;DiscoverButton.IsEnabled=false;DiscoveryStatus.Text="正在查找 PATH 与常见安装目录，不会启动 CLI…";
-        commandLabelCache.Clear();
+        UpdateDiscoveryFeedback();
         try
         {
             var customs=config.CustomAgents.ToArray();
             var catalog=Agents.Catalog(customs);
-            discoveredInstalls=await Task.Run(()=>{var directories=Commands.InstallSearchDirs();return catalog.Where(a=>a.Command.Length>0).ToDictionary(a=>a.Id,a=>Commands.DiscoverAgentInstalls(a.Id,directories,customs).ToArray());});
-            var found=catalog.Where(a=>discoveredInstalls.GetValueOrDefault(a.Id)?.Length>0).Select(a=>a.Name).ToArray();
-            DiscoveryStatus.Text=found.Length==0?"没有找到本机 CLI；可在详情中选择已安装的程序":"已找到 "+string.Join("、",found)+" · 选中后随终端自动加载，版本与登录状态未验证";
-            RefreshAgentChoices();
-            UpdateStartPageQuickBar();
-            RenderAgentChips();
+            await ScanAgentCatalogAsync(catalog,customs);
+            var found=catalog.Where(agent=>HasDiscoveredCommand(agent.Id)).Select(agent=>agent.Name).ToArray();
+            DiscoveryStatus.Text=found.Length==0?"没有找到可用的本机 CLI 命令；可在详情中选择实际程序":"已找到 "+string.Join("、",found)+" · 版本与登录状态未验证";
             try{discoveredTerminals=await Task.Run(()=>TerminalDiscovery.Installs().ToArray());}
             catch(Exception ex)when(ex is not OutOfMemoryException){DiscoveryStatus.Text+="；Terminal 查询未完成："+ex.Message;}
             await CheckCommandsAsync();
         }
-        catch(Exception ex)when(ex is not OutOfMemoryException){DiscoveryStatus.Text="查找未完成："+ex.Message;}
-        finally{discovering=false;DiscoverButton.IsEnabled=!busy;}
+        catch(Exception ex)when(ex is not OutOfMemoryException){discoveryScanFailed=true;DiscoveryStatus.Text="查找未完成："+ex.Message;}
+        finally{discovering=false;DiscoverButton.IsEnabled=!busy;UpdateDiscoveryFeedback();}
     }
     private Task CheckCommandsAsync()
     {
@@ -823,7 +852,7 @@ public partial class MainWindow : Window
     {
         ProjectPath.IsEnabled=!locked;Recent.IsEnabled=!locked;Templates.IsEnabled=!locked;AgentSearch.IsEnabled=!locked;SlotList.IsEnabled=!locked;DirectoryMode.IsEnabled=!locked;
         foreach(var toggle in FindLogical(RailSlots).OfType<CheckBox>()){var slot=toggle.Tag is Guid id?config.Draft.Slots.FirstOrDefault(s=>s.Id==id):null;toggle.IsEnabled=!locked&&CanEditSlots&&slot!=null&&Agents.IsSupported(slot.AgentId,config.CustomAgents);}
-        ChooseProjectButton.IsEnabled=!locked;AgentChipPanel.IsEnabled=!locked;SaveTemplateButton.IsEnabled=!locked;DiscoverButton.IsEnabled=!locked&&!discovering;AddButton.IsEnabled=!locked&&CanAddSlot;InstalledAgentsButton.IsEnabled=!locked&&CanEditSlots;Layout.IsEnabled=!locked&&!config.EmbeddedTerminal&&config.Draft.Slots.Count(s=>s.Enabled)==2;
+        ChooseProjectButton.IsEnabled=!locked;AgentChipPanel.IsEnabled=!locked;SaveTemplateButton.IsEnabled=!locked;DiscoverButton.IsEnabled=!locked&&!discovering;AddButton.IsEnabled=!locked&&CanAddSlot;InstalledAgentsButton.IsEnabled=!locked&&CanFillInstalledAgents;Layout.IsEnabled=!locked&&!config.EmbeddedTerminal&&config.Draft.Slots.Count(s=>s.Enabled)==2;
         if(TerminalModePill is not null)TerminalModePill.IsEnabled=!locked&&!readOnly;
         if(CustomAgentTemplatesButton is not null)CustomAgentTemplatesButton.IsEnabled=!locked&&!readOnly;
         // A monitor refresh can rebuild rows while busy. Refresh their own enabled state when the launch lock changes.
@@ -1064,7 +1093,7 @@ public partial class MainWindow : Window
             var revision=config.Draft.Revision;var profile=slot.Current;
             using var probeCancellation=new CancellationTokenSource();
             IReadOnlyList<ArgumentPreset> presets=[];var probedPath="";string[] probedArguments=[];var probing=false;Task probeTask=Task.CompletedTask;
-            var discovered=(discoveredInstalls.GetValueOrDefault(slot.AgentId)??[]).Concat(config.Draft.Slots.Where(s=>!IsRemoteSlot(s)).Select(s=>s.Profiles.GetValueOrDefault(slot.AgentId)?.Executable??"")).Append(profile.Executable).Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            var discovered=DiscoveredPaths(slot.AgentId).Concat(config.Draft.Slots.Where(s=>!IsRemoteSlot(s)).Select(s=>s.Profiles.GetValueOrDefault(slot.AgentId)?.Executable??"")).Append(profile.Executable).Where(p=>!string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var fields=new List<(string Key,string Label,string Value,bool Multiline)>();
             fields.Add(("name","分工名称（留空使用 Agent 名称）",slot.CustomName??"",false));
             fields.AddRange([("exe","程序路径（留空自动查找）",profile.Executable,false),("args","启动参数","",false),("cwd","覆盖工作目录（留空继承项目）",slot.Directory,false),("note","分工备注（不会自动发给 Agent）",slot.Note,true)]);
@@ -1136,27 +1165,7 @@ public partial class MainWindow : Window
                 : "自定义 Agent";
             CustomAgentTemplatesButton.IsEnabled = !readOnly && !busy;
         }
-        if (EnvironmentSummaryText is not null)
-        {
-            if (discoveredInstalls.Count == 0 && !discovering)
-            {
-                EnvironmentSummaryText.Text = "自动识别本机 CLI";
-                EnvironmentSummaryText.ToolTip = null;
-            }
-            else if (discoveredInstalls.Count > 0)
-            {
-                var found = Agents.Catalog(config.CustomAgents)
-                    .Where(a => discoveredInstalls.GetValueOrDefault(a.Id)?.Length > 0 || Agents.IsCustomId(a.Id))
-                    .Select(a => a.Name)
-                    .ToArray();
-                EnvironmentSummaryText.Text = found.Length == 0
-                    ? "未在常见位置找到 CLI · 可添加自定义 Agent"
-                    : found.Length <= 5
-                        ? "已就绪：" + string.Join("、", found)
-                        : $"已就绪：{string.Join("、", found.Take(5))} 等 {found.Length} 款";
-                EnvironmentSummaryText.ToolTip = found.Length == 0 ? null : "已检测到：" + string.Join("、", found);
-            }
-        }
+        UpdateDiscoveryFeedback();
     }
 
     private void TerminalModePillClick(object sender, RoutedEventArgs e) => ToggleTerminalModePill();
