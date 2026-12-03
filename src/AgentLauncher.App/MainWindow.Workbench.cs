@@ -294,12 +294,17 @@ public partial class MainWindow
         var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
         var titleDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 6, 0) };
+        var agentStripe = new Border { Width = 3, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 6, 0, 6) };
+        AutomationProperties.SetAutomationId(agentStripe, "TerminalAgentColor");
+        SetAgentColorReference(agentStripe, Border.BackgroundProperty, plan.AgentId ?? "");
+        DockPanel.SetDock(agentStripe, Dock.Left);
         DockPanel.SetDock(statusDot, Dock.Left);
         DockPanel.SetDock(stopButton, Dock.Right);
         DockPanel.SetDock(menuButton, Dock.Right);
         DockPanel.SetDock(maximizeButton, Dock.Right);
         DockPanel.SetDock(attentionBadge, Dock.Right);
         DockPanel.SetDock(placeText, Dock.Right);
+        titleDock.Children.Add(agentStripe);
         titleDock.Children.Add(statusDot);
         titleDock.Children.Add(stopButton);
         titleDock.Children.Add(menuButton);

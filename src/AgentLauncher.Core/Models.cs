@@ -168,6 +168,7 @@ public sealed class Configuration
     public string WorktreeDirectory { get; set; } = "";
     public bool MinimizeAfterLaunch { get; set; }
     public string Theme { get; set; } = "dark";
+    public string TerminalTheme { get; set; } = "slate";
     public int TextScalePercent { get; set; } = 100;
     public List<string> RecentProjects { get; set; } = [];
     public List<string> RecentAgents { get; set; } = [];

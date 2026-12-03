@@ -432,6 +432,7 @@ public partial class MainWindow
         await RunTaskUsabilityChecksAsync(Check);
         await RunTaskDailyFixChecksAsync(Check);
         RunTerminalUsabilityChecks(Check);
+        RunTerminalThemeChecks(Check, folder);
         RunDailyUsabilityChecks(Check);
         await RunChangeWorkspaceArchiveChecksAsync(Check);
         await RunConfigurationFormFailureChecksAsync(Check);

@@ -48,7 +48,24 @@ public partial class MainWindow
             await ExerciseForm("rename",()=>RenameSlot(slotId),form=>form.SetValue("name","取消的名称"),value=>value.Draft.Slots[0].CustomName=="原名称");
             check("UX17 failed slot edit restores scale preset edit tracking",!presetEditedSlots.Contains(slotId));
             var originalTheme=config.Theme;
-            await ExerciseForm("settings",()=>SettingsClick(this,new RoutedEventArgs()),form=>form.SetValue("theme",originalTheme=="dark"?"light":"dark"),value=>value.Theme==originalTheme);
+            var originalTerminalTheme=config.TerminalTheme;
+            await ExerciseForm("settings",()=>SettingsClick(this,new RoutedEventArgs()),form=>{form.SetValue("theme",originalTheme=="dark"?"light":"dark");form.SetValue("terminalTheme","light");},value=>value.Theme==originalTheme&&value.TerminalTheme==originalTerminalTheme);
+            var saveTheme=Dispatcher.InvokeAsync(async()=>
+            {
+                var form=OwnedWindows.OfType<FormWindow>().Single();
+                try
+                {
+                    form.SetValue("terminalTheme","light");
+                    FindLogical(form).OfType<Button>().Single(button=>button.IsDefault).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    for(var i=0;i<150&&form.IsVisible&&form.ApplyError.Length==0;i++)await Task.Delay(20);
+                    var saved=Store.Read<Configuration>(configPath)!;
+                    check("ET39 设置保存终端配色并保持应用主题",!form.IsVisible&&form.ApplyError.Length==0&&config.TerminalTheme=="light"&&saved.TerminalTheme=="light"&&saved.Theme==originalTheme);
+                }
+                finally{if(form.IsVisible)form.Close();}
+            });
+            SettingsClick(this,new RoutedEventArgs());await saveTheme.Task.Unwrap();
+            var reopened=CreateSettingsDialog();
+            try{check("ET39 再次打开设置恢复已保存的终端配色",reopened.ReadValue("terminalTheme")=="light");}finally{reopened.Close();}
             await ExerciseForm("template",()=>SaveTemplateClick(this,new RoutedEventArgs()),form=>form.SetValue("name","取消的组合"),value=>!value.Templates.ContainsKey("取消的组合"));
 
             check("R42 local form saves preserve legacy remote host records",System.Text.Json.JsonSerializer.Serialize(Store.Read<Configuration>(configPath)!.RemoteHosts.Single(),Store.Json)==System.Text.Json.JsonSerializer.Serialize(host,Store.Json));

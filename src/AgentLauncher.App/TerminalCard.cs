@@ -24,27 +24,20 @@ public sealed class TerminalCard : FrameworkElement
     public double CurrentCellWidth => ZoomPercent == 100 ? CellWidth : Math.Max(5.0, Math.Round(CellWidth * ZoomPercent / 100.0, 1));
     public double CurrentCellHeight => ZoomPercent == 100 ? CellHeight : Math.Max(12.0, Math.Round(CellHeight * ZoomPercent / 100.0, 1));
 
-    // SGR 30-37 / 90-97 的 16 色；索引 1 是红色。画格子只用这张表或扩展色缓存，不画整行纯文本。
-    private static readonly Brush[] Palette =
-    [
-        Frozen(0x1E, 0x1E, 0x1E), Frozen(0xCD, 0x31, 0x31), Frozen(0x0D, 0xBC, 0x79), Frozen(0xE5, 0xE5, 0x10),
-        Frozen(0x24, 0x72, 0xC8), Frozen(0xBC, 0x3F, 0xBC), Frozen(0x11, 0xA8, 0xCD), Frozen(0xE5, 0xE5, 0xE5),
-        Frozen(0x66, 0x66, 0x66), Frozen(0xF1, 0x4C, 0x4C), Frozen(0x23, 0xD1, 0x8B), Frozen(0xF5, 0xF5, 0x43),
-        Frozen(0x3B, 0x8E, 0xEA), Frozen(0xD6, 0x70, 0xD6), Frozen(0x29, 0xB8, 0xDB), Frozen(0xFF, 0xFF, 0xFF)
-    ];
+    private static readonly Brush[] DefaultPalette = CreatePalette(TerminalThemes.Slate);
+    private Brush[] palette = DefaultPalette;
+    private TerminalPalette theme = TerminalThemes.Slate;
 
     private static readonly FontFamily MonoFamily = new("Cascadia Mono, Consolas, Courier New");
     private static readonly Typeface Regular = new(MonoFamily, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface BoldFace = new(MonoFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     private static readonly Typeface ItalicFace = new(MonoFamily, FontStyles.Italic, FontWeights.Normal, FontStretches.Normal);
     private static readonly Typeface BoldItalicFace = new(MonoFamily, FontStyles.Italic, FontWeights.Bold, FontStretches.Normal);
-    private static readonly Brush CursorBrush = Frozen(0xE5, 0xE5, 0xE5);
-    private static readonly Brush DefaultBackground = Frozen(0x12, 0x12, 0x12);
-    private static readonly Brush MatchHighlightBrush = FrozenArgb(80, 255, 210, 40);
-    private static readonly Brush SelectionHighlightBrush = FrozenArgb(110, 70, 130, 220);
-    private static readonly Brush HoveredUrlBrush = Frozen(0x4F, 0xA3, 0xFF);
-    private static readonly Brush ImeSurfaceBrush = Frozen(0x26, 0x2B, 0x36);
-    private static readonly Brush ImeUnderlineBrush = Frozen(0x6C, 0xB6, 0xFF);
+    private Brush cursorBrush = FromRgb(TerminalThemes.Slate.Cursor);
+    private Brush matchHighlightBrush = FromRgb(TerminalThemes.Slate.Search, 80);
+    private Brush selectionHighlightBrush = FromRgb(TerminalThemes.Slate.Selection, 110);
+    private Brush hoveredUrlBrush = FromRgb(TerminalThemes.Slate.Link);
+    private Brush imeSurfaceBrush = FromRgb(TerminalThemes.Slate.ImeSurface);
 
     private const int MaximumCachedGlyphs = 2048;
     private const int MaximumCachedBrushes = 512;
@@ -119,17 +112,46 @@ public sealed class TerminalCard : FrameworkElement
         AllowDrop = true;
         ClipToBounds = true;
         Cursor = Cursors.IBeam;
-        Background = DefaultBackground;
         InputMethod.SetIsInputMethodEnabled(this, true);
         TextCompositionManager.AddPreviewTextInputStartHandler(this, OnPreviewTextInputStart);
         TextCompositionManager.AddPreviewTextInputUpdateHandler(this, OnPreviewTextInputUpdate);
     }
 
-    public Brush Background { get; set; }
+    public static readonly DependencyProperty BackgroundProperty = DependencyProperty.Register(nameof(Background), typeof(Brush), typeof(TerminalCard),
+        new FrameworkPropertyMetadata(FromRgb(TerminalThemes.Slate.Background), FrameworkPropertyMetadataOptions.AffectsRender));
+    public Brush Background { get => (Brush)GetValue(BackgroundProperty); set => SetValue(BackgroundProperty, value); }
+    public static readonly DependencyProperty ForegroundProperty = DependencyProperty.Register(nameof(Foreground), typeof(Brush), typeof(TerminalCard),
+        new FrameworkPropertyMetadata(DefaultPalette[7], FrameworkPropertyMetadataOptions.AffectsRender));
+    public Brush Foreground { get => (Brush)GetValue(ForegroundProperty); private set => SetValue(ForegroundProperty, value); }
+    public string ThemeId => theme.Id;
 
-    public static Brush BrushFor(byte foreground) => Palette[foreground & 0xF];
+    public static Brush BrushFor(byte foreground) => DefaultPalette[foreground & 0xF];
 
-    public static Brush ColorOf(int foreground) => Palette[foreground & 0xF];
+    public static Brush ColorOf(int foreground) => DefaultPalette[foreground & 0xF];
+
+    public void SetTheme(string? id)
+    {
+        var next = TerminalThemes.Get(id);
+        if (ReferenceEquals(theme, next)) return;
+        theme = next;
+        palette = ReferenceEquals(next, TerminalThemes.Slate) ? DefaultPalette : CreatePalette(next);
+        Background = FromRgb(next.Background);
+        Foreground = palette[7];
+        cursorBrush = FromRgb(next.Cursor);
+        matchHighlightBrush = FromRgb(next.Search, 80);
+        selectionHighlightBrush = FromRgb(next.Selection, 110);
+        hoveredUrlBrush = FromRgb(next.Link);
+        imeSurfaceBrush = FromRgb(next.ImeSurface);
+        glyphs.Clear(); rgbBrushes.Clear();
+        InvalidateVisual();
+    }
+
+    private static Brush[] CreatePalette(TerminalPalette theme) => Enumerable.Range(0, 16).Select(index => FromRgb(theme.Ansi(index))).ToArray();
+    private static Brush FromRgb(uint color, byte alpha = 255)
+    {
+        var (r, g, b) = TerminalPalette.Rgb(color);
+        return FrozenArgb(alpha, r, g, b);
+    }
 
     public static Key ResolveEffectiveKey(Key key, Key imeProcessedKey, Key systemKey) =>
         key == Key.ImeProcessed && imeProcessedKey != Key.None ? imeProcessedKey :
@@ -261,11 +283,11 @@ public sealed class TerminalCard : FrameworkElement
     private (Brush Foreground, Brush? Background) ResolveCellBrushes(TerminalCell cell)
     {
         if (!cell.HasExtendedAttributes)
-            return (Palette[cell.Foreground & 0xF], cell.Background != 0 ? Palette[cell.Background & 0xF] : null);
+            return (palette[cell.Foreground & 0xF], cell.Background != 0 ? palette[cell.Background & 0xF] : null);
 
         var explicitBg = cell.BackgroundColor != 0 || cell.Background != 0 || cell.HasStyle(TerminalStyle.ExplicitBackground);
-        var (fR, fG, fB) = TerminalColor.Resolve(cell.ForegroundColor, cell.Foreground, isBackground: false);
-        var (bR, bG, bB) = TerminalColor.Resolve(cell.BackgroundColor, cell.Background, isBackground: true, explicitBackground: explicitBg);
+        var (fR, fG, fB) = theme.Resolve(cell.ForegroundColor, cell.Foreground, isBackground: false);
+        var (bR, bG, bB) = theme.Resolve(cell.BackgroundColor, cell.Background, isBackground: true, explicitBackground: explicitBg);
         var inverse = cell.HasStyle(TerminalStyle.Inverse);
         if (inverse)
         {
@@ -275,12 +297,12 @@ public sealed class TerminalCard : FrameworkElement
         var dim = cell.HasStyle(TerminalStyle.Dim);
         if (dim)
         {
-            fR = (byte)(fR * 3 / 5);
-            fG = (byte)(fG * 3 / 5);
-            fB = (byte)(fB * 3 / 5);
+            fR = (byte)((fR * 3 + bR * 2) / 5);
+            fG = (byte)((fG * 3 + bG * 2) / 5);
+            fB = (byte)((fB * 3 + bB * 2) / 5);
         }
-        var fg = !inverse && !dim && cell.ForegroundColor == 0 ? Palette[cell.Foreground & 0xF] : GetRgbBrush(fR, fG, fB);
-        var bg = !explicitBg ? null : !inverse && cell.BackgroundColor == 0 ? Palette[cell.Background & 0xF] : GetRgbBrush(bR, bG, bB);
+        var fg = !inverse && !dim && cell.ForegroundColor == 0 ? palette[cell.Foreground & 0xF] : GetRgbBrush(fR, fG, fB);
+        var bg = !explicitBg ? null : !inverse && cell.BackgroundColor == 0 ? palette[cell.Background & 0xF] : GetRgbBrush(bR, bG, bB);
         return (fg, bg);
     }
 
@@ -375,13 +397,13 @@ public sealed class TerminalCard : FrameworkElement
                 var left = Math.Max(urlStart, row * columns) - row * columns;
                 var right = Math.Min(urlEnd, (row + 1) * columns) - row * columns;
                 if (right > left)
-                    drawing.DrawRectangle(HoveredUrlBrush, null, new Rect(left * cw, row * ch + ch - 2, (right - left) * cw, 1.4));
+                    drawing.DrawRectangle(hoveredUrlBrush, null, new Rect(left * cw, row * ch + ch - 2, (right - left) * cw, 1.4));
             }
         }
         if (page is { MatchLine: >= 0, MatchColumn: >= 0 } match)
         {
             var row = match.MatchLine - match.TopLine;
-            if (row >= 0 && row < rows) drawing.DrawRectangle(MatchHighlightBrush, null,
+            if (row >= 0 && row < rows) drawing.DrawRectangle(matchHighlightBrush, null,
                 new Rect(match.MatchColumn * cw, row * ch, Math.Min(match.MatchLength, columns - Math.Min(columns, match.MatchColumn)) * cw, ch));
         }
         if (HasSelection)
@@ -390,23 +412,24 @@ public sealed class TerminalCard : FrameworkElement
             for (var row = start / columns; row <= (end - 1) / columns; row++)
             {
                 var left = Math.Max(start, row * columns) - row * columns; var right = Math.Min(end, (row + 1) * columns) - row * columns;
-                drawing.DrawRectangle(SelectionHighlightBrush, null, new Rect(left * cw, row * ch, (right - left) * cw, ch));
+                drawing.DrawRectangle(selectionHighlightBrush, null, new Rect(left * cw, row * ch, (right - left) * cw, ch));
             }
         }
         if (snapshot.CursorVisible && !IsReadingHistory && selectedCells is null)
         {
             var cursor = new Rect(snapshot.CursorColumn * cw, snapshot.CursorRow * ch, cw, ch);
-            drawing.DrawRectangle(null, new Pen(CursorBrush, 1), cursor);
+            if (IsKeyboardFocused) drawing.DrawRectangle(cursorBrush, null, new Rect(cursor.X, cursor.Y + ch - 2, cw, 2));
+            else drawing.DrawRectangle(null, new Pen(cursorBrush, 1), cursor);
         }
         if (!string.IsNullOrEmpty(imeCompositionText) && !IsReadingHistory)
         {
-            var formatted = new FormattedText(imeCompositionText, culture, FlowDirection.LeftToRight, Regular, fs, Palette[15], pixelsPerDip);
+            var formatted = new FormattedText(imeCompositionText, culture, FlowDirection.LeftToRight, Regular, fs, palette[7], pixelsPerDip);
             var x = Math.Clamp(snapshot.CursorColumn * cw, 0, Math.Max(0, width - formatted.Width - 4));
             var y = Math.Clamp(snapshot.CursorRow * ch, 0, Math.Max(0, height - ch));
             var boxWidth = Math.Max(cw, formatted.Width + 4);
-            drawing.DrawRectangle(ImeSurfaceBrush, null, new Rect(x, y, boxWidth, ch));
+            drawing.DrawRectangle(imeSurfaceBrush, null, new Rect(x, y, boxWidth, ch));
             drawing.DrawText(formatted, new Point(x + 2, y));
-            drawing.DrawRectangle(ImeUnderlineBrush, null, new Rect(x, y + ch - 2, boxWidth, 1.5));
+            drawing.DrawRectangle(cursorBrush, null, new Rect(x, y + ch - 2, boxWidth, 1.5));
         }
     }
 
@@ -509,6 +532,7 @@ public sealed class TerminalCard : FrameworkElement
     protected override void OnGotKeyboardFocus(KeyboardFocusChangedEventArgs e)
     {
         base.OnGotKeyboardFocus(e);
+        InvalidateVisual();
         LayoutUpdated += OnImeLayoutUpdated;
         UpdateImeWindowPosition(force: true);
     }
