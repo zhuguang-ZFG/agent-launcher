@@ -41,7 +41,7 @@ function fixture(unicodeDirectories = false) {
     mkdirSync(join(workspace, 'scripts'), { recursive: true });
     mkdirSync(join(workspace, 'artifacts'));
     const desktop = join(root, unicodeDirectories ? 'desktop 中文 🚀' : 'desktop'); mkdirSync(desktop);
-    for (const file of ['use-validated-preview.ps1', 'launch-current.ps1', 'launch-preview.ps1', 'windows-shortcut.ps1']) {
+    for (const file of ['use-validated-preview.ps1', 'launch-current.ps1', 'launch-preview.ps1', 'preview-selection.ps1', 'windows-shortcut.ps1']) {
         const source = join(repo, 'scripts', file);
         if (existsSync(source)) copyFileSync(source, join(workspace, 'scripts', file));
     }
@@ -118,10 +118,10 @@ test('R17 an already-correct locked desktop entry stays byte-identical while sha
     const originalSelection = readFileSync(f.selection);
     const desktopFiles = readdirSync(f.desktop).sort();
     const lockedActivation = join(f.root, 'locked-activation.ps1');
-    writeFileSync(lockedActivation, `param([string]$Shortcut,[string]$Select,[string]$Package,[string]$Desktop)
+    writeFileSync(lockedActivation, `param([string]$Shortcut,[string]$Select,[string]$Package,[string]$Desktop,[switch]$ReplaceShortcut)
 $ErrorActionPreference='Stop'
 $locked=[IO.File]::Open($Shortcut,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-try { & $Select -PackageDirectory $Package -DesktopDirectory $Desktop } finally { $locked.Dispose() }
+try { & $Select -PackageDirectory $Package -DesktopDirectory $Desktop -ReplaceShortcut:$ReplaceShortcut } finally { $locked.Dispose() }
 `);
     result = ps(lockedActivation, [shortcut, f.select, second, f.desktop]);
     assert.equal(result.status, 0, result.stderr);
@@ -145,6 +145,14 @@ try { & $Select -PackageDirectory $Package -DesktopDirectory $Desktop } finally 
     assert.equal(link.Arguments, '');
     const checked = ps(f.launch, ['-CheckOnly']);
     assert.equal(checked.status, 0, checked.stderr);
+
+    const beforeFailure = readFileSync(f.selection);
+    const forced = ps(lockedActivation, [shortcut, f.select, first, f.desktop, '-ReplaceShortcut']);
+    assert.notEqual(forced.status, 0, 'a locked shortcut cannot be replaced');
+    assert.deepEqual(readFileSync(shortcut), originalShortcut);
+    assert.deepEqual(readFileSync(f.selection), beforeFailure);
+    const afterFailure = ps(f.launch, ['-CheckOnly']);
+    assert.equal(afterFailure.status, 0, 'failed replacement blocked the working launcher: ' + afterFailure.stderr);
 });
 
 test('R17 mismatched shortcut target arguments or working directory still use the full activation transaction', () => {
@@ -244,6 +252,68 @@ test('R17 check-only leaves both selection and desktop untouched', () => {
     assert.equal(existsSync(join(f.desktop, '多 Agent 启动器.lnk')), false);
 });
 
+test('R17 default desktop repair recreates a missing shortcut for the pinned release', () => {
+    const f = fixture(); f.makePackage('preview'); const selected = f.makePackage('workbench');
+    const install = ps(f.select, ['-PackageDirectory', selected, '-DesktopDirectory', f.desktop]);
+    assert.equal(install.status, 0, install.stderr);
+    const before = readFileSync(f.selection);
+    const newDesktop = join(f.root, 'new desktop'); mkdirSync(newDesktop);
+    const repair = ps(f.select, ['-DesktopDirectory', newDesktop]);
+    assert.equal(repair.status, 0, repair.stderr);
+    assert.equal(JSON.parse(readFileSync(f.selection, 'utf8')).PackageDirectory, selected, 'desktop repair switched releases');
+    assert.deepEqual(readFileSync(f.selection), before, 'desktop repair rewrote the pinned selection');
+    const read = ps(f.readLink, [join(newDesktop, '多 Agent 启动器.lnk')]);
+    assert.equal(read.status, 0, read.stderr);
+    assert.equal(JSON.parse(read.stdout).Icon.toLowerCase(), join(selected, 'AgentLauncher.App.exe').toLowerCase());
+    assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
+});
+
+test('R17 default desktop repair rejects a changed manifest or corrupt selection even with a valid fallback', () => {
+    const f = fixture(); const fallback = f.makePackage('preview'); const selected = f.makePackage('workbench');
+    const manifest = join(selected, 'distribution.json');
+    const pin = JSON.stringify({ SchemaVersion: 1, PackageDirectory: selected, ManifestSha256: sha(readFileSync(manifest)) });
+    writeFileSync(manifest, readFileSync(manifest, 'utf8') + '\n');
+    for (const record of [pin, '{broken']) {
+        writeFileSync(f.selection, record);
+        for (const args of [['-CheckOnly'], []]) {
+            const result = ps(f.select, ['-DesktopDirectory', f.desktop, ...args]);
+            assert.notEqual(result.status, 0, 'invalid pinned release was accepted');
+            assert.equal(readFileSync(f.selection, 'utf8'), record);
+            assert.deepEqual(readdirSync(f.desktop), []);
+        }
+    }
+    const explicit = ps(f.select, ['-PackageDirectory', fallback, '-DesktopDirectory', f.desktop]);
+    assert.equal(explicit.status, 0, explicit.stderr);
+    assert.equal(JSON.parse(readFileSync(f.selection, 'utf8')).PackageDirectory, fallback);
+});
+
+test('R17 default desktop activation uses preview on first install', () => {
+    const f = fixture(); const fallback = f.makePackage('preview');
+    const checked = ps(f.select, ['-DesktopDirectory', f.desktop, '-CheckOnly']);
+    assert.equal(checked.status, 0, checked.stderr);
+    assert.deepEqual(readdirSync(join(f.workspace, 'artifacts')), ['preview']);
+    const installed = ps(f.select, ['-DesktopDirectory', f.desktop]);
+    assert.equal(installed.status, 0, installed.stderr);
+    assert.equal(JSON.parse(readFileSync(f.selection, 'utf8')).PackageDirectory, fallback);
+    assert.ok(existsSync(join(f.desktop, '多 Agent 启动器.lnk')));
+});
+
+test('R17 default desktop repair preserves a legacy interrupted transaction until a package is supplied', () => {
+    const f = fixture(); const fallback = f.makePackage('preview');
+    const pending = join(f.workspace, 'artifacts/current-preview.pending.json');
+    const record = JSON.stringify({ SchemaVersion: 1, ShortcutPath: join(f.desktop, '多 Agent 启动器.lnk'), PreviousShortcut: null });
+    writeFileSync(pending, record);
+    const implicit = ps(f.select, ['-DesktopDirectory', f.desktop]);
+    assert.notEqual(implicit.status, 0, 'guessed the target of an interrupted migration');
+    assert.match(implicit.stderr, /-PackageDirectory/);
+    assert.equal(readFileSync(pending, 'utf8'), record);
+    assert.equal(existsSync(f.selection), false);
+    assert.deepEqual(readdirSync(f.desktop), []);
+    const retried = ps(f.select, ['-PackageDirectory', fallback, '-DesktopDirectory', f.desktop]);
+    assert.equal(retried.status, 0, retried.stderr);
+    assert.equal(existsSync(pending), false);
+});
+
 for (const previouslySelected of [false, true]) {
     test(`R17 ${previouslySelected ? 'selected' : 'first'} migration interruption refuses launch and retains the original backup across retries`, () => {
         const f = fixture(); f.makePackage('preview');
@@ -282,7 +352,7 @@ for (const previouslySelected of [false, true]) {
         assert.deepEqual(readFileSync(pending), journal, 'caught retry failure cleared an unresolved migration');
         assert.notEqual(ps(f.launch, ['-CheckOnly']).status, 0);
         writeFileSync(f.select, script);
-        const retry = ps(f.select, ['-PackageDirectory', nextPackage, '-DesktopDirectory', f.desktop]);
+        const retry = ps(f.select, ['-DesktopDirectory', f.desktop]);
         assert.equal(retry.status, 0, retry.stderr);
         assert.equal(existsSync(pending), false, 'completed migration still refuses launch');
         assert.equal(JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, '')).PackageDirectory, nextPackage);

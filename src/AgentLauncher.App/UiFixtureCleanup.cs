@@ -10,6 +10,31 @@ public partial class MainWindow
 {
     private sealed record UiCustodyRecord(int Pid, string BootId, DateTimeOffset Started);
 
+    // A healthy mock sample must not inherit a telemetry fault from another test invocation.
+    private sealed class HealthyUiSample : IDisposable
+    {
+        private const string Sample = "AGENT_LAUNCHER_FAKE_SAMPLE";
+        private const string Low = "AGENT_LAUNCHER_FAKE_MEMORY_LOW";
+        private const string Failure = "AGENT_LAUNCHER_FAIL_MEMORY_SAMPLE";
+        private readonly string? priorSample = Environment.GetEnvironmentVariable(Sample);
+        private readonly string? priorLow = Environment.GetEnvironmentVariable(Low);
+        private readonly string? priorFailure = Environment.GetEnvironmentVariable(Failure);
+
+        public HealthyUiSample()
+        {
+            Environment.SetEnvironmentVariable(Sample, "1");
+            Environment.SetEnvironmentVariable(Low, null);
+            Environment.SetEnvironmentVariable(Failure, null);
+        }
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable(Sample, priorSample);
+            Environment.SetEnvironmentVariable(Low, priorLow);
+            Environment.SetEnvironmentVariable(Failure, priorFailure);
+        }
+    }
+
     private async Task StopUiFixtureProcessesAsync(string folder, DateTimeOffset fixtureStarted)
     {
         if (!Path.GetFileName(Store.Root).StartsWith("AgentLauncher-tests-", StringComparison.OrdinalIgnoreCase))

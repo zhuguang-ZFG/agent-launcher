@@ -29,14 +29,71 @@ public partial class MainWindow
         var priorBook = taskStore.Load();
         var priorLedger = File.Exists(Store.FilePath("control.json")) ? File.ReadAllBytes(Store.FilePath("control.json")) : null;
         var priorConfirm = TestConfirm;
-        var priorSample = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE");
         ReviewKillMonitor();
-        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", "1");
+        using var sample = new HealthyUiSample();
         var ownedBefore = OwnedWindows.Cast<Window>().ToHashSet();
         try
         {
             var fixture = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
             var command = new CommandSpec(fixture, [], "exe");
+            var compareGroupId = "a1b2c3d4";
+            var compareBook = new TaskBook { MaxRunning = 3 };
+            var compareFirst = TaskBookOps.Create(compareBook, "UX18 候选 A", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareOrdinary = TaskBookOps.Create(compareBook, "UX18 普通任务", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareSecond = TaskBookOps.Create(compareBook, "UX18 候选 B", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            compareFirst.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-3);
+            compareOrdinary.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-2);
+            compareSecond.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            compareFirst.Note = $"[对比组 {compareGroupId}] A 原备注";
+            compareOrdinary.Note = "[对比组 12345] 普通备注";
+            compareSecond.Note = $"[对比组 {compareGroupId}] B 原备注";
+            compareBook.Attempts.Add(new TaskRun { TaskId = compareFirst.Id, TaskRevision = compareFirst.Revision, AttemptId = Guid.NewGuid(), BatchId = Guid.NewGuid(), State = "Completed", At = DateTimeOffset.UtcNow.AddMinutes(-2), WorkspaceKey = "ux10-a", ProgramFingerprint = new string('A', 64) });
+            compareBook.Attempts.Add(new TaskRun { TaskId = compareSecond.Id, TaskRevision = compareSecond.Revision, AttemptId = Guid.NewGuid(), BatchId = Guid.NewGuid(), State = "Failed", At = DateTimeOffset.UtcNow.AddMinutes(-1), WorkspaceKey = "ux10-b", ProgramFingerprint = new string('B', 64) });
+            TaskBookOps.Enqueue(compareBook, compareOrdinary.Id, command, AgentProbe.Fingerprint(command));
+            Store.Save(taskStore.FilePath, compareBook);
+            taskBook = taskStore.Load();
+            queueScopeTaskIds = null;
+            TaskSearch.Text = "";
+            var compareQueueBefore = taskBook.Queue.Select(entry => entry.Sequence).ToArray();
+            RenderTasks();
+            var compareHeader = TaskList.Children.OfType<TextBlock>().SingleOrDefault(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}");
+            var compareCards = TaskList.Children.OfType<Border>().ToArray();
+            check("UX18 interleaved comparison candidates render together under one visible-state summary", compareHeader is not null && compareHeader.Text.Contains("2 个候选") && compareHeader.Text.Contains("已完成 1") && compareHeader.Text.Contains("失败 1")
+                && compareCards.Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A", "任务卡片 UX18 候选 B", "任务卡片 UX18 普通任务"]));
+            check("UX18 group notes hide only the valid marker and malformed prefixes remain ordinary notes", compareCards.Length == 3
+                && ReviewFind<TextBlock>(compareCards[0]).Any(text => text.Text == "备注：A 原备注")
+                && ReviewFind<TextBlock>(compareCards[1]).Any(text => text.Text == "备注：B 原备注")
+                && ReviewFind<TextBlock>(compareCards[2]).Any(text => text.Text == "备注：[对比组 12345] 普通备注")
+                && taskStore.Load().Tasks.Single(task => task.Id == compareFirst.Id).Note == $"[对比组 {compareGroupId}] A 原备注"
+                && taskStore.Load().Tasks.Single(task => task.Id == compareSecond.Id).Note == $"[对比组 {compareGroupId}] B 原备注");
+            check("UX18 existing task actions and queue sequence stay unchanged", ReviewFind<Button>(compareCards[0]).Any(button => AutomationProperties.GetName(button) == "加入队列 UX18 候选 A")
+                && taskStore.Load().Queue.Select(entry => entry.Sequence).SequenceEqual(compareQueueBefore));
+            var agentColorCases = new (string AgentId, string ResourceKey)[]
+            {
+                ("pi", "AgentPi"), ("kimi", "AgentKimi"), ("qoder", "AgentQoder"), ("codex", "AgentCodex"), ("omp", "AgentOmp"),
+                ("qodercli", "AgentQoder"), ("claude", "Muted"), ("user-test-agent", "Muted")
+            };
+            var agentColorBook = new TaskBook();
+            foreach (var (agentId, _) in agentColorCases)
+                TaskBookOps.Create(agentColorBook, $"UX19 {agentId}", Store.Root, agentId, new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            taskBook = agentColorBook;
+            RenderTasks();
+            await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.Render);
+            var agentColorCards = TaskList.Children.OfType<Border>().ToArray();
+            check("UX19 task cards show Agent names and matching color markers", agentColorCards.Length == agentColorCases.Length
+                && agentColorCards.Zip(agentColorCases, (card, expected) =>
+                {
+                    var marker = ReviewFind<Border>(card).SingleOrDefault(element => AutomationProperties.GetAutomationId(element) == "TaskAgentColor");
+                    return marker is not null && Equals(marker.Background, FindResource(expected.ResourceKey))
+                        && ReviewFind<TextBlock>(card).Any(text => text.Text.Contains(Agents.Get(expected.AgentId).Name, StringComparison.Ordinal));
+                }).All(matches => matches));
+            taskBook = compareBook;
+            RenderTasks();
+            TaskSearch.Text = "UX18 候选 A";
+            check("UX18 one visible comparison candidate renders without a group header", !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}")
+                && TaskList.Children.OfType<Border>().Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A"]));
+            TaskSearch.Text = "";
+
             var book = new TaskBook { MaxRunning = 3 };
             var first = TaskBookOps.Create(book, "UX 前项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "修复中文输入", ["验证中文", "保留记录"], "shared", null, 100);
             var second = TaskBookOps.Create(book, "UX 后项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared",
@@ -65,7 +122,10 @@ public partial class MainWindow
             queueEnabled = false; taskTimer.Stop();
             await DispatchNextAsync();
             var scoped = taskStore.Load();
-            check("UX05 batch dispatch never touches an older higher priority unrelated entry", scoped.Queue.Single(entry => entry.Id == head.Id).Detail == "" && scoped.Queue.Single(entry => entry.Id == tail.Id).Detail.Contains("资源不足") && scoped.Attempts.Count == 0 && scoped.MaxRunning == 3);
+            check("UX05 batch dispatch never touches an older higher priority unrelated entry",
+                JsonSerializer.Serialize(scoped.Queue.Single(entry => entry.Id == head.Id), Store.Json) == JsonSerializer.Serialize(head, Store.Json));
+            check("UX05 scoped entry records resource denial without creating an attempt or changing concurrency",
+                scoped.Queue.Single(entry => entry.Id == tail.Id).Detail.Contains("资源不足", StringComparison.Ordinal) && scoped.Attempts.Count == 0 && scoped.MaxRunning == 3);
             queueScopeTaskIds = null;
             await SetQueueDeferredAsync(head.Id, true);
             await DispatchNextAsync();
@@ -167,7 +227,7 @@ public partial class MainWindow
         finally
         {
             queueEnabled = false; taskTimer.Stop(); queueScopeTaskIds = null;
-            TestConfirm = priorConfirm; Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", priorSample);
+            TestConfirm = priorConfirm;
             ReviewKillMonitor();
             foreach (var window in OwnedWindows.Cast<Window>().Where(window => !ownedBefore.Contains(window)).ToArray()) window.Close();
             Store.Save(taskStore.FilePath, priorBook);

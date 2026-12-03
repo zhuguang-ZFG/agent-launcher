@@ -2,17 +2,19 @@
 
 Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICENSE) 开源，署名见 [NOTICE](NOTICE)。
 
-首页按项目列出启动项，用来同时运行几个项目：点击「＋ 添加项目」（可多选），为每个项目选择当前受支持的本机 Agent（包括 Omp、Codex、Claude Code），再点底部固定的「启动所选 N 个项目」。新增项目自动勾选，各自使用自己的文件夹，配置自动保存。默认在独立 Windows Terminal 窗口分屏运行，标题包含项目名和 Agent。已启动项目移到下方「运行中的项目」，可直接打开原终端，不再混在待启动列表里；最多同时 16 个。同项目多项沿用独立 Git worktree 策略。
+首页按项目列出启动项，用来同时运行几个项目。点击「＋ 添加项目」（可多选），为每个项目选择当前受支持的本机 Agent（包括 Omp、Codex、Claude Code），再点底部固定的「启动所选 N 个项目」。新增项目自动勾选，各自使用自己的文件夹，配置自动保存。新配置默认在启动器内的工作台运行 Agent，也可以在设置中切换到独立的 Windows Terminal 窗口。已启动项目移到下方「运行中的项目」，可直接打开原终端，最多同时运行 16 个。同一项目运行多个 Agent 时，可在项目菜单选择各用一个 Git worktree 或共用文件夹。
 
-设置仍可选择启动器内终端。内置终端可用滚轮、滚动条或 `Shift+PageUp/PageDown` 回看保留输出，最多 2000 行或 2 MiB；拖动选中文本后 `Ctrl+C` 复制，无选择时 `Ctrl+C` 仍发送中断。`Ctrl+F` 搜索，`Ctrl+Tab / Ctrl+Shift+Tab` 切换标签，`Esc` 回到最新输出。`Ctrl+V` 支持多行：CLI 已启用括号粘贴时安全包裹发送，否则先确认可能立即执行的换行；取消不发送。连接失败可点「重新连接」。进程结束后，当前标签仍可回看和搜索，关闭该视图会释放这份内存输出；不将输出保存成聊天日志。实现边界见[内置终端](docs/EMBEDDED-TERMINAL.md)。
+内置终端可用滚轮、滚动条或 `Shift+PageUp/PageDown` 回看保留输出，最多 2000 行或 2 MiB。拖动选中文本后按 `Ctrl+C` 复制，无选择时 `Ctrl+C` 仍发送中断。`Ctrl+F` 搜索，`Ctrl+Tab / Ctrl+Shift+Tab` 切换标签，`Esc` 回到最新输出。`Ctrl+V` 支持多行。CLI 已启用括号粘贴时会包裹发送，否则先提示确认可能立即执行的换行。连接失败可点「重新连接」。进程结束后，当前标签仍可回看和搜索。关闭视图会释放这份内存输出，需要留存时可先选择「导出终端输出」。详见[内置终端](docs/EMBEDDED-TERMINAL.md)。
 
 本机入口为仓库根目录的 `Start-AgentLauncher.cmd`。它与桌面快捷方式统一读取 `artifacts/current-preview.json`，并核对所选包的 manifest 指纹、配套文件和运行时；只有尚未选择包时才回退到 `artifacts/preview`。选择记录损坏或指纹不符时明确拒绝，不静默换包。请保留整个包。其他电脑需要 .NET 8 Desktop Runtime x64、所选本机 CLI（外置分屏另需 Windows Terminal）；自动 worktree 需要 Git。此包仍为技术预览，完整发布门禁结果见 `docs/IMPLEMENTATION.md`。
-桌面 **多 Agent 启动器** 快捷方式可通过 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/use-validated-preview.ps1` 更新；脚本先验证包，再备份并替换入口，不覆盖正在运行的包。`-CheckOnly` 只验证。实际受测构建与当前入口状态见 `docs/IMPLEMENTATION.md`。
+双击 `Activate-AgentLauncher.cmd` 可为当前选定的版本创建或修复桌面 **多 Agent 启动器** 快捷方式，随后打开应用。仅修复快捷方式可运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/use-validated-preview.ps1`。要切换版本，可给脚本传入 `-PackageDirectory "完整发布包目录"`。加上 `-CheckOnly` 可先检查将使用的包。实际受测构建与当前入口状态见 `docs/IMPLEMENTATION.md`。
 
 2026-11-29 当前运行策略：新本机 Agent 与 Git 准备均不设内存硬上限，CPU 默认不封顶，可在资源设置中选择 0（不限制）或 15–100%，保存后由监控器应用到全部本机任务。原默认 35% 配置升级为不限，自定义值保留。最多同时 16 个 Agent；队列默认并发 4，可设置 1–16。进程归属、目录互斥和明确停止保留；已有任务的内存策略和冻结命令不改写。详见[持续运行改进计划](docs/superpowers/plans/2026-11-29-runtime-continuity.md)。
 
 1. 点击「＋ 添加项目」选择一个或多个文件夹，也可以把文件夹拖到首页任意位置（包括已有项目行）。拖入统一追加项目，已有项目不被覆盖；混入文件或不可访问目录时整批拒绝。
-2. 每行直接选择 Agent；「⋯」项目设置中可更换文件夹、编辑程序与参数、移除项目。切换 Agent 保留每种 Agent 自己的参数；启动器自动查找 PATH 与常见安装目录。
+2. 每行直接选择 Agent；「⋯」项目设置中可更换文件夹、编辑程序与参数、移除项目。切换 Agent 保留每种 Agent 自己的参数。启动器从 PATH 和常见安装目录查找可用命令，包括 Pi、Qoder 和独立安装的 Cursor CLI。首页「检测详情」区分「未找到命令」和「找到但不可用」并显示原因；修复安装后可重新查找，或在项目的「程序与参数」中选择实际入口。发现命令不代表已登录。
+
+   「检测详情」里的「补齐本机 Agent」会复用空白项或新增配置，结果显示在项目首页底部，不会覆盖已有配置或自动启动。
 3. 点底部「启动所选 N 个项目」并行运行勾选项目，启动统一使用这一个按钮。暂时不运行的项目点击名称取消勾选；「移除项目」只移除启动配置，不删除项目文件，并提供可见的「撤销移除」。运行后可继续添加项目并使用同一启动按钮。运行中的项目直接点「打开终端」；更换目录或 Agent 前须结束当前任务，或另加项目。
 4. 所选 CLI 在各自终端自动加载，无需再输入启动命令；未安装或未登录时仍须先完成安装或登录。进程启动不代表 Agent 已就绪或任务完成。启动器保留用户配置的参数，工具并发由 CLI 自身配置决定。
 
@@ -60,9 +62,9 @@ Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICE
 
 完整解压发布包后双击 `Start-AgentLauncher.cmd`；配套 `Launch.ps1 -CheckOnly` 可单独检查文件版本与 .NET 8 Desktop Runtime x64。缺失文件、混用 App/Worker、运行时缺失均给出明确原因；不会自动安装依赖。直接启动 App.exe 仍可用，前置检查由上述入口提供。
 
-开发验证：`powershell -NoProfile -File scripts/test.ps1`。测试构建使用隔离临时目录、短生命周期进程，包含故障注入和模拟准入采样；会短暂打开双窗格及多窗格测试。Omp 版本检查使用临时配置目录，不写入用户配置。旧测试监控器占用默认构建目录时，可用 `-RuntimeDirectory artifacts/test-runtime-<唯一名称>` 指定新目录。该测试模式不编入 preview 生产配置。不要用测试目录的 exe 日常运行。
+开发验证：`powershell -NoProfile -File scripts/test.ps1`。测试构建使用隔离临时目录、短生命周期进程，包含故障注入和模拟准入采样；会短暂打开双窗格及多窗格测试。Omp 版本检查使用临时配置目录，不写入用户配置。完整门禁的报告默认写入 `artifacts`；需要保留既有证据时，可用 `-ArtifactDirectory artifacts/gate-<唯一名称>` 将报告和默认测试运行时写入新目录，也可单独用 `-RuntimeDirectory` 指定运行时目录。该测试模式不编入 preview 生产配置。不要用测试目录的 exe 日常运行。
 
-Tests 可执行程序现在拒绝普通构建运行；不要直接用默认 `dotnet run` 执行原生/集成套件。首选上述 `scripts/test.ps1`，它先验证 INTEGRATION_TESTS 构建与配套 Worker，并设置包含 `AgentLauncher-tests-` 的隔离根。手动专项检查也必须显式发布 INTEGRATION_TESTS、使用新的隔离根与配套程序，不能把测试根设为真实 `%LOCALAPPDATA%\AgentLauncher`。
+Tests 可执行程序现在拒绝普通构建运行；不要直接用默认 `dotnet run` 执行原生/集成套件。首选上述 `scripts/test.ps1`。手动运行完整 `--ui-check` 前，须以 `INTEGRATION_TESTS` 将 App、Worker 和 Tests 发布到同一目录，并使用新的 `AgentLauncher-tests-` 隔离根；缺少测试文件会在 `ui-exception.json` 中列出。不能把测试根设为真实 `%LOCALAPPDATA%\AgentLauncher`。
 
 历史 CR01～CR12 修复见[实现记录](docs/IMPLEMENTATION.md)第 10～12 节；这些章节的数量与发布路径是当时结果。后续审查、修复和验收见第 32 节起的记录，旧 `artifacts/preview` 与第 8 节自包含包不包含本轮修复。新增回归仍待独立审查；operator `task_verify` 未有可用基线，手动检查结果不等于完整 spec 验收。
 

@@ -30,6 +30,7 @@ public partial class MainWindow
         public required Ellipse StatusDot;
         public required Button StopButton;
         public required Button MenuButton;
+        public required Button MaximizeButton;
         public required Button RestartButton;
         public required Border AttentionBadge;
         public bool NeedsAttention;
@@ -195,6 +196,7 @@ public partial class MainWindow
         }
         if (!embeddedViews.TryGetValue(plan.Id, out var view)) return;
         if (pane.TerminalContent is not null) pane.Body.Children.Remove(pane.TerminalContent);
+        if (maximizedPaneId == pane.Id) maximizedPaneId = plan.Id;
         pane.Id = plan.Id;
         pane.Plan = plan;
         pane.GitBadge = "";
@@ -281,19 +283,27 @@ public partial class MainWindow
         attentionBadge.SetResourceReference(Border.BackgroundProperty, "StatusWaitBg");
         attentionBadge.SetResourceReference(Border.BorderBrushProperty, "StatusWait");
         // Title actions share the terminal toolbar style: Ink text and a visible edge stay readable on the header.
-        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "查看代码改动、打开编辑器或管理窗格" };
+        var menuButton = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(6, 0, 6, 1), MinHeight = 24, MinWidth = 28, FontSize = 13, Margin = new Thickness(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center, ToolTip = "终端操作、查看代码改动或管理窗格" };
         AutomationProperties.SetName(menuButton, plan.Name + " 菜单");
+        var maximizeButton = new Button
+        {
+            Style = (Style)FindResource("ToolbarButton"), FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 11,
+            MinHeight = 24, MinWidth = 28, Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed
+        };
         var stopButton = new Button { Content = "中断", ToolTip = "向 Agent 发送 Ctrl+C。是否退出由 Agent 决定，状态以后台确认为准。", Style = (Style)FindResource("ToolbarButton"), Padding = new Thickness(8, 1, 8, 1), MinHeight = 24, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(stopButton, plan.Name + " 中断");
         var titleDock = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 6, 0) };
         DockPanel.SetDock(statusDot, Dock.Left);
         DockPanel.SetDock(stopButton, Dock.Right);
         DockPanel.SetDock(menuButton, Dock.Right);
+        DockPanel.SetDock(maximizeButton, Dock.Right);
         DockPanel.SetDock(attentionBadge, Dock.Right);
         DockPanel.SetDock(placeText, Dock.Right);
         titleDock.Children.Add(statusDot);
         titleDock.Children.Add(stopButton);
         titleDock.Children.Add(menuButton);
+        titleDock.Children.Add(maximizeButton);
         titleDock.Children.Add(attentionBadge);
         titleDock.Children.Add(placeText);
         titleDock.Children.Add(titleRow);
@@ -357,6 +367,7 @@ public partial class MainWindow
             StatusDot = statusDot,
             StopButton = stopButton,
             MenuButton = menuButton,
+            MaximizeButton = maximizeButton,
             RestartButton = restartButton,
             AttentionBadge = attentionBadge,
             ExitReasonText = exitReason,
@@ -369,11 +380,18 @@ public partial class MainWindow
         body.AllowDrop = true;
         body.PreviewDragOver += (_, e) => TerminalCard.HandleFileDragOver(e);
         body.PreviewDrop += (_, e) => { if (pane.Card.HandleFileDrop(e)) FocusWorkbenchPane(pane); };
-        titleBar.MouseDoubleClick += (_, _) => ToggleMaximizeWorkbenchPane(pane);
+        titleBar.MouseDoubleClick += (_, e) =>
+        {
+            var source = e.OriginalSource as DependencyObject;
+            if (e.ChangedButton != MouseButton.Left || Within(source, stopButton)
+                || Within(source, menuButton) || Within(source, maximizeButton)) return;
+            ToggleMaximizeWorkbenchPane(pane);
+        };
         titleBar.MouseLeftButtonDown += (_, _) => FocusWorkbenchPane(pane);
         root.PreviewMouseDown += (_, _) => FocusWorkbenchPane(pane);
         stopButton.Click += async (_, _) => await GuardAsync(() => InterruptWorkbenchPaneAsync(pane));
         menuButton.Click += (_, _) => OpenPaneMenu(pane, menuButton);
+        maximizeButton.Click += (_, _) => ToggleMaximizeWorkbenchPane(pane);
         restartButton.Click += (_, _) => _ = GuardAsync(() => RestartWorkbenchPaneAsync(pane));
         SetWorkbenchPaneStatus(pane, status, pane.ExitReason);
         return pane;
@@ -400,7 +418,20 @@ public partial class MainWindow
     {
         if (WorkbenchHost is null || windowMode != MainWindowMode.Workbench) return;
         var (width, height) = WorkbenchViewportSize();
-        if (maximizedPaneId is { } maxId && workbenchPanes.FirstOrDefault(item => item.Id == maxId) is { } maximized)
+        var split = workbenchPanes.Count > 1;
+        if (!split) maximizedPaneId = null;
+        foreach (var pane in workbenchPanes)
+        {
+            if (embeddedViews.TryGetValue(pane.Id, out var terminal))
+                terminal.Toolbar.Visibility = split ? Visibility.Collapsed : Visibility.Visible;
+            pane.MaximizeButton.Visibility = split ? Visibility.Visible : Visibility.Collapsed;
+            var expanded = maximizedPaneId == pane.Id;
+            var label = expanded ? "恢复分屏" : "放大窗格";
+            pane.MaximizeButton.Content = expanded ? "\uE923" : "\uE922";
+            pane.MaximizeButton.ToolTip = label;
+            AutomationProperties.SetName(pane.MaximizeButton, label);
+        }
+        if (maximizedPaneId is { } maxId && workbenchPanes.Any(item => item.Id == maxId))
         {
             WorkbenchHost.Width = width;
             WorkbenchHost.Height = height;
@@ -649,9 +680,10 @@ public partial class MainWindow
 
     private void ToggleMaximizeWorkbenchPane(WorkbenchPaneView pane)
     {
+        if (workbenchPanes.Count <= 1) return;
         maximizedPaneId = maximizedPaneId == pane.Id ? null : pane.Id;
         RelayoutWorkbench();
-        RefreshPaneChrome();
+        FocusWorkbenchPane(pane);
     }
 
     private void RestoreWorkbenchGrid()
@@ -997,6 +1029,12 @@ public partial class MainWindow
         var close = new MenuItem { Header = "结束任务并关闭", ToolTip = "结束此项目的 Agent 和工具进程，保留项目文件与历史记录。" };
         var export = TranscriptMenuItem(pane.Id);
         export.IsEnabled = embeddedViews.TryGetValue(pane.Id, out var terminal) && terminal.Card.Applied is not null;
+        if (terminal is not null && terminal.Toolbar.Visibility == Visibility.Collapsed)
+        {
+            var terminalActions = new MenuItem { Header = "终端操作" };
+            terminal.AddTerminalCommands(terminalActions);
+            menu.Items.Add(terminalActions);
+        }
         menu.Items.Add(export);
         close.Click += (_, _) => CloseWorkbenchPane(pane);
         menu.Items.Add(close);
@@ -1173,7 +1211,11 @@ public partial class MainWindow
 
     private async Task FocusElementForChecksAsync(IInputElement element)
     {
-        if (!element.Focus()) throw new InvalidOperationException("无法把焦点放到目标控件。");
+        if (!element.Focus()) throw new InvalidOperationException("无法把焦点放到目标控件。" + System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Window = WindowDiagnosticsForChecks(), Target = element.GetType().Name,
+            element.Focusable, Visible = (element as UIElement)?.IsVisible, element.IsEnabled, CurrentFocus = Keyboard.FocusedElement?.GetType().Name
+        }));
         await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Input);
     }
 

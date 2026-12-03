@@ -277,11 +277,13 @@ public static class Ipc
         finally{Native.RestoreStdInherit();}
     }
 }
+public sealed record AgentInstallDiscovery(IReadOnlyList<string> UsablePaths, string? Rejection);
+
 public static partial class Commands
 {
     private static readonly string[] ExecutableExtensions=[".exe",".cmd"];
     public static string? FindExe(string name)=>EnumerateInstalls(name,null).FirstOrDefault();
-    // PATH plus the well-known per-user CLI install locations (npm/pnpm/yarn/scoop/bun globals). Bounded: fixed dirs, no recursion.
+    // PATH plus well-known CLI and runtime locations. Fixed directories only; no recursive scan.
     public static IReadOnlyList<string> InstallSearchDirs()
     {
         var dirs=new List<string>();
@@ -308,6 +310,8 @@ public static partial class Commands
         Add(Path.Combine(userProfile,".cargo","bin"));
         Add(Path.Combine(localAppData,"agy","bin"));
         Add(Path.Combine(userProfile,".pi","agent","bin"));
+        Add(Path.Combine(userProfile,".qoder","bin","qodercli"));
+        Add(Path.Combine(localAppData,"cursor-agent"));
         Add(Path.Combine(localAppData,"AnthropicClaude"));
         Add(Path.Combine(localAppData,"Programs","claude"));
         Add(Path.Combine(localAppData,"Programs","cursor","resources","app","bin"));
@@ -317,6 +321,7 @@ public static partial class Commands
         else Add(Path.Combine(localAppData,"Volta","bin"));
         Add(Environment.GetEnvironmentVariable("FNM_MULTISHELL_PATH"));
         Add(Environment.GetEnvironmentVariable("NVM_SYMLINK"));
+        Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs"));
         return dirs;
     }
     private static IEnumerable<string> SearchDirs(IReadOnlyList<string>? extra)
@@ -343,14 +348,40 @@ public static partial class Commands
     }
     public static IReadOnlyList<string> DiscoverInstalls(string name,IReadOnlyList<string>? extraDirs=null)=>EnumerateInstalls(name,extraDirs).ToArray();
     public static IReadOnlyList<string> DiscoverAgentInstalls(string agentId,IReadOnlyList<string>? extraDirs=null,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
+        => InspectAgentInstalls(agentId, extraDirs, customAgents).UsablePaths;
+
+    public static AgentInstallDiscovery InspectAgentInstalls(string agentId, IReadOnlyList<string>? extraDirs = null, IReadOnlyList<CustomAgentTemplate>? customAgents = null)
     {
-        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var list=new List<string>();
-        foreach(var candidate in Agents.CommandCandidates(agentId,customAgents))
-            foreach(var hit in EnumerateInstalls(candidate,extraDirs))
-                if(seen.Add(hit))list.Add(hit);
-        return list;
+        var arguments = ConfiguredAgent(agentId, customAgents)?.DefaultArguments ?? [];
+        List<string>? usable = null;
+        string? firstRejection = null;
+        foreach (var path in EnumerateAgentInstalls(agentId, extraDirs, customAgents))
+        {
+            try { _ = ResolveCandidate(agentId, path, arguments); }
+            catch (Exception error) when (IsUnusableCandidate(error))
+            {
+                if (usable is null) firstRejection ??= error.Message;
+                continue;
+            }
+            (usable ??= []).Add(path);
+        }
+        return usable is null ? new([], firstRejection) : new(usable, null);
     }
+
+    private static IEnumerable<string> EnumerateAgentInstalls(string agentId, IReadOnlyList<string>? extraDirs, IReadOnlyList<CustomAgentTemplate>? customAgents)
+    {
+        var dirs = extraDirs ?? InstallSearchDirs();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in Agents.CommandCandidates(agentId, customAgents))
+            foreach (var path in EnumerateInstalls(candidate, dirs))
+                if (seen.Add(path)) yield return path;
+    }
+
+    private static CustomAgentTemplate? ConfiguredAgent(string agentId, IReadOnlyList<CustomAgentTemplate>? customAgents) =>
+        Agents.IsCustomId(agentId) ? customAgents?.FirstOrDefault(agent => agent.Id == agentId) : null;
+
+    private static bool IsUnusableCandidate(Exception error) =>
+        error is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
     private static bool IsNodeExecutable(string path)
     {
         var name=Path.GetFileName(path);
@@ -378,20 +409,23 @@ public static partial class Commands
     {
         if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var agent=Agents.Get(agentId,customAgents);
-        var customTemplate=Agents.IsCustomId(agentId)?customAgents?.FirstOrDefault(a=>a.Id==agentId):null;
+        var customTemplate=ConfiguredAgent(agentId,customAgents);
         var effectiveArguments=profile.Arguments.Length>0||customTemplate is null?profile.Arguments:customTemplate.DefaultArguments;
-        string? path=null;
+        FileNotFoundException NotFound() => new($"未找到 {agent.Name} 命令，请选择程序位置。");
         if(!string.IsNullOrWhiteSpace(profile.Executable))
-            path=FindExe(profile.Executable);
-        else
+            return ResolveCandidate(agentId,FindExe(profile.Executable)??throw NotFound(),effectiveArguments);
+
+        Exception? firstFailure=null;
+        foreach(var path in EnumerateAgentInstalls(agentId,null,customAgents))
         {
-            foreach(var candidate in Agents.CommandCandidates(agentId,customAgents))
-            {
-                path=FindExe(candidate);
-                if(path!=null)break;
-            }
+            try{return ResolveCandidate(agentId,path,effectiveArguments);}
+            catch(Exception error) when(IsUnusableCandidate(error)){firstFailure??=error;}
         }
-        if(path==null)throw new FileNotFoundException($"未找到 {agent.Name} 命令，请选择程序位置。");
+        if(firstFailure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(firstFailure);
+        throw NotFound();
+    }
+    private static CommandSpec ResolveCandidate(string agentId,string path,string[] effectiveArguments)
+    {
         if(Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase))
         {
             var command=new CommandSpec(path,effectiveArguments,"exe");
@@ -455,6 +489,8 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var siblingNode=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
             return new(siblingNode,[script,..effectiveArguments],"node-shim");
         }
+        if(ResolveInstallerShim(agentId,text,folder,effectiveArguments) is {} installerResolved)
+            return installerResolved;
         if(TryResolveSafeCmdWrapper(text,folder,effectiveArguments,out var genericResolved))
             return genericResolved;
         throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");

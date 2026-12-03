@@ -19,8 +19,11 @@ public partial class MainWindow
         public required TabItem Tab;
         public required TerminalCard Card;
         public required TextBlock Status;
+        public required Border Toolbar;
+        public Action<ItemsControl> AddTerminalCommands = _ => { };
         public FrameworkElement ConnectingHint=new Border{Visibility=Visibility.Collapsed};
         public Button Reconnect=new();
+        public Action RefreshChrome = () => { };
         public readonly CancellationTokenSource Stop=new();
         public TerminalPipeClient? Client;
         public bool ReceivedSnapshot;
@@ -156,47 +159,129 @@ public partial class MainWindow
         }
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         AutomationProperties.SetName(card,plan.Name+" 终端");
-        var statusText=new TextBlock{Text="正在连接…",FontFamily=new System.Windows.Media.FontFamily("Cascadia Mono, Consolas, Microsoft YaHei"),FontSize=11,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
+        var workingDirectory = plan.RemoteExecution is { } remote
+            ? $"{remote.Host} · {remote.RemoteWorkingDirectory}" : plan.Cwd;
+        var statusText=new TextBlock{Text=workingDirectory,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
         statusText.SetBinding(ToolTipProperty,new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=statusText});
         statusText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
-        var statusBar=new Border{BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(10,4,10,4),Child=statusText};
+        var footer = new DockPanel();
+        var modeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.NoWrap, TextAlignment = TextAlignment.Center };
+        var modeBadge = new Border
+        {
+            Child = modeText, Style = (Style)FindResource("StatusPill"), MinWidth = 48,
+            Padding = new Thickness(5, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0)
+        };
+        var viewportDetails = new TextBlock
+        {
+            FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
+            MaxWidth = 148, TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        viewportDetails.SetBinding(ToolTipProperty, new System.Windows.Data.Binding(nameof(TextBlock.Text)) { Source = viewportDetails });
+        viewportDetails.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        DockPanel.SetDock(viewportDetails, Dock.Right);
+        DockPanel.SetDock(modeBadge, Dock.Left);
+        footer.Children.Add(modeBadge);
+        footer.Children.Add(viewportDetails);
+        footer.Children.Add(statusText);
+        var statusBar=new Border{BorderThickness=new Thickness(0,1,0,0),Padding=new Thickness(9,3,9,3),Child=footer};
         statusBar.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
         statusBar.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         var dock=new DockPanel();dock.SetResourceReference(DockPanel.BackgroundProperty,"Surface");DockPanel.SetDock(statusBar,Dock.Bottom);dock.Children.Add(statusBar);
         var tab=new TabItem{Header=plan.Name,ToolTip=plan.RemoteExecution?.Host??plan.Cwd,Content=dock,Tag=plan.Id};
         tab.SetResourceReference(TabItem.ForegroundProperty,"Ink");
         tab.SetResourceReference(TabItem.BackgroundProperty,"RailSurface");
-        var view=new PaneView{Tab=tab,Card=card,Status=statusText};
-        var toolbar=new WrapPanel{VerticalAlignment=VerticalAlignment.Center};
-        var toolbarChrome=new Border{BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(6,1,6,1),Child=toolbar};
+        var toolbar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        var toolbarChrome=new Border{BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(7,2,8,2),Child=toolbar};
+        var view=new PaneView{Tab=tab,Card=card,Status=statusText,Toolbar=toolbarChrome};
         toolbarChrome.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
         toolbarChrome.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         DockPanel.SetDock(toolbarChrome,Dock.Top);dock.Children.Add(toolbarChrome);
-        Button Tool(string title,string help,Action action)
+        Button Tool(string title, string help, Action action, string? symbol = null)
         {
-            var button=new Button{Content=title,ToolTip=help,Style=(Style)FindResource("ToolbarButton"),MinHeight=24,FontSize=12,Margin=new Thickness(2,1,2,1),Padding=new Thickness(8,2,8,2)};
-            AutomationProperties.SetName(button,title);button.Click+=(_,_)=>action();toolbar.Children.Add(button);return button;
+            var button = new Button
+            {
+                Content = symbol ?? title, ToolTip = help, Style = (Style)FindResource("ToolbarButton"),
+                MinHeight = 26, Margin = new Thickness(0, 1, 3, 1), Padding = new Thickness(7, 2, 7, 2)
+            };
+            AutomationProperties.SetName(button, title);
+            button.Click += (_, _) => action();
+            return button;
         }
-        var searchBar=new DockPanel{Margin=new Thickness(0)};
-        var searchChrome=new Border{Visibility=Visibility.Collapsed,BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(8,4,8,4),Child=searchBar};
+        void ToolGroup(params Button[] buttons)
+        {
+            var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 5, 0) };
+            foreach (var button in buttons)
+            {
+                button.Background = System.Windows.Media.Brushes.Transparent;
+                button.BorderBrush = System.Windows.Media.Brushes.Transparent;
+                group.Children.Add(button);
+            }
+            toolbar.Children.Add(group);
+        }
+        var searchPanel = new StackPanel();
+        var searchBar = new DockPanel();
+        var searchChrome=new Border{Visibility=Visibility.Collapsed,BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(8,4,8,4),Child=searchPanel};
         searchChrome.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
         searchChrome.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         DockPanel.SetDock(searchChrome,Dock.Top);dock.Children.Add(searchChrome);
-        var searchBox=new TextBox{MaxLength=256,MinWidth=100,MinHeight=28,Padding=new Thickness(8,3,8,3),FontSize=12,ToolTip="搜索保留的输出（最多 2000 行 / 2 MiB），Enter 下一处，Shift+Enter 上一处"};
-        AutomationProperties.SetName(searchBox,"搜索终端输出");
-        foreach(var direction in new[]{-1,1})
+        searchPanel.Children.Add(searchBar);
+        var searchBox = new TextBox
         {
-            var next=new Button{Content=direction<0?"上一处":"下一处",Style=(Style)FindResource("ToolbarButton"),MinHeight=26,Margin=new Thickness(4,0,0,0),Padding=new Thickness(8,2,8,2)};
-            DockPanel.SetDock(next,Dock.Right);next.Click+=(_,_)=>card.Find(searchBox.Text,direction<0);searchBar.Children.Add(next);
-        }
-        var closeSearch=new Button{Content="关闭搜索",Style=(Style)FindResource("ToolbarButton"),MinHeight=26,Margin=new Thickness(4,0,0,0),Padding=new Thickness(8,2,8,2)};
-        DockPanel.SetDock(closeSearch,Dock.Right);closeSearch.Click+=(_,_)=>{searchChrome.Visibility=Visibility.Collapsed;card.Focus();};searchBar.Children.Add(closeSearch);searchBar.Children.Add(searchBox);
-        searchBox.PreviewKeyDown+=(_,e)=>
-        {
-            if(e.Key==Key.Enter){e.Handled=true;card.Find(searchBox.Text,Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));}
-            else if(e.Key==Key.Escape){e.Handled=true;searchChrome.Visibility=Visibility.Collapsed;card.Focus();}
+            MaxLength = 256, MinWidth = 0, MinHeight = 28, Padding = new Thickness(7, 3, 7, 3),
+            FontSize = 12, ToolTip = "搜索保留的输出（最多 2000 行 / 2 MiB）"
         };
-        void Search(){searchChrome.Visibility=Visibility.Visible;searchBox.Focus();searchBox.SelectAll();}
+        AutomationProperties.SetName(searchBox, "搜索终端输出");
+        var searchStatus = new TextBlock
+        {
+            FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0),
+            TextWrapping = TextWrapping.NoWrap, TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        AutomationProperties.SetAutomationId(searchStatus, "TerminalSearchStatus");
+        AutomationProperties.SetLiveSetting(searchStatus, AutomationLiveSetting.Polite);
+        searchStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        searchPanel.Children.Add(searchStatus);
+        void CloseSearch() { searchChrome.Visibility = Visibility.Collapsed; card.Focus(); }
+        void Find(bool backward)
+        {
+            if (view.Client is not null && card.Applied is not null) card.Find(searchBox.Text, backward);
+        }
+        var previousMatch = Tool("上一处", "上一处匹配 · Shift+Enter", () => Find(true), "↑");
+        var nextMatch = Tool("下一处", "下一处匹配 · Enter", () => Find(false), "↓");
+        var closeSearch = Tool("关闭搜索", "关闭搜索 · Esc", CloseSearch, "×");
+        var searchActions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(5, 0, 0, 0) };
+        searchActions.Children.Add(previousMatch);
+        searchActions.Children.Add(nextMatch);
+        searchActions.Children.Add(closeSearch);
+        DockPanel.SetDock(searchActions, Dock.Right);
+        searchBar.Children.Add(searchActions);
+        searchBar.Children.Add(searchBox);
+        KeyboardNavigation.SetTabIndex(searchBox, 0);
+        KeyboardNavigation.SetTabIndex(previousMatch, 1);
+        KeyboardNavigation.SetTabIndex(nextMatch, 2);
+        KeyboardNavigation.SetTabIndex(closeSearch, 3);
+        void RefreshSearch()
+        {
+            if (searchChrome.Visibility != Visibility.Visible) return;
+            var canSearch = view.Client is not null && card.Applied is not null;
+            previousMatch.IsEnabled = nextMatch.IsEnabled = canSearch && !string.IsNullOrWhiteSpace(searchBox.Text);
+            var feedback = canSearch ? card.SearchFeedback(searchBox.Text) ?? "输入关键词 · Enter 下一处 · Shift+Enter 上一处"
+                : "连接终端后可搜索输出";
+            if (searchStatus.Text != feedback) searchStatus.Text = feedback;
+        }
+        searchBox.TextChanged += (_, _) => RefreshSearch();
+        searchChrome.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) { e.Handled = true; CloseSearch(); }
+            else if (e.Key == Key.Enter && searchBox.IsKeyboardFocused)
+            { e.Handled = true; Find(Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)); }
+        };
+        void Search()
+        {
+            searchChrome.Visibility = Visibility.Visible;
+            RefreshSearch();
+            searchBox.Focus();
+            searchBox.SelectAll();
+        }
         void Copy()
         {
             try{if(card.HasSelection){Clipboard.SetText(card.SelectionText);statusText.Text="已复制所选输出。";}else statusText.Text="拖动、双击选词或三击选行后，按 Ctrl+C / Ctrl+Insert 或直接右键复制。";}
@@ -217,35 +302,60 @@ public partial class MainWindow
             try{Process.Start(new ProcessStartInfo("explorer.exe",plan.Cwd){UseShellExecute=true});}
             catch(Exception ex)when(ex is not OutOfMemoryException){statusText.Text="无法打开目录："+ex.Message;}
         }
-        Tool("复制","选区后 Ctrl+C / Ctrl+Insert / 右键复制；无选区时 Ctrl+C 发送中断",Copy);
-        Tool("粘贴","Ctrl+V / Ctrl+Shift+V / Shift+Insert / 无选区右键粘贴",Paste);
-        Tool("搜索","Ctrl+F 搜索保留的终端输出",Search);
-        Tool("回到最新","Esc 返回最新输出；Shift+PageUp/PageDown 回看",()=>{card.ReturnToLive();card.Focus();});
-        view.Reconnect=Tool("重新连接","重新连接已有终端，不会新建或停止 Agent",()=>OpenEmbedded(plan));view.Reconnect.IsEnabled=false;
-        var historyText=new TextBlock{FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(8,0,4,0)};historyText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");toolbar.Children.Add(historyText);
+        ToolGroup(
+            Tool("复制", "选区后 Ctrl+C / Ctrl+Insert / 右键复制；无选区时 Ctrl+C 发送中断", Copy),
+            Tool("粘贴", "Ctrl+V / Ctrl+Shift+V / Shift+Insert / 无选区右键粘贴", Paste));
+        ToolGroup(Tool("搜索", "Ctrl+F 搜索保留的终端输出", Search));
+        void Reconnect() => OpenEmbedded(plan);
+        view.Reconnect = Tool("重新连接", "重新连接已有终端会话", Reconnect);
+        view.Reconnect.IsEnabled = false;
+        ToolGroup(Tool("回到最新", "Esc 返回最新输出 · Shift+PageUp/PageDown 回看",
+            () => { card.ReturnToLive(); card.Focus(); }), view.Reconnect);
         var connectingText=new TextBlock{Text="正在连接…",FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
         connectingText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         var connectingHint=new Border{Child=connectingText,Visibility=Visibility.Collapsed,IsHitTestVisible=false,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         view.ConnectingHint=connectingHint;
         AutomationProperties.SetName(connectingHint,plan.Name+" 连接中");
         var stage=new Grid();stage.Children.Add(card);stage.Children.Add(connectingHint);
-        var scroll=new ScrollBar{Orientation=Orientation.Vertical,Width=10,Minimum=0,SmallChange=3};DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(stage);
+        var scroll = new ScrollBar
+        {
+            Orientation = Orientation.Vertical, Width = 14, Minimum = 0, SmallChange = 3,
+            ToolTip = "拖动滚动条或在终端上滚轮回看 · TUI 鼠标模式下使用 Shift+滚轮"
+        };
+        AutomationProperties.SetName(scroll, "终端历史记录");
+        DockPanel.SetDock(scroll,Dock.Right);dock.Children.Add(scroll);dock.Children.Add(stage);
         var updatingScroll=false;
-        var searchStatusShown=false;
+        view.RefreshChrome = () =>
+        {
+            var (mode, surface, foreground) = connectingHint.Visibility == Visibility.Visible
+                ? ("连接中", "StatusWaitBg", "StatusWaitInk")
+                : card.Applied?.ExitCode is not null ? ("已结束", "StatusOffBg", "Ink")
+                : view.Finished ? ("已断开", "WarningSurface", "ErrorInk")
+                : card.Applied is null ? ("待连接", "StatusOffBg", "Ink")
+                : card.IsReadingHistory ? ("回看", "Selected", "Ink")
+                : ("实时", "StatusOkBg", "StatusOkInk");
+            if (modeText.Text != mode)
+            {
+                modeText.Text = mode;
+                modeText.SetResourceReference(TextBlock.ForegroundProperty, foreground);
+                modeBadge.SetResourceReference(Border.BackgroundProperty, surface);
+            }
+            var details = card.ZoomPercent != 100 ? $"{card.ZoomPercent}%" : "";
+            var historyInfo = card.FirstLine > 0 ? $"已截断 {card.FirstLine} 行"
+                : view.Client is not null && card.HistoryLines > 0 && card.ShouldForwardMouseToPty(ModifierKeys.None)
+                    ? "Shift+滚轮回看" : "";
+            if (historyInfo.Length > 0) details = details.Length > 0 ? $"{details} · {historyInfo}" : historyInfo;
+            if (viewportDetails.Text != details) viewportDetails.Text = details;
+            viewportDetails.Visibility = details.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            scroll.IsEnabled = view.Client is not null && card.HistoryLines > 0;
+            RefreshSearch();
+        };
+        view.RefreshChrome();
         card.ViewportChanged+=()=>
         {
             updatingScroll=true;scroll.Maximum=card.HistoryLines;scroll.ViewportSize=card.Applied?.Rows??4;scroll.LargeChange=scroll.ViewportSize;
             scroll.Value=Math.Clamp(card.TopLine-card.FirstLine,0,card.HistoryLines);updatingScroll=false;
-            historyText.Text=card.IsReadingHistory?$"回看 · {card.HistoryLines} 行历史":"实时 · 右键复制/粘贴";
-            if(card.ZoomPercent!=100)historyText.Text+=$" · {card.ZoomPercent}%";
-            if(card.FirstLine>0)historyText.Text+=$" · 已截去 {card.FirstLine} 行";
-            if(card.SearchStatus is {} searchStatus){statusText.Text=searchStatus;searchStatusShown=true;}
-            else if(searchStatusShown)
-            {
-                statusText.Text=card.Applied?.ExitCode is {} exitCode?$"进程已结束（退出码 {exitCode}），可回看和搜索输出；关闭视图将释放输出。":
-                    plan.RemoteExecution is {} remote?$"{remote.Host} · {remote.RemoteWorkingDirectory}":plan.Cwd;
-                searchStatusShown=false;
-            }
+            view.RefreshChrome();
         };
         scroll.ValueChanged+=(_,_)=>{if(!updatingScroll)card.ScrollTo(card.FirstLine+(int)scroll.Value);};
         card.CopyRequested+=Copy;card.PasteRequested+=Paste;card.SearchRequested+=Search;
@@ -256,9 +366,27 @@ public partial class MainWindow
         openLinkItem.Click+=async(_,_)=>{if(openLinkItem.Tag is TerminalLinkHit link)await GuardAsync(()=>OpenTerminalLinkAsync(link));};
         menu.Items.Add(openLinkItem);
         var contextCommands=new List<(string Label,Action Run)>{("复制所选输出",Copy),("粘贴",Paste),("全选当前屏",SelectAll),("清屏 (Ctrl+L)",()=>{card.ClearScreen();card.Focus();}),("搜索输出",Search),("回到最新",card.ReturnToLive)};
-        if(plan.RemoteExecution is null)contextCommands.Add(("打开工作目录",OpenFolder));
-        foreach(var command in contextCommands)
-        {var item=new MenuItem{Header=command.Label};item.Click+=(_,_)=>command.Run();menu.Items.Add(item);}
+        void AddTerminalCommands(ItemsControl target)
+        {
+            foreach (var command in contextCommands)
+            {
+                var item = new MenuItem { Header = command.Label };
+                item.Click += (_, _) => command.Run();
+                target.Items.Add(item);
+            }
+            var reconnect = new MenuItem { Header = "重新连接" };
+            reconnect.SetBinding(IsEnabledProperty, new System.Windows.Data.Binding(nameof(IsEnabled)) { Source = view.Reconnect });
+            reconnect.Click += (_, _) => Reconnect();
+            target.Items.Add(reconnect);
+        }
+        view.AddTerminalCommands = AddTerminalCommands;
+        AddTerminalCommands(menu);
+        if (plan.RemoteExecution is null)
+        {
+            var openFolder = new MenuItem { Header = "打开工作目录" };
+            openFolder.Click += (_, _) => OpenFolder();
+            menu.Items.Add(openFolder);
+        }
         var exportItem = TranscriptMenuItem(plan.Id);
         menu.Items.Add(exportItem);
         menu.Opened+=(_,_)=>
@@ -289,8 +417,15 @@ public partial class MainWindow
         };
         var resize=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(120)};
         resize.Tick+=async(_,_)=>{resize.Stop();await ResizeEmbeddedAsync(view);};
-        card.SizeChanged+=(_,_)=>{if(!view.Finished&&!view.Stop.IsCancellationRequested){resize.Stop();resize.Start();}};
-        card.ZoomChanged+=()=>{if(!view.Finished&&!view.Stop.IsCancellationRequested){resize.Stop();resize.Start();}};
+        void QueueResize()
+        {
+            if (view.Finished || view.Stop.IsCancellationRequested) return;
+            resize.Stop();
+            resize.Start();
+        }
+        card.SizeChanged += (_, _) => QueueResize();
+        card.ZoomChanged += QueueResize;
+        card.IsVisibleChanged += (_, _) => { if (card.IsVisible) QueueResize(); };
         card.PreviewMouseDown+=(_,_)=>card.Focus();
         if(connect)_=ConnectEmbeddedAsync(plan,view);
         if(attachPane&&windowMode==MainWindowMode.Workbench){AttachWorkbenchPane(plan);RelayoutWorkbench();}
@@ -420,15 +555,18 @@ public partial class MainWindow
                     if(snapshot.ExitCode is {} exitCode)view.Status.Text=$"进程已结束（退出码 {exitCode}），可回看和搜索输出；关闭视图将释放输出。";
                 }).Task,view.Stop.Token,
                 page=>Dispatcher.InvokeAsync(()=>{view.Card.ShowReadback(page);}).Task);
-            view.Status.Text="终端连接已结束，可尝试重新连接。";
+            if (view.Card.Applied?.ExitCode is null) view.Status.Text="终端连接已结束，可尝试重新连接。";
         }
         catch(Exception e)when(e is IOException or TimeoutException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
         {view.Status.Text="终端连接已结束或无法建立。"+e.Message;}
-        finally{SetConnectingHint(view,false);view.Client=null;view.ReceivedSnapshot=false;view.Finished=true;view.Reconnect.IsEnabled=!view.Stop.IsCancellationRequested;UpdateWorkbenchAddButton();}
+        finally{view.Client=null;view.ReceivedSnapshot=false;view.Finished=true;SetConnectingHint(view,false);view.Reconnect.IsEnabled=!view.Stop.IsCancellationRequested;UpdateWorkbenchAddButton();}
     }
 
-    private static void SetConnectingHint(PaneView view,bool visible) =>
-        view.ConnectingHint.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
+    private static void SetConnectingHint(PaneView view, bool visible)
+    {
+        view.ConnectingHint.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        view.RefreshChrome();
+    }
 
 #if INTEGRATION_TESTS
     private void ShowConnectingHintForChecks(PaneView view,bool visible) => SetConnectingHint(view,visible);

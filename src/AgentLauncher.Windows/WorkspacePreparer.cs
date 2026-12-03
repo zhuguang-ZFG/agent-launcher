@@ -88,7 +88,27 @@ public sealed class WorkspacePreparer
 {
     private readonly string git=Commands.FindExe("git.exe")??"";
     private readonly string? destinationRoot;
-    public WorkspacePreparer(string? destinationRoot=null){this.destinationRoot=string.IsNullOrWhiteSpace(destinationRoot)?null:destinationRoot;}
+    private readonly Func<string,(ulong CapacityBytes,ulong AvailableBytes)> diskSpaceProbe;
+    public WorkspacePreparer(string? destinationRoot=null)
+    {
+        this.destinationRoot=string.IsNullOrWhiteSpace(destinationRoot)?null:destinationRoot;diskSpaceProbe=QueryDiskSpace;
+    }
+    internal WorkspacePreparer(string? destinationRoot,Func<string,(ulong CapacityBytes,ulong AvailableBytes)> diskSpaceProbe)
+    {
+        this.destinationRoot=string.IsNullOrWhiteSpace(destinationRoot)?null:destinationRoot;this.diskSpaceProbe=diskSpaceProbe??throw new ArgumentNullException(nameof(diskSpaceProbe));
+    }
+    internal static (ulong CapacityBytes,ulong AvailableBytes) QueryDiskSpace(string directory)
+    {
+        if(!Native.GetDiskFreeSpaceEx(directory,out var available,out var capacity,out _))throw new System.ComponentModel.Win32Exception(System.Runtime.InteropServices.Marshal.GetLastWin32Error(),$"无法读取目标目录所在卷的可用空间：{directory}");
+        return(capacity,available);
+    }
+    private static string ExistingDirectory(string path)
+    {
+        var directory=Path.GetFullPath(path);
+        while(!Directory.Exists(directory))directory=Path.GetDirectoryName(directory)??throw new IOException($"无法找到目标目录所在卷：{path}");
+        return directory;
+    }
+    private static string GiBText(decimal bytes)=> (bytes/ResourcePolicy.GiB).ToString("0.0",System.Globalization.CultureInfo.InvariantCulture);
     private static bool StructurallyValid(PreparationRecord record,IReadOnlyList<LaunchItem> expected)
     {
         if(string.IsNullOrWhiteSpace(record.Digest)||record.Original is not {Count:>0}||record.Original.Count!=expected.Count||record.Completed==null||record.Baselines==null)return false;
@@ -284,9 +304,17 @@ public sealed class WorkspacePreparer
                 var known=File.Exists(workspacePath);var targetExists=Directory.Exists(target);var completed=record.Completed.GetValueOrDefault(plan.Id);
                 // Never adopt a replacement directory: compare the stored physical identity before any intent/completed/progress/record write.
                 EnsureTargetAdoptable(workspacePath,root,target,branch,oid,completed);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);var drive=new DriveInfo(Path.GetPathRoot(target)!);
-                var reserve=Math.Max(2*ResourcePolicy.GiB,(ulong)drive.TotalSize/20);
-                if((ulong)drive.AvailableFreeSpace<reserve+estimated)throw new IOException("目标盘空间不足以保留余量和检出文件。");
+                if(!targetExists)
+                {
+                    var checkPath=ExistingDirectory(worktreeRoot);var space=diskSpaceProbe(checkPath);
+                    var reserve=Math.Max(2*ResourcePolicy.GiB,space.CapacityBytes/20);
+                    if(space.AvailableBytes<reserve||space.AvailableBytes-reserve<estimated)
+                    {
+                        var shortfall=(decimal)reserve+estimated-space.AvailableBytes;
+                        throw new IOException($"目标目录「{target}」所在卷空间不足，已停止新建 worktree。当前可用 {GiBText(space.AvailableBytes)} GiB，当前账户可用容量 {GiBText(space.CapacityBytes)} GiB，需保留 {GiBText(reserve)} GiB，估算检出 {GiBText(estimated)} GiB，至少还需释放 {GiBText(shortfall)} GiB。");
+                    }
+                }
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if(!known&&!targetExists)Store.Save(workspacePath,new{State="Intent",Root=root,Target=target,Branch=branch,Oid=oid});
                 progress($"正在准备/核对第 {plan.Position} 项独立目录 · {oid[..8]}。取消只停止后续步骤，已创建目录保留。");
                 if(!targetExists)

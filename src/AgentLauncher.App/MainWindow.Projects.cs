@@ -73,10 +73,10 @@ public partial class MainWindow
     {
         var customs = config.CustomAgents;
         var configured = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot)
-            && Agents.IsSupported(slot.AgentId, customs) && (slot.Current.Executable.Length > 0 || Agents.IsCustomId(slot.AgentId) || discoveredInstalls.GetValueOrDefault(slot.AgentId)?.Length > 0));
+            && Agents.IsSupported(slot.AgentId, customs) && (slot.Current.Executable.Length > 0 || HasDiscoveredCommand(slot.AgentId)));
         return configured?.AgentId
-            ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id, customs) && (Agents.IsCustomId(id) || discoveredInstalls.GetValueOrDefault(id)?.Length > 0))
-            ?? Agents.Catalog(customs).FirstOrDefault(agent => discoveredInstalls.GetValueOrDefault(agent.Id)?.Length > 0 || Agents.IsCustomId(agent.Id))?.Id
+            ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id, customs) && HasDiscoveredCommand(id))
+            ?? Agents.Catalog(customs).FirstOrDefault(agent => HasDiscoveredCommand(agent.Id))?.Id
             ?? "omp";
     }
 
@@ -155,7 +155,7 @@ public partial class MainWindow
         var directory = ProjectDirectory(config.Draft, source);
         if (string.IsNullOrWhiteSpace(directory)) return;
         var choices = AgentChoices();
-        var defaultAgent = choices.FirstOrDefault(c => c.Id != source.AgentId && (discoveredInstalls.GetValueOrDefault(c.Id)?.Length > 0 || Agents.IsCustomId(c.Id)))?.Id
+        var defaultAgent = choices.FirstOrDefault(c => c.Id != source.AgentId && HasDiscoveredCommand(c.Id))?.Id
             ?? choices.FirstOrDefault(c => c.Id != source.AgentId)?.Id
             ?? PreferredProjectAgent();
         var existingOverride = SiblingSlotsForDirectory(directory).Select(s => s.DirectoryModeOverride).FirstOrDefault(m => m is "shared" or "isolated");
@@ -267,7 +267,7 @@ public partial class MainWindow
         {
             draft.Slots.RemoveAll(slot => slot.Id == id);
             if (draft.Slots.Count == 0) draft.Slots.Add(new Slot());
-            if (!draft.Slots.Any(slot => slot.Enabled || !IsBlankSlot(slot) || slot.RequiresDirectory || slot.RemoteDirectory is not null)) draft.Project = "";
+            if (draft.Slots.All(IsBlankSlot)) draft.Project = "";
         })) return false;
         RememberRemoval(removed, index);
         return true;

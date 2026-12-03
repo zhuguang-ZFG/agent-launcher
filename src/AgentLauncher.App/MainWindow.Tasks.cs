@@ -126,17 +126,31 @@ public partial class MainWindow
         if (queueEnabled && queueScopeTaskIds is not null) QueueStatusText.Text = $"仅执行本批次 · 并发 {book.MaxRunning}；其他等待项保持原状。" + (hold is null ? "" : " " + hold.Detail);
         var search = TaskSearch.Text.Trim();
         var visible = book.Tasks.Where(task => (TaskFilter.SelectedIndex == 2 || task.Archived == (TaskFilter.SelectedIndex == 1))
-        && (search.Length == 0 || task.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Project.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Note.Contains(search, StringComparison.OrdinalIgnoreCase) || Agents.Get(task.AgentId).Name.Contains(search, StringComparison.OrdinalIgnoreCase))).ToArray();
+        && (search.Length == 0 || task.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Project.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Note.Contains(search, StringComparison.OrdinalIgnoreCase) || Agents.Get(task.AgentId).Name.Contains(search, StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(task => task.Priority).ThenBy(task => task.UpdatedAt).ToArray();
         if (visible.Length == 0 && book.Tasks.Count > 0) { TaskEmptyText.Text = "当前范围没有匹配任务，可更换范围或清空搜索。"; TaskEmptyText.Visibility = Visibility.Visible; }
-        foreach (var task in visible.OrderByDescending(task => task.Priority).ThenBy(task => task.UpdatedAt))
-            TaskList.Children.Add(TaskCardView(book, task));
+        foreach (var block in TaskListGrouping.Build(visible))
+        {
+            if (block.CompareGroupId is { } groupId)
+            {
+                var states = block.Tasks.Select(task => TaskCardState(task, book.Queue.FirstOrDefault(entry => entry.TaskId == task.Id), TaskBookOps.LastRun(book, task.Id))).GroupBy(state => state, StringComparer.Ordinal)
+                    .Select(group => $"{group.Key} {group.Count()}");
+                var header = new TextBlock
+                {
+                    Text = $"对比组 {groupId} · {block.Tasks.Length} 个候选 · {string.Join(" · ", states)}",
+                    FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(2, 4, 2, 6), Foreground = (System.Windows.Media.Brush)FindResource("Muted")
+                };
+                AutomationProperties.SetAutomationId(header, $"TaskCompareGroup-{groupId}");
+                TaskList.Children.Add(header);
+            }
+            foreach (var task in block.Tasks) TaskList.Children.Add(TaskCardView(book, task));
+        }
     }
 
-    private Border TaskCardView(TaskBook book, TaskCard task)
+    private static string TaskCardState(TaskCard task, QueueEntry? queued, TaskRun? last)
     {
-        var last = TaskBookOps.LastRun(book, task.Id);
-        var queued = book.Queue.FirstOrDefault(entry => entry.TaskId == task.Id);
-        var state = task.Archived ? "已归档" : queued is not null ? queued.Deferred ? "已暂缓" : "排队中" : last is null ? "未开始" : last.State switch
+        return task.Archived ? "已归档" : queued is not null ? queued.Deferred ? "已暂缓" : "排队中" : last is null ? "未开始" : last.State switch
         {
             "Running" => "运行中",
             "Review" => "等待验收",
@@ -145,6 +159,13 @@ public partial class MainWindow
             "Cancelled" => "已取消",
             _ => last.State
         };
+    }
+
+    private Border TaskCardView(TaskBook book, TaskCard task)
+    {
+        var last = TaskBookOps.LastRun(book, task.Id);
+        var queued = book.Queue.FirstOrDefault(entry => entry.TaskId == task.Id);
+        var state = TaskCardState(task, queued, last);
         var card = new Border
         {
             Background = (System.Windows.Media.Brush)FindResource("Surface"),
@@ -154,13 +175,18 @@ public partial class MainWindow
         AutomationProperties.SetName(card, $"任务卡片 {task.Name}");
         var stack = new StackPanel();
         var header = new DockPanel { LastChildFill = false };
+        var agentColor = new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetAutomationId(agentColor, "TaskAgentColor");
+        SetAgentColorReference(agentColor, Border.BackgroundProperty, task.AgentId);
+        DockPanel.SetDock(agentColor, Dock.Left); header.Children.Add(agentColor);
         var title = new TextBlock { Text = $"{task.Name} · {Agents.Get(task.AgentId).Name} · {state}", FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
         DockPanel.SetDock(title, Dock.Left); header.Children.Add(title);
         var priority = new TextBlock { Text = $"优先级 {task.Priority}", ToolTip = $"配置修订 {task.Revision}", Foreground = (System.Windows.Media.Brush)FindResource("Muted"), Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(priority, Dock.Right); header.Children.Add(priority);
         stack.Children.Add(header);
         stack.Children.Add(new TextBlock { Text = task.Project, ToolTip = task.Project, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = (System.Windows.Media.Brush)FindResource("Muted"), Margin = new Thickness(0, 4, 0, 0) });
-        if (task.Note.Length > 0) stack.Children.Add(new TextBlock { Text = "备注：" + task.Note, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("Muted") });
+        var note = TaskListGrouping.DisplayNote(task.Note);
+        if (note.Length > 0) stack.Children.Add(new TextBlock { Text = "备注：" + note, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("Muted") });
         if (task.Archived) { AddTaskUtilityActions(stack, task); card.Child = stack; return card; }
         if (queued is not null)
             stack.Children.Add(new TextBlock { Text = queued.Detail.Length > 0 ? $"队列：{queued.Detail}" : "队列：等待执行", FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0), Foreground = (System.Windows.Media.Brush)FindResource("Muted") });
@@ -312,7 +338,7 @@ public partial class MainWindow
                 ["delivery"] = DeliveryChoices,
                 ["mode"] = [.. modeChoices]
             },
-            suggestions: new() { ["project"] = [.. config.RecentProjects], ["exe"] = (discoveredInstalls.GetValueOrDefault(agentId) ?? []).Append(initialProfile.Executable).Where(path => path.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() },
+            suggestions: new() { ["project"] = [.. config.RecentProjects], ["exe"] = DiscoveredPaths(agentId).Append(initialProfile.Executable).Where(path => path.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() },
             argumentLists: new() { ["args"] = initialProfile.Arguments },
             actions: new() { ["继承所选 Agent 配置"] = owner =>
             {

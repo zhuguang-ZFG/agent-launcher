@@ -14,12 +14,48 @@ using AgentLauncher.Windows;
 namespace AgentLauncher.App;
 public partial class MainWindow
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out WindowPlacementNative.NativeRect rect);
+
+    private object WindowDiagnosticsForChecks()
+    {
+        var foreground = GetForegroundWindow();
+        _ = GetWindowThreadProcessId(foreground, out var foregroundProcessId);
+        string? foregroundProcess = null;
+        if (foregroundProcessId != 0)
+        {
+            try { using var process = Process.GetProcessById((int)foregroundProcessId); foregroundProcess = process.ProcessName; }
+            catch (ArgumentException) { }
+            catch (InvalidOperationException) { }
+        }
+        return new
+        {
+            WindowState, IsVisible, IsActive, IsEnabled, Width, Height, ActualWidth, ActualHeight,
+            NativeMinimized = WindowPlacementNative.IsIconic(windowHandle), NativeMaximized = WindowPlacementNative.IsZoomed(windowHandle),
+            NativeWidth = GetWindowRect(windowHandle, out var bounds) ? bounds.Right - bounds.Left : 0,
+            NativeHeight = bounds.Bottom - bounds.Top,
+            InForeground = foreground == windowHandle, ForegroundProcess = foregroundProcess,
+            VisibleOwnedWindows = OwnedWindows.OfType<Window>().Count(window => window.IsVisible)
+        };
+    }
+
     private async Task RunUiChecksAsync(string folder)
     {
         var fixtureStarted=DateTimeOffset.UtcNow;
         var fixtureClock=Stopwatch.StartNew();long previousBoundary=0;
         var slowIntervals=new List<(string Name,long Milliseconds)>();
         System.IO.Directory.CreateDirectory(folder);var checks=new List<string>();
+        string[] companionFiles = ["AgentLauncher.Worker.exe", "AgentLauncher.Tests.exe", "AgentLauncher.Tests.dll", "AgentLauncher.Tests.deps.json", "AgentLauncher.Tests.runtimeconfig.json"];
+        var missing = companionFiles.Where(file => !System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, file))).ToArray();
+        if (missing.Length > 0)
+            throw new System.IO.FileNotFoundException("--ui-check requires App, Worker and Tests published together with INTEGRATION_TESTS. Missing: " + string.Join(", ", missing));
+
         // The harness owns an isolated, possibly non-existent test root. The app's preview-first startup no longer writes
         // monitor state there, so create it before the first configuration write (a missing root surfaces as a silent UI-only error).
         System.IO.Directory.CreateDirectory(Store.Root);
@@ -275,7 +311,7 @@ public partial class MainWindow
                 if(settled>=2)return;
                 await Task.Delay(25);
             }
-            Store.Save(System.IO.Path.Combine(folder,"layout-timeout.json"),new{RequestedWidth=width,RequestedHeight=height,Width,Height,ActualWidth,ActualHeight,WorkGrid.IsMeasureValid,WorkGrid.IsArrangeValid});
+            Store.Save(System.IO.Path.Combine(folder,"layout-timeout.json"),new{RequestedWidth=width,RequestedHeight=height,Window=WindowDiagnosticsForChecks(),WorkGrid.IsMeasureValid,WorkGrid.IsArrangeValid});
             Check($"native resize and layout settle ({width}, {height})",false);
         }
         foreach(var variant in new[]{("light",1040d,800d),("dark",800d,650d),("light",650d,500d),("dark",1040d,800d)})

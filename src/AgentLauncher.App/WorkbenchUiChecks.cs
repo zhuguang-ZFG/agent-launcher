@@ -737,6 +737,12 @@ public partial class MainWindow
                 && workbenchPanes.Take(3).All(pane => Canvas.GetLeft(pane.Root) == 0)
                 && Canvas.GetTop(workbenchPanes[0].Root) < Canvas.GetTop(workbenchPanes[1].Root)
                 && Canvas.GetTop(workbenchPanes[1].Root) < Canvas.GetTop(workbenchPanes[2].Root));
+            WorkbenchScroll.ScrollToTop();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            RaiseTerminalWheel(workbenchPanes[0].Card, -120);
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+            check("ET08 滚轮从无历史的终端窗格滚动外层工作台", WorkbenchScroll.VerticalOffset > 0);
+            WorkbenchScroll.ScrollToTop();
             var originalTitle = WorkbenchProjectTitle.Text;
             WorkbenchProjectTitle.Text = new string('长', 100);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
@@ -762,6 +768,7 @@ public partial class MainWindow
                 using var output = System.IO.File.Create(System.IO.Path.Combine(folder, "native-narrow-workbench.png"));
                 encoder.Save(output);
             }
+            var terminalSizes = new List<object>();
             foreach (var (width, scale) in new[] { (920d, 100), (650d, 150), (560d, 150) })
             {
                 config.TextScalePercent = scale;ApplyTheme();await resize(width, 760);
@@ -783,6 +790,70 @@ public partial class MainWindow
                 var summaryBottom = WorkbenchSummary.TranslatePoint(new Point(0, WorkbenchSummary.ActualHeight),WorkbenchTopBar).Y;
                 check($"ACC-U07 workbench actions do not overlap summary at {width}px and {scale}%",
                     width / (scale / 100d) >= 900 || actions.All(element => element.TranslatePoint(new Point(),WorkbenchTopBar).Y >= summaryBottom));
+                var firstPane = workbenchPanes[0];
+                var measuredPane = workbenchPanes[1];
+                FocusWorkbenchPane(measuredPane);
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                (int Columns, int Rows) TerminalSize() => (
+                    (int)(measuredPane.Card.ActualWidth / measuredPane.Card.CurrentCellWidth),
+                    (int)(measuredPane.Card.ActualHeight / measuredPane.Card.CurrentCellHeight));
+                var splitSize = TerminalSize();
+                check($"ET08 分屏标题栏按钮完整显示，输出紧接标题栏 ({width} DIP, {scale}%)",
+                    workbenchPanes.All(pane =>
+                    {
+                        var button = pane.MaximizeButton;
+                        var at = button.TranslatePoint(new Point(), pane.Root);
+                        var cardTop = pane.Card.TranslatePoint(new Point(), pane.Root).Y;
+                        return button.IsVisible && button.ActualWidth >= 28 && at.X >= 0
+                            && at.X + button.ActualWidth <= pane.Root.ActualWidth && at.Y + button.ActualHeight <= cardTop
+                            && Math.Abs(cardTop - pane.TitleBar.ActualHeight - pane.Root.BorderThickness.Top) < 1
+                            && embeddedViews[pane.Id].Status.IsVisible && !embeddedViews[pane.Id].Toolbar.IsVisible;
+                    }));
+                var zoom = measuredPane.Card.ZoomPercent;
+                measuredPane.MaximizeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                var expandedSize = TerminalSize();
+                terminalSizes.Add(new
+                {
+                    Width = width, Height = 760, Scale = scale,
+                    splitSize.Columns, splitSize.Rows, ExpandedColumns = expandedSize.Columns, ExpandedRows = expandedSize.Rows
+                });
+                if (!string.IsNullOrWhiteSpace(folder))
+                    Store.Save(System.IO.Path.Combine(folder, "terminal-split-sizes.json"), terminalSizes);
+                check($"ET08 放大窗格填满工作台并保持字号 ({width} DIP, {scale}%)",
+                    VisibleHostTiles() == 1 && maximizedPaneId == measuredPane.Id && measuredPane.Card.IsVisible
+                    && AutomationProperties.GetName(measuredPane.MaximizeButton) == "恢复分屏"
+                    && Math.Abs(measuredPane.Root.ActualHeight - WorkbenchScroll.ViewportHeight) < 1
+                    && Math.Abs(measuredPane.Root.ActualWidth - WorkbenchScroll.ViewportWidth) < 1
+                    && expandedSize.Columns >= splitSize.Columns && measuredPane.Card.ZoomPercent == zoom);
+                if (width == 920)
+                    check("ET08 双列布局放大后终端同时增加行数和列数",
+                        expandedSize.Rows > splitSize.Rows && expandedSize.Columns > splitSize.Columns);
+                measuredPane.MaximizeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+                check($"ET08 恢复原分屏和终端行列 ({width} DIP, {scale}%)",
+                    VisibleHostTiles() == 3 && maximizedPaneId is null && TerminalSize() == splitSize
+                    && AutomationProperties.GetName(measuredPane.MaximizeButton) == "放大窗格");
+                WorkbenchScroll.ScrollToTop();
+
+                if (width == 560)
+                {
+                    OpenPaneMenu(firstPane, firstPane.MenuButton);
+                    var menu = firstPane.MenuButton.ContextMenu!;
+                    var commands = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "终端操作"));
+                    var items = commands.Items.OfType<MenuItem>().ToArray();
+                    menu.IsOpen = false;
+                    check("ET08 窄屏菜单可访问收起的终端操作", items.Select(item => item.Header).SequenceEqual(new[]
+                    {
+                        "复制所选输出", "粘贴", "全选当前屏", "清屏 (Ctrl+L)", "搜索输出", "回到最新", "重新连接"
+                    }) && !items[^1].IsEnabled);
+                    items.Single(item => Equals(item.Header, "搜索输出")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    var searchBox = ReviewFind<TextBox>(firstPane.Root).Single();
+                    check("ET08 窄屏菜单打开终端搜索", searchBox.IsVisible);
+                    ReviewFind<Button>(firstPane.Root).Single(button => AutomationProperties.GetName(button) == "关闭搜索")
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    check("ET08 窄屏搜索关闭后恢复输出区", !searchBox.IsVisible);
+                }
                 if (width == 920 && scale == 100)
                 {
                     var primary = workbenchPanes[0].Root;var upper = workbenchPanes[1].Root;var lower = workbenchPanes[2].Root;

@@ -348,7 +348,7 @@ Test("AD03 per-project DirectoryModeOverride mixes shared non-Git multi-agent an
   ]
  };
  var wtRoot=Path.Combine(temp,"ad03-wt");Directory.CreateDirectory(wtRoot);
- var preparer=new WorkspacePreparer(wtRoot);
+ var preparer=new WorkspacePreparer(wtRoot,_=>(100*ResourcePolicy.GiB,80*ResourcePolicy.GiB));
  var items=preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(true),CancellationToken.None).GetAwaiter().GetResult();
  Assert(items.Count==4,"expected 4 launch items");
  Assert(items[0].Shared&&items[1].Shared&&StringComparer.OrdinalIgnoreCase.Equals(items[0].Cwd,items[1].Cwd),"shared non-Git slots did not share folder");
@@ -613,6 +613,7 @@ AgentLauncher.Tests.TaskUsabilityChecks.Run(Test,temp);
 AgentLauncher.Tests.TaskDailyFixChecks.Run(Test,temp);
 AgentLauncher.Tests.PracticalFixChecks.Run(Test,temp);
 AgentLauncher.Tests.AgentIdentityChecks.Run(Test,temp);
+AgentLauncher.Tests.AgentDiscoveryChecks.Run(Test,temp);
 AgentLauncher.Tests.ReviewPolicyChecks.Run(Test,temp);
 ReviewChecks.Run(Test,temp);
 AgentLauncher.Tests.PoolPrototypeChecks.Run(Test,temp);

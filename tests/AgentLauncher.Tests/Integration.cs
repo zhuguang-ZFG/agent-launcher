@@ -9,6 +9,7 @@ internal static class Integration
     {
         if(!(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT")??"").Contains("AgentLauncher-tests-"))throw new InvalidOperationException("Integration requires an isolated test root.");
         Directory.CreateDirectory(Store.Root);var evidence=new List<object>();var cwd=Path.Combine(Store.Root,"项目 & spaces");Directory.CreateDirectory(cwd);
+        WorkspacePreparer Preparer(string? destination=null)=>new(destination,_=>(100*ResourcePolicy.GiB,80*ResourcePolicy.GiB));
         // These scenarios deliberately exercise retained capped plans; new-launch defaults are covered separately.
         Configuration LegacyConfiguration(){var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";return config;}
         Store.Save(Store.FilePath("configuration.json"),LegacyConfiguration());
@@ -749,10 +750,10 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var d=new Draft{Project=cwd,DirectoryMode="shared"};d.Slots.ForEach(s=>s.Enabled=false);d.Slots[0].Enabled=true;d.Slots[0].Profiles["omp"]=new(){Executable=Path.Combine(shim,"tool.cmd")};
             try
             {
-                var first=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+                var first=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
                 Assert(first[0].Command.Arguments[0].EndsWith("old.js"),"initial shim resolution wrong: "+first[0].Command.Arguments[0]);
                 await File.WriteAllTextAsync(Path.Combine(shim,"tool.cmd"),npmShim.Replace("{ENTRY}","new.js").Replace("\r\n","\n"));await File.WriteAllTextAsync(Path.Combine(shim,"new.js"),"// 2");File.Delete(Path.Combine(shim,"old.js"));
-                var second=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+                var second=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
                 Assert(second[0].Command.Arguments[0].EndsWith("new.js"),"changed shim argv not reflected on replay: "+second[0].Command.Arguments[0]);
             }
             finally{if(Directory.Exists(Store.FilePath("preparations")))foreach(var extra in Directory.GetFiles(Store.FilePath("preparations"),"*.json").Where(path=>!beforeRecords.Contains(path)))File.Delete(extra);}
@@ -919,32 +920,32 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             async Task Git(params string[] args){var result=await ControlledCommand.RunAsync(new(git,args,"exe"),repo);Assert(result.Code==0,result.Error);}
             await Git("init");await File.WriteAllTextAsync(Path.Combine(repo,"hello.txt"),"baseline");await Git("add","hello.txt");await Git("-c","user.name=Launcher Test","-c","user.email=test@example.invalid","commit","-m","temporary fixture");
             var d=new Draft{Project=repo};d.Slots[1].Enabled=true;foreach(var slot in d.Slots.Take(2))slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};
-            var plans=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
-            var repeated=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var plans=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var repeated=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(repeated.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd)),"recovery created duplicate worktrees");Assert(!repeated.Select(p=>p.Id).Intersect(plans.Select(p=>p.Id)).Any(),"reused launch authorization IDs");
             Assert(plans.Count==2&&plans[0].Workspace.Key!=plans[1].Workspace.Key,"worktrees not independent");await File.WriteAllTextAsync(Path.Combine(plans[0].Cwd,"hello.txt"),"only first");Assert(await File.ReadAllTextAsync(Path.Combine(plans[1].Cwd,"hello.txt"))=="baseline","worktrees share modifications");
             var prepPath=Directory.GetFiles(Path.Combine(Store.Root,"preparations"),"*.json").Single();
             Assert(Store.Read<PreparationRecord>(prepPath)!.Original[0].Cwd==PhysicalDirectory.Resolve(repo).Path,"preparation record Original overwritten with worktree path");
             var drift=await ControlledCommand.RunAsync(new(git,["-c","user.name=Launcher Test","-c","user.email=test@example.invalid","commit","--allow-empty","-m","drift"],"exe"),plans[0].Cwd);
             Assert(drift.Code==0,drift.Error);
-            var rejected=false;try{await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(IOException e){rejected=e.Message.Contains("基线已变化");}
+            var rejected=false;try{await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(IOException e){rejected=e.Message.Contains("基线已变化");}
             Assert(rejected,"changed prepared worktree HEAD was reused");
             var reset=await ControlledCommand.RunAsync(new(git,["reset","--hard","HEAD~1"],"exe"),plans[0].Cwd);Assert(reset.Code==0,reset.Error);
             var record=Store.Read<PreparationRecord>(prepPath)!;
             record.Original[0]=record.Original[0] with{Command=new(Path.Combine(Store.Root,"missing-node.exe"),record.Original[0].Command.Arguments,"exe")};Store.Save(prepPath,record);
-            var healed=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var healed=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(healed.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd)),"stale command recompute lost worktree mapping");
             var healedRecord=Store.Read<PreparationRecord>(prepPath)!;Assert(healedRecord.SchemaVersion==1&&File.Exists(healedRecord.Original[0].Command.Executable),"stale command not re-resolved in record");
             var good=Store.Read<PreparationRecord>(prepPath)!;
             record=Store.Read<PreparationRecord>(prepPath)!;record.Original.Add(null!);Store.Save(prepPath,record);
-            try{await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"corrupt preparation record replayed");}catch(IOException e){Assert(e.Message.Contains("损坏"),e.Message);}
+            try{await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"corrupt preparation record replayed");}catch(IOException e){Assert(e.Message.Contains("损坏"),e.Message);}
             Store.Save(prepPath,new{good.Digest,good.Original,good.Completed,good.Baselines});
-            var legacy=await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var legacy=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(legacy.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd)),"legacy record created duplicate worktrees");
             var adopted=Store.Read<PreparationRecord>(prepPath)!;Assert(adopted.SchemaVersion==1&&adopted.Original.Select(p=>p.Id).SequenceEqual(good.Original.Select(p=>p.Id))&&adopted.Baselines.Count==good.Baselines.Count,"legacy record identity lost");
             Store.Save(prepPath,new{SchemaVersion=2,good.Digest,good.Original,good.Completed,good.Baselines});
             var unsupported=File.ReadAllBytes(prepPath);
-            try{await new WorkspacePreparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"unsupported preparation record accepted");}catch(IOException e){Assert(e.Message.Contains("版本不支持"),e.Message);}
+            try{await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"unsupported preparation record accepted");}catch(IOException e){Assert(e.Message.Contains("版本不支持"),e.Message);}
             Assert(File.ReadAllBytes(prepPath).SequenceEqual(unsupported),"unsupported preparation record was rewritten");
         });
         await Test("F09/R23 retired remote preparation refuses before worktrees while legacy mapping remains readable",async()=>{
@@ -952,7 +953,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var host=new RemoteHost(Guid.NewGuid(),"test","first.invalid",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen,MemoryLimitMib:2048);
             var config=new Configuration{RemoteHosts=[host]};
             var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/two"}]};
-            var preparer=new WorkspacePreparer();
+            var preparer=Preparer();
             var before=JsonSerializer.Serialize(new{config,draft},Store.Json);
             var priorRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
             try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);throw new Exception("retired remote preparation was accepted");}
@@ -968,7 +969,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         var validationDraft=new Draft{Project=cwd,DirectoryMode="shared"};
         for(var i=0;i<validationDraft.Slots.Count;i++){var slot=validationDraft.Slots[i];slot.Enabled=i is 1 or 3;slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};}
         var previousRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
-        var validationPlans=await new WorkspacePreparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+        var validationPlans=await Preparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
         var validationPath=Directory.GetFiles(Store.FilePath("preparations"),"*.json").Single(p=>!previousRecords.Contains(p));
         var validRecordBytes=File.ReadAllBytes(validationPath);
         var corruptions=new (string Name,Action<PreparationRecord> Apply)[]
@@ -1003,39 +1004,39 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var candidate=JsonSerializer.Deserialize<PreparationRecord>(validRecordBytes,Store.Json)!;corruption.Apply(candidate);
             if(version==0)Store.Save(validationPath,new{candidate.Digest,candidate.Original,candidate.Completed,candidate.Baselines});else Store.Save(validationPath,candidate);
             var originalBytes=File.ReadAllBytes(validationPath);var backupBytes=File.ReadAllBytes(validationPath+".bak");Exception? error=null;
-            try{await new WorkspacePreparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(Exception e){error=e;}
+            try{await Preparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(Exception e){error=e;}
             Assert(File.ReadAllBytes(validationPath).SequenceEqual(originalBytes),"invalid preparation record was rewritten");
             Assert(File.ReadAllBytes(validationPath+".bak").SequenceEqual(backupBytes),"backup was overwritten on corruption refusal");
             Assert(error is IOException,"expected corruption IOException, got "+(error?.GetType().Name??"successful replay"));
         });
         Store.Save(validationPath,JsonSerializer.Deserialize<PreparationRecord>(validRecordBytes,Store.Json)!);
         await Test("F09 noncontiguous active positions preserve preparation identity",async()=>{
-            var replay=await new WorkspacePreparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var replay=await Preparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(replay.Select(p=>p.Position).SequenceEqual(new[]{2,4})&&replay.Select(p=>p.Cwd).SequenceEqual(validationPlans.Select(p=>p.Cwd)),"valid active-slot mapping changed");
             Assert(!replay.Select(p=>p.Id).Intersect(validationPlans.Select(p=>p.Id)).Any(),"reused launch authorization IDs");
         });
         await Test("F09 custom worktree location isolates and reuses prepared directories",async()=>{
             var destination=Path.Combine(Store.Root,"custom-worktrees");Directory.CreateDirectory(destination);var draft=validationDraft.Copy();draft.Project=Path.Combine(Store.Root,"tiny-repo");draft.DirectoryMode="isolated";draft.Slots[0].Enabled=true;
             foreach(var slot in draft.Slots.Where(s=>s.Enabled))slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","1"]};
-            var plans=await new WorkspacePreparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var plans=await Preparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(plans.All(p=>p.Cwd.StartsWith(PhysicalDirectory.Resolve(destination).Path+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)),"custom location ignored");
-            var replay=await new WorkspacePreparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var replay=await Preparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(replay.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd))&&!replay.Select(p=>p.Id).Intersect(plans.Select(p=>p.Id)).Any(),"custom location replay duplicated worktrees or authorization");
         });
         await Test("F09 default destination alias reuses existing preparation",async()=>{
             var draft=validationDraft.Copy();draft.Project=Path.Combine(Store.Root,"tiny-repo");draft.DirectoryMode="isolated";
-            var implicitPlans=await new WorkspacePreparer().PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
-            var explicitPlans=await new WorkspacePreparer(Store.FilePath("worktrees")).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var implicitPlans=await Preparer().PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
+            var explicitPlans=await Preparer(Store.FilePath("worktrees")).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(implicitPlans.Select(p=>p.Cwd).SequenceEqual(explicitPlans.Select(p=>p.Cwd)),"explicit default destination duplicated worktrees");
         });
         await Test("F09 worktree destination inside source is rejected before creation",async()=>{
             var repo=Path.Combine(Store.Root,"tiny-repo");var nested=Path.Combine(repo,"nested-destination");Directory.CreateDirectory(nested);
             var draft=validationDraft.Copy();draft.Project=repo;draft.DirectoryMode="isolated";
-            foreach(var destination in new[]{repo,nested}){var before=Directory.GetFileSystemEntries(destination).Order().ToArray();var rejected=false;try{await new WorkspacePreparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(IOException){rejected=true;}Assert(rejected&&Directory.GetFileSystemEntries(destination).Order().SequenceEqual(before),"nested worktree destination accepted or mutated");}
+            foreach(var destination in new[]{repo,nested}){var before=Directory.GetFileSystemEntries(destination).Order().ToArray();var rejected=false;try{await Preparer(destination).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);}catch(IOException){rejected=true;}Assert(rejected&&Directory.GetFileSystemEntries(destination).Order().SequenceEqual(before),"nested worktree destination accepted or mutated");}
         });
         await Test("F09 unused missing destination does not block direct or shared launch",async()=>{
             var missing=Path.Combine(Store.Root,"unused-missing-destination");var draft=validationDraft.Copy();
-            foreach(var mode in new[]{"shared","isolated"}){draft.DirectoryMode=mode;if(mode=="isolated")draft.Slots.ForEach(s=>s.Enabled=s==draft.Slots[0]);var plans=await new WorkspacePreparer(missing).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(plans.All(p=>p.Cwd==PhysicalDirectory.Resolve(cwd).Path),"unused destination changed direct launch");}
+            foreach(var mode in new[]{"shared","isolated"}){draft.DirectoryMode=mode;if(mode=="isolated")draft.Slots.ForEach(s=>s.Enabled=s==draft.Slots[0]);var plans=await Preparer(missing).PrepareAsync(draft,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(plans.All(p=>p.Cwd==PhysicalDirectory.Resolve(cwd).Path),"unused destination changed direct launch");}
         });
         await Test("F05 custom title semicolons remain literal Terminal data",async()=>{
             var terminal=Commands.Terminal("");
@@ -1177,7 +1178,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var slotA=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-a",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
             var slotB=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-b",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
             var draft=new Draft{SchemaVersion=ConfigurationCompatibility.CurrentSchemaVersion,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
-            var preparer=new WorkspacePreparer(config.WorktreeDirectory);
+            var preparer=Preparer(config.WorktreeDirectory);
             var plans=(await Task.Run(()=>preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(true),CancellationToken.None))).ToArray();
             var batchPool=plans.Length==2?plans[0].PoolId:null;
             Assert(batchPool is {} firstPool&&plans[1].PoolId==firstPool,"prepared batch items do not share one pool id");
