@@ -158,6 +158,7 @@ public partial class MainWindow
             return;
         }
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
+        card.SetTheme(config.TerminalTheme);
         AutomationProperties.SetName(card,plan.Name+" 终端");
         var workingDirectory = plan.RemoteExecution is { } remote
             ? $"{remote.Host} · {remote.RemoteWorkingDirectory}" : plan.Cwd;
@@ -312,11 +313,15 @@ public partial class MainWindow
         ToolGroup(Tool("回到最新", "Esc 返回最新输出 · Shift+PageUp/PageDown 回看",
             () => { card.ReturnToLive(); card.Focus(); }), view.Reconnect);
         var connectingText=new TextBlock{Text="正在连接…",FontSize=13,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
-        connectingText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        connectingText.SetBinding(TextBlock.ForegroundProperty,new System.Windows.Data.Binding(nameof(TerminalCard.Foreground)){Source=card});
         var connectingHint=new Border{Child=connectingText,Visibility=Visibility.Collapsed,IsHitTestVisible=false,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         view.ConnectingHint=connectingHint;
         AutomationProperties.SetName(connectingHint,plan.Name+" 连接中");
-        var stage=new Grid();stage.Children.Add(card);stage.Children.Add(connectingHint);
+        var stage=new Grid();
+        stage.SetBinding(Grid.BackgroundProperty,new System.Windows.Data.Binding(nameof(TerminalCard.Background)){Source=card});
+        var terminalInset=new Border{Padding=new Thickness(10,8,10,8),Child=card};
+        AutomationProperties.SetAutomationId(terminalInset,"TerminalInset");
+        stage.Children.Add(terminalInset);stage.Children.Add(connectingHint);
         var scroll = new ScrollBar
         {
             Orientation = Orientation.Vertical, Width = 14, Minimum = 0, SmallChange = 3,

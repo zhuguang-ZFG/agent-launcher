@@ -651,5 +651,31 @@ Check("PW04", "分页日志保留缩放前的完整历史并隔离导出期间�
     }
 });
 
+Check("ET39", "终端配色独立于应用主题并随配置往返保存", () =>
+{
+    foreach (var theme in new[] { "slate", "light", "classic" })
+    {
+        var document = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(new Configuration()))!;
+        document["TerminalTheme"] = theme;
+        document["Theme"] = "dark";
+        var restored = System.Text.Json.JsonSerializer.Deserialize<Configuration>(document.ToJsonString())!;
+        var saved = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(restored))!;
+        if (saved["TerminalTheme"]?.GetValue<string>() != theme || saved["Theme"]?.GetValue<string>() != "dark")
+            return (false, $"lost terminal preference: {theme}");
+    }
+    return (true, "slate/light/classic survive reload independently");
+});
+
+Check("ET39", "旧配置缺少终端配色时采用墨蓝灰且不改变任务快照", () =>
+{
+    var original = new Configuration();
+    var document = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(original))!;
+    document.AsObject().Remove("TerminalTheme");
+    var restored = System.Text.Json.JsonSerializer.Deserialize<Configuration>(document.ToJsonString())!;
+    var saved = System.Text.Json.Nodes.JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(restored))!;
+    return (saved["TerminalTheme"]?.GetValue<string>() == "slate"
+        && System.Text.Json.JsonSerializer.Serialize(restored.Draft) == System.Text.Json.JsonSerializer.Serialize(original.Draft), "legacy default and frozen draft");
+});
+
 Console.WriteLine($"SUMMARY executed={executed} failed={failures}");
 return failures == 0 ? 0 : 1;

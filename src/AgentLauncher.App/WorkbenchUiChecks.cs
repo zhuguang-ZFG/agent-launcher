@@ -798,7 +798,7 @@ public partial class MainWindow
                     (int)(measuredPane.Card.ActualWidth / measuredPane.Card.CurrentCellWidth),
                     (int)(measuredPane.Card.ActualHeight / measuredPane.Card.CurrentCellHeight));
                 var splitSize = TerminalSize();
-                check($"ET08 分屏标题栏按钮完整显示，输出紧接标题栏 ({width} DIP, {scale}%)",
+                check($"ET08 分屏标题栏按钮完整显示，输出保留8 DIP顶部留白 ({width} DIP, {scale}%)",
                     workbenchPanes.All(pane =>
                     {
                         var button = pane.MaximizeButton;
@@ -806,7 +806,7 @@ public partial class MainWindow
                         var cardTop = pane.Card.TranslatePoint(new Point(), pane.Root).Y;
                         return button.IsVisible && button.ActualWidth >= 28 && at.X >= 0
                             && at.X + button.ActualWidth <= pane.Root.ActualWidth && at.Y + button.ActualHeight <= cardTop
-                            && Math.Abs(cardTop - pane.TitleBar.ActualHeight - pane.Root.BorderThickness.Top) < 1
+                            && Math.Abs(cardTop - pane.TitleBar.ActualHeight - pane.Root.BorderThickness.Top - 8) < 1
                             && embeddedViews[pane.Id].Status.IsVisible && !embeddedViews[pane.Id].Toolbar.IsVisible;
                     }));
                 var zoom = measuredPane.Card.ZoomPercent;
