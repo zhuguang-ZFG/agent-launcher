@@ -361,6 +361,52 @@ for (const previouslySelected of [false, true]) {
     });
 }
 
+for (const afterSelection of [false, true]) {
+    test(`R17 retargeted interrupted activation resumes the explicit package after ${afterSelection ? 'selection publication' : 'shortcut replacement'}`, () => {
+        const f = fixture();
+        const original = f.makePackage('original');
+        const interruptedPackage = f.makePackage('interrupted');
+        const replacement = f.makePackage('replacement');
+        const shortcut = join(f.desktop, '多 Agent 启动器.lnk');
+        const pending = join(f.workspace, 'artifacts/current-preview.pending.json');
+        assert.equal(ps(f.select, ['-PackageDirectory', original, '-DesktopDirectory', f.desktop]).status, 0);
+        const originalShortcut = readFileSync(shortcut);
+        const script = readFileSync(f.select, 'utf8');
+        const beforeCommit = '    # Commit the shared selection last.';
+        const interruptBefore = script.replace(beforeCommit, '    [Environment]::Exit(83)\n' + beforeCommit);
+        assert.notEqual(interruptBefore, script, 'pre-publication interruption point is missing');
+        writeFileSync(f.select, interruptBefore);
+        assert.equal(ps(f.select, ['-PackageDirectory', interruptedPackage, '-DesktopDirectory', f.desktop, '-ReplaceShortcut']).status, 83);
+        const firstJournal = JSON.parse(readFileSync(pending, 'utf8').replace(/^\uFEFF/, ''));
+        assert.equal(firstJournal.PackageDirectory, interruptedPackage);
+        assert.deepEqual(readFileSync(firstJournal.PreviousShortcut), originalShortcut);
+
+        const afterCommit = '    $selectionCommitted = $true';
+        const secondInterruption = afterSelection
+            ? script.replace(afterCommit, afterCommit + '\n    [Environment]::Exit(83)')
+            : interruptBefore;
+        assert.notEqual(secondInterruption, script, 'retry interruption point is missing');
+        writeFileSync(f.select, secondInterruption);
+        assert.equal(ps(f.select, ['-PackageDirectory', replacement, '-DesktopDirectory', f.desktop]).status, 83);
+        const retriedJournal = JSON.parse(readFileSync(pending, 'utf8').replace(/^\uFEFF/, ''));
+        assert.equal(retriedJournal.PreviousShortcut, firstJournal.PreviousShortcut, 'retargeting replaced the original backup identity');
+        assert.deepEqual(readFileSync(retriedJournal.PreviousShortcut), originalShortcut);
+        assert.notEqual(ps(f.launch, ['-CheckOnly']).status, 0, 'pending retargeted activation stopped refusing launch');
+
+        writeFileSync(f.select, script);
+        const resumed = ps(f.select, ['-DesktopDirectory', f.desktop]);
+        assert.equal(resumed.status, 0, resumed.stderr);
+        const selected = JSON.parse(readFileSync(f.selection, 'utf8').replace(/^\uFEFF/, ''));
+        assert.equal(selected.PackageDirectory, replacement, 'implicit retry reverted the explicitly selected package');
+        assert.equal(selected.ManifestSha256.toLowerCase(), sha(readFileSync(join(replacement, 'distribution.json'))));
+        assert.equal(existsSync(pending), false);
+        assert.equal(ps(f.launch, ['-CheckOnly']).status, 0);
+        const read = ps(f.readLink, [shortcut]);
+        assert.equal(read.status, 0, read.stderr);
+        assert.equal(resolve(JSON.parse(read.stdout).Icon).toLowerCase(), resolve(join(replacement, 'AgentLauncher.App.exe')).toLowerCase());
+    });
+}
+
 for (const blockRollback of [false, true]) {
     test(`R17 publication failure ${blockRollback ? 'retains refusal when rollback fails' : 'restores the original shortcut before clearing refusal'}`, () => {
         const f = fixture(); const packageDir = f.makePackage('preview');

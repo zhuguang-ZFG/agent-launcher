@@ -2179,3 +2179,11 @@ Windows x64、.NET SDK 8.0.419 下，测量同一三窗格布局的第二个窗�
 - 生产包 `artifacts/preview-verified-home-fill-20261203/` 构建退出 **0**，分发清单、无测试开关和 .NET 8 Desktop Runtime x64 检查通过。`scripts/test-production-pane.ps1` 退出 **0**，实际生产 Worker 的三个 F12/Enter 退出场景均通过；证据为 `artifacts/production-pane-8feb4a7588ac4bebb650b6cf4165c145/result.json`，构建与冒烟日志同时保存在门禁目录。
 
 本轮验证没有覆盖真实 Agent 的登录、模型推理或长时间运行，产品仍按技术预览记录。源码指纹辅助检查初次因 PowerShell JSON 数组被额外包裹而误报，保留了初次报告；修正逐条遍历后 `source-verification.json` 确认 377 个文件无变化，该辅助脚本问题不属于门禁用例失败。
+
+## 143. R17 中断恢复时保留新选包（2026-12-03）
+
+发布前独立评审发现：中断选包 B 后显式重试选择 C，旧恢复记录仍指向 B；再次中断后的普通重试会退回 B。现在显式改选时会先刷盘并原子替换恢复记录中的包路径和清单哈希，保留最初快捷方式备份；同一目标的重试保持原记录不变。
+
+- 新增两条真实 PowerShell / 快捷方式回归，分别在共享选包发布前、发布后模拟中断。旧代码两项均退出 1，失败于普通重试选回旧包；修复后两项通过。覆盖最终选包哈希、快捷方式图标、备份身份以及未完成时拒绝启动。
+- `node --test tests/launcher-entry.test.mjs` **20/20，退出 0**，约 239 秒；原有同目标恢复、旧日志升级、回滚失败、损坏包拒绝和强制快捷方式替换均通过。红/绿证据为 `artifacts/retargeted-activation-{red,green}-20261203.log`，完整入口结果为 `artifacts/launcher-entry-release-20261203.log` 与同名 `-result.json`。`git diff --check` 通过，独立复审无阻断问题。
+- 此追加修复只改选包脚本及其测试；§142 完整本机门禁仍对应修复前工作区，修复后的完整结果以 PR / main 的 `gate` 为准。

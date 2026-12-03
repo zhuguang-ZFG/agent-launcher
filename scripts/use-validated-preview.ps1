@@ -66,12 +66,13 @@ try {
     }
     if (-not $reuseShortcut) {
         [AgentLauncher.Entry.Shortcut]::Write($temporary,$entry,'',$repository,(Join-Path $package 'AgentLauncher.App.exe'),'Multi-Agent Launcher - validated package')
-        if (-not $resuming) {
+        if (-not $resuming -or $explicitPackage -and ($pending.PackageDirectory -ne $package -or $pending.ManifestSha256 -ne $manifestSha256)) {
             $pending = [ordered]@{SchemaVersion=1;ShortcutPath=$shortcutPath;PreviousShortcut=$previousShortcut;PackageDirectory=$package;ManifestSha256=$manifestSha256}
             $journalBytes = [Text.Encoding]::UTF8.GetBytes(($pending | ConvertTo-Json))
             $journal = [IO.File]::Open($journalTemp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
             try { $journal.Write($journalBytes,0,$journalBytes.Length); $journal.Flush($true) } finally { $journal.Dispose() }
-            [IO.File]::Move($journalTemp,$pendingPath)
+            if ($resuming) { [IO.File]::Replace($journalTemp,$pendingPath,[System.Management.Automation.Language.NullString]::Value) }
+            else { [IO.File]::Move($journalTemp,$pendingPath) }
             $journalReady = $true
         }
         if ($rollbackShortcut) {
