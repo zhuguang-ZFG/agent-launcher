@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using AgentLauncher.Core;
 
 namespace AgentLauncher.Windows;
@@ -25,14 +26,16 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
     private readonly object usageSync = new();
     private readonly Queue<HubUsageLogEntry> usageLogs = new();
     private readonly GatewayUsageLedgerStore usageLedger;
+    private readonly ApiHubAdminStore? adminStore;
     private Runtime? runtime;
     private bool disposed;
 
-    public ApiHubLocalGateway(HubLocalGatewaySettings settings, Func<string, string> unprotect, string? usageLedgerDirectory = null)
+    public ApiHubLocalGateway(HubLocalGatewaySettings settings, Func<string, string> unprotect, string? usageLedgerDirectory = null, ApiHubAdminStore? adminStore = null)
     {
         this.settings = settings ?? throw new ArgumentNullException(nameof(settings));
         this.unprotect = unprotect ?? throw new ArgumentNullException(nameof(unprotect));
         usageLedger = usageLedgerDirectory is null ? new() : new(usageLedgerDirectory);
+        this.adminStore = adminStore;
     }
 
     public bool IsRunning => runtime is { Stopping.IsCancellationRequested: false } current && !current.Accepting.IsCompleted;
@@ -73,6 +76,8 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             if (IsRunning) return;
             await StopCoreAsync().ConfigureAwait(false);
             settings.Validate();
+            adminStore?.Initialize();
+            if (adminStore?.IsMigrationPending == true) throw new InvalidDataException("New API 迁移尚未完成；请重新导入原来源以恢复。");
             if (settings.BudgetPolicy is { } budget && (budget.DailyTokenLimit is not null || budget.DailyUsdLimit is not null) && !usageLedger.IsPersistent)
                 throw new InvalidDataException("启用预算必须指定持久日账本目录。");
             var key = unprotect(settings.EncryptedAccessKey);
@@ -82,8 +87,12 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             foreach (var upstream in settings.Upstreams.Where(upstream => upstream.Enabled))
             {
                 var upstreamKey = unprotect(upstream.EncryptedApiKey);
+                var overrides = upstream.EncryptedRequestOverrides.Length == 0 ? new ApiHubAdminRequestOverrides()
+                    : JsonSerializer.Deserialize<ApiHubAdminRequestOverrides>(unprotect(upstream.EncryptedRequestOverrides), Store.Json)
+                        ?? throw new InvalidDataException("请求覆盖规则为空。");
+                overrides.Validate();
                 if (!ValidKey(upstreamKey, 1)) throw new InvalidDataException("上游 API 密钥无效，请重新保存密钥。");
-                var baseUrl = HubUrls.Normalize(upstream.BaseUrl);
+                var baseUrl = HubUrls.NormalizeUpstream(upstream.BaseUrl, upstream.AllowInsecureHttp);
                 if (upstream.Protocol == "gemini")
                 {
                     if (baseUrl.EndsWith("/v1beta", StringComparison.Ordinal))
@@ -103,11 +112,11 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         list = [];
                         routes[keyTuple] = list;
                     }
-                    list.Add(new Route(upstreamHealth, upstream.Protocol, baseUrl, upstreamKey, model.Value, upstream.AuthMode, Math.Clamp(upstream.Weight, 1, 100)));
+                    list.Add(new Route(upstreamHealth, upstream.Protocol, baseUrl, upstreamKey, model.Value, upstream.AuthMode, overrides, upstream.Weight));
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var next = new Runtime(settings.Port, KeyHash(key), routes, health, RecordUsage, usageLedger, settings.RoutingStrategy, settings.BudgetPolicy?.Copy(), cancellationToken);
+            var next = new Runtime(settings.Port, KeyHash(key), routes, health, RecordUsage, usageLedger, adminStore, settings.RoutingStrategy, settings.BudgetPolicy?.Copy(), cancellationToken);
             try
             {
                 next.Listener.Start(MaximumConnections);
@@ -226,10 +235,17 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             var anthropic = false;
             Task? disconnect = null;
             Guid? pendingUsage = null;
+            Guid? pendingTokenUsage = null;
+            var submitted = false;
             var budgetHeld = false;
             void RecordRequestUsage(HubUsageLogEntry entry)
             {
                 current.RecordUsage(entry);
+                if (pendingTokenUsage is { } tokenId)
+                {
+                    try { current.AdminStore!.CompleteRequest(tokenId, entry); pendingTokenUsage = null; }
+                    catch (Exception error) when (error is not OutOfMemoryException) { current.AccountingFailed = true; }
+                }
                 if (pendingUsage is not { } id) return;
                 try { current.UsageLedger.CompleteRequest(id, entry); pendingUsage = null; }
                 catch (Exception error) when (error is not OutOfMemoryException) { current.AccountingFailed = true; }
@@ -252,17 +268,35 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                 }
                 // One request per TCP connection. EOF or pipelining cancels upstream work.
                 disconnect = WatchDisconnectAsync(stream, deadline);
+                if (request.IsAdmin)
+                {
+                    if (request.Principal is not { } admin || current.AdminStore is null) throw new RequestFailure(403, "admin_required");
+                    byte[] adminResponse;
+                    try { adminResponse = ApiHubAdminApi.Execute(current.AdminStore, admin, request.Path, body); }
+                    catch (ApiHubAdminException) { throw; }
+                    catch (Exception error) when (error is JsonException or InvalidDataException or ArgumentException)
+                    { throw new RequestFailure(400, "invalid_admin_request"); }
+                    responseStarted = true;
+                    await JsonResponseAsync(stream, 200, adminResponse, deadline.Token).ConfigureAwait(false); return;
+                }
                 if (request.Path == "/v1/models")
                 {
                     responseStarted = true;
-                    await JsonResponseAsync(stream, 200, current.Models, deadline.Token).ConfigureAwait(false);
+                    var modelList = request.Principal is { } principal ? ModelList(current.Routes, principal) : current.Models;
+                    await JsonResponseAsync(stream, 200, modelList, deadline.Token).ConfigureAwait(false);
                     return;
                 }
                 var protocol = request.IsAnthropic ? "anthropic" : request.IsGemini ? "gemini" : "openai";
                 var resolved = ResolveRoutes(current, protocol, request, body);
                 using var parsedBody = resolved.ParsedBody;
+                var imageRequest = request.Endpoint == "/v1/images/generations";
+                var embeddingRequest = request.Endpoint == "/v1/embeddings";
+                long? expectedImages = imageRequest ? parsedBody!.RootElement.TryGetProperty("n", out var requestedCount) && requestedCount.ValueKind != JsonValueKind.Null ? requestedCount.GetInt64() : 1 : null;
+                if (request.Principal is { } authorized) current.AdminStore!.AuthorizeModel(authorized.TokenId, resolved.ModelAlias);
                 var now = DateTimeOffset.UtcNow;
-                var healthyRoutes = resolved.Routes.Where(route => route.Health.IsHealthy(now)).ToList();
+                var authorizedRoutes = resolved.Routes.Where(route => request.Principal?.AllowedUpstreamIds is not { } allowed || allowed.Contains(route.Health.UpstreamId)).ToList();
+                if (authorizedRoutes.Count == 0) throw new RequestFailure(403, "upstream_not_allowed");
+                var healthyRoutes = authorizedRoutes.Where(route => route.Health.IsHealthy(now)).ToList();
                 if (healthyRoutes.Count == 0)
                 {
                     RecordRequestUsage(new HubUsageLogEntry(DateTimeOffset.UtcNow, protocol, resolved.ModelAlias, resolved.Routes[0].UpstreamName, 503, 0, null, null, "upstream_unavailable"));
@@ -294,6 +328,11 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
 
                 // Never automatically replay a submitted request to another upstream after SendAsync begins.
                 var route = healthyRoutes[0];
+                if (current.RoutingStrategy == HubRoutingStrategy.Weighted && healthyRoutes.Count > 1)
+                {
+                    var selectedId = current.Weighted.Select(protocol + ":" + resolved.ModelAlias, healthyRoutes.Select(item => (item.Health.UpstreamId, item.Weight)).ToArray());
+                    route = healthyRoutes.Single(item => item.Health.UpstreamId == selectedId);
+                }
                 {
                     var isCrossProtocolAnthropicToOpenAi = request.IsAnthropic && request.Endpoint == "/v1/messages" && route.Protocol == "openai";
                     var attemptBody = request.IsGemini
@@ -301,6 +340,13 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         : isCrossProtocolAnthropicToOpenAi
                             ? ApiHubCrossProtocolTranslator.TranslateAnthropicToOpenAiRequest(resolved.ParsedBody!, route.Model)
                             : RewriteModel(resolved.ParsedBody!, route.Model);
+                    if (route.Overrides.Parameters.Count > 0)
+                    {
+                        var adjusted = JsonNode.Parse(attemptBody) as JsonObject ?? throw new RequestFailure(400, "invalid_request");
+                        foreach (var pair in route.Overrides.Parameters) adjusted[pair.Key] = JsonNode.Parse(pair.Value.GetRawText());
+                        attemptBody = JsonSerializer.SerializeToUtf8Bytes(adjusted);
+                        if (attemptBody.Length > MaximumBodyBytes) throw new RequestFailure(413, "request_too_large");
+                    }
                     var targetUri = request.IsGemini
                         ? route.BaseUrl + "/v1beta/models/" + Uri.EscapeDataString(route.Model) + request.GeminiAction + request.Query
                         : isCrossProtocolAnthropicToOpenAi
@@ -327,6 +373,11 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                     upstreamRequest.Headers.ConnectionClose = true;
                     upstreamRequest.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("identity"));
                     upstreamRequest.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                    foreach (var pair in route.Overrides.Headers)
+                    {
+                        upstreamRequest.Headers.Remove(pair.Key);
+                        if (pair.Value.Length > 0) upstreamRequest.Headers.Add(pair.Key, pair.Value);
+                    }
 
                     var inference = request.Endpoint != "/v1/messages/count_tokens";
                     if (inference && current.BudgetPolicy is { } policy && (policy.DailyTokenLimit is not null || policy.DailyUsdLimit is not null))
@@ -335,14 +386,20 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         budgetHeld = true;
                     }
                     if (inference && current.AccountingFailed) throw new RequestFailure(503, "budget_ledger_unavailable");
-                    try { if (inference) pendingUsage = current.UsageLedger.BeginRequest(resolved.ModelAlias, current.BudgetPolicy); }
+                    try { if (inference) pendingUsage = current.UsageLedger.BeginRequest(resolved.ModelAlias, current.BudgetPolicy, expectedImages: expectedImages); }
                     catch (Exception error) when (error is not OutOfMemoryException)
                     {
                         var status = current.UsageLedger.GetStatus(current.BudgetPolicy);
-                        var code = error.Message is "budget_price_missing" or "budget_exceeded" or "budget_accounting_unknown" ? error.Message
+                        var code = error.Message is "budget_price_missing" or "budget_exceeded" or "budget_accounting_unknown" or "budget_image_price_missing" or "budget_usage_unit_unsupported" or "budget_price_unit_mismatch" ? error.Message
                             : status.ErrorCode.Length > 0 ? status.ErrorCode : "budget_ledger_unavailable";
                         RecordRequestUsage(new(DateTimeOffset.UtcNow, protocol, resolved.ModelAlias, "budget-guard", code == "budget_ledger_unavailable" ? 503 : 429, 0, null, null, code));
                         throw new RequestFailure(code == "budget_ledger_unavailable" ? 503 : 429, code);
+                    }
+
+                    if (inference && request.Principal is { } tokenPrincipal)
+                    {
+                        var price = GatewayBudgetGuard.MatchPricing(resolved.ModelAlias, current.BudgetPolicy?.Pricing ?? []);
+                        pendingTokenUsage = current.AdminStore!.BeginRequest(tokenPrincipal.TokenId, resolved.ModelAlias, price, upstreamId: route.Health.UpstreamId, expectedImages: expectedImages);
                     }
 
                     var attemptSw = Stopwatch.StartNew();
@@ -351,6 +408,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                     {
                         using var upstreamTimeout = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                         upstreamTimeout.CancelAfter(TimeSpan.FromSeconds(60));
+                        submitted = true;
                         upstream = await current.Client.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, upstreamTimeout.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (deadline.IsCancellationRequested)
@@ -381,6 +439,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                             attemptSw.Stop();
                             var status = (int)upstream.StatusCode;
                             var errorStatus = status is >= 400 and <= 599 ? status : 502;
+                            if (route.Overrides.ErrorStatusCodes.TryGetValue(errorStatus, out var mappedStatus)) errorStatus = mappedStatus;
                             var failoverStatus = status is 429 or 502 or 503 or 504;
                             var errorCode = failoverStatus ? "http_" + status : "upstream_error";
                             if (failoverStatus) route.Health.RecordFailure(attemptSw.ElapsedMilliseconds, errorCode, DateTimeOffset.UtcNow,
@@ -396,6 +455,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         }
                         var mediaType = upstream.Content.Headers.ContentType?.MediaType;
                         var isEventStream = mediaType?.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
+                        if ((imageRequest || embeddingRequest) && isEventStream) throw new RequestFailure(502, "unsupported_upstream_response");
                         var contentType = isEventStream ? "text/event-stream" : "application/json";
                         var responseLatencyMs = attemptSw.ElapsedMilliseconds;
                         void RecordBodyFailure(string code)
@@ -512,6 +572,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         var buffer = new byte[16 * 1024];
                         long total = 0;
                         MemoryStream? usageCapture = isEventStream ? null : new MemoryStream();
+                        var usageCaptureLimit = imageRequest ? 16 * 1024 * 1024 : MaximumUsageCaptureBytes;
                         var eventUsage = isEventStream ? new GatewayTokenUsage(route.Protocol) : null;
                         string? streamError = null;
                         try
@@ -530,14 +591,14 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                                 }
                                 if (read == 0) break;
                                 total += read;
-                                if (total > MaximumResponseBytes)
+                                if (total > (imageRequest ? 16 * 1024 * 1024 : MaximumResponseBytes))
                                 {
                                     streamError = "upstream_response_too_large";
                                     RecordBodyFailure(streamError);
                                     throw new RequestFailure(502, "upstream_response_too_large");
                                 }
                                 eventUsage?.Append(buffer.AsSpan(0, read));
-                                if (usageCapture is not null && usageCapture.Length + read <= MaximumUsageCaptureBytes)
+                                if (usageCapture is not null && usageCapture.Length + read <= usageCaptureLimit)
                                     usageCapture.Write(buffer, 0, read);
                                 else if (usageCapture is not null)
                                 {
@@ -561,14 +622,21 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                             attemptSw.Stop();
                             var (inputTokens, outputTokens) = streamError is not null ? (null, null)
                                 : eventUsage is not null ? eventUsage.Complete()
-                                : usageCapture is not null ? GatewayTokenUsage.ReadJson(route.Protocol, usageCapture.GetBuffer().AsMemory(0, (int)usageCapture.Length))
+                                : usageCapture is not null ? GatewayTokenUsage.ReadJson(route.Protocol, usageCapture.GetBuffer().AsMemory(0, (int)usageCapture.Length), embeddingRequest)
                                 : (null, null);
+                            var imageCount = imageRequest && streamError is null && usageCapture is not null
+                                ? GatewayTokenUsage.ReadImageCount(usageCapture.GetBuffer().AsMemory(0, (int)usageCapture.Length)) : null;
+                            if (imageRequest && imageCount is null) streamError ??= "image_result_missing";
                             usageCapture?.Dispose();
-                            RecordRequestUsage(new HubUsageLogEntry(DateTimeOffset.UtcNow, protocol, resolved.ModelAlias, route.UpstreamName, (int)upstream.StatusCode, attemptSw.ElapsedMilliseconds, inputTokens, outputTokens, streamError));
+                            RecordRequestUsage(new HubUsageLogEntry(DateTimeOffset.UtcNow, protocol, resolved.ModelAlias, route.UpstreamName, (int)upstream.StatusCode, attemptSw.ElapsedMilliseconds, inputTokens, outputTokens, streamError, imageCount));
                         }
                         return;
                     }
                 }
+            }
+            catch (ApiHubAdminException error)
+            {
+                if (!responseStarted) await TryErrorAsync(stream, error.StatusCode, error.Code, current.Stopping.Token, anthropic).ConfigureAwait(false);
             }
             catch (RequestFailure error)
             {
@@ -585,9 +653,22 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             }
             finally
             {
+                if (pendingTokenUsage is { } tokenRemaining)
+                {
+                    try
+                    {
+                        if (submitted) current.AdminStore!.CompleteRequest(tokenRemaining, null);
+                        else current.AdminStore!.CancelBeforeSubmission(tokenRemaining);
+                    }
+                    catch (Exception error) when (error is not OutOfMemoryException) { current.AccountingFailed = true; }
+                }
                 if (pendingUsage is { } remaining)
                 {
-                    try { current.UsageLedger.CompleteRequest(remaining, null); }
+                    try
+                    {
+                        if (submitted) current.UsageLedger.CompleteRequest(remaining, null);
+                        else current.UsageLedger.CancelBeforeSubmission(remaining);
+                    }
                     catch (Exception error) when (error is not OutOfMemoryException) { current.AccountingFailed = true; }
                 }
                 if (budgetHeld) current.BudgetSerial.Release();
@@ -603,6 +684,17 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         catch (Exception error) when (error is IOException or SocketException or ObjectDisposedException or OperationCanceledException) { }
         finally { deadline.Cancel(); }
     }
+
+    private static byte[] ModelList(Dictionary<(string Protocol, string Model), List<Route>> routes, ApiHubAdminPrincipal? principal = null) =>
+        JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            @object = "list",
+            data = routes.Where(pair => principal is null || principal.Models.Contains(pair.Key.Model, StringComparer.Ordinal)
+                && pair.Value.Any(route => principal.AllowedUpstreamIds is null || principal.AllowedUpstreamIds.Contains(route.Health.UpstreamId)))
+                .GroupBy(pair => pair.Key.Model, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal)
+                .Select(group => new { id = group.Key, @object = "model", created = 0, owned_by = "local-gateway",
+                    supported_protocols = group.Select(pair => pair.Key.Protocol).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray() })
+        });
 
     private static async Task<Request> ReadHeadersAsync(NetworkStream stream, CancellationToken token)
     {
@@ -641,6 +733,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
 
     private static void ValidateRequest(Runtime current, Request request)
     {
+        if (current.AdminStore?.IsMigrationPending == true) throw new RequestFailure(503, "migration_incomplete");
         var headers = request.Headers;
         if (!headers.TryGetValue("Host", out var host) || !(host.Equals("127.0.0.1:" + current.Port, StringComparison.OrdinalIgnoreCase) || host.Equals("localhost:" + current.Port, StringComparison.OrdinalIgnoreCase)))
             throw new RequestFailure(400, "invalid_host");
@@ -653,11 +746,26 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         if (hasBearer)
         {
             if (!authorization!.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) throw new RequestFailure(401, "invalid_api_key");
-            ValidateAccessKey(current, authorization[7..]);
+            request.Principal = ValidateAccessKey(current, authorization[7..]);
         }
-        if (hasApiKey) ValidateAccessKey(current, headers["x-api-key"]);
-        if (hasGoogApiKey) ValidateAccessKey(current, headers["x-goog-api-key"]);
-        if (request.IsAnthropic)
+        if (hasApiKey)
+        {
+            var principal = ValidateAccessKey(current, headers["x-api-key"]);
+            if (hasBearer && principal?.TokenId != request.Principal?.TokenId) throw new RequestFailure(401, "ambiguous_api_key");
+            request.Principal = principal;
+        }
+        if (hasGoogApiKey)
+        {
+            var principal = ValidateAccessKey(current, headers["x-goog-api-key"]);
+            if (hasBearer && principal?.TokenId != request.Principal?.TokenId) throw new RequestFailure(401, "ambiguous_api_key");
+            request.Principal = principal;
+        }
+        if (request.IsAdmin)
+        {
+            if (!ApiHubAdminApi.IsRead(request.Path) && !ApiHubAdminApi.IsWrite(request.Path)) throw new RequestFailure(404, "unknown_endpoint");
+            if (request.Principal?.Role != ApiHubAdminRole.Admin) throw new RequestFailure(403, "admin_required");
+        }
+        else if (request.IsAnthropic)
         {
             if (request.Path != request.Endpoint && request.Path != request.Endpoint + "?beta=true") throw new RequestFailure(404, "unknown_endpoint");
         }
@@ -665,8 +773,8 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         {
             if (request.Path != request.Endpoint && request.Path != request.Endpoint + "?alt=sse") throw new RequestFailure(404, "unknown_endpoint");
         }
-        else if (request.Path is not ("/v1/models" or "/v1/chat/completions" or "/v1/responses")) throw new RequestFailure(404, "unknown_endpoint");
-        if (request.Method != (request.Path == "/v1/models" ? "GET" : "POST")) throw new RequestFailure(405, "method_not_allowed");
+        else if (request.Path is not ("/v1/models" or "/v1/chat/completions" or "/v1/responses" or "/v1/embeddings" or "/v1/images/generations")) throw new RequestFailure(404, "unknown_endpoint");
+        if (request.Method != (request.Path == "/v1/models" || ApiHubAdminApi.IsRead(request.Path) ? "GET" : "POST")) throw new RequestFailure(405, "method_not_allowed");
         if (request.IsAnthropic)
         {
             if (!headers.TryGetValue("anthropic-version", out var version) || !DateOnly.TryParseExact(version, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
@@ -686,6 +794,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         {
             if (!long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var length) || length < 0) throw new RequestFailure(400, "invalid_content_length");
             if (length > MaximumBodyBytes) throw new RequestFailure(413, "request_too_large");
+            if (request.IsAdmin && length > 65536) throw new RequestFailure(413, "admin_request_too_large");
             request.Length = (int)length;
         }
         if (request.Method == "GET" && request.Length != 0 || request.InitialBody.Length > request.Length) throw new RequestFailure(400, "unexpected_body");
@@ -701,12 +810,14 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         return body;
     }
 
-    private static void ValidateAccessKey(Runtime current, string key)
+    private static ApiHubAdminPrincipal? ValidateAccessKey(Runtime current, string key)
     {
         var supplied = KeyHash(key);
         try
         {
-            if (!CryptographicOperations.FixedTimeEquals(supplied, current.AccessKeyHash)) throw new RequestFailure(401, "invalid_api_key");
+            if (CryptographicOperations.FixedTimeEquals(supplied, current.AccessKeyHash) && current.AdminStore?.LegacyAccessKeyEnabled != false) return null;
+            if (current.AdminStore is not null) return current.AdminStore.Authenticate(key);
+            throw new RequestFailure(401, "invalid_api_key");
         }
         finally { CryptographicOperations.ZeroMemory(supplied); }
     }
@@ -718,6 +829,18 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         {
             json = JsonDocument.Parse(body, new JsonDocumentOptions { MaxDepth = 64 });
             if (json.RootElement.ValueKind != JsonValueKind.Object) throw new RequestFailure(400, "invalid_json_body");
+            if (request.Endpoint is "/v1/embeddings" or "/v1/images/generations")
+            {
+                if (json.RootElement.TryGetProperty("stream", out var streaming) && streaming.ValueKind is not (JsonValueKind.False or JsonValueKind.Null)) throw new RequestFailure(400, "streaming_not_supported_for_endpoint");
+                if (request.Endpoint == "/v1/images/generations")
+                {
+                    if (!json.RootElement.TryGetProperty("prompt", out var prompt) || prompt.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(prompt.GetString())) throw new RequestFailure(400, "image_prompt_required");
+                    if (json.RootElement.EnumerateObject().Count(item => item.NameEquals("n")) > 1
+                        || json.RootElement.TryGetProperty("n", out var count) && count.ValueKind != JsonValueKind.Null && (count.ValueKind != JsonValueKind.Number || !count.TryGetInt64(out var n) || n is < 1 or > 10)) throw new RequestFailure(400, "invalid_image_count");
+                }
+                else if (!json.RootElement.TryGetProperty("input", out var input) || !(input.ValueKind == JsonValueKind.String && input.GetString()!.Length > 0 || input.ValueKind == JsonValueKind.Array && input.GetArrayLength() > 0))
+                    throw new RequestFailure(400, "embedding_input_required");
+            }
             string modelAlias;
             if (request.IsGemini)
             {
@@ -801,7 +924,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
     }
 
     private static Task WriteAsync(NetworkStream stream, string value, CancellationToken token) => stream.WriteAsync(Encoding.ASCII.GetBytes(value), token).AsTask();
-    private sealed record Route(UpstreamHealthState Health, string Protocol, string BaseUrl, string Key, string Model, string AuthMode, int Weight)
+    private sealed record Route(UpstreamHealthState Health, string Protocol, string BaseUrl, string Key, string Model, string AuthMode, ApiHubAdminRequestOverrides Overrides, int Weight)
     {
         public string UpstreamName => Health.Name;
     }
@@ -885,6 +1008,8 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         public string Query { get; }
         public bool IsAnthropic => Endpoint is "/v1/messages" or "/v1/messages/count_tokens";
         public bool IsGemini { get; }
+        public bool IsAdmin => Endpoint.StartsWith("/admin/v1/", StringComparison.Ordinal);
+        public ApiHubAdminPrincipal? Principal { get; set; }
         public string? GeminiModelAlias { get; }
         public string? GeminiAction { get; }
         public Dictionary<string, string> Headers { get; }
@@ -932,7 +1057,9 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         public List<UpstreamHealthState> Health { get; }
         public Action<HubUsageLogEntry> RecordUsage { get; }
         public GatewayUsageLedgerStore UsageLedger { get; }
+        public ApiHubAdminStore? AdminStore { get; }
         public SemaphoreSlim BudgetSerial { get; } = new(1, 1);
+        public HubWeightedRouteSelector Weighted { get; } = new();
         public volatile bool AccountingFailed;
         public HubRoutingStrategy RoutingStrategy { get; }
         public GatewayBudgetPolicy? BudgetPolicy { get; }
@@ -951,6 +1078,7 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             List<UpstreamHealthState> health,
             Action<HubUsageLogEntry> recordUsage,
             GatewayUsageLedgerStore usageLedger,
+            ApiHubAdminStore? adminStore,
             HubRoutingStrategy routingStrategy,
             GatewayBudgetPolicy? budgetPolicy,
             CancellationToken token)
@@ -961,9 +1089,10 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             Health = health;
             RecordUsage = recordUsage;
             UsageLedger = usageLedger;
+            AdminStore = adminStore;
             RoutingStrategy = routingStrategy;
             BudgetPolicy = budgetPolicy;
-            Models = JsonSerializer.SerializeToUtf8Bytes(new { @object = "list", data = routes.Keys.Where(key => key.Protocol == "openai").Select(key => new { id = key.Model, @object = "model", created = 0, owned_by = "local-gateway" }) });
+            Models = ModelList(routes);
             Listener = new TcpListener(IPAddress.Loopback, port);
             Listener.Server.ExclusiveAddressUse = true;
             Stopping = CancellationTokenSource.CreateLinkedTokenSource(token);

@@ -24,7 +24,7 @@ public static class GatewayBudgetGuard
         var prices = (pricing ?? policy.Pricing).ToArray();
         foreach (var price in prices) price.Validate();
         var today = (now ?? DateTimeOffset.Now).ToLocalTime().Date;
-        long input = 0, output = 0;
+        long input = 0, output = 0, images = 0;
         decimal cost = 0;
         var usageKnown = true; var costKnown = true;
         foreach (var entry in logs.Where(entry => entry.Timestamp.ToLocalTime().Date == today))
@@ -32,13 +32,15 @@ public static class GatewayBudgetGuard
             if (entry.UpstreamName == "budget-guard" || entry.ErrorCode == "upstream_unavailable" && entry.StatusCode == 503) continue;
             if (entry.InputTokens is >= 0) input = checked(input + entry.InputTokens.Value);
             if (entry.OutputTokens is >= 0) output = checked(output + entry.OutputTokens.Value);
-            var known = entry.InputTokens is >= 0 && entry.OutputTokens is >= 0 && entry.ErrorCode is null;
+            images = checked(images + (entry.ImageCount ?? 0));
+            var known = ApiHubAdminUsageAccounting.Known(entry);
             usageKnown &= known;
             var price = MatchPricing(entry.ModelAlias, prices);
-            costKnown &= known && price is not null;
-            if (known && price is not null) cost += entry.InputTokens!.Value / 1_000_000m * price.InputPerMillionUsd + entry.OutputTokens!.Value / 1_000_000m * price.OutputPerMillionUsd;
+            var entryCost = ApiHubAdminUsageAccounting.Cost(entry, price);
+            costKnown &= entryCost is not null;
+            if (entryCost is { } knownCost) cost += knownCost;
         }
-        return EvaluateTotals(checked(input + output), cost, usageKnown, costKnown, 0, policy);
+        return EvaluateTotals(checked(input + output), cost, usageKnown, costKnown, 0, policy) with { ImagesToday = images };
     }
 
     public static GatewayBudgetStatus EvaluateTotals(long tokens, decimal knownUsd, bool usageKnown, bool costKnown, int pending, GatewayBudgetPolicy policy)

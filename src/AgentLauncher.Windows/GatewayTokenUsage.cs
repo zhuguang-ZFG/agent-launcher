@@ -63,10 +63,28 @@ internal sealed class GatewayTokenUsage(string protocol)
         catch (Exception error) when (error is JsonException or InvalidOperationException or OverflowException) { invalid = true; }
     }
 
-    public static (long? Input, long? Output) ReadJson(string protocol, ReadOnlyMemory<byte> bytes)
+    public static (long? Input, long? Output) ReadJson(string protocol, ReadOnlyMemory<byte> bytes, bool embeddings = false)
     {
-        try { using var doc = JsonDocument.Parse(bytes); return Read(doc.RootElement, protocol); }
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes);
+            if (embeddings && doc.RootElement.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+                return (Count(usage, "prompt_tokens") ?? Count(usage, "total_tokens"), 0);
+            return Read(doc.RootElement, protocol);
+        }
         catch (Exception error) when (error is JsonException or InvalidOperationException or OverflowException) { return (null, null); }
+    }
+    public static long? ReadImageCount(ReadOnlyMemory<byte> bytes)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(bytes);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array || data.GetArrayLength() is < 1 or > 10) return null;
+            return data.EnumerateArray().All(item => item.ValueKind == JsonValueKind.Object
+                && (item.TryGetProperty("b64_json", out var encoded) && encoded.ValueKind == JsonValueKind.String && encoded.GetString()!.Length > 0
+                    || item.TryGetProperty("url", out var url) && url.ValueKind == JsonValueKind.String && url.GetString()!.Length > 0)) ? data.GetArrayLength() : null;
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException) { return null; }
     }
 
     private static (long? Input, long? Output) Read(JsonElement root, string protocol)

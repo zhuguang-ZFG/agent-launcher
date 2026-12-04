@@ -49,6 +49,8 @@ public static class ClashControllerService
         {
             if (profile.EncryptedConfig.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedConfig);
             if (profile.EncryptedSubscriptionUrl.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedSubscriptionUrl);
+            if (profile.EncryptedEnhancements.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedEnhancements);
+            if (profile.UpdateIntervalMinutes is < 5 or > 10080) throw new InvalidDataException("订阅更新间隔须为 5–10080 分钟。");
         }
         var path = GetStorePath(dataDir);
         if (JsonSerializer.SerializeToUtf8Bytes(state, Store.Json).Length > 8 * 1024 * 1024) throw new InvalidDataException("代理配置总量超过 8 MiB，请减少配置数量。");
@@ -236,6 +238,14 @@ public static class ClashControllerService
         string? dataDir = null,
         CancellationToken ct = default)
     {
+        var candidate = await DownloadRefreshCandidateAsync(profileId, dataDir, ct).ConfigureAwait(false);
+        var state = LoadState(dataDir); var position = state.Profiles.FindIndex(p => p.Id == profileId);
+        if (position < 0) throw new InvalidOperationException("订阅已被删除。");
+        state.Profiles[position] = candidate; SaveState(state, dataDir); return candidate;
+    }
+
+    public static async Task<ClashProfileEntry> DownloadRefreshCandidateAsync(Guid profileId, string? dataDir = null, CancellationToken ct = default)
+    {
         var state = LoadState(dataDir);
         var existing = state.Profiles.FirstOrDefault(p => p.Id == profileId)
             ?? throw new InvalidOperationException("未找到指定的订阅配置。");
@@ -256,7 +266,7 @@ public static class ClashControllerService
 
         existing.NodeCount = nodeCount;
         existing.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        SaveState(state, dataDir);
+        existing.LastRefreshAttemptUtc = DateTimeOffset.UtcNow; existing.LastRefreshError = "";
         return existing;
     }
 

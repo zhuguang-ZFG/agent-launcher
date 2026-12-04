@@ -8,6 +8,7 @@ public sealed record GatewayUsageDay
     public required decimal KnownUsd { get; set; }
     public required bool UsageUnknown { get; set; }
     public required bool CostUnknown { get; set; }
+    public long Images { get; set; }
     public DateTimeOffset? ReconciledAt { get; set; }
 }
 
@@ -29,7 +30,7 @@ public sealed record GatewayUsageLedger
     {
         if (SchemaVersion != 1 || LatestDate == default || Days is null || Days.Count > 32 || Pending is null || Pending.Count > 16
             || Days.Any(day => day is null || day.Date == default || day.Date > LatestDate || day.InputTokens < 0 || day.OutputTokens < 0
-                || day.InputTokens > long.MaxValue - day.OutputTokens || day.KnownUsd < 0)
+                || day.InputTokens > long.MaxValue - day.OutputTokens || day.KnownUsd < 0 || day.Images < 0)
             || Days.Select(day => day.Date).Distinct().Count() != Days.Count
             || Pending.Any(item => item is null || item.Id == Guid.Empty || item.Date == default || item.Date > LatestDate || !Days.Any(day => day.Date == item.Date))
             || Pending.Select(item => item.Id).Distinct().Count() != Pending.Count)

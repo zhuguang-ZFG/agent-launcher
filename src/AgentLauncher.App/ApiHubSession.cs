@@ -15,6 +15,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
     internal bool IsRunning => Gateway?.IsRunning == true;
     internal string ClientConfigurationRoot { get; }
     internal GatewayUsageLedgerStore UsageLedger { get; }
+    internal ApiHubAdminStore AdminStore { get; }
     private readonly string sessionRoot;
     internal event Action<HubAutoCheckInBatchResult>? SummaryUpdated;
     private readonly SemaphoreSlim saveLock = new(1, 1);
@@ -35,6 +36,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
         Store = new(root);
         sessionRoot = System.IO.Path.GetFullPath(root);
         UsageLedger = new(sessionRoot);
+        AdminStore = new(sessionRoot);
         ClientConfigurationRoot = System.IO.Path.Combine(System.IO.Path.GetFullPath(root), "client-config-transactions");
         State = Store.Load();
         Browser = browser ?? new(Store.ProfilesDirectory);
@@ -76,10 +78,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
             }
             initialized = true;
         }
-        finally
-        {
-            initializeLock.Release();
-        }
+        finally { initializeLock.Release(); }
     }
 
     private void EnsureScheduler()
@@ -106,6 +105,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
                         {
                             target.LastStatus = site.LastStatus;
                             target.LastCheckedAt = site.LastCheckedAt;
+                            target.CheckInPeriodEndsAt = site.CheckInPeriodEndsAt;
                         }
                     }
                 });
@@ -197,7 +197,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
             if (stopping) throw new InvalidOperationException("应用正在退出。");
             if (IsRunning) return;
             if (Gateway is not null) await Gateway.DisposeAsync();
-            var gateway = new ApiHubLocalGateway(State.LocalGateway.Copy(), Store.Unprotect, sessionRoot);
+            var gateway = new ApiHubLocalGateway(State.LocalGateway.Copy(), Store.Unprotect, sessionRoot, AdminStore);
             Gateway = gateway;
             try
             {
@@ -208,6 +208,33 @@ internal sealed class ApiHubSession : IAsyncDisposable
         }
         finally { gatewayLifecycle.Release(); }
     }
+
+    internal async Task<T> ApplyMigrationAsync<T>(Func<ApiHubStore, T> import)
+    {
+        ArgumentNullException.ThrowIfNull(import);
+        await gatewayLifecycle.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (stopping) throw new InvalidOperationException("应用正在退出。");
+            if (Gateway is not null) throw new InvalidOperationException("请先停止网关，再迁移配置。");
+            await saveLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (stopping) throw new InvalidOperationException("应用正在退出。");
+                // Import reads the durable state while all session saves and starts are excluded.
+                try { return await Task.Run(() => import(Store)).ConfigureAwait(false); }
+                finally { State = await Task.Run(Store.Load).ConfigureAwait(false); }
+            }
+            finally { saveLock.Release(); }
+        }
+        finally { gatewayLifecycle.Release(); }
+    }
+
+    internal Task ApplyMigrationAsync(Action<ApiHubStore> import) => ApplyMigrationAsync(store => { import(store); return true; });
+
+    internal Task AcceptMigratedUserAsync(ApiHubAdminAcceptMigration request) => ApplyMigrationAsync(_ => AdminStore.AcceptMigration(request));
+    internal Task ReconcileUserUsageAsync(Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today) =>
+        ApplyMigrationAsync(_ => AdminStore.ReconcileUser(userId, lifetime, today));
 
     internal async Task StopAsync()
     {
@@ -228,6 +255,18 @@ internal sealed class ApiHubSession : IAsyncDisposable
         finally { gatewayLifecycle.Release(); }
     }
 
+    internal async Task ReconcileTokenUsageAsync(Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today)
+    {
+        await gatewayLifecycle.WaitAsync();
+        try
+        {
+            if (stopping) throw new InvalidOperationException("应用正在退出。");
+            if (Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对令牌账单。");
+            await Task.Run(() => AdminStore.Reconcile(tokenId, lifetime, today));
+        }
+        finally { gatewayLifecycle.Release(); }
+    }
+
     internal void RequestStop()
     {
         stopping = true;
@@ -244,6 +283,8 @@ internal sealed class ApiHubSession : IAsyncDisposable
         try
         {
             if (disposed) return;
+            await initializeLock.WaitAsync().ConfigureAwait(false);
+            initializeLock.Release();
             if (AutoCheckInScheduler is not null)
             {
                 AutoCheckInScheduler.SummaryUpdated -= OnSchedulerSummaryUpdated;

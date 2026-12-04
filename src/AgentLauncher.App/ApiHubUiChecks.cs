@@ -57,6 +57,9 @@ public partial class MainWindow
             Check("AC1 enabled AutoCheckIn initializes session and scheduler at startup", apiHubSession?.AutoCheckInScheduler?.IsRunning == true);
             await DisposeApiHubAsync();
 
+            await RunProxyCenterUiChecksAsync(Check, folder);
+            await RunSecurityCenterUiChecksAsync(Check, folder);
+            await RunMigrationUiChecksAsync(Check, folder, session);
             Store.Save(Path.Combine(folder, "api-hub-ui.json"), new { Passed = true, Count = checks.Count, Checks = checks });
         }
         catch (Exception error) when (error is not OutOfMemoryException)
@@ -128,7 +131,7 @@ internal sealed partial class ApiHubWindow
         var upstream = session.State.LocalGateway.Upstreams.Single();
         var stored = File.ReadAllText(Path.Combine(Store.Root, "hub-ui", "api-hub.json"));
         check("H04 upper key is encrypted and alias and weight saved", !stored.Contains("fixture-upstream-secret", StringComparison.Ordinal) && session.Store.Unprotect(upstream.EncryptedApiKey) == "fixture-upstream-secret" && upstream.Models["model-alias"] == "private-model" && upstream.Weight == 5);
-        foreach (var badWeight in new[] { "0", "101" })
+        foreach (var badWeight in new[] { "0", "1001" })
         {
             var badWeightForm = CreateUpstreamForm(null);
             badWeightForm.SetValue("name", "非法权重上游"); badWeightForm.SetValue("url", "http://127.0.0.1:17899/v1"); badWeightForm.SetValue("key", "bad-weight-key"); badWeightForm.SetValue("weight", badWeight); badWeightForm.SetValue("models", "a=b");

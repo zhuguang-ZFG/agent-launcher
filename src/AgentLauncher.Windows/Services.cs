@@ -15,7 +15,7 @@ public static class Store
 #if INTEGRATION_TESTS
     public static string Root { get; } = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
 #else
-    public static string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentLauncher");
+    public static string Root { get; } = ApplicationDataDirectory.Resolve(Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
 #endif
     public static string Scope { get; }=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WindowsIdentity.GetCurrent().User!.Value+Root)))[..20];
     public static string Pipe => "AgentLauncher-"+Scope;

@@ -431,7 +431,11 @@ internal static class ApiHubGatewayChecks
         settings.Upstreams[2].Models["public-model"] = "changed-model";
         using var client = Client(gateway, authorized: true);
         using (var models = await client.GetAsync("models"))
-            Assert(!(await models.Content.ReadAsStringAsync()).Contains("anthropic-only", StringComparison.Ordinal), "Anthropic aliases leaked into OpenAI model discovery.");
+        {
+            using var discovery = JsonDocument.Parse(await models.Content.ReadAsByteArrayAsync());
+            var native = discovery.RootElement.GetProperty("data").EnumerateArray().Single(item => item.GetProperty("id").GetString() == "anthropic-only");
+            Assert(native.GetProperty("supported_protocols").EnumerateArray().Single().GetString() == "anthropic", "Native model discovery omitted its required protocol.");
+        }
         const string payload = "{\"model\":\"public-model\",\"system\":[{\"type\":\"text\",\"text\":\"system\"}],\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"data\":\"AA==\"}}]}],\"tools\":[{\"name\":\"tool\",\"input_schema\":{\"type\":\"object\"}}],\"thinking\":{\"type\":\"enabled\",\"budget_tokens\":1024},\"future\":{\"nested\":[true,null,3]}}";
         using var request = AnthropicRequest("messages?beta=true", payload);
         request.Headers.Add("Cookie", "private-cookie");

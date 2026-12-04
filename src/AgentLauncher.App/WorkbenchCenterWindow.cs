@@ -15,13 +15,11 @@ internal sealed partial class WorkbenchCenterWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? flashCancellation;
     private Task? flashTask;
-    private ManagedToolProcess? proxyTool;
-    private ClashRuntimeProfile? proxyRuntime;
+    private ProxyCenterWindow? proxyCenter;
     private bool closing;
     private bool closeReady;
     private LocalStaticFileServer? staticFileServer;
     private Win32SerialSession? serialSession;
-    private System.Diagnostics.Process? proxyKernelProcess;
 #if INTEGRATION_TESTS
     internal Action<Exception>? CloseFailedForChecks { get; set; }
     internal Action<IReadOnlyList<DeepCleanCandidate>>? SetCleanerCandidatesForChecks { get; private set; }
@@ -72,9 +70,6 @@ internal sealed partial class WorkbenchCenterWindow : Window
             try
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
-                if (proxyTool is not null) { await proxyTool.DisposeAsync(); proxyTool = null; proxyKernelProcess = null; }
-                proxyRuntime?.Dispose(); proxyRuntime = null;
-                ClashProxyLease.RestoreOwned();
                 serialSession?.Dispose(); serialSession = null;
                 if (staticFileServer is not null) { await staticFileServer.DisposeAsync(); staticFileServer = null; }
                 closeReady = true;
@@ -101,9 +96,6 @@ internal sealed partial class WorkbenchCenterWindow : Window
             try
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
-                if (proxyTool is not null) await proxyTool.DisposeAsync();
-                proxyRuntime?.Dispose(); proxyRuntime = null;
-                ClashProxyLease.RestoreOwned();
                 if (staticFileServer is not null) await staticFileServer.DisposeAsync();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -553,8 +545,9 @@ internal sealed partial class WorkbenchCenterWindow : Window
         var panel = new DockPanel { Margin = new(8) };
         var output = OutputBox("安全防护与体检详情");
         output.MinHeight = 110;
-        var top = SectionCard("对标火绒日常防护：实时进程监控与结束、开机启动项管理（支持安全禁用与恢复）、Windows 防火墙与 Hosts 篡改检查。");
+        var top = SectionCard("检查进程、开机启动项、Hosts 记录与防火墙状态；修改防火墙规则请打开 Defender 安全中心。");
         var stack = (StackPanel)top.Child;
+        stack.Children.Add(ActionBtn("打开 Defender 安全中心", () => new SecurityCenterWindow { Owner = this }.Show()));
 
         var statusLine = new TextBlock { FontSize = 12.5, FontWeight = FontWeights.SemiBold, Margin = new(0, 0, 0, 8), Text = "点击「全面安全体检」或分别刷新进程与启动项列表。" };
         statusLine.SetResourceReference(TextBlock.ForegroundProperty, "TechAccent");
@@ -706,7 +699,8 @@ internal sealed partial class WorkbenchCenterWindow : Window
             statusLine.Text = $"内存 {audit.MemoryUsedPercent:F1}% ({audit.AvailableMemoryMb} MB 可用) · 防火墙 [{fwText}] · 启动项 {audit.StartupItems.Count} · 告警 {audit.Warnings.Count}";
 
             var sb = new StringBuilder();
-            sb.AppendLine($"【系统防护状态】防火墙：{fwText} | Hosts 自定义条目：{prot.CustomHostsCount}（非回环：{prot.NonLoopbackHosts.Count}）");
+            sb.AppendLine($"【防火墙状态】{fwText}");
+            sb.AppendLine($"【Hosts 记录】自定义条目：{prot.CustomHostsCount}（非回环：{prot.NonLoopbackHosts.Count}）");
             sb.AppendLine($"【内存状态】已用 {audit.MemoryUsedPercent:F1}%（可用 {audit.AvailableMemoryMb} MB / 总计 {audit.TotalMemoryMb} MB）");
             sb.AppendLine($"【启动项与进程】启动项 {audit.StartupItems.Count} 项（可疑 {audit.StartupItems.Count(static s => s.IsSuspicious)}），临时目录可疑进程 {audit.SuspiciousProcessCount} 个");
             if (prot.NonLoopbackHosts.Count > 0)
@@ -1127,344 +1121,34 @@ internal sealed partial class WorkbenchCenterWindow : Window
 
     private UIElement BuildProxyPage()
     {
-        var panel = new DockPanel { Margin = new(8) };
-        var top = SectionCard("管理本机 Mihomo / sing-box、订阅与 Controller。系统代理的恢复仅限本窗口写入且未被外部改动的设置。");
-        var topStack = (StackPanel)top.Child;
-        var savedSettings = ClashControllerService.LoadState();
-        var mixedPort = new TextBox { Text = savedSettings.MixedPort.ToString(), MinWidth = 90, Margin = new(0, 0, 8, 6) };
-        var controllerPort = new TextBox { Text = savedSettings.ControllerPort.ToString(), MinWidth = 90, Margin = new(0, 0, 8, 6) };
-        var secret = new PasswordBox { MinWidth = 200, Margin = new(0, 0, 8, 6), ToolTip = "Controller secret（只在此窗口内保留；须与内核配置一致）" };
-        AutomationProperties.SetName(mixedPort, "Mixed 代理端口"); AutomationProperties.SetName(controllerPort, "Controller 端口"); AutomationProperties.SetName(secret, "Controller secret");
-        var settingsRow = new WrapPanel(); settingsRow.Children.Add(mixedPort); settingsRow.Children.Add(controllerPort); settingsRow.Children.Add(secret);
-        settingsRow.Children.Add(ActionBtn("保存端口", () =>
+        var panel = new StackPanel { Margin = new(8) };
+        var card = SectionCard("在代理中心管理订阅、节点与运行状态。启动前验证配置，停止或退出时恢复本应用接管的系统代理。");
+        var content = (StackPanel)card.Child;
+        content.Children.Add(ActionBtn("打开代理中心", () =>
         {
-            if (!int.TryParse(mixedPort.Text, out var mixed) || mixed is < 1 or > 65535 || !int.TryParse(controllerPort.Text, out var control) || control is < 1 or > 65535)
-                throw new InvalidDataException("端口必须在 1–65535 之间。");
-            var state = ClashControllerService.LoadState(); state.MixedPort = mixed; state.ControllerPort = control; ClashControllerService.SaveState(state);
+            if (proxyCenter is not null) { proxyCenter.Activate(); return; }
+            var window = new ProxyCenterWindow(this);
+            proxyCenter = window;
+            window.Closed += (_, _) => { if (ReferenceEquals(proxyCenter, window)) proxyCenter = null; };
+            window.Show();
         }));
-        topStack.Children.Add(settingsRow);
-
-        var statusCardsHost = new WrapPanel { Margin = new(0, 0, 0, 8) };
-        var profileBox = new ComboBox { MinWidth = 220, Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(profileBox, "Clash 订阅配置列表");
-        var subNameBox = new TextBox { MinWidth = 130, Margin = new(0, 0, 8, 6) };
-        Hint.SetText(subNameBox, "订阅名称（如 主力机场）");
-        AutomationProperties.SetName(subNameBox, "Clash 订阅名称");
-        var subUrlBox = new TextBox { MinWidth = 260, Margin = new(0, 0, 8, 6) };
-        Hint.SetText(subUrlBox, "https://... 订阅链接");
-        AutomationProperties.SetName(subUrlBox, "Clash 订阅链接");
-
-        var groupsPanel = new WrapPanel { Margin = new(0, 4, 0, 8) };
-        var output = OutputBox("Clash 控制与节点测速日志");
-        output.MinHeight = 120;
-
-        void RefreshClashHeader()
+        var summary = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 8, 0, 8) };
+        summary.SetResourceReference(TextBlock.ForegroundProperty, "Ink");
+        AutomationProperties.SetName(summary, "代理配置只读摘要");
+        void RefreshSummary()
         {
-            var state = ClashControllerService.LoadState();
-            var sys = ClashControllerService.GetSystemProxyStatus();
-            var kernels = SystemOpsService.DiscoverProxyKernels();
-            var activeProfile = state.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId) ?? state.Profiles.FirstOrDefault(p => p.IsActive);
-
-            profileBox.Items.Clear();
-            foreach (var p in state.Profiles)
-            {
-                var item = new ComboBoxItem { Content = $"{p.Name} ({p.NodeCount} 节点)", Tag = p.Id };
-                profileBox.Items.Add(item);
-                if (activeProfile is not null && p.Id == activeProfile.Id)
-                    profileBox.SelectedItem = item;
-            }
-
-            statusCardsHost.Children.Clear();
-            var sysCard = VisualControls.CreateInfoCard(
-                "Windows 系统代理",
-                sys.Enabled ? sys.ProxyServer : "系统手动代理未开启",
-                ClashProxyLease.IsOwned ? "本窗口接管" : "外部 / 原有设置",
-                sys.Enabled ? "BannerOk" : "HeaderSurface",
-                sys.Enabled ? "StatusOk" : "Muted");
-            sysCard.Width = 250;
-            sysCard.Margin = new(0, 0, 10, 8);
-            statusCardsHost.Children.Add(sysCard);
-
-            var kernelRunning = proxyKernelProcess is { HasExited: false };
-            var kernelCard = VisualControls.CreateInfoCard(
-                "代理内核 (Mihomo / sing-box)",
-                kernelRunning ? $"运行中 (PID {proxyKernelProcess!.Id})" : (kernels.Count > 0 ? $"就绪：{kernels[0].Kind}" : "PATH 未检测到内核"),
-                kernelRunning ? "运行中" : "未启动",
-                kernelRunning ? "BannerOk" : "BannerWait",
-                kernelRunning ? "StatusOk" : "StatusWait");
-            kernelCard.Width = 250;
-            kernelCard.Margin = new(0, 0, 10, 8);
-            statusCardsHost.Children.Add(kernelCard);
-
-            var modeCard = VisualControls.CreateInfoCard(
-                "路由模式 & 端口",
-                $"Mixed :{state.MixedPort} · API :{state.ControllerPort}",
-                state.Mode.ToUpperInvariant(),
-                "BannerOk",
-                "Accent");
-            modeCard.Width = 240;
-            modeCard.Margin = new(0, 0, 0, 8);
-            statusCardsHost.Children.Add(modeCard);
-        }
-
-        async Task RefreshProxyGroupsAsync()
-        {
-            var state = ClashControllerService.LoadState();
-            var (groups, nodes) = await ClashControllerService.GetProxiesAsync(state.ControllerPort, lifetime.Token, secret.Password);
-            var delayMap = nodes.ToDictionary(n => n.Name, n => n.DelayMs, StringComparer.Ordinal);
-            groupsPanel.Children.Clear();
-            foreach (var g in groups.Where(x => x.Type is "Selector" or "URLTest" or "Fallback"))
-            {
-                var gStack = new StackPanel();
-                var combo = new ComboBox { MinWidth = 210, Margin = new(0, 0, 8, 6) };
-                foreach (var n in g.AllNodes)
-                    combo.Items.Add(n);
-                if (!string.IsNullOrWhiteSpace(g.CurrentNode))
-                    combo.SelectedItem = g.CurrentNode;
-
-                var latencyHost = new ContentControl
-                {
-                    Margin = new(0, 2, 0, 6),
-                    Content = VisualControls.CreateLatencyIndicator(delayMap.TryGetValue(g.CurrentNode, out var d) ? d : null)
-                };
-
-                var gRow = new WrapPanel();
-                gRow.Children.Add(combo);
-                gRow.Children.Add(ActionBtnAsync("切换节点", async () =>
-                {
-                    if (combo.SelectedItem is not string nodeName) return;
-                    await ClashControllerService.SwitchProxyAsync(state.ControllerPort, g.Name, nodeName, lifetime.Token, secret.Password);
-                    output.Text = $"已将策略组 [{g.Name}] 切换至节点：{nodeName}";
-                    await RefreshProxyGroupsAsync();
-                }));
-                gRow.Children.Add(ActionBtnAsync("测速", async () =>
-                {
-                    var target = combo.SelectedItem as string ?? g.CurrentNode;
-                    if (string.IsNullOrWhiteSpace(target)) return;
-                    var ms = await ClashControllerService.TestProxyDelayAsync(state.ControllerPort, target, ct: lifetime.Token, secret: secret.Password);
-                    latencyHost.Content = VisualControls.CreateLatencyIndicator(ms);
-                    output.Text = ms is null ? $"节点 [{target}] 测速超时或不可达。" : $"节点 [{target}] 延迟：{ms} ms";
-                }));
-                gStack.Children.Add(latencyHost);
-                gStack.Children.Add(gRow);
-
-                var card = VisualControls.CreateInfoCard(g.Name, $"当前：{g.CurrentNode}", g.Type, "HeaderSurface", "TechAccent", gStack);
-                card.Width = 375;
-                card.Margin = new(0, 0, 10, 10);
-                groupsPanel.Children.Add(card);
-            }
-            output.Text = $"已从 Clash Controller (127.0.0.1:{state.ControllerPort}) 同步 {groups.Count} 个策略组、{nodes.Count} 个节点。";
-        }
-
-        topStack.Children.Add(statusCardsHost);
-
-        var ctrlRow = new WrapPanel { Margin = new(0, 0, 0, 6) };
-        var toggleSysProxyBtn = ActionBtnAsync("接管 / 恢复系统代理", async () =>
-        {
-            var state = ClashControllerService.LoadState();
-            if (ClashProxyLease.HasOwnedLease)
-                output.Text = ClashProxyLease.RestoreOwned() ? "已恢复接管前的完整系统代理设置。" : "系统代理已被外部修改，保留现状。";
-            else
-            {
-                // A successful authenticated Controller response proves that a configured local service is present.
-                await ClashControllerService.GetProxiesAsync(state.ControllerPort, lifetime.Token, secret.Password);
-                await ClashControllerService.EnableSystemProxyAsync(state.MixedPort, proxyKernelProcess, lifetime.Token);
-                output.Text = $"已接管系统代理：127.0.0.1:{state.MixedPort}；退出或内核退出后自动恢复。";
-            }
-            RefreshClashHeader();
-        });
-        toggleSysProxyBtn.Style = (Style)Application.Current.FindResource("PrimaryButton");
-        ctrlRow.Children.Add(toggleSysProxyBtn);
-        ctrlRow.Children.Add(ActionBtn("刷新状态", RefreshClashHeader));
-        ctrlRow.Children.Add(ActionBtnAsync("启动 / 停止内核", async () =>
-        {
-            if (proxyTool is not null)
-            {
-                var stopping = proxyTool;
-                await stopping.DisposeAsync();
-                if (ReferenceEquals(proxyTool, stopping)) { proxyTool = null; proxyKernelProcess = null; }
-                proxyRuntime?.Dispose(); proxyRuntime = null;
-                ClashProxyLease.RestoreOwned(); RefreshClashHeader();
-                AppendBounded(output, "\n内核及子进程已退出，已核对系统代理恢复。\n"); return;
-            }
-            var kernelDialog = new OpenFileDialog { Filter = "代理内核|mihomo.exe;clash.exe;sing-box.exe", Title = "选择要运行的内核" };
-            if (kernelDialog.ShowDialog(this) != true) return;
             var state = ClashControllerService.LoadState();
             var profile = state.Profiles.FirstOrDefault(p => p.Id == state.ActiveProfileId);
-            if (profile is null)
-            {
-                var configDialog = new OpenFileDialog { Filter = "代理配置|*.yaml;*.yml;*.json" };
-                if (configDialog.ShowDialog(this) != true) return;
-                profile = ClashControllerService.ImportLocalProfile(Path.GetFileNameWithoutExtension(configDialog.FileName), configDialog.FileName);
-            }
-            var runtime = await ClashRuntimeProfile.PrepareAsync(profile, lifetime.Token);
-            var psi = new System.Diagnostics.ProcessStartInfo(kernelDialog.FileName);
-            if (Path.GetFileNameWithoutExtension(kernelDialog.FileName).Equals("sing-box", StringComparison.OrdinalIgnoreCase))
-            { psi.ArgumentList.Add("run"); psi.ArgumentList.Add("-c"); }
-            else psi.ArgumentList.Add("-f");
-            psi.ArgumentList.Add(runtime.ConfigPath);
-            psi.WorkingDirectory = runtime.DirectoryPath;
-            ManagedToolProcess started;
-            try { started = new ManagedToolProcess(psi); }
-            catch { runtime.Dispose(); throw; }
-            proxyRuntime = runtime;
-            proxyTool = started; proxyKernelProcess = started.Process;
-            output.Text = "已创建内核进程；请同步代理组验证 Controller 就绪。\n";
-            _ = ObserveKernelAsync(started, runtime);
-            RefreshClashHeader();
-        }));
-        async Task ObserveKernelAsync(ManagedToolProcess started, ClashRuntimeProfile runtime)
-        {
-            try
-            {
-                var exit = await started.Completion;
-                runtime.Dispose(); if (ReferenceEquals(proxyRuntime, runtime)) proxyRuntime = null;
-                ClashProxyLease.RestoreOwned();
-                if (!closing) AppendBounded(output, SensitiveTextRedactor.Redact(started.Output).RedactedText + $"\n[内核已退出：{exit}；已核对系统代理恢复]\n");
-            }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { if (!closing) AppendBounded(output, "\n[内核退出检查失败] " + ex.Message); }
+            var system = ClashControllerService.ReadSystemProxySnapshot();
+            summary.Text = $"已保存 {state.Profiles.Count} 个配置 · 当前配置：{profile?.Name ?? "尚未选择"}\n"
+                + $"预设端口：代理 {state.MixedPort} · Controller {state.ControllerPort} · 模式 {state.Mode}\n"
+                + $"Windows 手动代理：{(system.Enabled == 1 ? "已开启" : "未开启")}\n"
+                + "内核运行状态请在代理中心查看。";
         }
-
-        foreach (var (label, mode) in new[] { ("Rule 规则", "rule"), ("Global 全局", "global"), ("Direct 直连", "direct") })
-        {
-            ctrlRow.Children.Add(ActionBtnAsync(label, async () =>
-            {
-                var state = ClashControllerService.LoadState();
-                state.Mode = mode;
-                ClashControllerService.SaveState(state);
-                RefreshClashHeader();
-                try
-                {
-                    await ClashControllerService.SetModeAsync(state.ControllerPort, mode, lifetime.Token, secret.Password);
-                    output.Text = $"已切换 Clash 路由模式为：{mode}";
-                }
-                catch (Exception ex) when (ex is not OutOfMemoryException)
-                {
-                    output.Text = $"已保存默认模式为 {mode}（Controller 暂未连接：{ex.Message}）。";
-                }
-            }));
-        }
-        ctrlRow.Children.Add(ActionBtnAsync("同步代理组与节点", RefreshProxyGroupsAsync));
-        topStack.Children.Add(ctrlRow);
-
-        var subRow = new WrapPanel { Margin = new(0, 0, 0, 6) };
-        subRow.Children.Add(subNameBox);
-        subRow.Children.Add(subUrlBox);
-        subRow.Children.Add(ActionBtnAsync("下载远程订阅", async () =>
-        {
-            var entry = await ClashControllerService.DownloadSubscriptionAsync(
-                string.IsNullOrWhiteSpace(subNameBox.Text) ? "默认订阅" : subNameBox.Text.Trim(),
-                subUrlBox.Text.Trim());
-            RefreshClashHeader();
-            output.Text = $"订阅 [{entry.Name}] 下载成功，共解析 {entry.NodeCount} 个节点，已使用当前 Windows 用户 DPAPI 加密保存";
-        }));
-        subRow.Children.Add(ActionBtn("迁移旧明文配置", () =>
-        {
-            if (MessageBox.Show(this, "将旧订阅链接与节点配置加密保存，替换旧状态备份并删除应用管理目录中的明文副本。你原先选择的外部源文件保留。继续迁移？", "迁移代理配置", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            var migrated = ClashControllerService.MigrateLegacyProfiles();
-            RefreshClashHeader(); output.Text = $"已迁移 {migrated.Profiles.Count} 个配置。加密数据只能由当前 Windows 用户解密。";
-        }));
-        subRow.Children.Add(ActionBtn("导入本地 YAML", () =>
-        {
-            var open = new OpenFileDialog { Filter = "Clash 配置|*.yaml;*.yml;*.txt;*.conf|所有文件|*.*", Title = "选择本地订阅或 Clash 配置" };
-            if (open.ShowDialog(this) != true) return;
-            var entry = ClashControllerService.ImportLocalProfile(Path.GetFileNameWithoutExtension(open.FileName), open.FileName);
-            RefreshClashHeader();
-            output.Text = $"已导入配置 [{entry.Name}]，包含 {entry.NodeCount} 个节点。";
-        }));
-        subRow.Children.Add(profileBox);
-        subRow.Children.Add(ActionBtn("激活所选配置", () =>
-        {
-            if (profileBox.SelectedItem is not ComboBoxItem { Tag: Guid pid }) return;
-            ClashControllerService.SetActiveProfile(pid);
-            RefreshClashHeader();
-            output.Text = "已切换激活的 Clash 配置文件（重启内核后生效）。";
-        }));
-        subRow.Children.Add(ActionBtnAsync("更新所选订阅", async () =>
-        {
-            if (profileBox.SelectedItem is not ComboBoxItem { Tag: Guid pid }) { output.Text = "请先选择一个订阅配置。"; return; }
-            var updated = await ClashControllerService.RefreshSubscriptionAsync(pid);
-            RefreshClashHeader();
-            output.Text = $"订阅 [{updated.Name}] 已更新：共 {updated.NodeCount} 个节点。";
-        }));
-        subRow.Children.Add(ActionBtn("删除所选配置", () =>
-        {
-            if (profileBox.SelectedItem is not ComboBoxItem { Tag: Guid pid }) return;
-            if (MessageBox.Show(this, "确认删除当前选中的 Clash 订阅配置？", "删除订阅", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-            ClashControllerService.DeleteProfile(pid);
-            RefreshClashHeader();
-            output.Text = "已删除所选订阅配置。";
-        }));
-        subRow.Children.Add(ActionBtnAsync("活跃连接 & 流量", async () =>
-        {
-            var state = ClashControllerService.LoadState();
-            var snap = await ClashControllerService.GetConnectionsAsync(state.ControllerPort, lifetime.Token, secret.Password);
-            var sb = new StringBuilder();
-            sb.AppendLine($"累计上传：{snap.UploadTotalBytes / 1024.0 / 1024.0:F2} MB | 累计下载：{snap.DownloadTotalBytes / 1024.0 / 1024.0:F2} MB | 当前活跃连接：{snap.Connections.Count}");
-            foreach (var c in snap.Connections.Take(35))
-                sb.AppendLine($"[{c.Network}/{c.Type}] {c.Host} | 规则:{c.Rule} | 链路:{c.Chain} | ↑{c.UploadBytes / 1024.0:F1}KB ↓{c.DownloadBytes / 1024.0:F1}KB");
-            output.Text = sb.ToString();
-        }));
-        subRow.Children.Add(ActionBtnAsync("断开全部连接", async () =>
-        {
-            var state = ClashControllerService.LoadState();
-            await ClashControllerService.CloseAllConnectionsAsync(state.ControllerPort, lifetime.Token, secret.Password);
-            output.Text = "已断开 Clash 内核中的所有活跃连接。";
-        }));
-        topStack.Children.Add(subRow);
-
-        var input = new TextBox { MinHeight = 72, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 6) };
-        Hint.SetText(input, "粘贴 Clash YAML、Base64 订阅或单行节点链接进行快速离线解析 / TCP 测速…");
-        AutomationProperties.SetName(input, "订阅内容或节点链接输入");
-        topStack.Children.Add(input);
-
-        var parseRow = new WrapPanel { Margin = new(0, 0, 0, 4) };
-        parseRow.Children.Add(ActionBtn("离线解析节点", () =>
-        {
-            var nodes = ProxySubscriptionParser.Parse(input.Text);
-            output.Text = nodes.Count == 0
-                ? "未识别到有效节点。"
-                : string.Join(Environment.NewLine, nodes.Select(n => $"[{n.Protocol}] {n.Name} -> {n.Server}:{n.Port}"));
-        }));
-        parseRow.Children.Add(ActionBtnAsync("TCP 测速全部节点", async () =>
-        {
-            var nodes = ProxySubscriptionParser.Parse(input.Text);
-            if (nodes.Count == 0) { output.Text = "请先粘贴订阅或节点链接。"; return; }
-            output.Text = $"正在并行测速 {nodes.Count} 个节点（超时 2500ms）...";
-            var tasks = nodes.Take(60).Select(async n =>
-            {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                try
-                {
-                    using var tcp = new System.Net.Sockets.TcpClient();
-                    using var cts = new CancellationTokenSource(2500);
-                    await tcp.ConnectAsync(n.Server, n.Port, cts.Token);
-                    sw.Stop();
-                    return (Node: n, Ok: true, Ms: sw.ElapsedMilliseconds);
-                }
-                catch { return (Node: n, Ok: false, Ms: 9999L); }
-            });
-            var results = await Task.WhenAll(tasks);
-            output.Text = string.Join(Environment.NewLine, results.OrderBy(r => r.Ok ? 0 : 1).ThenBy(r => r.Ms).Select(r =>
-                r.Ok ? $"[OK {r.Ms,4}ms] [{r.Node.Protocol}] {r.Node.Name} ({r.Node.Server}:{r.Node.Port})"
-                     : $"[FAIL     ] [{r.Node.Protocol}] {r.Node.Name} ({r.Node.Server}:{r.Node.Port})"));
-        }));
-        topStack.Children.Add(parseRow);
-
-        DockPanel.SetDock(top, Dock.Top);
-        panel.Children.Add(top);
-
-        var lowerGrid = new Grid();
-        lowerGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        lowerGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var groupsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = groupsPanel };
-        Grid.SetRow(groupsScroll, 0);
-        Grid.SetRow(output, 1);
-        lowerGrid.Children.Add(groupsScroll);
-        lowerGrid.Children.Add(output);
-        panel.Children.Add(lowerGrid);
-
-        output.Text = "选择刷新状态或同步代理组开始。Controller secret 仅在本窗口内保存。";
+        content.Children.Add(summary);
+        content.Children.Add(ActionBtn("刷新摘要", RefreshSummary));
+        RefreshSummary();
+        panel.Children.Add(card);
         return panel;
     }
 

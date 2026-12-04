@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.IO;
 using System.Windows;
 using System.Windows.Automation;
@@ -58,8 +58,11 @@ public partial class MainWindow
             check("WCUI10 电路图具有可执行网表出口和导出步骤", WorkbenchDescendants<Button>(window).Any(b => Equals(b.Content, "导出 KiCad 网表")) && WorkbenchDescendants<Button>(window).Any(b => Equals(b.Content, "KiCad 导出步骤")));
             Capture("workbench-light-narrow");
             Progress("navigate proxy"); window.NavigateTo("代理"); window.UpdateLayout();
-            check("WCUI11 Controller secret 使用密码输入", WorkbenchDescendants<PasswordBox>(window).Any(b => AutomationProperties.GetName(b) == "Controller secret"));
-            check("WCUI12 明文迁移是显式动作", WorkbenchDescendants<Button>(window).Any(b => Equals(b.Content, "迁移旧明文配置")));
+            check("WCUI11 代理页提供统一代理中心入口与只读摘要", WorkbenchDescendants<Button>(window).Any(b => Equals(b.Content, "打开代理中心"))
+                && WorkbenchDescendants<TextBlock>(window).Any(b => AutomationProperties.GetName(b) == "代理配置只读摘要"));
+            check("WCUI12 代理页不保留绕过验证的旧控制", !WorkbenchDescendants<TextBox>(window.Shell.SelectedContent!).Any()
+                && !WorkbenchDescendants<PasswordBox>(window.Shell.SelectedContent!).Any()
+                && WorkbenchDescendants<Button>(window.Shell.SelectedContent!).Select(b => b.Content as string).Order().SequenceEqual(new[] { "刷新摘要", "打开代理中心" }.Order()));
             Progress("navigate developer tools"); window.NavigateTo("开发工具"); window.UpdateLayout();
             var devTabs = WorkbenchDescendants<TabControl>(window).Single();
             var devHeaders = devTabs.Items.OfType<TabItem>().Select(t => t.Header?.ToString() ?? "").ToArray();

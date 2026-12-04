@@ -45,6 +45,7 @@ public static class ApiHubAnalyticsService
 
             if (entry.InputTokens is > 0) acc.TotalInputTokens += entry.InputTokens.Value;
             if (entry.OutputTokens is > 0) acc.TotalOutputTokens += entry.OutputTokens.Value;
+            if (entry.ImageCount is > 0) acc.TotalImages += entry.ImageCount.Value;
             if (entry.LatencyMs > 0) acc.TotalLatencyMs += entry.LatencyMs;
         }
 
@@ -57,7 +58,7 @@ public static class ApiHubAnalyticsService
             {
                 var inputCost = (decimal)acc.TotalInputTokens / 1_000_000m * matched.InputPerMillionUsd;
                 var outputCost = (decimal)acc.TotalOutputTokens / 1_000_000m * matched.OutputPerMillionUsd;
-                cost = Math.Round(inputCost + outputCost, 6, MidpointRounding.AwayFromZero);
+                cost = Math.Round(matched.PerImageUsd is { } perImage ? acc.TotalImages * perImage : inputCost + outputCost, 6, MidpointRounding.AwayFromZero);
             }
 
             var avgLatency = acc.RequestCount > 0 ? Math.Round((double)acc.TotalLatencyMs / acc.RequestCount, 2) : 0d;
@@ -139,7 +140,7 @@ public static class ApiHubAnalyticsService
         string probeUrl;
         try
         {
-            var baseUrl = HubUrls.Normalize(upstream.BaseUrl);
+            var baseUrl = HubUrls.NormalizeUpstream(upstream.BaseUrl, upstream.AllowInsecureHttp);
             if (upstream.Protocol == "gemini")
             {
                 if (baseUrl.EndsWith("/v1beta", StringComparison.Ordinal))
@@ -337,6 +338,7 @@ public static class ApiHubAnalyticsService
         public int SuccessCount { get; set; }
         public int ErrorCount { get; set; }
         public long TotalInputTokens { get; set; }
+        public long TotalImages { get; set; }
         public long TotalOutputTokens { get; set; }
         public long TotalLatencyMs { get; set; }
     }

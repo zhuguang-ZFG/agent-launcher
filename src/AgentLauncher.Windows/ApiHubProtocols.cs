@@ -8,7 +8,7 @@ namespace AgentLauncher.Windows;
 // listed in docs/superpowers/specs/2026-12-03-api-hub-design.md.
 internal static class ApiHubProtocols
 {
-    internal sealed record CheckStatus(string Protocol, string StatusPath, string WritePath, bool Enabled, bool Checked, string? Body = null);
+    internal sealed record CheckStatus(string Protocol, string StatusPath, string WritePath, bool Enabled, bool Checked, string? Body = null, string? PeriodKey = null, DateTimeOffset? ValidFrom = null, DateTimeOffset? ValidUntil = null);
     internal sealed record Award(bool Already, string? Reward);
 
     internal static HubIdentity Identity(ApiHubResponse response, string family)
@@ -99,8 +99,41 @@ internal static class ApiHubProtocols
         return new("xiaobai", "/checkin/api/status", "/checkin/api/checkin", Bool(Object(data, "config"), "enabled"), Bool(data, "signedToday"), "{}");
     }
 
+    internal static CheckStatus ChatflowsStatus(ApiHubResponse response, DateTimeOffset now)
+    {
+        var data = ChatflowsData(response);
+        var canCheck = Bool(data, "can_checkin");
+        var period = Text(data, "period_key");
+        if (!DateOnly.TryParseExact(period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+            || !DateTimeOffset.TryParse(Text(data, "next_reset_at"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var reset)
+            || !TryNumber(data, "balance", out var balance) || balance < 0) throw Invalid();
+        var start = new DateTimeOffset(day.ToDateTime(new TimeOnly(12, 0)), TimeSpan.FromHours(8));
+        if (reset != start.AddDays(1) || now < start || now >= reset) throw Invalid();
+        if (!TryProperty(data, "checked_in_at", out var checkedAt) || checkedAt.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)) throw Invalid();
+        if (!canCheck && (!DateTimeOffset.TryParse(checkedAt.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var completed)
+            || completed < start || completed >= reset || completed > now.AddMinutes(1))) throw Invalid();
+        return new("sub2api-chatflows", "/api/checkin/status", "/api/checkin", true, !canCheck, PeriodKey: period, ValidFrom: start, ValidUntil: reset);
+    }
+
+    private static JsonElement ChatflowsData(ApiHubResponse response)
+    {
+        ThrowResponse(response);
+        var root = Parse(response.Body);
+        if (!TryNumber(root, "code", out var code)) throw Invalid();
+        if (code == 401) throw new HubProtocolException(HubCheckInState.LoginRequired);
+        if (code == 403) throw new HubProtocolException(HubCheckInState.VerificationRequired);
+        if (code != 0 || !TryProperty(root, "data", out var data) || data.ValueKind != JsonValueKind.Object) throw Invalid();
+        return data;
+    }
+
     internal static Award Mutation(ApiHubResponse response, string protocol)
     {
+        if (protocol == "sub2api-chatflows" && response.StatusCode is 200 or 409)
+        {
+            var root = Parse(response.Body);
+            if (TryNumber(root, "code", out var code) && code == 409) return new(true, null);
+            if (response.StatusCode == 409) throw Invalid();
+        }
         if (protocol == "sub2api-pro" && response.StatusCode is 403 or 409)
         {
             var root = Parse(response.Body);
@@ -116,16 +149,11 @@ internal static class ApiHubProtocols
             if (Text(root, "reason") == "CHECKIN_ALREADY_DONE") return new(true, null);
             ThrowResponse(response);
         }
-        if (protocol is "new-api" or "veloera" && response.StatusCode is >= 200 and < 300 && !response.VerificationChallenge && !response.SecurityDenied)
-        {
-            var root = Parse(response.Body);
-            if (TryProperty(root, "success", out var flag) && flag.ValueKind == JsonValueKind.False && IsAlreadyCheckedMessage(Text(root, "message")))
-                return new(true, null);
-        }
-        var data = protocol == "xiaobai" ? SidecarData(response) : Data(response, IsSub(protocol));
+        var data = protocol == "xiaobai" ? SidecarData(response) : protocol == "sub2api-chatflows" ? ChatflowsData(response) : Data(response, IsSub(protocol));
         string reward;
         switch (protocol)
         {
+            case "sub2api-chatflows": reward = Amount(data, "amount", false) + " credit"; break;
             case "new-api":
                 if (!ValidDay(Text(data, "checkin_date"))) throw Invalid();
                 reward = Amount(data, "quota_awarded");
