@@ -92,9 +92,7 @@ public sealed class ApiHubMcpSettings
             if (!Path.IsPathFullyQualified(claudeConfigPathOrDir))
                 throw new InvalidDataException("请明确选择 Claude 配置路径的绝对路径。");
             var fullClaude = Path.TrimEndingDirectorySeparator(Path.GetFullPath(claudeConfigPathOrDir));
-            claudeTargetPath = fullClaude.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                ? fullClaude
-                : Path.Combine(fullClaude, ".claude.json");
+            claudeTargetPath = ResolveClaudeMcpPath(fullClaude);
             if (IsSameOrChild(this.evidenceRoot, Path.GetDirectoryName(claudeTargetPath)!)
                 || IsSameOrChild(Path.GetDirectoryName(claudeTargetPath)!, this.evidenceRoot))
             {
@@ -115,6 +113,18 @@ public sealed class ApiHubMcpSettings
 
         if (claudeTargetPath is null && codexTargetPath is null)
             throw new InvalidDataException("至少需要指定 Claude 配置路径或 CODEX_HOME 之一。");
+    }
+
+    public static string ResolveClaudeMcpPath(string claudeConfigPathOrDir)
+    {
+        if (!Path.IsPathFullyQualified(claudeConfigPathOrDir))
+            throw new InvalidDataException("请明确选择 Claude 配置路径的绝对路径。");
+        var fullClaude = Path.TrimEndingDirectorySeparator(Path.GetFullPath(claudeConfigPathOrDir));
+        if (fullClaude.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return fullClaude;
+        var parent = Path.GetDirectoryName(fullClaude);
+        if (string.IsNullOrEmpty(parent))
+            throw new InvalidDataException("Claude 配置目录没有上级目录，无法定位 .claude.json。");
+        return Path.Combine(parent, ".claude.json");
     }
 
     public HubMcpPreview PreviewClaude(IEnumerable<HubMcpServer> servers) => Guard(() =>

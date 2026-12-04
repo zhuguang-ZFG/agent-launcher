@@ -59,14 +59,21 @@ public partial class MainWindow
 
     internal void StopApiHubOnExit() => apiHubSession?.RequestStop();
 
-    internal Task<bool> BindHubMultiClientAsync(HubMultiClientProfile profile, ApiHubSession session)
+    internal Task<bool> BindHubMultiClientAsync(HubMultiClientProfile profile, ApiHubSession session, Func<Guid, string, string, string> resolveLocalKey)
     {
         profile.Validate();
         if (profile.UseLocalGateway && !session.IsRunning) throw new InvalidOperationException("请先启动本机聚合，再绑定启动项目。");
-        var key = session.Store.Unprotect(profile.UseLocalGateway ? session.State.LocalGateway.EncryptedAccessKey : profile.EncryptedApiKey);
-        var environment = ApiHubMultiClientSettings.BuildLaunchEnvironment(profile, key, session.State.LocalGateway.Port);
+        var port = session.State.LocalGateway.Port;
+        var key = profile.UseLocalGateway ? resolveLocalKey(profile.Id, profile.Name, profile.Model) : session.Store.Unprotect(profile.EncryptedApiKey);
+        var environment = ApiHubMultiClientSettings.BuildLaunchEnvironment(profile, key, port);
         var agentId = profile.ClientKind switch { HubMultiClientKind.GeminiCli => "gemini", HubMultiClientKind.OpenCode => "opencode", _ => profile.EnvironmentPreset == "kimi" ? "kimi" : null };
-        return BindHubEnvironmentAsync(profile.Name, agentId, environment, session);
+        void ValidateBinding()
+        {
+            if (profile.UseLocalGateway && (!session.IsRunning || session.State.LocalGateway.Port != port
+                || session.ClientCredentials.ReadExisting(profile.Id, profile.Model, session.State.LocalGateway) != key))
+                throw new InvalidOperationException("本机网关配置或访问令牌已变化，请重新绑定。");
+        }
+        return BindHubEnvironmentAsync(profile.Name, agentId, environment, session, validateBinding: ValidateBinding);
     }
 
     internal Task<bool> BindHubEnvironmentAsync(string name, string? agentId, Dictionary<string, string> environment, ApiHubSession session, CodexProfileBinding? codexBinding = null, Action? validateBinding = null)

@@ -122,7 +122,7 @@ internal static class ApiHubStateChecks
             Require(roundTripped.LocalGateway.Upstreams[0].Weight == 42, "Weight should persist round-trip");
             Require(roundTripped.Copy().LocalGateway.Upstreams[0].Weight == 42, "Weight should copy");
 
-            foreach (var invalidWeight in new[] { 0, -1, 101 })
+            foreach (var invalidWeight in new[] { 0, -1, 1001 })
             {
                 var badState = roundTripped.Copy();
                 badState.LocalGateway.Upstreams[0].Weight = invalidWeight;

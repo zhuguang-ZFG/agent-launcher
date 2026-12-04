@@ -82,6 +82,36 @@ if(args is ["--api-hub-codex-settings-checks"])
     AgentLauncher.Tests.ApiHubCodexSettingsChecks.Run((name, action) => { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { codexSettingsFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } });
     return codexSettingsFailures == 0 ? 0 : 1;
 }
+if(args is ["--clash-replacement-real-checks", var clashCore]) return await AgentLauncher.Tests.ClashReplacementChecks.RunRealAsync(clashCore);
+#if INTEGRATION_TESTS
+if(args is ["--clash-safety-checks", var clashSafetyCore]) return await AgentLauncher.Tests.ClashReplacementChecks.RunSafetyAsync(clashSafetyCore);
+#endif
+if(args is ["--clash-verge-migration-preview", var clashDirectory, var clashDestination]) return await AgentLauncher.Tests.ClashReplacementChecks.RunMigrationPreviewAsync(clashDirectory, clashDestination);
+if(args is ["--clash-verify-import", var clashVerifySource, var clashVerifyRoot, var clashVerifyCore]) return await AgentLauncher.Tests.ClashReplacementChecks.VerifyImportedAsync(clashVerifySource, clashVerifyRoot, clashVerifyCore);
+if(args is ["--api-hub-admin-process-check", var adminRoot]) return AgentLauncher.Tests.ApiHubAdminChecks.RunProcessCheck(adminRoot);
+if(args is ["--api-hub-admin-gateway-process", var gatewayAdminRoot]) return await AgentLauncher.Tests.ApiHubAdminChecks.RunGatewayProcessAsync(gatewayAdminRoot);
+if(args is ["--api-hub-admin-checks"]) return await AgentLauncher.Tests.ApiHubAdminChecks.RunAsync();
+if(args is ["--probe-local-newapi-models", var newApiProbeSource, var newApiProbeTarget])
+    return await AgentLauncher.Tests.ApiHubAdminChecks.RunMigratedModelProbeAsync(newApiProbeSource, newApiProbeTarget);
+if(args is ["--probe-local-newapi-inference", var newApiLiveSource, var newApiLiveTarget, var newApiLiveRoot])
+    return await AgentLauncher.Tests.ApiHubAdminLiveChecks.RunAsync(newApiLiveSource, newApiLiveTarget, newApiLiveRoot);
+if(args is ["--probe-local-newapi-openai-final", var newApiFinalSource, var newApiFinalTarget, var newApiFinalRoot])
+    return await AgentLauncher.Tests.ApiHubAdminLiveChecks.RunAsync(newApiFinalSource, newApiFinalTarget, newApiFinalRoot, true);
+if(args is ["--probe-local-newapi-data", var newApiDataSource, var newApiDataTarget, var newApiDataRoot])
+    return await AgentLauncher.Tests.ApiHubAdminLiveChecks.RunDataEndpointsAsync(newApiDataSource, newApiDataTarget, newApiDataRoot);
+if(args is ["--import-local-newapi", var newApiSource, var newApiTarget])
+{
+    Console.WriteLine(JsonSerializer.Serialize(ApiHubAdminMigration.Import(newApiSource, newApiTarget, 500000m), Store.Json)); return 0;
+}
+if(args is ["--import-local-cc-switch", var ccSwitchSource, var ccSwitchTarget])
+{
+    var migration = new CcSwitchMigrationService(ccSwitchTarget);
+    using var plan = await migration.PreviewAsync(ccSwitchSource);
+    var receipt = await migration.ApplyAsync(plan);
+    Console.WriteLine(JsonSerializer.Serialize(receipt.Summary, Store.Json)); return 0;
+}
+if(args is ["--verify-local-cc-switch", var ccVerifySource, var ccVerifyTarget, var ccVerifyReport])
+    return await AgentLauncher.Tests.CcSwitchMigrationLiveChecks.RunAsync(ccVerifySource, ccVerifyTarget, ccVerifyReport);
 if(args is ["--api-hub-checks"] or ["--api-hub-local-checks"])
 {
     AgentLauncher.Tests.TestIsolation.Require();
@@ -120,13 +150,18 @@ if(args is ["--api-hub-checks"] or ["--api-hub-local-checks"])
     AgentLauncher.Tests.ClashControllerChecks.Run(HubStateTest, (ok, msg) => { if (!ok) throw new Exception(msg); });
     AgentLauncher.Tests.ApiLaunchEnvironmentChecks.Run(HubStateTest, Store.Root);
     AgentLauncher.Tests.WorkbenchCompletionChecks.Run(HubStateTest, Store.Root);
+    AgentLauncher.Tests.ClashReplacementChecks.Run(HubStateTest, (ok, message) => { if (!ok) throw new Exception(message); });
+    AgentLauncher.Tests.SecurityCenterChecks.Run(HubStateTest);
+    AgentLauncher.Tests.CcSwitchMigrationChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApplicationDataDirectoryChecks.Run(HubStateTest);
     var protocols = await AgentLauncher.Tests.ApiHubProtocolChecks.RunAsync();
     var gateway = await AgentLauncher.Tests.ApiHubGatewayChecks.RunAsync();
+    var admin = await AgentLauncher.Tests.ApiHubAdminChecks.RunAsync();
     var persistence = await AgentLauncher.Tests.ApiHubSessionChecks.RunPersistenceAsync();
-    if(args is ["--api-hub-local-checks"])return protocols | gateway | persistence | (stateFailures == 0 ? 0 : 1);
+    if(args is ["--api-hub-local-checks"])return protocols | gateway | admin | persistence | (stateFailures == 0 ? 0 : 1);
     var browser = await AgentLauncher.Tests.ApiHubBrowserChecks.RunAsync();
     var session = await AgentLauncher.Tests.ApiHubSessionChecks.RunAsync();
-    return protocols | gateway | browser | session | persistence | (stateFailures == 0 ? 0 : 1);
+    return protocols | gateway | admin | browser | session | persistence | (stateFailures == 0 ? 0 : 1);
 }
 if(args is ["--unlimited-memory-checks"]) return await AgentLauncher.Tests.UnlimitedMemoryChecks.RunAsync();
 if(args is ["--native-sampling-check"])

@@ -111,7 +111,7 @@ internal static class ApiHubMcpSettingsChecks
 
         test("MCP Claude .claude.json preview is zero-write, apply preserves keys and BOM, and restore is exact", () => InTemp((root, claudeDir, codexHome) =>
         {
-            var claudePath = Path.Combine(claudeDir, ".claude.json");
+            var claudePath = ClaudeMcpPath(claudeDir);
             Directory.CreateDirectory(claudeDir);
             var original = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes("{\r\n  \"theme\": \"dark\",\r\n  \"projects\": {\r\n    \"D:/work\": { \"allowedTools\": [\"Bash\"] }\r\n  }\r\n}\r\n")).ToArray();
             File.WriteAllBytes(claudePath, original);
@@ -125,6 +125,7 @@ internal static class ApiHubMcpSettingsChecks
             Assert(File.ReadAllBytes(claudePath).SequenceEqual(original), "Preview modified .claude.json");
 
             manager.Apply(preview);
+            Assert(!File.Exists(Path.Combine(claudeDir, ".claude.json")), "Claude MCP was written inside the config directory");
             Equal("Applied", manager.InspectClaude().State);
             Assert(manager.InspectClaude().CanRestore, "Applied Claude MCP should be restorable");
 
@@ -160,7 +161,7 @@ internal static class ApiHubMcpSettingsChecks
 
         test("MCP Claude external edit blocks apply and restore without overwriting", () => InTemp((root, claudeDir, codexHome) =>
         {
-            var claudePath = Path.Combine(claudeDir, ".claude.json");
+            var claudePath = ClaudeMcpPath(claudeDir);
             Directory.CreateDirectory(claudeDir);
             File.WriteAllText(claudePath, "{\"theme\":\"light\"}\n");
 
@@ -242,7 +243,7 @@ internal static class ApiHubMcpSettingsChecks
             using var codexPreview = manager.PreviewCodex(SampleServers());
             manager.Apply(codexPreview);
 
-            var claudePath = Path.Combine(claudeDir, ".claude.json");
+            var claudePath = ClaudeMcpPath(claudeDir);
             var codexPath = Path.Combine(codexHome, "config.toml");
             Assert(File.Exists(claudePath) && File.Exists(codexPath), "Targets were not created");
 
@@ -252,6 +253,8 @@ internal static class ApiHubMcpSettingsChecks
             Assert(!File.Exists(codexPath), "Created config.toml survived restore");
         }));
     }
+
+    private static string ClaudeMcpPath(string claudeDir) => ApiHubMcpSettings.ResolveClaudeMcpPath(claudeDir);
 
     private static List<HubMcpServer> SampleServers() =>
     [

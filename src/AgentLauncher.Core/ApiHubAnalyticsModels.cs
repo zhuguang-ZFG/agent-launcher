@@ -10,13 +10,14 @@ public enum HubRoutingStrategy
 public sealed record HubModelPricing(
     string ModelPattern,
     decimal InputPerMillionUsd,
-    decimal OutputPerMillionUsd)
+    decimal OutputPerMillionUsd,
+    decimal? PerImageUsd = null)
 {
     public void Validate()
     {
         if (string.IsNullOrWhiteSpace(ModelPattern) || ModelPattern.Length > 160 || ModelPattern.Any(char.IsControl))
             throw new InvalidDataException("模型定价匹配模式无效。");
-        if (InputPerMillionUsd < 0m || OutputPerMillionUsd < 0m)
+        if (InputPerMillionUsd < 0m || OutputPerMillionUsd < 0m || PerImageUsd is < 0 or > 1000000m)
             throw new InvalidDataException("模型单价不能为负数。");
     }
 }

@@ -494,6 +494,9 @@ internal sealed partial class ApiHubWindow : Window
         statusCard.Padding = new(0); statusCard.BorderThickness = new(0); statusCard.Background = Brushes.Transparent;
         var gatewayActions = Actions(
             ("测试网关路由", TestLocalGatewayAsync),
+            ("用户与访问令牌", () => { new ApiHubAdminWindow(this, session).Show(); return Task.CompletedTask; }),
+            ("迁移本机 New API", () => { new ApiHubNewApiMigrationWindow(this, session).Show(); return Task.CompletedTask; }),
+            ("迁移 CC Switch", () => { new CcSwitchMigrationWindow(this, session).Show(); return Task.CompletedTask; }),
             ("路由与预算策略", EditRoutingAndBudgetAsync),
             ("今日预算", CheckDailyBudgetAsync));
         var connectionMenu = new ContextMenu();
@@ -637,7 +640,7 @@ internal sealed partial class ApiHubWindow : Window
             "同一站点的不同账号请分别添加。选择「站点预设」可自动填充常见站点类型与签到策略；站点地址支持直接输入域名（如 sub.example.com），账号备注留空时自动使用域名。", choices: new()
             {
                 ["preset"] = [("manual", "手动填写 / 自定义站点"), ("agentrouter", "AgentRouter (https://agentrouter.org · 需登出重登)"), ("anyrouter", "AnyRouter (https://anyrouter.top · 8点后签到)"), ("sub-omniai", "Sub2API (https://sub.omniai.cc)"), ("new-api", "New API 标准站 (https://api.example.com)"), ("veloera", "Veloera 站点 (https://veloera.example.com)"), ("sub2api", "Sub2API 站点 (https://sub2.example.com)"), ("xiaobai", "小白侧车 (http://127.0.0.1:端口)")],
-                ["family"] = [("auto", "自动识别"), ("new-api", "New API"), ("veloera", "Veloera"), ("sub2api", "Sub2API"), ("sub2api-pro", "Sub2API Pro"), ("sub2api-user", "Sub2API user/checkin 分支"), ("xiaobai", "小白签到侧车")]
+                ["family"] = [("auto", "自动识别"), ("new-api", "New API"), ("veloera", "Veloera"), ("sub2api", "Sub2API"), ("sub2api-pro", "Sub2API Pro"), ("sub2api-user", "Sub2API user/checkin 分支"), ("sub2api-chatflows", "ChatflowsAI（北京时间中午重置）"), ("xiaobai", "小白签到侧车")]
             }, bools: ["relogin", "enabled", "openLoginAfterSave"], applyLabel: editing ? "保存修改" : "添加账号");
         var presetCombo = Descendants(form).OfType<ComboBox>().FirstOrDefault();
         if (presetCombo is not null)
@@ -810,7 +813,7 @@ internal sealed partial class ApiHubWindow : Window
             await session.SaveAsync(state =>
             {
                 var updated = state.Accounts.Single(item => item.Id == account.Id);
-                updated.LastStatus = message.Length <= 500 ? message : message[..500]; updated.LastCheckedAt = DateTimeOffset.UtcNow;
+                updated.LastStatus = message.Length <= 500 ? message : message[..500]; updated.LastCheckedAt = DateTimeOffset.UtcNow; updated.CheckInPeriodEndsAt = result.PeriodEndsAt;
             });
             Render(selected?.Id); Token.ThrowIfCancellationRequested();
         }
@@ -835,7 +838,7 @@ internal sealed partial class ApiHubWindow : Window
             await session.SaveAsync(state =>
             {
                 var updated = state.Accounts.Single(item => item.Id == account.Id);
-                updated.LastStatus = message.Length <= 500 ? message : message[..500]; updated.LastCheckedAt = DateTimeOffset.UtcNow;
+                updated.LastStatus = message.Length <= 500 ? message : message[..500]; updated.LastCheckedAt = DateTimeOffset.UtcNow; updated.CheckInPeriodEndsAt = result.PeriodEndsAt;
             });
             Render(selected?.Id); Token.ThrowIfCancellationRequested();
         }
@@ -1088,7 +1091,7 @@ internal sealed partial class ApiHubWindow : Window
             [("strategy", "路由策略 (Sequential / LeastLatency / Weighted)", gw.RoutingStrategy.ToString(), false),
              ("tokenLimit", "每日 Token 上限（留空不限）", gw.BudgetPolicy?.DailyTokenLimit?.ToString(CultureInfo.InvariantCulture) ?? "", false),
              ("usdLimit", "每日费用上限 USD（留空不限）", gw.BudgetPolicy?.DailyUsdLimit?.ToString(CultureInfo.InvariantCulture) ?? "", false),
-             ("pricing", "模型单价：别名=输入,输出（USD / 百万 Token，每行一个）", string.Join("\n", (gw.BudgetPolicy?.Pricing ?? []).Select(price => $"{price.ModelPattern}={price.InputPerMillionUsd.ToString(CultureInfo.InvariantCulture)},{price.OutputPerMillionUsd.ToString(CultureInfo.InvariantCulture)}")), true)],
+             ("pricing", "模型单价：别名=输入,输出[,每图]（Token 为 USD / 百万；图片为 USD / 张）", string.Join("\n", (gw.BudgetPolicy?.Pricing ?? []).Select(price => $"{price.ModelPattern}={price.InputPerMillionUsd.ToString(CultureInfo.InvariantCulture)},{price.OutputPerMillionUsd.ToString(CultureInfo.InvariantCulture)}" + (price.PerImageUsd is { } imagePrice ? "," + imagePrice.ToString(CultureInfo.InvariantCulture) : ""))), true)],
             "单价由你按上游账单填写，支持精确别名或末尾 *。每日累计跨重启保留；费用预算下，未知单价或未知用量会阻止继续推理。预算在请求开始前检查，单次请求可能超出剩余额度。",
             choices: new()
             {
@@ -1141,20 +1144,22 @@ internal sealed partial class ApiHubWindow : Window
         var form = new FormWindow(this, upstream is null ? "添加上游" : "编辑上游", [("name", "上游名称", upstream?.Name ?? "", false),
             ("protocol", "上游协议", upstream?.Protocol ?? "openai", false), ("auth", "上游认证方式", upstream?.AuthMode ?? "bearer", false),
             ("url", "API 地址（支持带 /v1 或 /v1beta）", upstream?.BaseUrl ?? "https://", false), ("key", upstream is null ? "API 密钥" : "API 密钥（留空保留现有密钥）", "", false),
-            ("weight", "路由权重（1–100，用于 Weighted 策略）", (upstream?.Weight ?? 1).ToString(CultureInfo.InvariantCulture), false),
+            ("weight", "路由权重（1–1000，用于 Weighted 策略）", (upstream?.Weight ?? 1).ToString(CultureInfo.InvariantCulture), false),
             ("models", "模型映射：每行 客户端别名=上游模型", upstream is null ? "" : string.Join("\n", upstream.Models.Select(pair => pair.Key + "=" + pair.Value)), true),
+            ("insecure", "允许此上游使用 HTTP（密钥未经传输加密）", (upstream?.AllowInsecureHttp ?? false).ToString().ToLowerInvariant(), false),
             ("enabled", "启用此上游", (upstream?.Enabled ?? true).ToString().ToLowerInvariant(), false)],
             "从上游站点获取 API 密钥。OpenAI 使用 Bearer；Anthropic 可选 Bearer 或 x-api-key；Gemini 可选 Bearer 或 x-goog-api-key（api-key）。相同协议和别名按列表顺序选择。", choices: new()
             {
                 ["protocol"] = [("openai", "OpenAI（Responses / Chat）"), ("anthropic", "Anthropic（Messages）"), ("gemini", "Gemini（v1beta）")],
                 ["auth"] = [("bearer", "Bearer Token"), ("api-key", "API Key（x-api-key / x-goog-api-key）")]
-            }, bools: ["enabled"], secrets: ["key"]);
+            }, bools: ["enabled", "insecure"], secrets: ["key"]);
         form.ApplyAsync = async draft =>
         {
             RequireStopped(); var updated = upstream?.Copy() ?? new HubUpstream();
-            if (!int.TryParse(draft.ReadValue("weight").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var weight) || weight is < 1 or > 100)
-                throw new InvalidDataException("上游权重必须是 1 到 100 之间的整数。");
-            updated.Name = draft.ReadValue("name").Trim(); updated.BaseUrl = HubUrls.Normalize(draft.ReadValue("url")); updated.Enabled = draft.ReadValue("enabled") == "true";
+            if (!int.TryParse(draft.ReadValue("weight").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var weight) || weight is < 1 or > 1000)
+                throw new InvalidDataException("上游权重必须是 1 到 1000 之间的整数。");
+            updated.AllowInsecureHttp = draft.ReadValue("insecure") == "true";
+            updated.Name = draft.ReadValue("name").Trim(); updated.BaseUrl = HubUrls.NormalizeUpstream(draft.ReadValue("url"), updated.AllowInsecureHttp); updated.Enabled = draft.ReadValue("enabled") == "true";
             updated.Protocol = draft.ReadValue("protocol"); updated.AuthMode = draft.ReadValue("auth"); updated.Weight = weight;
             var key = draft.ReadValue("key").Trim(); if (key.Length != 0) updated.EncryptedApiKey = session.Store.Protect(key);
             updated.Models = ParseModelMappings(draft.ReadValue("models")); updated.Validate();
@@ -1280,7 +1285,7 @@ internal sealed partial class ApiHubWindow : Window
             Item: item,
             Row: new UpstreamRow(
                 item.Id,
-                $"{index + 1}. {item.Name}",
+                $"{index + 1}. {item.Name}" + (item.AllowInsecureHttp && item.BaseUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? " · HTTP" : ""),
                 item.Protocol switch { "anthropic" => "Anthropic", "gemini" => "Gemini", _ => "OpenAI" },
                 item.BaseUrl,
                 item.AuthMode,
@@ -1587,10 +1592,17 @@ internal sealed partial class ApiHubWindow : Window
         {
             var parts = line.Split('=', 2, StringSplitOptions.TrimEntries);
             var values = parts.Length == 2 ? parts[1].Split(',', StringSplitOptions.TrimEntries) : [];
-            if (values.Length != 2 || !decimal.TryParse(values[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var input)
+            if (values.Length is not (2 or 3) || !decimal.TryParse(values[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var input)
                 || !decimal.TryParse(values[1], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var output))
-                throw new InvalidDataException("单价格式应为 model=输入单价,输出单价，例如 model=1.5,6。");
-            prices.Add(new(parts[0], input, output));
+                throw new InvalidDataException("单价格式为 model=输入单价,输出单价；图片再加每张价格，例如 image=0,0,0.04。");
+            decimal? perImage = null;
+            if (values.Length == 3)
+            {
+                if (!decimal.TryParse(values[2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var imagePrice))
+                    throw new InvalidDataException("每张图片价格必须是有效非负数。");
+                perImage = imagePrice;
+            }
+            prices.Add(new(parts[0], input, output, perImage));
         }
         new GatewayBudgetPolicy { Pricing = prices }.Validate();
         return prices;

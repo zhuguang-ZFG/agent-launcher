@@ -1,5 +1,6 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using AgentLauncher.Core;
 
@@ -25,21 +26,31 @@ public sealed class ClashProxyLeaseRecord
 
 public static class ClashProxyLease
 {
-    private static string LeasePath => Path.Combine(Store.Root, "clash-proxy-lease.json");
-    private static string ReadyPath(string token) => Path.Combine(Store.Root, "clash-proxy-watch-" + token + ".ready");
-    private static T Exclusive<T>(Func<T> action)
+    private static readonly Lazy<ClashProxyCoordinator> Shared = new(CreateCoordinator);
+    private static ClashProxyCoordinator Coordinator => Shared.Value;
+
+    private static ClashProxyCoordinator CreateCoordinator()
     {
-        using var mutex = new Mutex(false, @"Local\AgentLauncher-proxy-" + Store.Scope);
-        bool owned;
-        try { owned = mutex.WaitOne(TimeSpan.FromSeconds(3)); } catch (AbandonedMutexException) { owned = true; }
-        if (!owned) throw new IOException("系统代理正在由另一个窗口更新，请稍后重试。");
-        try { return action(); } finally { mutex.ReleaseMutex(); }
+        var user = WindowsIdentity.GetCurrent().User?.Value ?? throw new IOException("无法读取当前用户身份。");
+#if INTEGRATION_TESTS
+        if (!Path.IsPathFullyQualified(Store.Root) || !Store.Root.Contains("AgentLauncher-tests-", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Isolated proxy test root required.");
+        return ClashProxyCoordinator.ForUser(Store.Root, user, Store.Root, ClashControllerService.ReadSystemProxySnapshot,
+            _ => throw new InvalidOperationException("Integration builds cannot write the real system proxy."), IsOwnerAlive);
+#else
+        // Internet Settings belongs to the Windows user, not to an application workspace.
+        var userRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentLauncher");
+        return ClashProxyCoordinator.ForUser(userRoot, user, Store.Root,
+            ClashControllerService.ReadSystemProxySnapshot, ClashControllerService.WriteSystemProxySnapshot, IsOwnerAlive);
+#endif
     }
 
-    public static bool HasOwnedLease => Exclusive(() => Store.Read<ClashProxyLeaseRecord>(LeasePath) is { Released: false } lease
+    private static bool IsOwnerAlive(ClashProxyLeaseRecord lease) => SameProcess(lease.OwnerPid, lease.OwnerStartedUtc, lease.OwnerExecutable);
+
+    public static bool HasOwnedLease => Coordinator.Exclusive(() => Coordinator.Read() is { Released: false } lease
         && lease.OwnerPid == Environment.ProcessId && SameProcess(lease.OwnerPid, lease.OwnerStartedUtc, Environment.ProcessPath));
 
-    public static bool IsOwned => Exclusive(() => Store.Read<ClashProxyLeaseRecord>(LeasePath) is { Released: false } lease
+    public static bool IsOwned => Coordinator.Exclusive(() => Coordinator.Read() is { Released: false } lease
         && lease.OwnerPid == Environment.ProcessId
         && SameProcess(lease.OwnerPid, lease.OwnerStartedUtc, Environment.ProcessPath)
         && lease.Applied == ClashControllerService.ReadSystemProxySnapshot());
@@ -49,27 +60,12 @@ public static class ClashProxyLease
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         using var owner = Process.GetCurrentProcess();
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
-        var lease = Exclusive(() =>
+        var lease = Coordinator.Reserve(new ClashProxyLeaseRecord
         {
-            var previous = Store.Read<ClashProxyLeaseRecord>(LeasePath);
-            if (previous is { Released: false })
-            {
-                if (SameProcess(previous.OwnerPid, previous.OwnerStartedUtc, previous.OwnerExecutable))
-                    throw new IOException("系统代理已有活动接管。请先在拥有它的窗口中恢复原代理。");
-                Restore(previous, ClashControllerService.ReadSystemProxySnapshot, ClashControllerService.WriteSystemProxySnapshot, value => Store.Save(LeasePath, value));
-                previous.Released = true;
-                Store.Save(LeasePath, previous);
-            }
-            var created = new ClashProxyLeaseRecord
-            {
-                Token = token, OwnerPid = owner.Id, OwnerStartedUtc = owner.StartTime.ToUniversalTime().Ticks,
-                OwnerExecutable = Environment.ProcessPath ?? throw new IOException("无法识别应用程序路径。"),
-                Original = ClashControllerService.ReadSystemProxySnapshot(),
-                Applied = new(1, $"127.0.0.1:{port}", bypass, null, 0), Applying = true,
-                KernelPid = kernel?.Id, KernelStartedUtc = kernel?.StartTime.ToUniversalTime().Ticks
-            };
-            Store.Save(LeasePath, created);
-            return created;
+            Token = token, OwnerPid = owner.Id, OwnerStartedUtc = owner.StartTime.ToUniversalTime().Ticks,
+            OwnerExecutable = Environment.ProcessPath ?? throw new IOException("无法识别应用程序路径。"),
+            Applied = new(1, $"127.0.0.1:{port}", bypass, null, 0), Applying = true,
+            KernelPid = kernel?.Id, KernelStartedUtc = kernel?.StartTime.ToUniversalTime().Ticks
         });
         try
         {
@@ -79,49 +75,28 @@ public static class ClashProxyLease
             using var watcher = Process.Start(psi) ?? throw new IOException("无法启动代理恢复守护进程。");
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(5));
-            while (!File.Exists(ReadyPath(token)))
+            while (!File.Exists(Coordinator.ReadyPath(token)))
             {
                 if (watcher.HasExited) throw new IOException("代理恢复守护进程未就绪，未修改系统代理。");
                 await Task.Delay(50, deadline.Token).ConfigureAwait(false);
             }
-            Exclusive(() =>
-            {
-                var current = Store.Read<ClashProxyLeaseRecord>(LeasePath);
-                if (current?.Token != token || current.Released) throw new IOException("代理接管已失效。");
-                if (ClashControllerService.ReadSystemProxySnapshot() != lease.Original)
-                    throw new IOException("准备期间系统代理被其他程序修改，请重新检查后再接管。");
-                ClashControllerService.WriteSystemProxySnapshot(lease.Applied);
-                current.Applying = false;
-                Store.Save(LeasePath, current);
-                return true;
-            });
+            Coordinator.Apply(lease.Token);
         }
         catch
         {
-            Exclusive(() =>
-            {
-                var current = Store.Read<ClashProxyLeaseRecord>(LeasePath);
-                if (current?.Token == token)
-                {
-                    Restore(current, ClashControllerService.ReadSystemProxySnapshot, ClashControllerService.WriteSystemProxySnapshot, value => Store.Save(LeasePath, value));
-                    current.Released = true; Store.Save(LeasePath, current);
-                }
-                return true;
-            });
+            Coordinator.Release(token);
             throw;
         }
     }
 
-    public static bool RestoreOwned() => Exclusive(() =>
+    public static bool RestoreOwned(int? kernelPid = null, long? kernelStartedUtc = null) => Coordinator.Exclusive(() =>
     {
-        var lease = Store.Read<ClashProxyLeaseRecord>(LeasePath);
+        var lease = Coordinator.Read();
         if (lease is null || lease.Released || lease.OwnerPid != Environment.ProcessId) return false;
+        if (kernelPid is not null && (lease.KernelPid != kernelPid || lease.KernelStartedUtc != kernelStartedUtc)) return false;
         using var owner = Process.GetCurrentProcess();
         if (lease.OwnerStartedUtc != owner.StartTime.ToUniversalTime().Ticks) return false;
-        var restored = Restore(lease, ClashControllerService.ReadSystemProxySnapshot, ClashControllerService.WriteSystemProxySnapshot, value => Store.Save(LeasePath, value));
-        lease.Released = true;
-        Store.Save(LeasePath, lease);
-        return restored;
+        return Coordinator.Release(lease.Token);
     });
 
     // Shared with isolated tests: exact ownership includes bypass, PAC and absence of values.
@@ -154,32 +129,24 @@ public static class ClashProxyLease
     public static async Task WatchOwnerAsync(string token)
     {
         if (token.Length != 48 || token.Any(c => !Uri.IsHexDigit(c))) throw new InvalidDataException("代理恢复令牌无效。");
-        var lease = Store.Read<ClashProxyLeaseRecord>(LeasePath) ?? throw new IOException("找不到代理接管记录。");
+        var lease = Coordinator.Read() ?? throw new IOException("找不到代理接管记录。");
         var expectedApp = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
         if (lease.Token != token || lease.Released || !Path.GetFullPath(lease.OwnerExecutable).Equals(expectedApp, StringComparison.OrdinalIgnoreCase)
             || !SameProcess(lease.OwnerPid, lease.OwnerStartedUtc, expectedApp))
             throw new IOException("代理接管记录的应用程序身份无法验证。");
-        File.WriteAllText(ReadyPath(token), "ready", Encoding.UTF8);
+        File.WriteAllText(Coordinator.ReadyPath(token), "ready", Encoding.UTF8);
         try
         {
             while (SameProcess(lease.OwnerPid, lease.OwnerStartedUtc, expectedApp)
                 && (lease.KernelPid is not int pid || SameProcess(pid, lease.KernelStartedUtc ?? 0, null)))
             {
                 await Task.Delay(250).ConfigureAwait(false);
-                var current = Store.Read<ClashProxyLeaseRecord>(LeasePath);
+                var current = Coordinator.Read();
                 if (current?.Token != token || current.Released) return;
             }
-            Exclusive(() =>
-            {
-                var current = Store.Read<ClashProxyLeaseRecord>(LeasePath);
-                if (current?.Token != token || current.Released) return false;
-                var restored = Restore(current, ClashControllerService.ReadSystemProxySnapshot, ClashControllerService.WriteSystemProxySnapshot, value => Store.Save(LeasePath, value));
-                current.Released = true;
-                Store.Save(LeasePath, current);
-                return restored;
-            });
+            Coordinator.Release(token);
         }
-        finally { File.Delete(ReadyPath(token)); }
+        finally { File.Delete(Coordinator.ReadyPath(token)); }
     }
 
     private static bool SameProcess(int pid, long started, string? executable)

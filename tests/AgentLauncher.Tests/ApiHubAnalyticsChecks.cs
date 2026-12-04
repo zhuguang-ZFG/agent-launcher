@@ -79,7 +79,7 @@ internal static class ApiHubAnalyticsChecks
             var leastByLatency = ApiHubAnalyticsService.SelectOrderedUpstreams([wFast, wSlow], weightedHealth, HubRoutingStrategy.LeastLatency);
             Require(leastByLatency.Select(u => u.Name).SequenceEqual(["light-faster", "heavy-slower"]), "LeastLatency must prioritize lower latency regardless of weight");
 
-            foreach (var badWeight in new[] { 0, 101 })
+            foreach (var badWeight in new[] { 0, 1001 })
             {
                 var invalid = new HubUpstream { Id = Guid.NewGuid(), Name = "bad", BaseUrl = "https://bad.example.invalid", EncryptedApiKey = "k", Weight = badWeight, Models = new() { ["m"] = "m" } };
                 var rejected = false;

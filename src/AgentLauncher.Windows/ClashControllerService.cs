@@ -49,6 +49,8 @@ public static class ClashControllerService
         {
             if (profile.EncryptedConfig.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedConfig);
             if (profile.EncryptedSubscriptionUrl.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedSubscriptionUrl);
+            if (profile.EncryptedEnhancements.Length > 0) _ = ClashProfileSecrets.Unprotect(profile.EncryptedEnhancements);
+            if (profile.UpdateIntervalMinutes is < 5 or > 10080) throw new InvalidDataException("订阅更新间隔须为 5–10080 分钟。");
         }
         var path = GetStorePath(dataDir);
         if (JsonSerializer.SerializeToUtf8Bytes(state, Store.Json).Length > 8 * 1024 * 1024) throw new InvalidDataException("代理配置总量超过 8 MiB，请减少配置数量。");
@@ -171,7 +173,19 @@ public static class ClashControllerService
             throw new FileNotFoundException("指定的本地配置文件不存在。", sourceFilePath);
 
         if (new FileInfo(sourceFilePath).Length > ClashProfileSecrets.MaxConfigBytes) throw new InvalidDataException("代理配置超过 2 MiB。");
-        var content = File.ReadAllText(sourceFilePath, Encoding.UTF8);
+        var entry = CreateLocalProfile(name, File.ReadAllText(sourceFilePath, Encoding.UTF8));
+        return Store.WithFileLock(GetStorePath(dataDir), () =>
+        {
+            var state = LoadState(dataDir);
+            AddProfile(state, entry);
+            SaveState(state, dataDir);
+            return entry;
+        });
+    }
+
+    internal static ClashProfileEntry CreateLocalProfile(string name, string content)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("配置名称不能为空。", nameof(name));
         var nodeCount = 0;
         try
         {
@@ -182,33 +196,36 @@ public static class ClashControllerService
             nodeCount = 0;
         }
 
-        var id = Guid.NewGuid();
-
-
-        var entry = new ClashProfileEntry
+        return new ClashProfileEntry
         {
-            Id = id,
+            Id = Guid.NewGuid(),
             Name = name.Trim(),
             EncryptedConfig = ClashProfileSecrets.Protect(content),
             NodeCount = nodeCount,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
-            IsActive = false
+            UpdatedAtUtc = DateTimeOffset.UtcNow
         };
+    }
 
-        var state = LoadState(dataDir);
+    internal static void AddProfile(ClashStoreState state, ClashProfileEntry entry)
+    {
         if (state.Profiles.Count == 0 || state.ActiveProfileId is null)
         {
             entry.IsActive = true;
             state.ActiveProfileId = entry.Id;
         }
         state.Profiles.Add(entry);
-        SaveState(state, dataDir);
-        return entry;
     }
 
-    public static ClashStoreState SetActiveProfile(Guid profileId, string? dataDir = null)
+    public static ClashStoreState SetActiveProfile(Guid profileId, string? dataDir = null) => Store.WithFileLock(GetStorePath(dataDir), () =>
     {
         var state = LoadState(dataDir);
+        SelectActiveProfile(state, profileId);
+        SaveState(state, dataDir);
+        return state;
+    });
+
+    internal static void SelectActiveProfile(ClashStoreState state, Guid profileId)
+    {
         var found = false;
         foreach (var profile in state.Profiles)
         {
@@ -227,14 +244,20 @@ public static class ClashControllerService
             throw new InvalidOperationException("未找到指定的订阅配置。");
 
         state.ActiveProfileId = profileId;
-        SaveState(state, dataDir);
-        return state;
     }
 
     public static async Task<ClashProfileEntry> RefreshSubscriptionAsync(
         Guid profileId,
         string? dataDir = null,
         CancellationToken ct = default)
+    {
+        var candidate = await DownloadRefreshCandidateAsync(profileId, dataDir, ct).ConfigureAwait(false);
+        var state = LoadState(dataDir); var position = state.Profiles.FindIndex(p => p.Id == profileId);
+        if (position < 0) throw new InvalidOperationException("订阅已被删除。");
+        state.Profiles[position] = candidate; SaveState(state, dataDir); return candidate;
+    }
+
+    public static async Task<ClashProfileEntry> DownloadRefreshCandidateAsync(Guid profileId, string? dataDir = null, CancellationToken ct = default)
     {
         var state = LoadState(dataDir);
         var existing = state.Profiles.FirstOrDefault(p => p.Id == profileId)
@@ -256,7 +279,7 @@ public static class ClashControllerService
 
         existing.NodeCount = nodeCount;
         existing.UpdatedAtUtc = DateTimeOffset.UtcNow;
-        SaveState(state, dataDir);
+        existing.LastRefreshAttemptUtc = DateTimeOffset.UtcNow; existing.LastRefreshError = "";
         return existing;
     }
 
@@ -541,7 +564,7 @@ public static class ClashControllerService
     private static string GetDataRoot(string? dataDir)
         => string.IsNullOrWhiteSpace(dataDir) ? Store.Root : Path.GetFullPath(dataDir);
 
-    private static string GetStorePath(string? dataDir)
+    internal static string GetStorePath(string? dataDir)
         => Path.Combine(GetDataRoot(dataDir), StoreFileName);
 
     [DllImport("wininet.dll", SetLastError = true)]

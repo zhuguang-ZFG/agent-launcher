@@ -4,7 +4,7 @@ using AgentLauncher.Windows;
 
 namespace AgentLauncher.Tests;
 
-internal static class ApiHubProtocolChecks
+internal static partial class ApiHubProtocolChecks
 {
     private const string NewIdentity = """{"success":true,"data":{"id":7,"username":"alice","role":1,"quota":5000,"used_quota":120,"request_count":4}}""";
     private const string AdminIdentity = """{"success":true,"data":{"id":7,"username":"admin","role":10,"quota":5000,"used_quota":120}}""";
@@ -455,7 +455,8 @@ internal static class ApiHubProtocolChecks
                 Get("/api/v1/auth/me", SubIdentity),
                 new("GET", "/api/v1/redeem/checkin/status", null, new(404, "")),
                 new("GET", UserStatusPath, null, new(404, "")),
-                new("GET", "/checkin/api/status", null, new(404, "")));
+                new("GET", "/checkin/api/status", null, new(404, "")),
+                new("GET", "/api/checkin/status", null, new(404, "")));
             var result = await new ApiHubClient(fake).CheckInAsync(account);
             Equal(HubCheckInState.Unsupported, result.State);
             fake.Complete();
@@ -577,6 +578,7 @@ internal static class ApiHubProtocolChecks
             Assert(deltaRes.Message.Contains("5250", StringComparison.Ordinal), "after-balance summary missing from check-in message: " + deltaRes.Message);
             fakeDelta.Complete();
         });
+        await RunChatflowsAsync(Test);
         Console.WriteLine($"API hub protocol checks: {passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }

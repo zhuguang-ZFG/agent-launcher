@@ -571,9 +571,10 @@ internal sealed partial class ApiHubWindow
     private async Task BindClaudeClientAsync()
     {
         if (Owner is not MainWindow main) throw new InvalidOperationException("请从主窗口打开账号与网关。");
-        var profile = SelectedClientProfile(); var connection = session.ResolveClientConnection(profile);
+        var profile = SelectedClientProfile().Copy(); var connection = session.ResolveClientConnection(profile, ResolveLocalClientKey);
         var environment = ApiHubClaudeSettings.BuildLaunchEnvironment(connection);
-        if (await main.BindHubEnvironmentAsync(profile.Name, "claude", environment, session))
+        void ValidateBinding() => RequireCurrentClaudeConnection(profile, connection);
+        if (await main.BindHubEnvironmentAsync(profile.Name, "claude", environment, session, validateBinding: ValidateBinding))
             clientStatus.Text = "已绑定到项目；下次启动时使用此配置。";
     }
 
@@ -582,11 +583,12 @@ internal sealed partial class ApiHubWindow
         if (Owner is not MainWindow main) throw new InvalidOperationException("请从主窗口打开账号与网关。");
         var profile = SelectedCodexProfile().Copy();
         var baseUrl = session.ResolveCodexConnection(profile);
+        var home = Path.GetFullPath(codexHomeDirectory);
         var configuration = CodexSettings();
         var candidate = ApiHubCodexProfile.CreateCandidate(profile.ProfileName, baseUrl, profile.Model, profile.ApiKeyEnvironmentVariable.Length == 0 ? null : profile.ApiKeyEnvironmentVariable);
         void ValidateBinding() => configuration.RequireAppliedCandidate(profile.ProfileName, candidate);
         ValidateBinding();
-        var binding = new CodexProfileBinding(profile.ProfileName, Path.Combine(Path.GetFullPath(codexHomeDirectory), profile.ProfileName + ".config.toml"), Convert.ToHexString(SHA256.HashData(candidate)));
+        var binding = new CodexProfileBinding(profile.ProfileName, Path.Combine(home, profile.ProfileName + ".config.toml"), Convert.ToHexString(SHA256.HashData(candidate)));
         if (profile.ApiKeyEnvironmentVariable.Equals("CODEX_HOME", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("密钥变量不能使用 CODEX_HOME，请更换专用 API 密钥变量名。");
         if (profile.ApiKeyEnvironmentVariable.Length > 0)
@@ -596,8 +598,13 @@ internal sealed partial class ApiHubWindow
             $"配置目录：{codexHomeDirectory}\nProfile：{profile.ProfileName}\n密钥变量：{profile.ApiKeyEnvironmentVariable}\n使用 Codex 0.173+ 的命名配置文件。下一步选择启动项目；密钥加密保存到项目，启动时临时注入。", secrets: ["key"], applyLabel: "选择项目");
         form.ApplyAsync = async draft =>
         {
-            var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["CODEX_HOME"] = Path.GetFullPath(codexHomeDirectory) };
-            var key = profile.UseLocalGateway ? session.Store.Unprotect(session.State.LocalGateway.EncryptedAccessKey) : draft.ReadValue("key");
+            if (profile.UseLocalGateway && profile.ApiKeyEnvironmentVariable.Length == 0)
+                throw new InvalidDataException("此 profile 尚未声明密钥环境变量，请先编辑配置并重新创建 profile。");
+            ValidateBinding();
+            if (profile.UseLocalGateway && session.ResolveCodexConnection(profile) != baseUrl)
+                throw new InvalidOperationException("本机网关配置已经变化，请重新预览。");
+            var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["CODEX_HOME"] = home };
+            var key = profile.UseLocalGateway ? ResolveLocalClientKey(profile.Id, profile.Name, profile.Model) : draft.ReadValue("key");
             if (profile.ApiKeyEnvironmentVariable.Length > 0)
             {
                 if (key.Length == 0) key = Environment.GetEnvironmentVariable(profile.ApiKeyEnvironmentVariable) ?? "";
@@ -605,8 +612,13 @@ internal sealed partial class ApiHubWindow
                 environment.Add(profile.ApiKeyEnvironmentVariable, key);
             }
             else if (key.Length > 0 || profile.UseLocalGateway) throw new InvalidDataException("此 profile 尚未声明密钥环境变量，请先编辑配置并重新创建 profile。");
-            ValidateBinding();
-            var bound = await main.BindHubEnvironmentAsync(profile.Name, "codex", environment, session, binding, ValidateBinding);
+            void ValidateCurrent()
+            {
+                ValidateBinding();
+                if (profile.UseLocalGateway && (session.ResolveCodexConnection(profile) != baseUrl || ReadLocalClientKey(profile.Id, profile.Model) != key))
+                    throw new InvalidOperationException("本机网关配置或访问令牌已变化，请重新绑定。");
+            }
+            var bound = await main.BindHubEnvironmentAsync(profile.Name, "codex", environment, session, binding, ValidateCurrent);
             if (bound) codexStatus.Text = "已绑定 Codex profile、配置目录和密钥；下次启动时生效。";
             return bound;
         };
@@ -816,7 +828,7 @@ internal sealed partial class ApiHubWindow
             throw new InvalidOperationException("Claude 与 Codex 均无可恢复的 MCP 备份。");
 
         var targets = new List<string>();
-        if (claudeState.CanRestore) targets.Add($"Claude ({Path.Combine(clientTargetDirectory, ".claude.json")})");
+        if (claudeState.CanRestore) targets.Add($"Claude ({ApiHubMcpSettings.ResolveClaudeMcpPath(clientTargetDirectory)})");
         if (codexState.CanRestore) targets.Add($"Codex ({Path.Combine(codexHomeDirectory, "config.toml")})");
         if (MessageBox.Show(this, $"恢复以下 MCP 配置到第一次接管前的原始内容？\n{string.Join("\n", targets)}", "恢复 MCP 配置", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
 
@@ -925,19 +937,36 @@ internal sealed partial class ApiHubWindow
         return new(session.ClientConfigurationRoot, Path.Combine(clientTargetDirectory, "settings.json"));
     }
 
+    private string ReadLocalClientKey(Guid id, string model) => session.ClientCredentials.ReadExisting(id, model, session.State.LocalGateway)
+        ?? throw new InvalidOperationException("原网关客户端令牌已不可用，请重新预览。");
+
+    private string ResolveLocalClientKey(Guid id, string name, string model)
+    {
+        var key = session.ClientCredentials.ReadExisting(id, model, session.State.LocalGateway);
+        if (key is not null) return key;
+        if (MessageBox.Show(this, $"为「{name}」签发本机访问令牌？它只允许模型「{model}」及该配置对应的一个上游。此操作只保存加密的令牌，不会写入客户端；可在下游令牌页撤销。",
+            "签发客户端访问令牌", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            throw new InvalidOperationException("未签发客户端令牌，未写入配置。");
+        return session.ClientCredentials.Resolve(id, name, model, session.State.LocalGateway);
+    }
+
+    private void RequireCurrentClaudeConnection(HubClientProfile profile, HubClientConnection expected)
+    {
+        if (!profile.UseLocalGateway) return;
+        var current = session.ResolveClientConnection(profile, (id, _, model) => ReadLocalClientKey(id, model));
+        if (current.BaseUrl != expected.BaseUrl || current.ApiKey != expected.ApiKey)
+            throw new InvalidOperationException("本机网关配置或访问令牌已变化，请重新预览。");
+    }
+
     internal async Task<FormWindow> CreateClientApplyFormAsync()
     {
-        var profile = SelectedClientProfile().Copy(); var connection = session.ResolveClientConnection(profile);
+        var profile = SelectedClientProfile().Copy(); var connection = session.ResolveClientConnection(profile, ResolveLocalClientKey);
         var configuration = ClientConfiguration(); var preview = await Task.Run(() => configuration.Preview(connection));
         var form = new FormWindow(this, "确认应用 Claude Code 配置", [],
-            $"配置：{profile.Name}\n目标：{preview.SettingsPath}\nAPI 地址：{connection.BaseUrl}\n模型及 Haiku / Sonnet / Opus 别名：{connection.Model}\n认证方式：{connection.AuthMode}（密钥已隐藏）\n\n{preview.Summary}\n\nClaude Code 需要在目标 settings.json 中读取明文访问密钥；启动器保存的配置和原文件备份均加密。连续切换保留第一次接管前的原文件，可在此页恢复；其他工具修改文件后将拒绝覆盖。\n\n应用后请重启 Claude Code，并用 /status 核对实际连接。", applyLabel: "确认应用");
+            $"配置：{profile.Name}\n目标：{preview.SettingsPath}\nAPI 地址：{connection.BaseUrl}\n模型及 Haiku / Sonnet / Opus 别名：{connection.Model}\n认证方式：{connection.AuthMode}（密钥已隐藏）\n\n{preview.Summary}\n\nClaude Code 需要在目标 settings.json 中读取明文访问密钥；启动器保存的配置和原文件备份均加密。连续切换保留第一次接管前的原文件。其他工具修改文件后不再覆盖，仍可恢复到第一次接管前的原文件。\n\n应用后请重启 Claude Code，并用 /status 核对实际连接。", applyLabel: "确认应用");
         form.ApplyAsync = async _ =>
         {
-            if (profile.UseLocalGateway)
-            {
-                var current = session.ResolveClientConnection(profile);
-                if (current.BaseUrl != connection.BaseUrl || current.ApiKey != connection.ApiKey) throw new InvalidOperationException("本机网关配置已经变化，请重新预览。");
-            }
+            RequireCurrentClaudeConnection(profile, connection);
             await Task.Run(() => configuration.Apply(preview));
             await RefreshClientDetailsAsync("claude");
             clientStatus.Text = $"已应用「{profile.Name}」。请重启 Claude Code，用 /status 确认实际连接；可点击恢复原配置。"; return true;
@@ -955,7 +984,7 @@ internal sealed partial class ApiHubWindow
     {
         var configuration = ClientConfiguration(); var state = await Task.Run(configuration.Inspect);
         if (!state.CanRestore) throw new InvalidOperationException(state.Message);
-        if (MessageBox.Show(this, $"恢复 {Path.Combine(clientTargetDirectory, "settings.json")} 在第一次应用前的原始内容？\n原来不存在文件时将移除本工具创建且未被修改的文件。", "恢复原配置", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, $"恢复 {Path.Combine(clientTargetDirectory, "settings.json")} 在第一次应用前的原始内容？\n第一次应用后的更改（包括其他工具写入的更改）会丢失；如果最初没有此文件，恢复会删除它。", "恢复原配置", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         await Task.Run(configuration.Restore); await RefreshClientDetailsAsync("claude");
         clientStatus.Text = "已恢复原配置。请重启 Claude Code 后核对。";
     }
@@ -1027,7 +1056,7 @@ internal sealed partial class ApiHubWindow
         clientTarget.Text = "Claude 配置目录：" + clientTargetDirectory;
         codexTarget.Text = "Codex CODEX_HOME：" + codexHomeDirectory;
         multiClientTarget.Text = "支持目标：Gemini CLI (~/.gemini/.env) · OpenCode (~/.config/opencode/opencode.json) · 通用 CLI (~/.agent-cli/agent-env.json)";
-        mcpTarget.Text = $"Claude 目标：{Path.Combine(clientTargetDirectory, ".claude.json")} · Codex 目标：{Path.Combine(codexHomeDirectory, "config.toml")}";
+        mcpTarget.Text = $"Claude 目标：{ApiHubMcpSettings.ResolveClaudeMcpPath(clientTargetDirectory)} · Codex 目标：{Path.Combine(codexHomeDirectory, "config.toml")}";
         promptTarget.Text = $"Claude 目标：{Path.Combine(clientTargetDirectory, "CLAUDE.md")} · Codex 目标：{Path.Combine(codexHomeDirectory, "AGENTS.md")}";
     }
 
@@ -1048,9 +1077,13 @@ internal sealed partial class ApiHubWindow
             var preview = await Task.Run(() => AgentPolicyManager.PreviewApplyClaudePolicy(settingsPath, selected));
             if (MessageBox.Show(this, $"{preview.Summary}\n\n确认写入 {preview.TargetPath}？", "确认应用策略预设", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return false;
+            var before = File.Exists(settingsPath) ? await Task.Run(() => File.ReadAllBytes(settingsPath)) : null;
             await Task.Run(() => AgentPolicyManager.ApplyClaudePolicy(settingsPath, selected));
+            var noted = ClientConfiguration().AcknowledgeOwnWrite(before, await Task.Run(() => File.ReadAllBytes(settingsPath)));
             await RefreshClientDetailsAsync("claude");
-            clientStatus.Text = $"已应用策略预设「{selected.Name}」到 {settingsPath}。";
+            clientStatus.Text = noted
+                ? $"已应用策略预设「{selected.Name}」到 {settingsPath}，并更新了配置恢复记录。"
+                : $"已应用策略预设「{selected.Name}」到 {settingsPath}。";
             return true;
         };
         form.ShowDialog();

@@ -23,6 +23,7 @@ public sealed class Win32SerialSession : IDisposable
     private const uint PurgeTxClear = 0x0004;
     private const uint PurgeRxClear = 0x0008;
 
+    public const int MaxSendBytes = 4096;
     private const int MaxBufferedLines = 500;
 
     private static readonly string[] CrashMarkers =
@@ -64,6 +65,9 @@ public sealed class Win32SerialSession : IDisposable
 
     public event Action<SerialLineEntry>? LineReceived;
 
+    public static uint SelectRestoreFunction(bool enabled, uint whenEnabled, uint whenDisabled) =>
+        enabled ? whenEnabled : whenDisabled;
+
     public static string ValidateComPortName(string portName)
     {
         if (string.IsNullOrEmpty(portName) || portName.Any(char.IsControl) || portName.Any(char.IsWhiteSpace))
@@ -80,6 +84,7 @@ public sealed class Win32SerialSession : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (IsOpen) throw new InvalidOperationException("串口会话已经打开。");
+        Config.Validate();
 
         var portName = ValidateComPortName(Config.PortName);
         var devicePath = $@"\\.\{portName}";
@@ -119,13 +124,10 @@ public sealed class Win32SerialSession : IDisposable
         await Task.Delay(duration, ct).ConfigureAwait(false);
         EnsureOpen();
 
-        var dtrFunc = Config.DtrEnable ? SetDtr : SetDtr;
-        var rtsFunc = Config.RtsEnable ? SetRts : ClrRts;
+        var dtrFunc = SelectRestoreFunction(Config.DtrEnable, SetDtr, ClrDtr);
+        var rtsFunc = SelectRestoreFunction(Config.RtsEnable, SetRts, ClrRts);
         if (!EscapeCommFunction(handle, dtrFunc) || !EscapeCommFunction(handle, rtsFunc))
             throw new IOException($"无法恢复串口控制线：{new Win32Exception(Marshal.GetLastWin32Error()).Message}");
-
-        if (!Config.DtrEnable)
-            EscapeCommFunction(handle, ClrDtr);
 
         EmitLine(new SerialLineEntry(DateTime.UtcNow, SerialLineDirection.System, $"[已触发 DTR/RTS 复位脉冲 ({duration} ms)]"));
     }
@@ -133,10 +135,11 @@ public sealed class Win32SerialSession : IDisposable
     public async Task SendTextAsync(string text, bool appendNewLine = true, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(text);
-        EnsureOpen();
-
         var payloadText = appendNewLine && !text.EndsWith('\n') ? text + "\r\n" : text;
         var bytes = Encoding.UTF8.GetBytes(payloadText);
+        if (bytes.Length > MaxSendBytes)
+            throw new InvalidDataException($"串口单次发送不能超过 {MaxSendBytes} 字节。");
+        EnsureOpen();
 
         await _writeLock.WaitAsync(ct).ConfigureAwait(false);
         try

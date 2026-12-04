@@ -477,7 +477,7 @@ public static class ApiHubBundleTransfer
         var copy = state.Copy();
         copy.LocalGateway.EncryptedAccessKey = "";
         foreach (var upstream in copy.LocalGateway.Upstreams)
-            upstream.EncryptedApiKey = "";
+        { upstream.EncryptedApiKey = ""; upstream.EncryptedRequestOverrides = ""; }
         foreach (var profile in copy.ClientProfiles)
             profile.EncryptedApiKey = "";
         foreach (var profile in copy.MultiClientProfiles)
@@ -532,7 +532,7 @@ public static class ApiHubBundleTransfer
         gateway.BudgetPolicy?.Validate();
         if (gateway.Port is < 1024 or > 65535
             || gateway.EncryptedAccessKey is null
-            || gateway.Upstreams is null || gateway.Upstreams.Count > 64 || gateway.Upstreams.Any(item => item is null)
+            || gateway.Upstreams is null || gateway.Upstreams.Count > 1024 || gateway.Upstreams.Any(item => item is null)
             || gateway.Upstreams.Select(item => item.Id).Distinct().Count() != gateway.Upstreams.Count)
         {
             throw new InvalidDataException("导入的本机网关端口或上游配置无效。");
@@ -540,7 +540,7 @@ public static class ApiHubBundleTransfer
 
         foreach (var upstream in gateway.Upstreams)
         {
-            if (upstream.Protocol is not ("openai" or "anthropic" or "gemini")
+            if (upstream.Weight is < 1 or > 1000 || upstream.Protocol is not ("openai" or "anthropic" or "gemini")
                 || upstream.AuthMode is not ("bearer" or "api-key")
                 || upstream.Protocol == "openai" && upstream.AuthMode != "bearer")
             {
@@ -553,7 +553,7 @@ public static class ApiHubBundleTransfer
             {
                 throw new InvalidDataException("导入的上游名称或模型映射无效。");
             }
-            _ = HubUrls.Normalize(upstream.BaseUrl);
+            _ = HubUrls.NormalizeUpstream(upstream.BaseUrl, upstream.AllowInsecureHttp);
         }
     }
 

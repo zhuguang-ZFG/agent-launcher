@@ -13,12 +13,13 @@ public sealed class HubAccount
     public bool RequireReloginBeforeCheckIn { get; set; }
     public string LastStatus { get; set; } = "未检查";
     public DateTimeOffset? LastCheckedAt { get; set; }
+    public DateTimeOffset? CheckInPeriodEndsAt { get; set; }
     public HubAccount Copy() => (HubAccount)MemberwiseClone();
     public void Validate()
     {
         if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || UserId is null || UserId.Length > 128 || UserName is null || UserName.Length > 200 || LastStatus is null || LastStatus.Length > 500)
             throw new InvalidDataException("账号名称或身份格式无效。");
-        if (Family is not ("auto" or "new-api" or "veloera" or "sub2api" or "sub2api-pro" or "sub2api-user" or "xiaobai"))
+        if (Family is not ("auto" or "new-api" or "veloera" or "sub2api" or "sub2api-pro" or "sub2api-user" or "sub2api-chatflows" or "xiaobai"))
             throw new InvalidDataException("不支持的站点类型。");
         if (EarliestCheckInHour is < 0 or > 23)
             throw new InvalidDataException("最早签到小时必须在 0 到 23 之间。");
@@ -27,7 +28,7 @@ public sealed class HubAccount
 }
 
 public enum HubCheckInState { Succeeded, AlreadyChecked, LoginRequired, VerificationRequired, Unsupported, Disabled, Failed, Uncertain, Cancelled }
-public sealed record HubCheckInResult(HubCheckInState State, string Message, string? Reward = null);
+public sealed record HubCheckInResult(HubCheckInState State, string Message, string? Reward = null, DateTimeOffset? PeriodEndsAt = null);
 public sealed record HubIdentity(string UserId, string UserName, string Family, bool IsAdmin, string Summary = "", decimal? PrimaryQuota = null, decimal? UsedQuota = null);
 public sealed record HubGatewayRow(string Id, string Name, string Detail, bool? Enabled = null);
 public sealed record HubGatewaySnapshot(HubIdentity Identity, string Summary, HubGatewayRow[] Models, HubGatewayRow[] Tokens, HubGatewayRow[] Channels, string[] Notices);
@@ -38,21 +39,23 @@ public sealed class HubUpstream
     public string Name { get; set; } = "";
     public string BaseUrl { get; set; } = "";
     public string EncryptedApiKey { get; set; } = "";
+    public string EncryptedRequestOverrides { get; set; } = "";
+    public bool AllowInsecureHttp { get; set; }
+    public int Weight { get; set; } = 1;
     public string Protocol { get; set; } = "openai";
     public string AuthMode { get; set; } = "bearer";
     public bool Enabled { get; set; } = true;
-    public int Weight { get; set; } = 1;
     public Dictionary<string, string> Models { get; set; } = new(StringComparer.Ordinal);
-    public HubUpstream Copy() => new() { Id = Id, Name = Name, BaseUrl = BaseUrl, EncryptedApiKey = EncryptedApiKey, Protocol = Protocol, AuthMode = AuthMode, Enabled = Enabled, Weight = Weight, Models = new(Models, StringComparer.Ordinal) };
+    public HubUpstream Copy() => new() { Id = Id, Name = Name, BaseUrl = BaseUrl, EncryptedApiKey = EncryptedApiKey, EncryptedRequestOverrides = EncryptedRequestOverrides, AllowInsecureHttp = AllowInsecureHttp, Weight = Weight, Protocol = Protocol, AuthMode = AuthMode, Enabled = Enabled, Models = new(Models, StringComparer.Ordinal) };
     public void Validate()
     {
+        if (Weight is < 1 or > 1000)
+            throw new InvalidDataException("上游权重必须在 1 到 1000 之间。");
         if (Protocol is not ("openai" or "anthropic" or "gemini") || AuthMode is not ("bearer" or "api-key") || Protocol == "openai" && AuthMode != "bearer")
             throw new InvalidDataException("上游协议或认证方式无效。");
-        if (Weight is < 1 or > 100)
-            throw new InvalidDataException("上游权重必须在 1 到 100 之间。");
-        if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || string.IsNullOrWhiteSpace(EncryptedApiKey) || EncryptedApiKey.Length > 32768 || Models is null || Models.Count is < 1 or > 256
+        if (Id == Guid.Empty || string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || string.IsNullOrWhiteSpace(EncryptedApiKey) || EncryptedApiKey.Length > 32768 || EncryptedRequestOverrides is null || EncryptedRequestOverrides.Length > 32768 || Models is null || Models.Count is < 1 or > 256
             || Models.Any(pair => !ValidModel(pair.Key) || !ValidModel(pair.Value))) throw new InvalidDataException("上游名称、密钥或模型映射无效。");
-        _ = HubUrls.Normalize(BaseUrl);
+        _ = HubUrls.NormalizeUpstream(BaseUrl, AllowInsecureHttp);
     }
     private static bool ValidModel(string value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 160 && !value.Any(char.IsControl);
 }
@@ -74,7 +77,7 @@ public sealed class HubLocalGatewaySettings
     };
     public void Validate()
     {
-        if (Port is < 1024 or > 65535 || EncryptedAccessKey is null || EncryptedAccessKey.Length > 32768 || Upstreams is null || Upstreams.Count > 64 || Upstreams.Any(item => item is null) || Upstreams.Select(item => item.Id).Distinct().Count() != Upstreams.Count)
+        if (Port is < 1024 or > 65535 || EncryptedAccessKey is null || EncryptedAccessKey.Length > 32768 || Upstreams is null || Upstreams.Count > 1024 || Upstreams.Any(item => item is null) || Upstreams.Select(item => item.Id).Distinct().Count() != Upstreams.Count)
             throw new InvalidDataException("本机网关端口或上游配置无效。");
         foreach (var upstream in Upstreams) upstream.Validate();
         BudgetPolicy?.Validate();
@@ -143,7 +146,8 @@ public sealed record HubUsageLogEntry(
     long LatencyMs,
     long? InputTokens,
     long? OutputTokens,
-    string? ErrorCode);
+    string? ErrorCode,
+    long? ImageCount = null);
 
 public sealed record HubTokenCreateRequest(
     string Name,
@@ -166,6 +170,14 @@ public sealed record HubTokenCreateRequest(
 
 public static class HubUrls
 {
+    public static string NormalizeUpstream(string value, bool allowInsecureHttp)
+    {
+        if (allowInsecureHttp && !string.IsNullOrWhiteSpace(value) && value.Length <= 2048 && !value.Any(char.IsControl)
+            && Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) && uri.Scheme == "http"
+            && uri.UserInfo.Length == 0 && uri.Query.Length == 0 && uri.Fragment.Length == 0)
+            return uri.AbsoluteUri.TrimEnd('/');
+        return Normalize(value);
+    }
     public static string Normalize(string value)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Length > 2048 || value.Any(char.IsControl) || !Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri)

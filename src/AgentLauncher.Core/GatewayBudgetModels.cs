@@ -46,4 +46,5 @@ public sealed record GatewayBudgetStatus(
     bool IsUsageKnown = true,
     bool IsCostKnown = true,
     int PendingRequests = 0,
-    string ErrorCode = "");
+    string ErrorCode = "",
+    long ImagesToday = 0);

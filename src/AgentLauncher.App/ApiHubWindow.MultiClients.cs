@@ -30,7 +30,8 @@ internal sealed partial class ApiHubWindow
     private async Task BindMultiClientAsync()
     {
         if (Owner is not MainWindow main) throw new InvalidOperationException("请从主工作台打开 API Hub，再选择需要绑定的启动项目。");
-        if (await main.BindHubMultiClientAsync(SelectedMultiClientProfile(), session))
+        var profile = SelectedMultiClientProfile().Copy();
+        if (await main.BindHubMultiClientAsync(profile, session, ResolveLocalClientKey))
             multiClientStatus.Text = "已将配置绑定到启动项目；下次启动时生效。";
     }
 
@@ -141,12 +142,13 @@ internal sealed partial class ApiHubWindow
     internal async Task<(FormWindow ConfirmForm, HubMultiClientPreview Preview, ApiHubMultiClientSettings Settings)> CreateMultiClientPreviewFormAsync()
     {
         var selected = SelectedMultiClientProfile().Copy();
+        var port = session.State.LocalGateway.Port;
         string apiKey;
         if (selected.UseLocalGateway)
         {
             if (string.IsNullOrWhiteSpace(session.State.LocalGateway.EncryptedAccessKey))
                 throw new InvalidOperationException("请先启动本机聚合网关生成访问密钥，再应用本机聚合配置。");
-            apiKey = session.Store.Unprotect(session.State.LocalGateway.EncryptedAccessKey);
+            apiKey = ResolveLocalClientKey(selected.Id, selected.Name, selected.Model);
         }
         else
         {
@@ -154,7 +156,7 @@ internal sealed partial class ApiHubWindow
         }
 
         var settings = MultiClientSettings();
-        var preview = await Task.Run(() => settings.PreviewApply(selected, apiKey, session.State.LocalGateway.Port));
+        var preview = await Task.Run(() => settings.PreviewApply(selected, apiKey, port));
         var confirm = new FormWindow(this,
             $"确认应用到 {selected.ClientKind}",
             [("content", "待写入配置（已脱敏）", preview.MaskedContent, true)],
@@ -162,6 +164,8 @@ internal sealed partial class ApiHubWindow
             applyLabel: "确认写入");
         confirm.ApplyAsync = async _ =>
         {
+            if (selected.UseLocalGateway && (port != session.State.LocalGateway.Port || apiKey != ReadLocalClientKey(selected.Id, selected.Model)))
+                throw new InvalidOperationException("本机网关配置或访问令牌已变化，请重新预览。");
             await Task.Run(() => settings.Apply(preview));
             await RefreshClientDetailsAsync("multi");
             multiClientStatus.Text = $"已写入 {selected.ClientKind} 配置：{preview.TargetPath}";

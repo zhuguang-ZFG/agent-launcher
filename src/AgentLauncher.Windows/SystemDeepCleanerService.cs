@@ -113,7 +113,7 @@ public static class SystemDeepCleanerService
         ScanWindowsUpdateRoots(wuRoots, cutoff, candidates, seenPaths);
         ScanThumbnailCacheRoots(thumbRoots, cutoff, candidates, seenPaths);
         ScanDevCacheRoots(devRoots, cutoff, candidates, seenPaths);
-        ScanBrowserCacheRoots(browserRoots, candidates, seenPaths);
+        ScanBrowserCacheRoots(browserRoots, cutoff, candidates, seenPaths);
         ScanLargeInstallers(largeRoots, largeThreshold, candidates, seenPaths);
 
         if (options.EmptyDirRoots is { Count: > 0 } emptyRoots)
@@ -834,6 +834,7 @@ public static class SystemDeepCleanerService
 
     private static void ScanBrowserCacheRoots(
         IEnumerable<string> roots,
+        DateTimeOffset cutoff,
         List<DeepCleanCandidate> candidates,
         HashSet<string> seenPaths)
     {
@@ -847,12 +848,13 @@ public static class SystemDeepCleanerService
             if (IsReparsePoint(rootInfo) || HasReparsePointInPath(root))
                 continue;
 
-            ScanBrowserCacheRecursive(rootInfo, candidates, seenPaths, depth: 0);
+            ScanBrowserCacheRecursive(rootInfo, cutoff, candidates, seenPaths, depth: 0);
         }
     }
 
     private static void ScanBrowserCacheRecursive(
         DirectoryInfo current,
+        DateTimeOffset cutoff,
         List<DeepCleanCandidate> candidates,
         HashSet<string> seenPaths,
         int depth)
@@ -877,7 +879,8 @@ public static class SystemDeepCleanerService
 
             if (BrowserCacheDirectoryNames.Contains(dir.Name))
             {
-                if (!ContainsProtectedEntries(dir) && seenPaths.Add(dir.FullName))
+                var lastModified = GetEffectiveLastModifiedUtc(dir);
+                if (lastModified <= cutoff && !ContainsProtectedEntries(dir) && seenPaths.Add(dir.FullName))
                 {
                     var (bytes, count, _) = MeasureSafeDirectory(dir.FullName);
                     if (count > 0)
@@ -888,15 +891,15 @@ public static class SystemDeepCleanerService
                             dir.FullName,
                             bytes,
                             count,
-                            GetEffectiveLastModifiedUtc(dir),
-                            "仅清理媒体/脚本缓存，严格保留 Cookies、登录态与本地存储",
+                            lastModified,
+                            "仅清理超过设定天数的媒体/脚本缓存，严格保留 Cookies、登录态与本地存储",
                             selected: true));
                     }
                 }
                 continue;
             }
 
-            ScanBrowserCacheRecursive(dir, candidates, seenPaths, depth + 1);
+            ScanBrowserCacheRecursive(dir, cutoff, candidates, seenPaths, depth + 1);
         }
     }
 
@@ -1591,6 +1594,9 @@ public static class SystemDeepCleanerService
         }
         return false;
     }
+
+    internal static bool IsCriticalProcessName(string? name) =>
+        !string.IsNullOrWhiteSpace(name) && CriticalProcessNames.Contains(name);
 
     private static readonly HashSet<string> CriticalProcessNames = new(StringComparer.OrdinalIgnoreCase)
     {

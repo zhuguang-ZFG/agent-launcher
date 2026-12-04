@@ -31,8 +31,9 @@ public sealed class GatewayUsageLedgerStore
                 var today = DateOnly.FromDateTime((now ?? DateTimeOffset.Now).LocalDateTime);
                 if (ledger is not null && today < ledger.LatestDate) throw new InvalidDataException("系统日期早于账本最近日期。");
                 var day = ledger?.Days.SingleOrDefault(day => day.Date == today);
-                return GatewayBudgetGuard.EvaluateTotals(checked((day?.InputTokens ?? 0) + (day?.OutputTokens ?? 0)), day?.KnownUsd ?? 0,
+                var result = GatewayBudgetGuard.EvaluateTotals(checked((day?.InputTokens ?? 0) + (day?.OutputTokens ?? 0)), day?.KnownUsd ?? 0,
                     day?.UsageUnknown != true, day?.CostUnknown != true, ledger?.Pending.Count(item => item.Date == today) ?? 0, policy ?? new());
+                return result with { ImagesToday = day?.Images ?? 0 };
             });
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or OverflowException)
@@ -41,7 +42,7 @@ public sealed class GatewayUsageLedgerStore
         }
     }
 
-    public Guid BeginRequest(string modelAlias, GatewayBudgetPolicy? policy, DateTimeOffset? now = null) => WithLock(() =>
+    public Guid BeginRequest(string modelAlias, GatewayBudgetPolicy? policy, DateTimeOffset? now = null, long? expectedImages = null) => WithLock(() =>
     {
         policy?.Validate();
         var at = now ?? DateTimeOffset.Now;
@@ -51,6 +52,13 @@ public sealed class GatewayUsageLedgerStore
             !day.UsageUnknown, !day.CostUnknown, ledger.Pending.Count(item => item.Date == day.Date), policy ?? new());
         if (!status.Allowed) throw new InvalidDataException(status.ErrorCode);
         var price = GatewayBudgetGuard.MatchPricing(modelAlias, policy?.Pricing ?? []);
+        if (expectedImages is { } images)
+        {
+            if (policy?.DailyTokenLimit is not null) throw new InvalidDataException("budget_usage_unit_unsupported");
+            var expectedCost = ApiHubAdminUsageAccounting.ImageReservation(price, images);
+            if (policy?.DailyUsdLimit is { } limit && day.KnownUsd + expectedCost > limit) throw new InvalidDataException("budget_exceeded");
+        }
+        else if (price?.PerImageUsd is not null) throw new InvalidDataException("budget_price_unit_mismatch");
         if (policy?.DailyUsdLimit is not null && price is null) throw new InvalidDataException("budget_price_missing");
         if (ledger.Pending.Count >= 16) throw new InvalidDataException("budget_accounting_unknown");
         var id = Guid.NewGuid();
@@ -65,15 +73,27 @@ public sealed class GatewayUsageLedgerStore
         var pending = ledger.Pending.SingleOrDefault(item => item.Id == id) ?? throw new InvalidDataException("日账本在途请求缺失。");
         var day = ledger.Days.SingleOrDefault(item => item.Date == pending.Date);
         if (day is null) throw new InvalidDataException("日账本在途日期缺失。");
-        var input = entry?.InputTokens is >= 0 ? entry.InputTokens.Value : 0;
-        var output = entry?.OutputTokens is >= 0 ? entry.OutputTokens.Value : 0;
-        day.InputTokens = checked(day.InputTokens + input); day.OutputTokens = checked(day.OutputTokens + output);
-        var known = entry?.InputTokens is >= 0 && entry.OutputTokens is >= 0 && entry.ErrorCode is null && entry.StatusCode is >= 200 and < 300;
-        day.UsageUnknown |= !known; day.CostUnknown |= !known || pending.Pricing is null;
-        if (pending.Pricing is { } price) day.KnownUsd += input / 1_000_000m * price.InputPerMillionUsd + output / 1_000_000m * price.OutputPerMillionUsd;
+        var unbilled = entry is { ErrorCode: not null, InputTokens: null, OutputTokens: null, ImageCount: null or 0 };
+        if (!unbilled)
+        {
+            var input = entry?.InputTokens is >= 0 ? entry.InputTokens.Value : 0;
+            var output = entry?.OutputTokens is >= 0 ? entry.OutputTokens.Value : 0;
+            day.InputTokens = checked(day.InputTokens + input); day.OutputTokens = checked(day.OutputTokens + output);
+            day.Images = checked(day.Images + (entry?.ImageCount ?? 0));
+            var known = ApiHubAdminUsageAccounting.Known(entry); var cost = ApiHubAdminUsageAccounting.Cost(entry, pending.Pricing);
+            day.UsageUnknown |= !known; day.CostUnknown |= cost is null;
+            if (cost is { } knownCost) day.KnownUsd += knownCost;
+        }
         ledger.Pending.Remove(pending);
         Save(ledger);
         return true;
+    });
+
+    internal void CancelBeforeSubmission(Guid id) => WithLock(() =>
+    {
+        var ledger = Read() ?? throw new InvalidDataException("日账本缺失。");
+        var pending = ledger.Pending.SingleOrDefault(item => item.Id == id) ?? throw new InvalidDataException("日账本在途请求缺失。");
+        ledger.Pending.Remove(pending); Save(ledger); return true;
     });
 
     // The application must stop its gateway before the operator enters verified upstream totals.

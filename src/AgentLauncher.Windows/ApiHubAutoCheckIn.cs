@@ -12,7 +12,7 @@ public sealed record HubSiteSummary(
     bool SucceededToday,
     bool Failed,
     string LastStatus,
-    DateTimeOffset? LastCheckedAt);
+    DateTimeOffset? LastCheckedAt, DateTimeOffset? CheckInPeriodEndsAt = null);
 
 public sealed record HubMultiSiteSummary(
     int TotalAccounts,
@@ -34,7 +34,6 @@ public static class ApiHubAccountAggregator
     {
         ArgumentNullException.ThrowIfNull(accounts);
         var current = now ?? DateTimeOffset.UtcNow;
-        var today = current.ToLocalTime().Date;
 
         var list = accounts.Where(static a => a is not null).ToList();
         var sites = new List<HubSiteSummary>(list.Count);
@@ -47,7 +46,7 @@ public static class ApiHubAccountAggregator
             if (account.Enabled) enabledCount++;
 
             var status = account.LastStatus ?? "";
-            var checkedToday = account.LastCheckedAt is { } checkedAt && checkedAt.ToLocalTime().Date == today;
+            var checkedToday = IsCurrentPeriod(account, current);
             var isSuccessStatus = IsSuccessStatus(status);
             var isFailedStatus = IsFailedStatus(status);
 
@@ -67,7 +66,7 @@ public static class ApiHubAccountAggregator
                 succeededToday,
                 failed,
                 status,
-                account.LastCheckedAt));
+                account.LastCheckedAt, account.CheckInPeriodEndsAt));
         }
 
         return new HubMultiSiteSummary(
@@ -78,9 +77,18 @@ public static class ApiHubAccountAggregator
             sites.ToArray());
     }
 
+    internal static bool IsCurrentPeriod(HubAccount account, DateTimeOffset now, HubCheckInWindowPolicy? window = null)
+    {
+        if (account.LastCheckedAt is not { } last || last > now) return false;
+        if (account.CheckInPeriodEndsAt is { } end) return end > now && end - last <= TimeSpan.FromDays(1);
+        if (account.Family == "sub2api-chatflows")
+            return last.ToOffset(TimeSpan.FromHours(8)).AddHours(-12).Date == now.ToOffset(TimeSpan.FromHours(8)).AddHours(-12).Date;
+        return window is null ? last.ToLocalTime().Date == now.ToLocalTime().Date : window.WindowDateUtc(last) == window.WindowDateUtc(now);
+    }
+
     private static bool IsSuccessStatus(string status) =>
         status.Contains("签到成功", StringComparison.Ordinal) ||
-        status.Contains("今日已签到", StringComparison.Ordinal) ||
+        status.Contains("今日已签到", StringComparison.Ordinal) || status.Contains("周期已签到", StringComparison.Ordinal) ||
         status.Contains("Succeeded", StringComparison.OrdinalIgnoreCase) ||
         status.Contains("AlreadyChecked", StringComparison.OrdinalIgnoreCase);
 
@@ -197,8 +205,7 @@ public sealed class ApiHubAutoCheckInScheduler : IDisposable, IAsyncDisposable
                 if (account is null || !account.Enabled) continue;
 
                 // Same-day local deduplication: skip accounts that already succeeded today.
-                if (account.LastCheckedAt is { } lastChecked &&
-                    (window is null ? lastChecked.ToLocalTime().Date == localNow.Date : window.WindowDateUtc(lastChecked) == window.WindowDateUtc(currentTime)) &&
+                if (ApiHubAccountAggregator.IsCurrentPeriod(account, currentTime, window) &&
                     IsAccountSucceededStatus(account.LastStatus))
                 {
                     continue;
@@ -238,6 +245,7 @@ public sealed class ApiHubAutoCheckInScheduler : IDisposable, IAsyncDisposable
                     : result.Message;
                 account.LastStatus = message.Length <= 500 ? message : message[..500];
                 account.LastCheckedAt = timestamp;
+                account.CheckInPeriodEndsAt = result.PeriodEndsAt;
                 onAccountResult?.Invoke(account, result, timestamp);
 
                 if (result.State is HubCheckInState.Succeeded or HubCheckInState.AlreadyChecked)
@@ -262,7 +270,7 @@ public sealed class ApiHubAutoCheckInScheduler : IDisposable, IAsyncDisposable
     private static bool IsAccountSucceededStatus(string? status) =>
         status is not null &&
         (status.Contains("签到成功", StringComparison.Ordinal) ||
-         status.Contains("今日已签到", StringComparison.Ordinal) ||
+         status.Contains("今日已签到", StringComparison.Ordinal) || status.Contains("周期已签到", StringComparison.Ordinal) ||
          status.Contains("Succeeded", StringComparison.OrdinalIgnoreCase) ||
          status.Contains("AlreadyChecked", StringComparison.OrdinalIgnoreCase));
 
@@ -317,7 +325,7 @@ public sealed class ApiHubAutoCheckInScheduler : IDisposable, IAsyncDisposable
             var scheduled = window.NextScheduledUtc(now, AccountSeed(account.Id));
             if (scheduled < next) next = scheduled;
             if (!window.IsEligibleUtc(now, AccountSeed(account.Id))) continue;
-            var completed = account.LastCheckedAt is { } last && window.WindowDateUtc(last) == window.WindowDateUtc(now) && IsAccountSucceededStatus(account.LastStatus);
+            var completed = ApiHubAccountAggregator.IsCurrentPeriod(account, now, window) && IsAccountSucceededStatus(account.LastStatus);
             if (completed) continue;
             var retry = account.LastCheckedAt is { } attempted ? attempted + interval : now.AddMinutes(1);
             if (retry < now.AddSeconds(1)) retry = now.AddSeconds(1);

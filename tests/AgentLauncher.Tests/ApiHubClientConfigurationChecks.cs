@@ -57,12 +57,29 @@ internal static class ApiHubClientConfigurationChecks
             Reject(() => manager.Apply(preview)); Assert(File.ReadAllBytes(target).SequenceEqual(edited), "Stale preview overwrote edit");
             var second = new ApiHubClientConfiguration(root, target); Reject(() => second.Apply(manager.Preview(Connection())));
         });
-        Case("external edit after apply blocks switch and restore", (_, target, manager) =>
+        Case("external edit after apply blocks another switch but restore returns the original", (_, target, manager) =>
         {
+            File.WriteAllText(target, "{\"original\":true}"); var original = File.ReadAllBytes(target);
             manager.Apply(manager.Preview(Connection())); File.WriteAllText(target, "{\"external\":true}");
-            var bytes = File.ReadAllBytes(target); Assert(!manager.Inspect().CanRestore, "Conflicting target offered restore");
-            Reject(() => manager.Preview(Connection())); Reject(manager.Restore);
-            Assert(bytes.SequenceEqual(File.ReadAllBytes(target)), "Conflict overwritten");
+            Assert(manager.Inspect().CanRestore, "External edit removed the restore path");
+            Reject(() => manager.Preview(Connection()));
+            manager.Restore();
+            Assert(File.ReadAllBytes(target).SequenceEqual(original), "Restore did not return the pre-takeover file");
+        });
+        Case("follow-up write keeps the applied journal and still restores the first baseline", (_, target, manager) =>
+        {
+            File.WriteAllText(target, "{\"original\":true}"); var original = File.ReadAllBytes(target);
+            manager.Apply(manager.Preview(Connection()));
+            var applied = File.ReadAllBytes(target);
+            File.WriteAllText(target, "{\"permissions\":{\"allow\":[\"Read\"]}}");
+            var followed = File.ReadAllBytes(target);
+            Assert(manager.AcknowledgeOwnWrite(applied.ToArray(), followed.ToArray()), "Owned follow-up write was not recorded");
+            manager.Preview(Connection());
+            File.WriteAllText(target, "{\"external\":true}");
+            Assert(manager.Inspect().CanRestore, "Later external edit removed restore");
+            Reject(() => manager.Preview(Connection()));
+            manager.Restore();
+            Assert(File.ReadAllBytes(target).SequenceEqual(original), "Follow-up write replaced the original baseline");
         });
         Case("journal-only changes invalidate otherwise matching preview", (root, target, manager) =>
         {

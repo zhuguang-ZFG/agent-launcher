@@ -52,7 +52,13 @@ public sealed class ApiHubStore
     private void ValidateSecrets(ApiHubState state)
     {
         if (state.LocalGateway.EncryptedAccessKey.Length > 0) _ = Unprotect(state.LocalGateway.EncryptedAccessKey);
-        foreach (var upstream in state.LocalGateway.Upstreams) _ = Unprotect(upstream.EncryptedApiKey);
+        foreach (var upstream in state.LocalGateway.Upstreams)
+        {
+            _ = Unprotect(upstream.EncryptedApiKey);
+            if (upstream.EncryptedRequestOverrides.Length > 0)
+                (JsonSerializer.Deserialize<ApiHubAdminRequestOverrides>(Unprotect(upstream.EncryptedRequestOverrides), Store.Json)
+                    ?? throw new InvalidDataException("请求覆盖规则为空。")).Validate();
+        }
         foreach (var profile in state.ClientProfiles.Where(item => !item.UseLocalGateway)) _ = Unprotect(profile.EncryptedApiKey);
         foreach (var multiClient in state.MultiClientProfiles.Where(item => !item.UseLocalGateway)) _ = Unprotect(multiClient.EncryptedApiKey);
     }

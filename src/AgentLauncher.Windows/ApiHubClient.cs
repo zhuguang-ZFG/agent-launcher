@@ -13,7 +13,9 @@ public sealed class ApiHubClient
     private const int PageSize = 100;
     private const int MaxItems = MaxPages * PageSize;
     private readonly IApiHubTransport transport;
-    public ApiHubClient(IApiHubTransport transport) => this.transport = transport;
+    private readonly Func<DateTimeOffset> utcNow;
+    public ApiHubClient(IApiHubTransport transport, Func<DateTimeOffset>? utcNow = null)
+    { this.transport = transport; this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow); }
 
     public async Task<HubQuotaBalanceItem> ReadBalanceAsync(HubAccount account, CancellationToken ct = default)
     {
@@ -89,11 +91,14 @@ public sealed class ApiHubClient
             status = await DetectStatusAsync(bound, ct);
             if (!status.Enabled) return Result(HubCheckInState.Disabled);
             if (status.Checked)
-                return Result(HubCheckInState.AlreadyChecked,
-                    identity.Summary.Length > 0 ? $"今日已签到（{identity.Summary}）。" : "今日已签到。");
+                return new(HubCheckInState.AlreadyChecked, status.PeriodKey is null
+                    ? (identity.Summary.Length > 0 ? $"今日已签到（{identity.Summary}）。" : "今日已签到。")
+                    : "当前站点周期已签到。", PeriodEndsAt: status.ValidUntil);
             // Browser login can change while the status is being read.
             var beforeIdentity = await RequireIdentityAsync(bound, ct);
             ct.ThrowIfCancellationRequested();
+            if (status.ValidFrom is { } from && utcNow() < from || status.ValidUntil is { } until && utcNow() >= until)
+                return Result(HubCheckInState.Failed, "签到周期已变化，请刷新后重试；尚未提交签到。");
             dispatched = true;
             var response = await SendAsync(bound, "POST", status.WritePath, status.Body, ct);
             Award? award = null;
@@ -103,15 +108,17 @@ public sealed class ApiHubClient
             catch (HubProtocolException) { }
             var (readback, afterIdentity) = await ReadBackAsync(bound, status, ct);
             if (rejection is { } rejected) return Result(rejected);
-            if (award is null || readback is null || !readback.Checked) return Result(HubCheckInState.Uncertain);
+            if (award is null || readback is null || !readback.Checked || readback.PeriodKey != status.PeriodKey) return Result(HubCheckInState.Uncertain);
             if (award.Already)
             {
-                var summary = afterIdentity?.Summary is { Length: > 0 } s ? $"（{s}）" : "";
-                return Result(HubCheckInState.AlreadyChecked, $"今日已签到{summary}。");
+                var already = status.PeriodKey is null
+                    ? (afterIdentity?.Summary is { Length: > 0 } s ? $"今日已签到（{s}）。" : "今日已签到。")
+                    : "当前站点周期已签到。";
+                return new(HubCheckInState.AlreadyChecked, already, PeriodEndsAt: status.ValidUntil);
             }
             var reward = EffectiveReward(award.Reward, beforeIdentity, afterIdentity);
             var afterSummary = afterIdentity?.Summary is { Length: > 0 } balanceSummary ? $"（{balanceSummary}）" : "";
-            return new(HubCheckInState.Succeeded, $"签到成功，已回读确认{afterSummary}。", reward);
+            return new(HubCheckInState.Succeeded, $"签到成功，已回读确认{afterSummary}。", reward, status.ValidUntil);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -158,7 +165,7 @@ public sealed class ApiHubClient
     {
         var protocols = account.Family switch
         {
-            "sub2api" => new[] { "sub2api-pro", "sub2api-user", "xiaobai" },
+            "sub2api" => new[] { "sub2api-pro", "sub2api-user", "xiaobai", "sub2api-chatflows" },
             _ => [account.Family]
         };
         foreach (var protocol in protocols)
@@ -188,6 +195,7 @@ public sealed class ApiHubClient
             case "sub2api-genius":
             case "sub2api-clawhud": return UserStatus(await Read(UserStatusPath()));
             case "xiaobai": return XiaobaiStatus(await Read("/checkin/api/status"));
+            case "sub2api-chatflows": return ChatflowsStatus(await Read("/api/checkin/status"), utcNow());
             default: throw Invalid();
         }
     }

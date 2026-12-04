@@ -109,6 +109,12 @@ internal static class AgentWorkbenchMcpChecks
             Assert(!ok, "Agent execution accepted a zero age threshold");
         });
 
+        test("MCP04 execution refuses a real delete before scanning", () =>
+        {
+            var (ok, text) = WorkbenchAgentBridge.ExecuteTool("workbench_deep_clean_execute", new JsonObject { ["dryRun"] = false });
+            Assert(!ok && text.Contains("不能直接删除", StringComparison.Ordinal), "Agent execution deleted or accepted a non-preview cleanup");
+        });
+
         test("MCP03 cleaner dryRun, proxy parse and MCP config snippet work end-to-end", () =>
         {
             var (okProxy, proxyText) = WorkbenchAgentBridge.ExecuteTool("workbench_proxy_parse", new JsonObject
@@ -129,22 +135,39 @@ internal static class AgentWorkbenchMcpChecks
             });
             Assert(okSm2 && sm2Text.Contains("\"intervalDays\": 1", StringComparison.Ordinal), "SM-2 schedule failed");
 
-            var tempHosts = Path.Combine(Path.GetTempPath(), $"AgentLauncher-tests-hosts-{Guid.NewGuid():N}.txt");
-            File.WriteAllText(tempHosts, "127.0.0.1 localhost\n");
+            var tempHosts = Path.Combine(Path.GetTempPath(), $"AgentLauncher-tests-hosts-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempHosts);
+            var secretHosts = Path.Combine(tempHosts, "secrets.txt");
+            File.WriteAllText(secretHosts, "SECRET-HOSTS-MARKER\n");
             try
             {
                 var (okHosts, hostsPreview) = WorkbenchAgentBridge.ExecuteTool("workbench_hosts_preview", new JsonObject
                 {
-                    ["hostsPath"] = tempHosts,
+                    ["hostsPath"] = secretHosts,
                     ["groupName"] = "dev",
                     ["entries"] = new JsonArray { new JsonObject { ["ip"] = "127.0.0.1", ["host"] = "dev.local" } }
                 });
-                Assert(okHosts && hostsPreview.Contains("dev.local", StringComparison.Ordinal), "hosts preview failed");
+                Assert(!okHosts && !hostsPreview.Contains("SECRET-HOSTS-MARKER", StringComparison.Ordinal), "agent hosts preview leaked or accepted an arbitrary file");
             }
             finally
             {
-                if (File.Exists(tempHosts)) File.Delete(tempHosts);
+                if (Directory.Exists(tempHosts)) Directory.Delete(tempHosts, recursive: true);
             }
+
+            var (okBaud, baudText) = WorkbenchAgentBridge.ExecuteTool("workbench_serial_send_read", new JsonObject
+            {
+                ["portName"] = "COM200",
+                ["baudRate"] = 1199,
+                ["command"] = "AT"
+            });
+            Assert(!okBaud && baudText.Contains("波特率", StringComparison.Ordinal) && !baudText.Contains("无法打开串口", StringComparison.Ordinal), "agent serial open skipped baud validation");
+            var (okSerial, serialText) = WorkbenchAgentBridge.ExecuteTool("workbench_serial_send_read", new JsonObject
+            {
+                ["portName"] = "COM200",
+                ["baudRate"] = 115200,
+                ["command"] = new string('A', Win32SerialSession.MaxSendBytes)
+            });
+            Assert(!okSerial && serialText.Contains("字节", StringComparison.Ordinal) && !serialText.Contains("无法打开串口", StringComparison.Ordinal), "agent serial send accepted an oversized command");
         });
     }
 
