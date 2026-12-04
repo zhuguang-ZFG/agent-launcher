@@ -37,6 +37,8 @@
 
 隔离回环中，切换请求返回 204、内核仍报告 DIRECT 时，旧界面保存了 REJECT；修复后保留 DIRECT。660 DIP 的实际 WPF 验证查询失败、HTTP 拒绝、组消失和文件锁定；释放锁后保存，并在全新的 Mihomo v1.19.33 进程中确认恢复。现有代理安全检查 **10/10**；现有 WPF `--api-hub-check` **224/224**，含代理中心 **11/11**。未修改真实系统代理或用户配置。证据见 `artifacts/firmware-precision/proxy-node-{red,green}.log` 和 `ui-proxy-node-green/`。
 
+启动前分别预检混合端口的 TCP/UDP 和 Controller 的 TCP；端口占用或系统保留时显示角色、协议和端口，不启动新内核。实测旧版在 UDP 被占用时仍返回已就绪，混合端口实际拒绝连接。修复后在创建临时配置前拒绝，解除同一测试端口的占用后真实 Mihomo 可监听两种协议。另验证 Windows UDP 保留区间、两类 TCP 占用与真实系统代理不变。现有真实 Mihomo 检查 **27/27**、代理安全 **10/10**；未修改用例。证据见 `artifacts/firmware-precision/proxy-port-{red,green}.log` 和 `proxy-native-*-after-port.log`。
+
 ## 替代功能合并前的迁移验证
 
 - 代理中心的「还原导入前配置」只还原未被后续修改的迁移结果。若添加、更新或重命名过代理配置，保留当前配置并提示冲突；导入中断和还原中断可按已记录的文件状态继续恢复。Verge 的加密源归档不会随还原删除。

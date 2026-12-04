@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using AgentLauncher.Core;
@@ -194,11 +196,26 @@ public sealed class ClashOwnedSession : IAsyncDisposable
     private static void EnsurePortsAvailable(int mixed, int controller)
     {
         if (mixed is < 1024 or > 65535 || controller is < 1024 or > 65535 || mixed == controller) throw new ArgumentException("需要两个不同的 1024–65535 端口。");
-        using var first = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, mixed);
-        using var second = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, controller);
-        first.Server.ExclusiveAddressUse = true; second.Server.ExclusiveAddressUse = true;
-        try { first.Start(); second.Start(); }
-        catch (System.Net.Sockets.SocketException) { throw new IOException("代理或 Controller 端口已被占用，请选择其它端口。现有代理未更改。"); }
+        using var mixedTcp = Bind(mixed, SocketType.Stream, ProtocolType.Tcp, "混合端口");
+        using var mixedUdp = Bind(mixed, SocketType.Dgram, ProtocolType.Udp, "混合端口");
+        using var controllerTcp = Bind(controller, SocketType.Stream, ProtocolType.Tcp, "Controller");
+
+        static Socket Bind(int port, SocketType type, ProtocolType protocol, string role)
+        {
+            var socket = new Socket(AddressFamily.InterNetwork, type, protocol);
+            try
+            {
+                socket.ExclusiveAddressUse = true;
+                socket.Bind(new IPEndPoint(IPAddress.Loopback, port));
+                if (type == SocketType.Stream) socket.Listen(1);
+                return socket;
+            }
+            catch (SocketException ex)
+            {
+                socket.Dispose();
+                throw new IOException($"无法绑定{role} {protocol.ToString().ToUpperInvariant()} 127.0.0.1:{port}。端口可能已占用或被系统保留，请选择其他端口；现有代理未更改。", ex);
+            }
+        }
     }
 
     public static string SanitizeLog(string text, string secret = "")
