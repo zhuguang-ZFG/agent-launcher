@@ -33,7 +33,7 @@ public sealed class FormWindow : Window
         if(!argumentEditors.TryGetValue(key,out var editor))throw new ArgumentException("没有该参数编辑器："+key,nameof(key));
         editor.Replace(arguments);ArgumentValues[key]=[..arguments];
     }
-    public FormWindow(Window owner,string title,(string Key,string Label,string Value,bool Multiline)[] fields,string note,Dictionary<string,(string Value,string Label)[]>? choices=null,string[]? bools=null,Dictionary<string,string[]>? suggestions=null,Dictionary<string,string[]>? argumentLists=null,Dictionary<string,Action<Window>>? actions=null,string applyLabel="应用")
+    public FormWindow(Window owner,string title,(string Key,string Label,string Value,bool Multiline)[] fields,string note,Dictionary<string,(string Value,string Label)[]>? choices=null,string[]? bools=null,Dictionary<string,string[]>? suggestions=null,Dictionary<string,string[]>? argumentLists=null,Dictionary<string,Action<Window>>? actions=null,string applyLabel="应用",string[]? secrets=null)
     {
         Owner=owner;Title=title;Width=Math.Min(660,SystemParameters.WorkArea.Width-32);Height=Math.Min(620,SystemParameters.WorkArea.Height-32);WindowStartupLocation=WindowStartupLocation.CenterOwner;
         // Implicit styles do not apply to derived Window classes; opt in explicitly or the dialog renders unthemed (white in dark mode).
@@ -56,6 +56,13 @@ public sealed class FormWindow : Window
         Control? first=null;
         foreach(var f in fields)
         {
+            if(secrets?.Contains(f.Key)==true)
+            {
+                var password=new PasswordBox{MinHeight=36};
+                AutomationProperties.SetName(password,f.Label);readers[f.Key]=()=>password.Password;writers[f.Key]=value=>password.Password=value;
+                Closed+=(_,_)=>{password.Clear();Values.Remove(f.Key);};
+                panel.Children.Add(FieldLabel(f.Label,password));panel.Children.Add(FieldRow(password));first??=password;continue;
+            }
             if(argumentLists?.TryGetValue(f.Key,out var arguments)==true)
             {
                 var editor=new ArgumentEditor(arguments);argumentEditors[f.Key]=editor;

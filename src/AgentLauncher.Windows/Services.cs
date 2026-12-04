@@ -15,7 +15,7 @@ public static class Store
 #if INTEGRATION_TESTS
     public static string Root { get; } = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
 #else
-    public static string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentLauncher");
+    public static string Root { get; } = ApplicationDataDirectory.Resolve(Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
 #endif
     public static string Scope { get; }=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WindowsIdentity.GetCurrent().User!.Value+Root)))[..20];
     public static string Pipe => "AgentLauncher-"+Scope;
@@ -407,18 +407,21 @@ public static partial class Commands
     }
     public static CommandSpec Resolve(string agentId,AgentProfile profile,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
     {
+        LaunchEnvironment.Validate(profile.EncryptedEnvironment);
+        LaunchEnvironment.ValidateCodexBinding(profile.CodexBinding, profile.Arguments);
+        CommandSpec Bind(CommandSpec command) => command with { EncryptedEnvironment = LaunchEnvironment.Copy(profile.EncryptedEnvironment), CodexBinding = profile.CodexBinding };
         if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var agent=Agents.Get(agentId,customAgents);
         var customTemplate=ConfiguredAgent(agentId,customAgents);
         var effectiveArguments=profile.Arguments.Length>0||customTemplate is null?profile.Arguments:customTemplate.DefaultArguments;
         FileNotFoundException NotFound() => new($"未找到 {agent.Name} 命令，请选择程序位置。");
         if(!string.IsNullOrWhiteSpace(profile.Executable))
-            return ResolveCandidate(agentId,FindExe(profile.Executable)??throw NotFound(),effectiveArguments);
+            return Bind(ResolveCandidate(agentId,FindExe(profile.Executable)??throw NotFound(),effectiveArguments));
 
         Exception? firstFailure=null;
         foreach(var path in EnumerateAgentInstalls(agentId,null,customAgents))
         {
-            try{return ResolveCandidate(agentId,path,effectiveArguments);}
+            try{return Bind(ResolveCandidate(agentId,path,effectiveArguments));}
             catch(Exception error) when(IsUnusableCandidate(error)){firstFailure??=error;}
         }
         if(firstFailure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(firstFailure);

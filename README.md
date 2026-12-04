@@ -6,6 +6,15 @@ Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICE
 
 内置终端可用滚轮、滚动条或 `Shift+PageUp/PageDown` 回看保留输出，最多 2000 行或 2 MiB。拖动选中文本后按 `Ctrl+C` 复制，无选择时 `Ctrl+C` 仍发送中断。`Ctrl+F` 搜索，`Ctrl+Tab / Ctrl+Shift+Tab` 切换标签，`Esc` 回到最新输出。`Ctrl+V` 支持多行。CLI 已启用括号粘贴时会包裹发送，否则先提示确认可能立即执行的换行。连接失败可点「重新连接」。进程结束后，当前标签仍可回看和搜索。关闭视图会释放这份内存输出，需要留存时可先选择「导出终端输出」。详见[内置终端](docs/EMBEDDED-TERMINAL.md)。
 
+「账号与网关」提供公益站多账号与本机 API 聚合：
+
+- 添加站点与账号备注，点击「浏览器登录」，在专用 Edge/Chrome 中完成登录，再点「确认登录身份」。同站的不同账号分别添加，使用不同浏览器资料；之后可以逐个签到或「一键签到全部」，验证码在原站处理。
+- 「已有网关」读取所选账号的余额/用量、模型、令牌及有权限的渠道摘要，提供创建令牌和启停操作；完整设置使用「打开原站管理」。此功能需要原网关继续运行。
+- 「本机聚合」添加 OpenAI、Anthropic 或 Gemini 上游、认证方式、API Key 和每行 `客户端别名=上游模型` 的映射。OpenAI 默认地址为 `http://127.0.0.1:18473/v1`，支持 Chat Completions/Responses；Anthropic 默认根地址为 `http://127.0.0.1:18473`，支持 Messages、Count Tokens 与原生流式输出。Gemini 支持原生 /v1beta 生成；另有 Anthropic Messages → OpenAI Chat 转换、embeddings 和同步 images/generations；各端点的格式限制见实现记录；关闭管理窗口继续运行，退出启动器停止。
+- 「客户端接入」保存多套 Claude Code、Codex 命名 profile、Gemini CLI、OpenCode 和环境变量 CLI 配置，可连接本机聚合或已有订阅代理。选择配置目录，预览并确认后应用，原始文件加密备份；连续切换后可恢复第一次应用前的内容，其他工具修改过的文件拒绝覆盖。客户端目标 `settings.json` 必须保存明文访问密钥，启动器配置及备份保持加密。应用后重启 Claude Code 并用 `/status` 核对；项目或组织配置仍可能覆盖用户设置。
+
+支持已核实的 New API、Veloera 与部分 Sub2API 签到分支（包括 Chatflows 北京时间正午周期）；未知接口不会尝试提交。本机用户、下游令牌、模型/渠道授权、共享预算、New API 与 CC Switch 配置迁移已实现。迁移逐项区分可用投影和仅加密归档；原站高级计费、所有协议双向转换、独立订阅 OAuth 登录/刷新尚未对等，依赖原订阅代理的配置仍需要原服务。范围见[账号网关规格](docs/superpowers/specs/2026-12-03-api-hub-design.md)与[客户端接入规格](docs/superpowers/specs/2026-12-03-api-hub-clients-design.md)，实测见[实现记录](docs/IMPLEMENTATION.md)。
+
 本机入口为仓库根目录的 `Start-AgentLauncher.cmd`。它与桌面快捷方式统一读取 `artifacts/current-preview.json`，并核对所选包的 manifest 指纹、配套文件和运行时；只有尚未选择包时才回退到 `artifacts/preview`。选择记录损坏或指纹不符时明确拒绝，不静默换包。请保留整个包。其他电脑需要 .NET 8 Desktop Runtime x64、所选本机 CLI（外置分屏另需 Windows Terminal）；自动 worktree 需要 Git。此包仍为技术预览，完整发布门禁结果见 `docs/IMPLEMENTATION.md`。
 双击 `Activate-AgentLauncher.cmd` 可为当前选定的版本创建或修复桌面 **多 Agent 启动器** 快捷方式，随后打开应用。仅修复快捷方式可运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/use-validated-preview.ps1`。要切换版本，可给脚本传入 `-PackageDirectory "完整发布包目录"`。加上 `-CheckOnly` 可先检查将使用的包。实际受测构建与当前入口状态见 `docs/IMPLEMENTATION.md`。
 

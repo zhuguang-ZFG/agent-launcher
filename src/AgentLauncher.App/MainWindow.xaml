@@ -8,15 +8,15 @@
  <Grid>
   <DockPanel x:Name="ProductChrome" Background="{DynamicResource Page}">
    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}">
-    <Border.Style><Style TargetType="Border"><Setter Property="Padding" Value="24,8"/><Setter Property="BorderThickness" Value="0,1,0,0"/><Style.Triggers><DataTrigger Binding="{Binding Visibility, ElementName=StartPagePanel}" Value="Collapsed"><Setter Property="Padding" Value="24,0"/><Setter Property="BorderThickness" Value="0"/></DataTrigger></Style.Triggers></Style></Border.Style>
+    <Border.Style><Style TargetType="Border"><Setter Property="Padding" Value="24,14"/><Setter Property="BorderThickness" Value="0,1,0,0"/><Style.Triggers><DataTrigger Binding="{Binding Visibility, ElementName=StartPagePanel}" Value="Collapsed"><Setter Property="Padding" Value="24,0"/><Setter Property="BorderThickness" Value="0"/></DataTrigger></Style.Triggers></Style></Border.Style>
     <StackPanel>
     <Grid x:Name="StartPageActionRow" MaxWidth="1280" Visibility="{Binding Visibility, ElementName=StartPagePanel}" HorizontalAlignment="Stretch">
      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <DockPanel x:Name="StartPageLaunchMessage" VerticalAlignment="Center" Margin="0,0,16,0">
-      <TextBlock x:Name="LaunchHint" Text="先添加项目文件夹" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"/>
+     <DockPanel x:Name="StartPageLaunchMessage" VerticalAlignment="Center" Margin="0,0,20,0">
+      <TextBlock x:Name="LaunchHint" Text="先添加项目文件夹" FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center"/>
      </DockPanel>
-     <Button Grid.Column="1" x:Name="LaunchButton" Content="启动所选 0 个项目" Style="{StaticResource PrimaryButton}" MinWidth="172" Click="LaunchClick" AutomationProperties.AutomationId="Launch" IsDefault="True" KeyboardNavigation.TabIndex="80"/>
+     <Button Grid.Column="1" x:Name="LaunchButton" Content="启动所选 0 个项目" Style="{StaticResource PrimaryButton}" MinWidth="180" Click="LaunchClick" AutomationProperties.AutomationId="Launch" IsDefault="True" KeyboardNavigation.TabIndex="80"/>
     </Grid>
    <DockPanel x:Name="SharedStatusBar" MaxWidth="1280">
     <Border DockPanel.Dock="Top" x:Name="ErrorBanner" Background="{DynamicResource WarningSurface}" BorderBrush="{DynamicResource WarningInk}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,0,0,6">
@@ -37,9 +37,9 @@
    </Border>
    <Grid>
   <DockPanel x:Name="StartPagePanel">
-   <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,12">
+   <Border DockPanel.Dock="Top" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="24,13">
     <DockPanel MaxWidth="1280" HorizontalAlignment="Stretch">
-     <Button DockPanel.Dock="Right" Content="更多" Style="{StaticResource ToolbarButton}" Click="MoreClick" Margin="6,0,0,0" Padding="10,4" MinHeight="28" FontSize="12" ToolTip="工作目录、资源设置、恢复与诊断、运行历史与导出">
+     <Button DockPanel.Dock="Right" Content="更多" Style="{StaticResource QuietButton}" Click="MoreClick" Margin="6,0,0,0" Padding="12,5" MinHeight="32" FontSize="12.5" ToolTip="工作目录、资源设置、恢复与诊断、运行历史与导出">
       <Button.ContextMenu>
        <ContextMenu>
         <MenuItem Header="Agent 设置">
@@ -54,6 +54,8 @@
          <MenuItem Header="目录方式" Click="DirectoryModeClick"/>
         </MenuItem>
         <MenuItem Header="高级功能">
+         <MenuItem Header="账号与网关" Click="ApiHubClick"/>
+         <MenuItem Header="工程工具箱" Click="WorkbenchCenterClick"/>
          <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
          <MenuItem Header="加入并执行" Click="QueueQuickClick"/>
          <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
@@ -64,36 +66,47 @@
        </ContextMenu>
       </Button.ContextMenu>
      </Button>
-     <Button x:Name="StartPageSettingsButton" DockPanel.Dock="Right" Content="设置" Style="{StaticResource ToolbarButton}" Click="SettingsClick" AutomationProperties.AutomationId="Settings" Padding="10,4" MinHeight="28" FontSize="12" KeyboardNavigation.TabIndex="90"/>
+     <Button x:Name="StartPageSettingsButton" DockPanel.Dock="Right" Content="设置" Style="{StaticResource QuietButton}" Click="SettingsClick" AutomationProperties.AutomationId="Settings" Padding="12,5" MinHeight="32" FontSize="12.5" KeyboardNavigation.TabIndex="90"/>
+     <Button x:Name="StartPageThemeButton" DockPanel.Dock="Right" Style="{StaticResource QuietButton}" Click="ThemeToggleClick" Padding="10,5" MinHeight="32" FontSize="12.5" Margin="4,0,0,0" ToolTip="切换深色 / 浅色外观" AutomationProperties.Name="切换主题">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="M 6 1 A 5 5 0 1 0 6 11 A 4 4 0 0 1 6 1 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="切换主题" VerticalAlignment="Center"/></StackPanel>
+     </Button>
      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <Border Width="26" Height="26" Background="{DynamicResource Accent}" CornerRadius="7" Margin="0,0,10,0" VerticalAlignment="Center">
-       <Path Data="M 6.5 8 L 10.5 12 L 6.5 16 M 12.5 16 L 18.5 16" Stroke="{DynamicResource AccentInk}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+      <Border Width="34" Height="34" Background="{DynamicResource ChipSelected}" BorderBrush="{DynamicResource SelectedBorder}" BorderThickness="1" CornerRadius="9" Margin="0,0,12,0" VerticalAlignment="Center">
+       <Path Data="M 0 0 L 4 4 L 0 8 M 7 8 L 13 8" Stroke="{DynamicResource PrimaryFill}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
       </Border>
-      <TextBlock Text="多 Agent 启动器" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+      <StackPanel VerticalAlignment="Center">
+       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <TextBlock Text="多 Agent 启动器" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap"/>
+       </StackPanel>
+       <TextBlock Text="项目与运行会话" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,2,0,0"/>
+      </StackPanel>
      </StackPanel>
     </DockPanel>
    </Border>
    <ScrollViewer x:Name="StartPageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalAlignment="Stretch">
     <Grid x:Name="StartPageColumn" MaxWidth="1280" MinWidth="0" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="24,24,24,24">
      <StackPanel>
-      <Border x:Name="AgentChipCard" Background="Transparent" BorderThickness="0" Padding="0">
-       <StackPanel>
-        <TextBlock x:Name="ProjectIntroLabel" Text="添加项目 → 选择 Agent → 启动" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Accent}" Margin="0,0,0,10"/>
         <DockPanel>
-         <Button x:Name="ChooseProjectButton" DockPanel.Dock="Right" Content="＋ 添加项目" Click="ChooseClick" AutomationProperties.AutomationId="ChooseProject" Style="{StaticResource ChipButton}" Padding="12,6" Margin="12,0,0,0" FontSize="12" VerticalAlignment="Center" KeyboardNavigation.TabIndex="10" ToolTip="选择一个或多个项目文件夹 · Ctrl+O"/>
-         <StackPanel VerticalAlignment="Center">
-          <TextBlock x:Name="ProjectTitle" Text="选择要运行的项目" FontSize="18" FontWeight="SemiBold" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
-          <TextBlock x:Name="AgentSectionLabel" Text="勾选项目后，使用底部按钮启动。" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
-         </StackPanel>
+         <Button x:Name="ChooseProjectButton" DockPanel.Dock="Right" Click="ChooseClick" AutomationProperties.AutomationId="ChooseProject" AutomationProperties.Name="添加项目" Style="{StaticResource PrimaryButton}" MinHeight="34" Padding="14,6" Margin="12,0,0,0" VerticalAlignment="Center" KeyboardNavigation.TabIndex="10" ToolTip="选择一个或多个项目文件夹 · Ctrl+O">
+          <StackPanel Orientation="Horizontal"><Path Data="M 0 5 L 10 5 M 5 0 L 5 10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBlock Text="添加项目"/></StackPanel>
+         </Button>
+         <TextBlock x:Name="ProjectTitle" Text="待启动项目" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
         </DockPanel>
-        <TextBlock x:Name="ProjectFolderPath" Style="{StaticResource Caption}" Margin="0,4,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-        <TextBlock x:Name="ProjectAddHint" Text="可一次选择多个文件夹，也可以把它们拖进窗口。" Style="{StaticResource Caption}" Margin="0,6,0,0"/>
-        <WrapPanel x:Name="StartPageQuickBar" Margin="0,10,0,0" VerticalAlignment="Center">
-         <TextBlock x:Name="EnvironmentSummaryText" Text="正在检测本机 CLI…" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,2,12,2" AutomationProperties.LiveSetting="Polite"/>
-         <Button x:Name="TerminalModePill" Content="终端：内置工作台" Style="{StaticResource ToolbarButton}" Padding="10,2" MinHeight="26" FontSize="12" Margin="0,2,8,2" Click="TerminalModePillClick" KeyboardNavigation.TabIndex="91" ToolTip="切换启动后的终端打开方式：内置工作台并排查看，或外置 Windows Terminal"/>
-         <Button x:Name="CustomAgentTemplatesButton" Content="自定义 Agent" Style="{StaticResource ToolbarButton}" Padding="10,2" MinHeight="26" FontSize="12" Margin="0,2,0,2" Click="CustomAgentsClick" KeyboardNavigation.TabIndex="92" ToolTip="添加或管理自定义命令行 Agent 模板"/>
-         <Button x:Name="AgentDiscoveryDetailsButton" Content="检测详情" Style="{StaticResource ToolbarButton}" Padding="10,2" MinHeight="26" FontSize="12" Margin="8,2,0,2" Click="AgentDiscoveryDetailsClick" KeyboardNavigation.TabIndex="93"/>
-        </WrapPanel>
+        <Border BorderBrush="{DynamicResource SubtleLine}" BorderThickness="0,0,0,1" Padding="0,8" Margin="0,8,0,0">
+         <WrapPanel x:Name="StartPageQuickBar" VerticalAlignment="Center">
+          <TextBlock x:Name="EnvironmentSummaryText" Text="正在检测本机 CLI…" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,3,14,3" AutomationProperties.LiveSetting="Polite"/>
+          <Border Width="1" Height="16" Background="{DynamicResource Line}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+          <Button x:Name="TerminalModePill" Content="终端：内置工作台" Style="{StaticResource QuietButton}" Padding="10,4" MinHeight="28" FontSize="12" Margin="0,3,6,3" Click="TerminalModePillClick" KeyboardNavigation.TabIndex="91" ToolTip="切换启动后的终端打开方式：内置工作台并排查看，或外置 Windows Terminal"/>
+          <Button x:Name="CustomAgentTemplatesButton" Content="自定义 Agent" Style="{StaticResource QuietButton}" Padding="10,4" MinHeight="28" FontSize="12" Margin="0,3,6,3" Click="CustomAgentsClick" KeyboardNavigation.TabIndex="92" ToolTip="添加或管理自定义命令行 Agent 模板"/>
+          <Button x:Name="ApiHubButton" Style="{StaticResource AccentChipButton}" Padding="12,4" MinHeight="28" FontSize="12" Margin="0,3,6,3" Click="ApiHubClick" KeyboardNavigation.TabIndex="92" AutomationProperties.AutomationId="ApiHub" AutomationProperties.Name="账号与网关" ToolTip="管理公益站账号、本地聚合网关、Claude/Codex 配置与 MCP 工具">
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="M 4 7 A 3 3 0 1 1 6.5 5.2 L 12 5.2 L 12 7.2 L 10.5 7.2 L 10.5 8.8 L 8.8 8.8 L 8.8 7.2 L 6.5 7.2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="账号与网关" VerticalAlignment="Center"/></StackPanel>
+          </Button>
+          <Button x:Name="WorkbenchCenterButton" Style="{StaticResource AccentChipButton}" Padding="12,4" MinHeight="28" FontSize="12" Margin="0,3,6,3" Click="WorkbenchCenterClick" KeyboardNavigation.TabIndex="92" AutomationProperties.AutomationId="WorkbenchCenter" AutomationProperties.Name="工程工具箱" ToolTip="嵌入式烧录/串口、电路图解析、系统清理、订阅解析、工具箱与学习中心">
+           <StackPanel Orientation="Horizontal" VerticalAlignment="Center"><Path Data="M 1 2 L 5 6 L 1 10 M 6 10 L 12 10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBlock Text="工程工具箱" VerticalAlignment="Center"/></StackPanel>
+          </Button>
+          <Button x:Name="AgentDiscoveryDetailsButton" Content="检测详情" Style="{StaticResource QuietButton}" Padding="10,4" MinHeight="28" FontSize="12" Margin="0,3,0,3" Click="AgentDiscoveryDetailsClick" KeyboardNavigation.TabIndex="93"/>
+         </WrapPanel>
+        </Border>
         <Border x:Name="AgentDiscoveryDetails" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,8,0,0" Visibility="Collapsed">
          <StackPanel>
           <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto" KeyboardNavigation.TabIndex="94" AutomationProperties.Name="本机 Agent 检测结果">
@@ -105,21 +118,22 @@
           </WrapPanel>
          </StackPanel>
         </Border>
-        <Border Height="1" Background="{DynamicResource SubtleLine}" Margin="0,14,0,16"/>
+        <Border Height="1" Background="{DynamicResource SubtleLine}" Margin="0,12,0,16"/>
         <Border x:Name="ProjectRemovalNotice" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="8" Padding="12,6" Margin="0,0,0,12" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite">
          <DockPanel>
           <Button DockPanel.Dock="Right" x:Name="UndoProjectRemovalButton" Content="撤销" Style="{StaticResource ToolbarButton}" Margin="12,0,0,0" VerticalAlignment="Center" Click="UndoProjectRemovalClick" ToolTip="恢复最近移除的项目，及其 Agent、参数与文件夹" AutomationProperties.Name="撤销移除项目"/>
           <TextBlock x:Name="ProjectRemovalText" FontSize="12" VerticalAlignment="Center" TextWrapping="Wrap"/>
          </DockPanel>
         </Border>
-        <Border x:Name="EmptyProjectsBanner" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="10" Padding="18,16" Visibility="Collapsed">
+        <Border x:Name="EmptyProjectsBanner" Background="{DynamicResource HeaderSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12" Padding="24,28" Visibility="Collapsed">
          <StackPanel HorizontalAlignment="Center">
-          <TextBlock Text="拖入项目文件夹，或点击「＋ 添加项目」" FontSize="13" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+          <TextBlock Text="没有待启动项目" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource Ink}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
+          <TextBlock Text="点击右上角「添加项目」或将文件夹直接拖入窗口即可开始" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,6,0,0" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap"/>
          </StackPanel>
         </Border>
-        <StackPanel x:Name="AgentChipPanel"/>
-       </StackPanel>
-      </Border>
+        <Border x:Name="ProjectListFrame" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}">
+         <StackPanel x:Name="AgentChipPanel"/>
+        </Border>
       <Border x:Name="RunningProjectsSection" Background="Transparent" BorderThickness="0" Padding="0" Margin="0,24,0,0" Visibility="Collapsed">
        <Expander x:Name="RunningProjectsExpander" Header="运行中的项目" IsExpanded="True" Background="Transparent" BorderThickness="0" Padding="0">
         <StackPanel Margin="0,4,0,0">

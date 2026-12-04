@@ -8,6 +8,26 @@ public partial class MainWindow
     private const string BroadcastActionTitle = "向多个窗格广播输入…";
     private static readonly TimeSpan BroadcastWriteTimeout = TimeSpan.FromSeconds(2);
 
+    internal Task<bool> SendWorkbenchContextAsync(string title, string text)
+    {
+        var targets = workbenchPanes.Where(CanReceiveBroadcast).Select(pane => (pane.Id, Label: $"{pane.Plan.Name} · {pane.Plan.Cwd}")).ToArray();
+        if (targets.Length == 0) throw new InvalidOperationException("请先启动一个可接收输入的内置 Agent 窗格。");
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 100_000) throw new InvalidOperationException("上下文为空或超过 100000 字符，请缩短日志后重试。");
+        var form = new FormWindow(Application.Current.Windows.OfType<Window>().FirstOrDefault(window => window.IsActive) ?? this, title,
+            [("target", "接收上下文的 Agent", targets[0].Id.ToString(), false), ("text", "核对后粘贴", text, true)],
+            "确认后只粘贴到所选窗格，不附加回车。请检查内容中是否包含密钥。未开启括号粘贴的终端，多行换行仍可能立即执行，届时会再次提示。",
+            choices: new() { ["target"] = targets.Select(target => (target.Id.ToString(), target.Label)).ToArray() }, applyLabel: "粘贴到所选 Agent");
+        form.ApplyAsync = async draft =>
+        {
+            var id = Guid.Parse(draft.ReadValue("target"));
+            var target = targets.Single(item => item.Id == id);
+            if (!workbenchPanes.Any(pane => pane.Id == id && CanReceiveBroadcast(pane))) throw new InvalidOperationException("所选 Agent 已退出或断开，请重新选择。");
+            return await BroadcastToWorkbenchPanesAsync([target], draft.ReadValue("text"), false, names =>
+                MessageBox.Show(form, "终端未启用括号粘贴，换行可能立即执行。确认粘贴到：\n" + string.Join("\n", names), "确认多行粘贴", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK);
+        };
+        return Task.FromResult(form.ShowDialog() == true);
+    }
+
     private bool CanReceiveBroadcast(WorkbenchPaneView pane) =>
         !IsRemotePlan(pane.Plan) && IsActiveWorkbenchStatus(pane.Status)
         && embeddedViews.TryGetValue(pane.Id, out var view) && view.ReceivedSnapshot && PaneInputUnavailable(view) is null;
@@ -91,6 +111,6 @@ public partial class MainWindow
         }
         ProgressText.Text = $"广播已写入 {targets.Length - failed.Count}/{targets.Length} 个窗格。";
         if (failed.Count > 0) ErrorText.Text = "广播未完成：" + string.Join("\n", failed);
-        return true;
+        return failed.Count == 0;
     }
 }

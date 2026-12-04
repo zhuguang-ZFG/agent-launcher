@@ -80,28 +80,16 @@ public partial class MainWindow
                 && buttonAt.Y + LaunchButton.ActualHeight <= ActualHeight + 0.5
                 && footerAt.Y >= scrollBottom - 0.5 && buttonAt.Y >= footerAt.Y - 0.5);
 
-            Color? ChipFill(ToggleButton chip)
-            {
-                chip.ApplyTemplate();
-                if (chip.Template?.FindName("Chrome", chip) is Border chrome && chrome.Background is SolidColorBrush direct) return direct.Color;
-                Border? Walk(DependencyObject node)
-                {
-                    if (node is Border { Name: "Chrome" } border) return border;
-                    for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-                        if (Walk(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
-                    return null;
-                }
-                return Walk(chip)?.Background is SolidColorBrush brush ? brush.Color : null;
-            }
             bool PaleFill(Color color) => 0.299 * color.R + 0.587 * color.G + 0.114 * color.B > 180;
-            var selectedChip = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked == true);
-            var unreadyChipFill = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked != true);
-            var selectedFill = selectedChip is null ? null : ChipFill(selectedChip);
-            var idleFill = unreadyChipFill is null ? null : ChipFill(unreadyChipFill);
-            check("selected chips are not light fills on the dark page",
+            var projectBackgrounds = AgentChipPanel.Children.OfType<Border>().Select(row =>
+                (Checked: ReviewFind<ToggleButton>(row).FirstOrDefault()?.IsChecked == true,
+                 Fill: (row.Background ?? ProjectListFrame.Background) as SolidColorBrush)).ToArray();
+            var selectedFill = projectBackgrounds.FirstOrDefault(row => row.Checked).Fill;
+            var idleFill = projectBackgrounds.FirstOrDefault(row => !row.Checked).Fill;
+            check("selected and idle project rows use distinct dark fills",
                 SystemParameters.HighContrast
-                || (selectedFill is { } selectedColor && !PaleFill(selectedColor)
-                    && idleFill is { } idleColor && !PaleFill(idleColor)));
+                || (selectedFill is { Color: var selectedColor } && !PaleFill(selectedColor)
+                    && idleFill is { Color: var idleColor } && !PaleFill(idleColor) && selectedColor != idleColor));
 
             var readyCount = config.Draft.Slots.Count(IsSlotReady);
             check("seven ready chips are available beyond the old six-pane limit", readyCount == 7 && CountReadySelected() == 6);

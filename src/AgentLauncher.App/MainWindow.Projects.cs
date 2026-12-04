@@ -260,6 +260,11 @@ public partial class MainWindow
     private bool RemoveProjectRow(Guid id)
     {
         if (!CanEditSlot(id)) return false;
+        var rows = AgentChipPanel.Children.OfType<FrameworkElement>().ToArray();
+        var rowIndex = Array.FindIndex(rows, row => Equals(row.Tag, id));
+        var restoreFocus = rowIndex >= 0 && (rows[rowIndex].IsKeyboardFocusWithin
+            || FindLogical(rows[rowIndex]).OfType<Button>().Any(button => button.ContextMenu?.IsKeyboardFocusWithin == true));
+        var neighbor = rowIndex >= 0 ? rows.Skip(rowIndex + 1).Concat(rows.Take(rowIndex).Reverse()).FirstOrDefault()?.Tag as Guid? : null;
         var index = config.Draft.Slots.FindIndex(slot => slot.Id == id);
         var removed = config.Draft.Slots[index].Copy();
         if (string.IsNullOrWhiteSpace(removed.Directory)) removed.Directory = config.Draft.Project;
@@ -270,12 +275,31 @@ public partial class MainWindow
             if (draft.Slots.All(IsBlankSlot)) draft.Project = "";
         })) return false;
         RememberRemoval(removed, index);
+        if (restoreFocus) FocusProjectRow(neighbor);
         return true;
     }
 
     private void UndoProjectRemovalClick(object sender, RoutedEventArgs e)
     {
-        if (CanEditSlots && undoRemovals.Count > 0) UndoRemoval(undoRemovals[0]);
+        if (!CanEditSlots || undoRemovals.Count == 0) return;
+        var removal = undoRemovals[0];
+        UndoRemoval(removal);
+        if (!undoRemovals.Contains(removal) && config.Draft.Slots.Any(slot => slot.Id == removal.Slot.Id))
+            FocusProjectRow(removal.Slot.Id);
+    }
+
+    private void FocusProjectRow(Guid? id)
+    {
+        if (!StartPagePanel.IsVisible) return;
+        var row = AgentChipPanel.Children.OfType<FrameworkElement>().FirstOrDefault(item => Equals(item.Tag, id));
+        // An unavailable unchecked project still has an Agent selector or repair action the keyboard can reach.
+        var target = row is null ? null : FindLogical(row).OfType<Control>().FirstOrDefault(control => control.IsEnabled && control.IsVisible && control.Focusable);
+        if (target is not null)
+        {
+            target.BringIntoView();
+            target.Focus();
+        }
+        else ChooseProjectButton.Focus();
     }
 
     private void RenderProjectRows()
@@ -305,17 +329,8 @@ public partial class MainWindow
             foreach (var dropdown in dropdowns) dropdown.IsDropDownOpen = false;
             foreach (var menu in menus) menu.IsOpen = false;
             AgentChipPanel.Children.Clear();
-            var configuredCount = rows.Count(slot => !string.IsNullOrWhiteSpace(ProjectDirectory(config.Draft, slot)));
-            ProjectTitle.Text = rows.Length == 0 ? "没有待启动项目" : configuredCount == 0 ? "选择要运行的项目" : "待启动项目";
-            ProjectTitle.ToolTip = null;
-            ProjectFolderPath.Text = "每个项目选择一个 Agent。";
-            ProjectFolderPath.Visibility = Visibility.Collapsed;
-            ProjectIntroLabel.Visibility = configuredCount == 0 && rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            ProjectAddHint.Visibility = ProjectFolderPath.Visibility;
-            AgentSectionLabel.Text = rows.Length == 0 ? "可在下方查看状态，或添加其他项目。" : "勾选项目后，点击底部启动。";
-            if (EmptyProjectsBanner is not null) EmptyProjectsBanner.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ChooseProjectButton.Content = "＋ 添加项目";
-            ChooseProjectButton.SetResourceReference(StyleProperty, "ChipButton");
+            EmptyProjectsBanner.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            ProjectListFrame.Visibility = rows.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
             ChooseProjectButton.IsEnabled = CanEditSlots;
             var index = 0;
             foreach (var slot in rows)
@@ -325,17 +340,17 @@ public partial class MainWindow
                 var projectName = directory.Length > 0 ? ProjectName(directory) : "还没有选择文件夹";
                 var ready = IsSlotReady(slot);
                 var remote = IsRemoteSlot(slot);
+                var last = index == rows.Length - 1;
                 var row = new Border
                 {
                     Tag = id,
-                    CornerRadius = new CornerRadius(8),
-                    BorderThickness = new Thickness(1),
-                    Margin = new Thickness(0, 0, 0, index == rows.Length - 1 ? 0 : 8),
-                    MinHeight = 72,
+                    CornerRadius = new CornerRadius(index == 0 ? 7 : 0, index == 0 ? 7 : 0, last ? 7 : 0, last ? 7 : 0),
+                    BorderThickness = new Thickness(0, 0, 0, last ? 0 : 1),
+                    MinHeight = 64,
                     ClipToBounds = true
                 };
-                row.SetResourceReference(Border.BackgroundProperty, slot.Enabled ? "ChipSelected" : "Surface");
-                row.SetResourceReference(Border.BorderBrushProperty, slot.Enabled ? "SelectedBorder" : "Line");
+                if (slot.Enabled) row.SetResourceReference(Border.BackgroundProperty, "ChipSelected");
+                row.SetResourceReference(Border.BorderBrushProperty, "SubtleLine");
                 KeyboardNavigation.SetTabNavigation(row, KeyboardNavigationMode.Local);
                 KeyboardNavigation.SetTabIndex(row, 20 + index);
                 var cardBody = new Grid();
@@ -348,32 +363,34 @@ public partial class MainWindow
                 var folderIcon = new System.Windows.Shapes.Path
                 {
                     Data = Geometry.Parse("M 1 3.5 C 1 2.7 1.7 2 2.5 2 L 6 2 L 7.5 3.8 L 13.5 3.8 C 14.3 3.8 15 4.5 15 5.3 L 15 12.5 C 15 13.3 14.3 14 13.5 14 L 2.5 14 C 1.7 14 1 13.3 1 12.5 Z"),
-                    Width = 15, Height = 15, Stretch = Stretch.Uniform, StrokeThickness = 1.4,
+                    Width = 14, Height = 14, Stretch = Stretch.Uniform, StrokeThickness = 1.4,
                     VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1, 8, 0)
                 };
-                folderIcon.SetResourceReference(Shape.StrokeProperty, slot.Enabled ? "Accent" : "Muted");
+                folderIcon.SetResourceReference(Shape.StrokeProperty, "Muted");
                 DockPanel.SetDock(folderIcon, Dock.Left);
                 headerRow.Children.Add(folderIcon);
                 var siblings = directory.Length > 0 && !remote ? SiblingSlotsForDirectory(directory) : [];
                 var effectiveMode = slot.DirectoryModeOverride ?? (config.Draft.DirectoryMode == "shared" ? "shared" : "isolated");
-                headerRow.Children.Add(new TextBlock { Text = projectName, ToolTip = projectName, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center });
                 if (siblings.Length >= 2)
                 {
                     var modeTag = new TextBlock
                     {
-                        Text = effectiveMode == "shared" ? " · 共用文件夹" : " · 独立 worktree",
+                        Text = effectiveMode == "shared" ? "共用文件夹" : "独立 worktree",
                         FontSize = 12,
+                        Margin = new Thickness(8, 0, 0, 0),
                         VerticalAlignment = VerticalAlignment.Center,
                         TextWrapping = TextWrapping.NoWrap,
                         ToolTip = effectiveMode == "shared" ? "同一项目的多个 Agent 共用同一个文件夹" : "同一项目的多个 Agent 各自使用独立 Git worktree"
                     };
                     modeTag.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                    DockPanel.SetDock(modeTag, Dock.Right);
                     headerRow.Children.Add(modeTag);
                 }
+                headerRow.Children.Add(new TextBlock { Text = projectName, ToolTip = projectName, FontSize = 14, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center });
                 title.Children.Add(headerRow);
                 var path = new TextBlock { FontSize = 12,
                     FontFamily = directory.Length > 0 ? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei") : FontFamily,
-                    Margin = new Thickness(0, 4, 0, 0) };
+                    Margin = new Thickness(0, 3, 0, 0) };
                 if (directory.Length > 0) PathLabel.Bind(path, directory);
                 else { path.Text = "选择文件夹，或将项目拖进窗口。";path.TextWrapping = TextWrapping.NoWrap;path.TextTrimming = TextTrimming.CharacterEllipsis;AutomationProperties.SetHelpText(path, ""); }
                 path.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -381,13 +398,12 @@ public partial class MainWindow
                 var select = new ToggleButton
                 {
                     Tag = id, Content = title, Style = (Style)FindResource("AgentChip"),
-                    Width = double.NaN, MinWidth = 0, MinHeight = 0, Margin = new Thickness(0), Padding = new Thickness(12),
+                    Padding = new Thickness(12, 10, 8, 10),
                     VerticalAlignment = VerticalAlignment.Center,
                     HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                     IsChecked = slot.Enabled, IsEnabled = (slot.Enabled || ready) && CanEditSlots,
                     ToolTip = "勾选或取消此项目；底部按钮启动所有勾选项目"
                 };
-                select.SetResourceReference(Control.BackgroundProperty, slot.Enabled ? "ChipSelected" : "Surface");
                 AutomationProperties.SetName(select, "选择项目 " + id);
                 KeyboardNavigation.SetTabIndex(select, 0);
                 select.Checked += (_, _) => { if (!rendering) TrySetSlotEnabled(id, true, select); };
@@ -414,7 +430,7 @@ public partial class MainWindow
                 agent.SelectionChanged += (_, _) => { if (!rendering && agent.SelectedValue is string selected) SetProjectAgent(id, selected); };
                 agent.DropDownClosed += (_, _) => QueueProjectRowsRefresh();
                 footerBar.Children.Add(agent);
-                var more = new Button { Content = "⋯", Style = (Style)FindResource("ToolbarButton"), FontSize = 14, MinHeight = 30, MinWidth = 32, Padding = new Thickness(8, 0, 8, 2), Margin = new Thickness(0, 2, 10, 2), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：在此项目再加 Agent、打开文件夹、复制路径、程序参数、移除" };
+                var more = new Button { Content = "⋯", Style = (Style)FindResource("QuietButton"), FontSize = 16, MinHeight = 32, MinWidth = 32, Padding = new Thickness(8, 0, 8, 0), IsEnabled = CanEditSlot(id), ToolTip = "项目设置：在此项目再加 Agent、打开文件夹、复制路径、程序参数、移除" };
                 AutomationProperties.SetName(more, "项目设置 " + id);
                 KeyboardNavigation.SetTabIndex(more, 3);
                 var menu = new ContextMenu();
@@ -493,7 +509,7 @@ public partial class MainWindow
                 cardBody.Children.Add(footer);
                 if (repairReason is not null)
                 {
-                    var repairLine = new DockPanel { Margin = new Thickness(12, 0, 12, 10) };
+                    var repairLine = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
                     if (Agents.IsSupported(slot.AgentId, config.CustomAgents))
                     {
                         var directoryProblem = StartPageSurface.IsDirectoryProblem(repairReason);

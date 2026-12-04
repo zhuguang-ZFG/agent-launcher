@@ -22,6 +22,7 @@ public partial class MainWindow
         try
         {
             var fixture = Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe");
+            if(!File.Exists(fixture))fixture=Environment.ProcessPath??Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
             var missing = Path.Combine(Store.Root,"missing-feedback-"+Guid.NewGuid().ToString("N")+".exe");
             var first = new Slot { Enabled = true, AgentId = "codex", Directory = Store.Root,
                 Profiles = new() { ["codex"] = new() { Executable = fixture } } };

@@ -282,13 +282,13 @@ public partial class MainWindow
         Check("settings apply selected theme scale minimize and notify values",settingsDialog.ShowDialog()==true&&settingsDialog.Values["theme"]=="dark"&&settingsDialog.Values["scale"]=="150"&&settingsDialog.Values["minimize"]=="true"&&settingsDialog.Values["notify"]=="true");
         static string ToHex(Color color) => $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         config.Theme="dark";ApplyTheme();Render();var darkInk=((SolidColorBrush)Application.Current.Resources["Ink"]).Color;var darkPage=((SolidColorBrush)Background).Color;
-        Check("dark palette complete",SystemParameters.HighContrast||ToHex(((SolidColorBrush)Application.Current.Resources["Selected"]).Color)=="#1E2A3F"&&ToHex(((SolidColorBrush)Application.Current.Resources["Raised"]).Color)=="#232733"&&ThemeTokens.Dark.StatusWait==ToHex(((SolidColorBrush)Application.Current.Resources["WarningInk"]).Color));
+        Check("dark palette complete",SystemParameters.HighContrast||ToHex(((SolidColorBrush)Application.Current.Resources["Selected"]).Color)=="#1B2A3E"&&ToHex(((SolidColorBrush)Application.Current.Resources["Raised"]).Color)=="#21262D"&&ThemeTokens.Dark.StatusWait==ToHex(((SolidColorBrush)Application.Current.Resources["WarningInk"]).Color));
         LaunchOptionsExpander.ApplyTemplate();UpdateLayout();var expanderHeader=Find<System.Windows.Controls.Primitives.ToggleButton>(LaunchOptionsExpander).FirstOrDefault();
         Check("expander header text follows theme ink",SystemParameters.HighContrast||expanderHeader?.Foreground is SolidColorBrush headerInk&&headerInk.Color==darkInk);
         Check("row labels follow theme",SystemParameters.HighContrast||ThemeTokens.Dark.Muted==ToHex(((SolidColorBrush)commandLabels.Values.First().Foreground).Color));
         var agentCombo=AgentCombo();
         Check("dropdown selection container is generated on the current row",agentCombo.SelectedIndex>=0&&agentCombo.Items.Count>0);
-        Check("dropdown selection readable in dark",SystemParameters.HighContrast||ToHex(((SolidColorBrush)Application.Current.Resources["Selected"]).Color)=="#1E2A3F");
+        Check("dropdown selection readable in dark",SystemParameters.HighContrast||ToHex(((SolidColorBrush)Application.Current.Resources["Selected"]).Color)=="#1B2A3E");
         config.Theme="light";ApplyTheme();Render();var lightInk=((SolidColorBrush)Application.Current.Resources["Ink"]).Color;var lightPage=((SolidColorBrush)Background).Color;
         Check("theme resources switch",ThemeTokens.Dark.Ink==ToHex(darkInk)&&ThemeTokens.Light.Ink==ToHex(lightInk));
         Check("window background follows theme",ThemeTokens.Dark.Page==ToHex(darkPage)&&ThemeTokens.Light.Page==ToHex(lightPage));
