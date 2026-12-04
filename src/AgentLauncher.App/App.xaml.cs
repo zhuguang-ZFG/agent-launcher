@@ -16,5 +16,5 @@ public partial class App : Application
         DispatcherUnhandledException+=(_,args)=>{try{Store.Save(System.IO.Path.Combine(Store.Root,"ui-dispatcher-exception.json"),new{Error=args.Exception.ToString(),At=DateTimeOffset.UtcNow});}catch(Exception saved)when(saved is not OutOfMemoryException){}MessageBox.Show("发生未预期错误，已停止新提交。现有终端不会由配置窗口结束。\n"+args.Exception.Message,"启动器错误");args.Handled=true;Shutdown(1);};
         new MainWindow(e.Args).Show();
     }
-    protected override void OnExit(ExitEventArgs e){if(singleton!=null){singleton.ReleaseMutex();singleton.Dispose();}base.OnExit(e);}
+    protected override void OnExit(ExitEventArgs e){(MainWindow as MainWindow)?.StopApiHubOnExit();if(singleton!=null){singleton.ReleaseMutex();singleton.Dispose();}base.OnExit(e);}
 }

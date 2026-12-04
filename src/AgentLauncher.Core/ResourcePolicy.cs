@@ -512,6 +512,10 @@ public static class ResourcePolicy
     public static void ValidateLaunchItem(LaunchItem item, ResourcePolicySnapshot policy, ulong totalPhysical)
     {
         if (item is null) throw new InvalidDataException("执行计划不支持。");
+        LaunchEnvironment.Validate(item.Command.EncryptedEnvironment);
+        LaunchEnvironment.ValidateCodexBinding(item.Command.CodexBinding, item.Command.Arguments);
+        if (item.Command.EncryptedEnvironment is not null && (item.Kind == "git" || item.RemoteExecution is not null))
+            throw new InvalidDataException("API 环境绑定仅支持本机 Agent 启动。");
         if (item.Kind is not (null or "agent" or "git"))
             throw new InvalidDataException("执行计划不支持。");
         // Git 准备不是 Agent 窗格；其余计划必须携带当前可启动的 Agent 身份，缺省 AgentId 不得绕过白名单。

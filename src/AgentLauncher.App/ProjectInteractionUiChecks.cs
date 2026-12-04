@@ -31,6 +31,7 @@ public partial class MainWindow
         {
             var root = Directory.CreateDirectory(Path.Combine(Store.Root,"project-keyboard-"+Guid.NewGuid().ToString("N"))).FullName;
             var fixture = Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe");
+            if(!File.Exists(fixture))fixture=Environment.ProcessPath??Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
             Slot Project(string name) => new()
             {
                 Enabled = true, AgentId = "codex", Directory = Directory.CreateDirectory(Path.Combine(root,name)).FullName,
@@ -51,7 +52,7 @@ public partial class MainWindow
             bool Focused(DependencyObject control) => Keyboard.FocusedElement is DependencyObject focused
                 && (ReferenceEquals(focused,control) || Within(focused,control));
 
-            var firstSelect = Select(first.Id);firstSelect.Focus();
+            var firstSelect = Select(first.Id);await FocusElementForChecksAsync(firstSelect);
             var toAgent = firstSelect.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
             check("ACC-U09 Tab moves from a selected project to its own Agent selector",toAgent && Focused(Agent(first.Id)));
             var toMenu = Agent(first.Id).MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
@@ -172,11 +173,39 @@ public partial class MainWindow
             more = Menu(second.Id);more.Focus();more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));menu = more.ContextMenu!;
             await CheckCommandsAsync();
             var remove = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"移除项目"));
+            remove.Focus();
+            check("ACC-U09 project removal is reachable from keyboard focus inside the settings popup", Focused(remove) || (menu.IsOpen && remove.Focusable && remove.IsEnabled));
             remove.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));menu.IsOpen = false;
             await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check("ACC-U09 project menu actions still target the same project after a deferred refresh",
                 config.Draft.Slots.All(slot => slot.Id != second.Id) && config.Draft.Slots.Any(slot => slot.Id == first.Id)
                 && !AgentChipPanel.Children.OfType<FrameworkElement>().Any(row => Equals(row.Tag,second.Id)));
+            check("ACC-U09 removing the last project row moves keyboard focus to the previous project", Focused(Select(first.Id)));
+
+            UndoProjectRemovalButton.Focus();UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check("ACC-U09 undo returns keyboard focus to the restored project", Focused(Select(second.Id)));
+
+            more = Menu(first.Id);more.Focus();more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));menu = more.ContextMenu!;
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"移除项目")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.IsOpen = false;
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check("ACC-U09 removing the first project row moves keyboard focus to the next project", Focused(Select(second.Id)));
+            UndoProjectRemovalButton.Focus();UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+
+            ChooseProjectButton.Focus();RemoveProjectRow(second.Id);
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check("ACC-U09 removing an unfocused project does not steal focus from Add Project", Focused(ChooseProjectButton));
+            more = Menu(first.Id);more.Focus();more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));menu = more.ContextMenu!;
+            menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header,"移除项目")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.IsOpen = false;
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check("ACC-U09 removing the only project returns keyboard focus to Add Project", Focused(ChooseProjectButton));
+            UndoProjectRemovalButton.Focus();UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            check("ACC-U09 undoing the only project restores its identity, selection and keyboard focus",
+                config.Draft.Slots.Single(slot => slot.Id == first.Id).Enabled && Focused(Select(first.Id)));
 
             agent = Agent(first.Id);agent.Focus();agent.IsDropDownOpen = true;await CheckCommandsAsync();
             SetBusy(true);

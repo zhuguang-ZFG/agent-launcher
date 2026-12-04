@@ -4,7 +4,7 @@ using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
-if(args.Length==0||args.Length>0&&args[0] is "--unlimited-memory-checks" or "--unlimited-memory-fixture" or "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--terminal-reattach-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
+if(args.Length==0||args.Length>0&&args[0] is "--unlimited-memory-checks" or "--unlimited-memory-fixture" or "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--terminal-reattach-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "--api-hub-codex-settings-checks" or "-w" or "--check-test-isolation")
 {
     try{AgentLauncher.Tests.TestIsolation.Require();}
     catch(Exception error)when(error is not OutOfMemoryException){Console.Error.WriteLine("REFUSED: "+error.Message);return 78;}
@@ -62,6 +62,71 @@ if(args is ["--terminal-reattach-checks"])
     void ReattachTest(string name,Action action){try{action();reattachPassed++;Console.WriteLine("PASS "+name);}catch(Exception error){reattachFailed++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
     AgentLauncher.Tests.TerminalReattachChecks.Run(ReattachTest);
     Console.WriteLine($"RESULT {reattachPassed} passed, {reattachFailed} failed.");return reattachFailed==0?0:1;
+}
+if(args is ["--api-hub-state-checks"])
+{
+    var hubSchemaFailures = 0;
+    AgentLauncher.Tests.ApiHubStateChecks.Run((name, action) => { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { hubSchemaFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } });
+    return hubSchemaFailures == 0 ? 0 : 1;
+}
+if(args is ["--api-hub-codex-profile-checks"])
+{
+    var codexProfileFailures = 0;
+    AgentLauncher.Tests.ApiHubCodexProfileChecks.Run((name, action) => { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { codexProfileFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } });
+    return codexProfileFailures == 0 ? 0 : 1;
+}
+if(args is ["--api-hub-codex-settings-checks"])
+{
+    AgentLauncher.Tests.TestIsolation.Require();
+    var codexSettingsFailures = 0;
+    AgentLauncher.Tests.ApiHubCodexSettingsChecks.Run((name, action) => { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { codexSettingsFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } });
+    return codexSettingsFailures == 0 ? 0 : 1;
+}
+if(args is ["--api-hub-checks"] or ["--api-hub-local-checks"])
+{
+    AgentLauncher.Tests.TestIsolation.Require();
+    var stateFailures = 0;
+    void HubStateTest(string name, Action action) { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { stateFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } }
+    AgentLauncher.Tests.ApiHubStateChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubClaudeSettingsChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubClientConfigurationChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubCodexProfileChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubCodexSettingsChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubMcpSettingsChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubEcosystemChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubCrossProtocolChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubAdvancedChecks.Run(HubStateTest);
+    AgentLauncher.Tests.EmbeddedWorkbenchChecks.Run(HubStateTest);
+    AgentLauncher.Tests.SchematicParserChecks.Run(HubStateTest);
+    AgentLauncher.Tests.EnvCleanerChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ProxySubscriptionChecks.Run(HubStateTest);
+    AgentLauncher.Tests.DevToolboxChecks.Run(HubStateTest);
+    AgentLauncher.Tests.LearningCenterChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubMultiClientChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ApiHubAnalyticsChecks.Run(HubStateTest);
+    AgentLauncher.Tests.SerialAndHardwareChecks.Run(HubStateTest);
+    AgentLauncher.Tests.DevUtilitiesChecks.Run(HubStateTest);
+    AgentLauncher.Tests.GitWorkspaceChecks.Run(HubStateTest);
+    AgentLauncher.Tests.AgentPolicyChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ContextCapsuleChecks.Run(HubStateTest);
+    AgentLauncher.Tests.ProtocolFrameChecks.Run(HubStateTest);
+    AgentLauncher.Tests.GatewayBudgetChecks.Run(HubStateTest);
+    AgentLauncher.Tests.SystemOpsChecks.Run(HubStateTest);
+    AgentLauncher.Tests.SystemDeepCleanerChecks.Run(HubStateTest);
+    AgentLauncher.Tests.StartupItemChecks.Run(HubStateTest);
+    AgentLauncher.Tests.AgentWorkbenchMcpChecks.Run(HubStateTest);
+    AgentLauncher.Tests.AgentConfigParserChecks.Run(HubStateTest);
+    AgentLauncher.Tests.GitHubIntegrationChecks.Run(HubStateTest, (ok, msg) => { if (!ok) throw new Exception(msg); });
+    AgentLauncher.Tests.ClashControllerChecks.Run(HubStateTest, (ok, msg) => { if (!ok) throw new Exception(msg); });
+    AgentLauncher.Tests.ApiLaunchEnvironmentChecks.Run(HubStateTest, Store.Root);
+    AgentLauncher.Tests.WorkbenchCompletionChecks.Run(HubStateTest, Store.Root);
+    var protocols = await AgentLauncher.Tests.ApiHubProtocolChecks.RunAsync();
+    var gateway = await AgentLauncher.Tests.ApiHubGatewayChecks.RunAsync();
+    var persistence = await AgentLauncher.Tests.ApiHubSessionChecks.RunPersistenceAsync();
+    if(args is ["--api-hub-local-checks"])return protocols | gateway | persistence | (stateFailures == 0 ? 0 : 1);
+    var browser = await AgentLauncher.Tests.ApiHubBrowserChecks.RunAsync();
+    var session = await AgentLauncher.Tests.ApiHubSessionChecks.RunAsync();
+    return protocols | gateway | browser | session | persistence | (stateFailures == 0 ? 0 : 1);
 }
 if(args is ["--unlimited-memory-checks"]) return await AgentLauncher.Tests.UnlimitedMemoryChecks.RunAsync();
 if(args is ["--native-sampling-check"])
@@ -169,6 +234,7 @@ if(args is ["--startup-gate",var gateReady,var gateRelease,var gateExit])
     if(gateExit=="crash")Environment.Exit(97);
     gate.ReleaseMutex();return 0;
 }
+if(args is ["--workbench-owned-tool-fixture",var ownedToolMarker])return await AgentLauncher.Tests.WorkbenchCompletionChecks.RunOwnedToolFixtureAsync(ownedToolMarker);
 if(args.Length>0&&args[0]=="--hold") {Thread.Sleep(int.Parse(args[1]));return 0;}
 if(args.Length>2&&args[0]=="--spawn-late") {var psi=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false};psi.ArgumentList.Add("--write-after");psi.ArgumentList.Add(args[1]);psi.ArgumentList.Add(args[2]);_ = Process.Start(psi);return 0;}
 if(args.Length>2&&args[0]=="--write-after"){Thread.Sleep(int.Parse(args[1]));File.WriteAllText(args[2],"late");return 0;}

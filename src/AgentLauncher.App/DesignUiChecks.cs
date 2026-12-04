@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Ellipse = System.Windows.Shapes.Ellipse;
 using System.Windows.Threading;
@@ -85,6 +86,25 @@ public partial class MainWindow
                 CaptureQuickActions(this, Path.Combine(folder, "projects-" + variant + ".png"));
                 check("ACC-U07 " + variant + " launch button and full status fit the fixed footer", Fits(LaunchButton, StartPageActionRow) && Fits(LaunchHint, StartPageActionRow)
                     && StartPageActionRow.TranslatePoint(new Point(), this).Y >= StartPageScroll.TranslatePoint(new Point(0, StartPageScroll.ActualHeight), this).Y - 1);
+                var navigationAt = StartPageNavigation.TranslatePoint(new Point(), StartPageWorkspace);
+                var contentAt = StartPageScroll.TranslatePoint(new Point(), StartPageWorkspace);
+                var sidebar = StartPagePanel.ActualWidth >= 1040;
+                check("ACC-U07 " + variant + " workspace navigation stays visible beside or above the project list",
+                    Fits(ProjectHomeButton, StartPageNavigation) && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation)
+                    && (sidebar ? contentAt.X >= navigationAt.X + StartPageNavigation.ActualWidth - 1
+                        : contentAt.Y >= navigationAt.Y + StartPageNavigation.ActualHeight - 1));
+                if (sidebar)
+                {
+                    var viewportBeforeCollapse = StartPageScroll.ActualWidth;
+                    StartPageNavigationToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                    check("WS04 collapsing project navigation expands its existing project list", !StartPageNavigation.IsVisible
+                        && StartPageScroll.ActualWidth >= viewportBeforeCollapse + 179 && AgentChipPanel.Children.Count == 2);
+                    StartPageNavigationToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                    check("WS04 expanding project navigation restores reachable account and tools actions", Fits(ApiHubButton, StartPageNavigation)
+                        && Fits(WorkbenchCenterButton, StartPageNavigation) && Math.Abs(StartPageScroll.ActualWidth - viewportBeforeCollapse) < 1);
+                }
                 foreach (var row in AgentChipPanel.Children.OfType<Border>())
                 {
                     var controls = FindLogical(row).OfType<Control>().Where(control => control.IsVisible).ToArray();
@@ -127,9 +147,32 @@ public partial class MainWindow
                     ((SolidColorBrush)FindLogical(unknownRow).OfType<Ellipse>().Single().Fill).Color == ((SolidColorBrush)FindResource("StatusWait")).Color
                     && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.Text.Contains("状态待确认")));
                 var launchAt = LaunchButton.TranslatePoint(new Point(), this);
+                var apiAt = ApiHubButton.TranslatePoint(new Point(), this);
                 StartPageScroll.ScrollToBottom();await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
                 CaptureQuickActions(this, Path.Combine(folder, "running-" + variant + ".png"));
                 check("ACC-U07 " + variant + " scrolling preserves the launch action position", (LaunchButton.TranslatePoint(new Point(), this) - launchAt).Length < 1);
+                check("ACC-U07 " + variant + " scrolling keeps account and tools navigation reachable", (ApiHubButton.TranslatePoint(new Point(), this) - apiAt).Length < 1
+                    && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation));
+                var draftBeforeHome = System.Text.Json.JsonSerializer.Serialize(config.Draft, Store.Json);
+                var previousSuppressLaunch = suppressLaunchForChecks;
+                var previousLaunchClicks = startPageLaunchClicksForChecks;
+                try
+                {
+                    suppressLaunchForChecks = true;startPageLaunchClicksForChecks = 0;
+                    await FocusElementForChecksAsync(ProjectHomeButton);
+                    var homeEnter = RaiseWindowPreviewKeyDownForChecks(Key.Enter, ModifierKeys.None);
+                    await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                    check("ACC-U09 " + variant + " Enter on project navigation returns home without invoking default launch", LaunchButton.IsEnabled
+                        && homeEnter.Handled && startPageLaunchClicksForChecks == 0 && ProjectHomeButton.IsChecked == true
+                        && StartPageScroll.VerticalOffset == 0 && ReferenceEquals(Keyboard.FocusedElement, ChooseProjectButton)
+                        && windowMode == MainWindowMode.StartPage && draftBeforeHome == System.Text.Json.JsonSerializer.Serialize(config.Draft, Store.Json));
+                }
+                finally { suppressLaunchForChecks = previousSuppressLaunch;startPageLaunchClicksForChecks = previousLaunchClicks; }
+                ProjectHomeButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+                await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+                check("ACC-U07 " + variant + " project navigation returns to the list without editing or launching", ProjectHomeButton.IsChecked == true
+                    && StartPageScroll.VerticalOffset == 0 && windowMode == MainWindowMode.StartPage
+                    && draftBeforeHome == System.Text.Json.JsonSerializer.Serialize(config.Draft, Store.Json));
             }
         }
         finally

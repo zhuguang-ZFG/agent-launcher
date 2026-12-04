@@ -86,7 +86,10 @@ public sealed class AgentProfile
 {
     [JsonRequired] public string Executable { get; set; } = "";
     [JsonRequired] public string[] Arguments { get; set; } = [];
-    public AgentProfile Copy() => new() { Executable = Executable, Arguments = [.. Arguments] };
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EncryptedEnvironment { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ApiBindingName { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CodexProfileBinding? CodexBinding { get; set; }
+    public AgentProfile Copy() => new() { Executable = Executable, Arguments = [.. Arguments], EncryptedEnvironment = LaunchEnvironment.Copy(EncryptedEnvironment), ApiBindingName = ApiBindingName, CodexBinding = CodexBinding };
 }
 public sealed class Slot
 {
@@ -153,6 +156,8 @@ public sealed class Draft
             if(slot.DirectoryModeOverride is not null and not ("shared" or "isolated"))throw new InvalidDataException("项目目录方式仅支持 shared 或 isolated。");
             if(slot.CustomName?.Contains('\0')==true)throw new InvalidDataException("Agent 名称不能包含 NUL。");
             foreach (var p in slot.Profiles.Values) if(p==null||p.Executable==null||p.Arguments==null||p.Arguments.Any(a=>a==null||a.Contains('\0')))throw new InvalidDataException("程序/参数缺失或含 NUL。");
+            foreach (var p in slot.Profiles.Values) LaunchEnvironment.Validate(p.EncryptedEnvironment);
+            foreach (var p in slot.Profiles.Values) LaunchEnvironment.ValidateCodexBinding(p.CodexBinding, p.Arguments);
         }
     }
 }
@@ -198,7 +203,12 @@ public sealed class Configuration
 }
 public sealed record MemorySnapshot(ulong Total, ulong Available, ulong CommitLimit, ulong CommitAvailable, double CpuPercent, DateTimeOffset At);
 public sealed record Admission(bool Allowed, string Reason);
-public sealed record CommandSpec(string Executable, string[] Arguments, string Adapter);
+public sealed record CommandSpec(string Executable, string[] Arguments, string Adapter)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EncryptedEnvironment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CodexProfileBinding? CodexBinding { get; init; }
+}
+public sealed record CodexProfileBinding(string ProfileName, string ProfilePath, string Sha256);
 public sealed record WorkspaceIdentity(string Path, string Key);
 public sealed record LaunchItem(Guid Id, Guid BatchId, int Position, string Name, string Cwd, WorkspaceIdentity Workspace, bool Shared, CommandSpec Command, ulong Budget, string Kind = "agent", [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? RetryOf = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? PlanningBytes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResourceMode = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? SourceSlotId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? AgentId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? PoolId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RemoteExecutionSpec? RemoteExecution = null);
 public sealed class ControlEntry

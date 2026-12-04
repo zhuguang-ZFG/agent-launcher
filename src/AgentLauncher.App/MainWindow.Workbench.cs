@@ -504,6 +504,7 @@ public partial class MainWindow
         UpdateWorkbenchAddButton();
         UpdateAttentionJumpButton();
         RefreshPaneChrome();
+        RefreshWorkbenchNavigation();
     }
 
     private int CountActiveWorkbenchPanes() =>
@@ -700,6 +701,11 @@ public partial class MainWindow
 
     private void FocusWorkbenchPane(WorkbenchPaneView pane)
     {
+        if (!WorkbenchNavigationIsWide && workbenchNavigationDrawer)
+        {
+            workbenchNavigationDrawer = false;
+            ArrangeWorkbenchNavigation();
+        }
         if (maximizedPaneId is { } maximized && maximized != pane.Id)
         {
             maximizedPaneId = pane.Id;
@@ -787,6 +793,12 @@ public partial class MainWindow
                     }
                     return true;
                 }
+                if (ReferenceEquals(current, ProjectHomeButton))
+                {
+                    // Navigation is a toggle, so consume Enter before the window's default launch action.
+                    if (!isRepeat) ProjectHomeClick(ProjectHomeButton, new());
+                    return true;
+                }
                 if (current is Button && !ReferenceEquals(current, LaunchButton)) return false;
             }
         }
@@ -805,6 +817,7 @@ public partial class MainWindow
             pane.Root.BorderThickness = new Thickness(focused || attention ? 2 : 1);
             pane.Root.SetResourceReference(Border.BorderBrushProperty, focused ? "Accent" : attention ? "StatusWait" : "Line");
         }
+        RefreshWorkbenchNavigation();
     }
 
     private void BindWorkbenchPaneCard(WorkbenchPaneView pane)
