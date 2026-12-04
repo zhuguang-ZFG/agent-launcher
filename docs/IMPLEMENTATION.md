@@ -27,6 +27,10 @@ ESP-IDF 多镜像：选择 `flasher_args.json` 后按清单核对芯片、Flash 
 
 用两个隔离 SQLite 来源复现：旧窗口在切到记录 B 后仍启用记录 A 的应用。修复后，实际 720 DIP WPF 验证更换选择和目录、默认取消、确认写入所选记录及恢复原不存在状态。另验证持久恢复点变化会拒写、源数据库字节未改变。原生 CC Switch 与 MCP **26/26** 通过。证据见 `artifacts/firmware-precision/ccswitch-red.log`、`ccswitch-green.log`、`ccs-native.log` 和 `ui-ccswitch-green/`。未访问真实客户端文件、运行 MCP 或迁移订阅登录。
 
+托管订阅登录、声明为托管账号的提供商和已知订阅端点只进入加密归档。重导可停用仍与旧投影匹配的上游并移除对应未编辑的 Hub 客户端配置；发现编辑则保留并提示手动核对。不会改写外部客户端或迁移 OAuth 会话。
+
+隔离 SQLite 与 720 DIP WPF 红→绿：原先六条启用的上游，修复后只有两条静态对照可用，五条托管记录仅归档。另核对取消零写入、确认、原数据库不变、加密归档保留、旧投影停用与还原，以及用户编辑不被覆盖。现有 CC Switch／MCP **26/26**，WPF **224/224**（迁移 **7/7**）。证据：`artifacts/firmware-precision/ccswitch-subscription-{red,green,native}.log`、`ui-ccswitch-subscription-green/`。
+
 ## 本机用户与下游令牌
 
 令牌列表区分用户停用、撤销、过期、迁移待验收、未授权模型及待核对账本。详情按具体令牌显示渠道、模型、限额、已入账金额和在途请求；刷新保持所选令牌，不重新显示密钥。没有选择、已撤销或网关未停止时，不启用对应操作。

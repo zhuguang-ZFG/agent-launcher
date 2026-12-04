@@ -19,18 +19,21 @@ internal static class CcSwitchMigrationMapper
             {
                 using var document = JsonDocument.Parse(Text(row, "settings_config"));
                 using var metadata = JsonDocument.Parse(First(Text(row, "meta"), "{}"));
-                var providerKind = First(Text(row, "provider_type"), Text(metadata.RootElement, "provider_type"), Text(metadata.RootElement, "providerType"));
-                if (providerKind.Contains("oauth", StringComparison.OrdinalIgnoreCase) || providerKind.Contains("copilot", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("托管 OAuth 的真实凭据由源代理动态注入，不能当成静态 API key 导入。");
-                var connection = Extract(app, document.RootElement);
-                if (app == "claude" && Text(metadata.RootElement, "apiKeyField") is "ANTHROPIC_API_KEY" or "ANTHROPIC_AUTH_TOKEN")
+                var config = document.RootElement;
+                var meta = metadata.RootElement;
+                if (RequiresManagedAuthentication(row, meta))
                 {
-                    var field = Text(metadata.RootElement, "apiKeyField");
-                    connection = connection with { ApiKey = Text(Object(document.RootElement, "env"), field), AuthMode = field == "ANTHROPIC_API_KEY" ? "api-key" : "bearer" };
+                    mappings.Add(ArchiveSubscription(next, protector, sourceId, app, name, id, config, meta));
+                    continue;
                 }
-                var overrides = RequestOverrides(app, document.RootElement, metadata.RootElement);
-                var overrideJson = overrides.Headers.Count == 0 ? "" : JsonSerializer.Serialize(overrides, Store.Json);
+                var connection = ConfiguredConnection(app, config, meta);
                 var baseUrl = HubUrls.Normalize(connection.BaseUrl);
+                if (IsSubscriptionEndpoint(new Uri(baseUrl)))
+                {
+                    mappings.Add(ArchiveSubscription(next, protector, sourceId, app, name, id, config, meta, connection));
+                    continue;
+                }
+                var overrideJson = ProjectedOverrides(app, config, meta);
                 if (!IsStaticCredential(connection.ApiKey))
                 {
                     rejectedCredential = connection.ApiKey;
@@ -45,16 +48,14 @@ internal static class CcSwitchMigrationMapper
                 var existing = next.LocalGateway.Upstreams.FirstOrDefault(item => item.Id == id);
                 if (existing is not null)
                 {
-                    var same = existing.Name == upstream.Name && existing.BaseUrl == upstream.BaseUrl && existing.Protocol == upstream.Protocol && existing.AuthMode == upstream.AuthMode
-                        && protector.Unprotect(existing.EncryptedApiKey) == connection.ApiKey && existing.Models.OrderBy(pair => pair.Key).SequenceEqual(upstream.Models.OrderBy(pair => pair.Key))
-                        && (existing.EncryptedRequestOverrides.Length == 0 ? "" : protector.Unprotect(existing.EncryptedRequestOverrides)) == overrideJson;
+                    var same = MatchesUpstream(existing, upstream.Name, baseUrl, connection, aliases, overrideJson, protector);
                     mappings.Add(new(sourceId, app, name, same ? "已导入" : "冲突，仅归档", same ? "固定导入 ID 已存在，本次不重复添加或覆盖。" : "目标已存在不同配置，保留目标；源的全部字段仍归档。", id, models.Length));
                     continue;
                 }
                 var primary = models[0];
                 if (app == "claude")
                 {
-                    var profile = overrides.Headers.Count == 0
+                    var profile = overrideJson.Length == 0
                         ? new HubClientProfile { Id = id, Name = upstream.Name, BaseUrl = baseUrl, EncryptedApiKey = upstream.EncryptedApiKey, Model = primary, AuthMode = connection.AuthMode }
                         : new HubClientProfile { Id = id, Name = upstream.Name, UseLocalGateway = true, Model = Alias(id, primary), AuthMode = "bearer" };
                     profile.Validate();
@@ -130,6 +131,107 @@ internal static class CcSwitchMigrationMapper
             server.Validate(); servers.Add(server);
         }
         return servers.ToArray();
+    }
+
+    private static bool RequiresManagedAuthentication(JsonElement row, JsonElement metadata)
+    {
+        if (IsManagedType(Text(row, "provider_type")) || IsManagedType(Text(metadata, "provider_type"))
+            || IsManagedType(Text(metadata, "providerType")) || Text(metadata, "githubAccountId").Length != 0) return true;
+        var binding = Object(metadata, "authBinding");
+        // In CC Switch a missing source defaults to provider_config; an explicit unknown source is not a static key.
+        return binding.ValueKind switch
+        {
+            JsonValueKind.Undefined or JsonValueKind.Null => false,
+            JsonValueKind.Object => binding.TryGetProperty("source", out var source) &&
+                (source.ValueKind != JsonValueKind.String || source.GetString() != "provider_config"),
+            _ => true
+        };
+
+        static bool IsManagedType(string type) => type.Contains("oauth", StringComparison.OrdinalIgnoreCase)
+            || type.Contains("copilot", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsSubscriptionEndpoint(Uri uri)
+    {
+        var host = uri.IdnHost.TrimEnd('.');
+        if (host.Equals("githubcopilot.com", StringComparison.OrdinalIgnoreCase)
+            || host.EndsWith(".githubcopilot.com", StringComparison.OrdinalIgnoreCase)) return true;
+        if (!host.Equals("chatgpt.com", StringComparison.OrdinalIgnoreCase)) return false;
+        var path = Uri.UnescapeDataString(uri.AbsolutePath);
+        const string codexPath = "/backend-api/codex";
+        return path.Equals(codexPath, StringComparison.Ordinal) || path.StartsWith(codexPath + "/", StringComparison.Ordinal);
+    }
+
+    private static CcSwitchProviderMapping ArchiveSubscription(ApiHubState state, ApiHubStore protector, string sourceId,
+        string app, string name, Guid id, JsonElement config, JsonElement metadata, Connection? connection = null)
+    {
+        var upstream = state.LocalGateway.Upstreams.FirstOrDefault(item => item.Id == id);
+        var claude = app == "claude" ? state.ClientProfiles.FirstOrDefault(item => item.Id == id) : null;
+        var codex = app == "codex" ? state.CodexProfiles.FirstOrDefault(item => item.Id == id) : null;
+        var multi = app is not ("claude" or "codex") ? state.MultiClientProfiles.FirstOrDefault(item => item.Id == id) : null;
+        if (upstream is null && claude is null && codex is null && multi is null)
+            return new(sourceId, app, name, "仅归档", "需要原订阅登录或认证绑定不受支持；不会导入静态密钥。", null, 0);
+
+        var conflict = new CcSwitchProviderMapping(sourceId, app, name, "冲突，仅归档", "订阅认证不能导入；已有配置不同或无法核对，请手动检查。", null, 0);
+        if (upstream is null || upstream.Weight != 1 || upstream.AllowInsecureHttp) return conflict;
+        try
+        {
+            var original = connection ?? ConfiguredConnection(app, config, metadata);
+            var url = HubUrls.Normalize(original.BaseUrl);
+            var models = original.Models.Where(model => !string.IsNullOrWhiteSpace(model)).Distinct(StringComparer.Ordinal).ToArray();
+            if (models.Length == 0) return conflict;
+            var overrideJson = ProjectedOverrides(app, config, metadata);
+            var expectedName = SafeName("CCS " + name);
+            var aliases = models.ToDictionary(model => Alias(id, model), model => model, StringComparer.Ordinal);
+            if (!MatchesUpstream(upstream, expectedName, url, original, aliases, overrideJson, protector)) return conflict;
+
+            var alias = Alias(id, models[0]);
+            if (claude is not null && (claude.Name != expectedName || (overrideJson.Length == 0
+                ? claude.UseLocalGateway || claude.BaseUrl != url || claude.Model != models[0] || claude.AuthMode != original.AuthMode
+                    || protector.Unprotect(claude.EncryptedApiKey) != original.ApiKey
+                : !claude.UseLocalGateway || claude.Model != alias || claude.AuthMode != "bearer"))) return conflict;
+            if (codex is not null && (codex.Name != expectedName || !codex.UseLocalGateway || codex.Model != alias
+                || codex.ProfileName != "ccs-" + id.ToString("N")[..16] || codex.ApiKeyEnvironmentVariable != "AGENT_LAUNCHER_API_KEY")) return conflict;
+            if (multi is not null && (multi.Name != expectedName || !multi.UseLocalGateway || multi.Model != alias
+                || multi.CustomConfigPath is not null || multi.EnvironmentPreset != "openai"
+                || (app is "gemini" or "agy" ? multi.ClientKind != HubMultiClientKind.GeminiCli || multi.AuthMode != "api-key"
+                    : multi.ClientKind != HubMultiClientKind.CustomCli || multi.AuthMode != "bearer"))) return conflict;
+
+            var changed = upstream.Enabled || claude is not null || codex is not null || multi is not null;
+            // Confirmation uses the normal migration transaction, keeping the original Hub configuration for restore.
+            upstream.Enabled = false;
+            if (claude is not null) state.ClientProfiles.Remove(claude);
+            if (codex is not null) state.CodexProfiles.Remove(codex);
+            if (multi is not null) state.MultiClientProfiles.Remove(multi);
+            return new(sourceId, app, name, "仅归档", changed
+                ? "确认导入后停用旧订阅上游并移除其未修改的 Hub 客户端配置。" : "旧订阅上游已停用；不会重新启用。", null, 0);
+        }
+        catch (Exception error) when (error is InvalidDataException or ArgumentException or JsonException or CryptographicException or InvalidOperationException)
+        {
+            return conflict;
+        }
+    }
+
+    private static bool MatchesUpstream(HubUpstream existing, string name, string url, Connection connection,
+        Dictionary<string, string> aliases, string overrideJson, ApiHubStore protector) =>
+        existing.Name == name && existing.BaseUrl == url && existing.Protocol == connection.Protocol && existing.AuthMode == connection.AuthMode
+        && existing.Models.Count == aliases.Count && aliases.All(pair => existing.Models.TryGetValue(pair.Key, out var model) && model == pair.Value)
+        && protector.Unprotect(existing.EncryptedApiKey) == connection.ApiKey
+        && (existing.EncryptedRequestOverrides.Length == 0 ? "" : protector.Unprotect(existing.EncryptedRequestOverrides)) == overrideJson;
+
+    private static Connection ConfiguredConnection(string app, JsonElement config, JsonElement metadata)
+    {
+        var connection = Extract(app, config);
+        var field = Text(metadata, "apiKeyField");
+        return app == "claude" && field is ("ANTHROPIC_API_KEY" or "ANTHROPIC_AUTH_TOKEN")
+            ? connection with { ApiKey = Text(Object(config, "env"), field), AuthMode = field == "ANTHROPIC_API_KEY" ? "api-key" : "bearer" }
+            : connection;
+    }
+
+    private static string ProjectedOverrides(string app, JsonElement config, JsonElement metadata)
+    {
+        var overrides = RequestOverrides(app, config, metadata);
+        return overrides.Headers.Count == 0 ? "" : JsonSerializer.Serialize(overrides, Store.Json);
     }
 
     private sealed record Connection(string BaseUrl, string ApiKey, string Protocol, string AuthMode, string[] Models);
