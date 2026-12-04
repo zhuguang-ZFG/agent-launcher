@@ -13,6 +13,7 @@ internal sealed record SecurityCommandResult(int ExitCode, string Output, string
 public sealed class SecurityCenterService
 {
     private const string RulePrefix = "AgentLauncher.Security.";
+    public static TimeSpan FirewallPreviewLifetime => TimeSpan.FromMinutes(10);
     private readonly Func<SecurityCommand, IProgress<string>?, CancellationToken, Task<SecurityCommandResult>> run;
     private readonly Func<bool> isAdministrator;
     private readonly Func<string> defenderExecutable;
@@ -149,7 +150,7 @@ public sealed class SecurityCenterService
         ValidatePlan(plan);
         if (plan.Change == SecurityFirewallChange.AddApplicationRule) ValidateExistingPath(plan.Rule!.Program, executable: true);
         if (!isAdministrator()) throw new UnauthorizedAccessException("修改防火墙需要管理员权限。请使用“以管理员身份打开”，再生成预览。");
-        if (DateTimeOffset.UtcNow - plan.CreatedAt > TimeSpan.FromMinutes(10)) throw new InvalidOperationException("预览已超过 10 分钟，请重新生成。");
+        if (DateTimeOffset.UtcNow - plan.CreatedAt >= FirewallPreviewLifetime) throw new InvalidOperationException("预览已超过 10 分钟，请重新生成。");
         if (!await firewallGate.WaitAsync(0)) throw new InvalidOperationException("另一项防火墙操作尚未结束。");
         try
         {
@@ -214,7 +215,7 @@ public sealed class SecurityCenterService
     }
 
     private async Task<string> ReadTargetAsync(string kind, string name, CancellationToken cancellationToken) =>
-        NormalizeJson(await QueryAsync(TargetFunctions + "\n$target=Get-Target $data.Kind $data.Name; ConvertTo-Json -InputObject $target -Compress -Depth 12", new { Kind = kind, Name = name }, cancellationToken));
+        NormalizeJson(await QueryAsync(TargetFunctions + "\nConvert-TargetJson (Get-Target $data.Kind $data.Name)", new { Kind = kind, Name = name }, cancellationToken));
 
     private async Task<string> QueryAsync(string script, object? data, CancellationToken cancellationToken)
     {
@@ -468,6 +469,10 @@ public sealed class SecurityCenterService
                [string]$port.IcmpType -ne 'Any' -or [string]$port.DynamicTarget -ne 'Any' -or [string]$r.Description -ne '') {throw '规则含有本工具不支持的外部修改，请在 Windows 高级防火墙管理。'}
             return [ordered]@{Name=[string]$r.Name;DisplayName=[string]$r.DisplayName;Program=[string]$a.Program;Direction=[string]$r.Direction;Action=[string]$r.Action;Profile=[string]$r.Profile;Enabled=[string]$r.Enabled}
         }
+        function Convert-TargetJson($target) {
+            if($null -eq $target){return 'null'}
+            ConvertTo-Json -InputObject $target -Compress -Depth 12
+        }
         function Write-Rule($r) {
             New-NetFirewallRule -PolicyStore PersistentStore -Name $r.Name -DisplayName $r.DisplayName -Group 'AgentLauncher.Security' -Program $r.Program -Direction $r.Direction -Action $r.Action -Profile $r.Profile -Enabled True -Protocol Any -LocalAddress Any -RemoteAddress Any -LocalPort Any -RemotePort Any -EdgeTraversalPolicy Block | Out-Null
         }
@@ -481,7 +486,7 @@ public sealed class SecurityCenterService
         try {$owned=$mutex.WaitOne(0)} catch [System.Threading.AbandonedMutexException] {$owned=$true}
         if(!$owned){throw '另一个安全中心正在修改防火墙，请稍后重新生成预览。'}
         $current=Get-Target $data.Kind $data.Name
-        $json=ConvertTo-Json -InputObject $current -Compress -Depth 12
+        $json=Convert-TargetJson $current
         if($data.Rollback -and $data.AllowCompletedRollback -and $json -ceq $data.OriginalState){$json;return}
         if($json -cne $data.ExpectedState){throw '预览或回执已过期：目标状态已被其他操作修改，未执行任何修改。'}
         if($data.Kind -eq 'Profile') {
@@ -494,7 +499,7 @@ public sealed class SecurityCenterService
             else {Write-Rule $data.Rule}
         }
         $after=Get-Target $data.Kind $data.Name
-        $afterJson=ConvertTo-Json -InputObject $after -Compress -Depth 12
+        $afterJson=Convert-TargetJson $after
         if($data.Rollback){if($afterJson -cne $data.OriginalState){throw '回滚后核对不一致。'}}
         elseif($data.Kind -eq 'Profile'){if($after.Enabled -ne 'True'){throw '防火墙配置写入后未开启。'}}
         elseif($data.Operation -eq 'RemoveApplicationRule'){if($null -ne $after){throw '规则删除后仍存在。'}}

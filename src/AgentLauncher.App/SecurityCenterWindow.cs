@@ -32,10 +32,18 @@ public sealed class SecurityCenterWindow : Window
     private readonly DataGrid firewallProfiles = Grid(("配置", "Name"), ("开启", "Enabled"), ("默认入站", "InboundAction"), ("默认出站", "OutboundAction"));
     private readonly DataGrid rules = Grid(("应用", "DisplayName"), ("方向", "Direction"), ("操作", "Action"), ("配置", "Profile"), ("路径", "Program"));
     private readonly DataGrid firewallHistory = Grid(("时间", "At"), ("阶段", "Phase"), ("结果", "Message"));
+    private readonly bool canChangeFirewall = SecurityCenterService.IsAdministrator();
+    private readonly TextBlock effectiveState = Note("尚未读取生效策略。");
+    private readonly TextBlock previewState = Note("先选择目标，再生成只读预览。");
+    private readonly TextBox receiptDetails = Output(120);
+    private readonly DispatcherTimer previewExpiry = new();
     private readonly TextBox rulePath = new() { MinWidth = 240, MinHeight = 32 };
     private readonly TextBox preview = Output(150);
     private readonly TextBox startup = Output(300);
     private SecurityFirewallPlan? pendingPlan;
+    private long firewallInputRevision;
+    private bool readingPreview;
+    private Button? openPreview;
     private Button? execute;
     private Button? rollback;
     private bool busy;
@@ -60,7 +68,7 @@ public sealed class SecurityCenterWindow : Window
         note.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); header.Children.Add(note);
         var toolbar = new WrapPanel { Margin = new(0, 12, 0, 4) };
         toolbar.Children.Add(Action("刷新状态", RefreshAsync));
-        if (!SecurityCenterService.IsAdministrator()) toolbar.Children.Add(Action("以管理员身份打开", () => { SecurityCenterService.OpenAdministratorWindow(); return Task.CompletedTask; }));
+        if (!canChangeFirewall) toolbar.Children.Add(Action("以管理员身份打开", () => { SecurityCenterService.OpenAdministratorWindow(); return Task.CompletedTask; }));
         else toolbar.Children.Add(new TextBlock { Text = "管理员窗口", VerticalAlignment = VerticalAlignment.Center, Margin = new(0, 0, 8, 8) });
         toolbar.Children.Add(Action("打开 Windows 安全中心", () => OpenTool("defender")));
         header.Children.Add(toolbar);
@@ -85,15 +93,18 @@ public sealed class SecurityCenterWindow : Window
         detections.SelectionChanged += (_, _) => { if (detections.SelectedItem is SecurityDetectionInfo item) detectionDetails.Text = $"检测 ID：{item.DetectionId}\n资源：\n" + string.Join("\n", item.Resources); };
         firewallHistory.SelectionChanged += (_, _) =>
         {
-            if (firewallHistory.SelectedItem is SecurityFirewallReceipt receipt) { pendingPlan = null; preview.Text = receipt.Plan.Summary + "\n" + receipt.Phase + " · " + receipt.Message + "\n原始配置：" + receipt.Plan.ExpectedStateJson + "\n执行结果：" + receipt.ResultStateJson; }
+            receiptDetails.Text = firewallHistory.SelectedItem is SecurityFirewallReceipt receipt
+                ? $"{receipt.Plan.Summary}\n{receipt.Phase} · {receipt.Message}\n原始配置：{receipt.Plan.ExpectedStateJson}\n执行结果：{receipt.ResultStateJson ?? "未取得"}"
+                : "选择一条记录查看原状态及执行结果。";
             UpdateButtons();
         };
+        previewExpiry.Tick += (_, _) => InvalidatePreview("预览已过期，请重新生成。未修改系统。");
         Loaded += (_, _) => initialRefresh = RunAsync(RefreshAsync);
         Closing += (_, e) =>
         {
             if (busy || !initialRefresh.IsCompleted) { e.Cancel = true; status.Text = scanActive ? "扫描尚未结束。可请求取消，并等待 Defender 进程返回后关闭。" : "操作尚未结束，请等待系统返回结果后关闭。"; }
         };
-        Closed += (_, _) => { lifetime.Cancel(); lifetime.Dispose(); };
+        Closed += (_, _) => { previewExpiry.Stop(); lifetime.Cancel(); lifetime.Dispose(); };
     }
 
     private UIElement BuildScanPage()
@@ -125,36 +136,70 @@ public sealed class SecurityCenterWindow : Window
 
     private UIElement BuildFirewallPage()
     {
-        var panel = Page(); panel.Children.Add(Note("上方表格为 ActiveStore 实际生效配置。操作修改本地配置，域策略可能覆盖它。规则仅管理本工具创建的应用规则。"));
+        var panel = Page();
+        panel.Children.Add(Heading("实际生效策略 · 只读"));
+        panel.Children.Add(effectiveState);
         panel.Children.Add(firewallProfiles);
-        var profiles = Choice("待开启的配置", "Domain", "Private", "Public");
-        var profileBar = new WrapPanel { Margin = new(0, 8, 0, 0) }; profileBar.Children.Add(profiles);
-        profileBar.Children.Add(Action("预览开启防火墙", async () => SetPlan(await service.PreviewEnableProfileAsync(Selected(profiles), lifetime.Token))));
+        panel.Children.Add(Heading("本地策略变更"));
+        panel.Children.Add(Note(canChangeFirewall
+            ? "预览只读取本地策略；域策略可能覆盖本地变更。这里只能管理本工具创建的应用规则。"
+            : "当前为只读模式，可查看状态与预览。要执行或回滚，请用上方「以管理员身份打开」，并重新预览。"));
+        var previewSection = Heading("当前变更预览");
+        openPreview = Action("查看当前预览", () => { preview.Focus(); previewSection.BringIntoView(); return Task.CompletedTask; });
+        openPreview.HorizontalAlignment = HorizontalAlignment.Left;
+        panel.Children.Add(openPreview);
+        var profiles = Choice("要开启的本地防火墙配置", "Private", "Public", "Domain");
+        panel.Children.Add(Note("开启本地配置：选择专用、公用或域网络。"));
+        var profileBar = new WrapPanel { Margin = new(0, 2, 0, 0) }; profileBar.Children.Add(profiles);
+        profileBar.Children.Add(Action("预览开启防火墙", () => PreviewAsync(() => service.PreviewEnableProfileAsync(Selected(profiles), lifetime.Token))));
         panel.Children.Add(profileBar);
-        panel.Children.Add(Heading("应用规则"));
+        panel.Children.Add(Heading("应用规则 · 仅本工具创建的规则"));
+        panel.Children.Add(Note("先选应用，再选择方向、允许或阻止，以及适用网络。"));
         AutomationProperties.SetName(rulePath, "防火墙应用程序路径"); panel.Children.Add(rulePath);
-        var direction = Choice("规则方向", "Outbound", "Inbound"); var action = Choice("规则操作", "Block", "Allow"); var ruleProfile = Choice("规则配置", "Private", "Public", "Domain", "Any");
+        var direction = Choice("应用规则方向", "Outbound", "Inbound"); var action = Choice("应用规则操作", "Block", "Allow"); var ruleProfile = Choice("应用规则适用网络", "Private", "Public", "Domain", "Any");
+        foreach (var choice in new[] { profiles, direction, action, ruleProfile }) choice.SelectionChanged += (_, _) => OnFirewallInputChanged();
+        rulePath.TextChanged += (_, _) => OnFirewallInputChanged();
+        rules.SelectionChanged += (_, _) => OnFirewallInputChanged();
         var ruleBar = new WrapPanel { Margin = new(0, 8, 0, 0) };
         ruleBar.Children.Add(Action("选择应用", () => { var dialog = new OpenFileDialog { Title = "选择应用", Filter = "应用程序 (*.exe)|*.exe" }; if (dialog.ShowDialog(this) == true) rulePath.Text = dialog.FileName; return Task.CompletedTask; }));
         ruleBar.Children.Add(direction); ruleBar.Children.Add(action); ruleBar.Children.Add(ruleProfile);
-        ruleBar.Children.Add(Action("预览新增规则", async () => SetPlan(await service.PreviewAddRuleAsync(rulePath.Text, Selected(direction), Selected(action), Selected(ruleProfile), lifetime.Token))));
+        ruleBar.Children.Add(Action("预览新增规则", () => PreviewAsync(() => service.PreviewAddRuleAsync(rulePath.Text, Selected(direction), Selected(action), Selected(ruleProfile), lifetime.Token))));
         panel.Children.Add(ruleBar); panel.Children.Add(rules);
-        panel.Children.Add(Action("预览删除所选规则", async () => { if (rules.SelectedItem is not SecurityFirewallRule rule) throw new InvalidOperationException("请先选择本工具的应用规则。"); SetPlan(await service.PreviewRemoveRuleAsync(rule.Name, lifetime.Token)); }));
-        panel.Children.Add(Heading("变更预览")); panel.Children.Add(preview);
+        panel.Children.Add(Action("预览删除所选规则", () => PreviewAsync(() =>
+        {
+            if (rules.SelectedItem is not SecurityFirewallRule rule) throw new InvalidOperationException("请先选择本工具的应用规则。");
+            return service.PreviewRemoveRuleAsync(rule.Name, lifetime.Token);
+        })));
+        panel.Children.Add(previewSection); panel.Children.Add(previewState);
+        AutomationProperties.SetName(previewState, "防火墙预览状态");
+        AutomationProperties.SetLiveSetting(previewState, AutomationLiveSetting.Polite);
+        AutomationProperties.SetName(preview, "防火墙变更详情");
+        panel.Children.Add(preview);
         execute = Action("确认执行预览", async () =>
         {
             var plan = pendingPlan ?? throw new InvalidOperationException("请先生成变更预览。");
-            if (MessageBox.Show(this, plan.Summary, "执行防火墙变更", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-            var receipt = await service.ExecuteFirewallPlanAsync(plan); pendingPlan = null;
-            await RefreshAsync(); status.Text = receipt.Message;
+            if (!canChangeFirewall) throw new UnauthorizedAccessException("请使用管理员窗口重新预览。");
+            if (MessageBox.Show(this, plan.Summary, "执行防火墙变更", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            if (!ReferenceEquals(pendingPlan, plan) || DateTimeOffset.UtcNow >= plan.CreatedAt + SecurityCenterService.FirewallPreviewLifetime)
+            {
+                InvalidatePreview("预览已失效，请重新生成。未修改系统。");
+                return;
+            }
+            InvalidatePreview("已提交已确认的本地变更，等待系统核对。若未确认完成，请查看操作记录。");
+            await ShowFirewallResultAsync(await service.ExecuteFirewallPlanAsync(plan));
         }, primary: true); panel.Children.Add(execute);
-        panel.Children.Add(Heading("操作记录与回滚（最近 100 条）")); panel.Children.Add(firewallHistory);
+        panel.Children.Add(Heading("历史与回滚 · 最近 100 条")); panel.Children.Add(firewallHistory);
+        AutomationProperties.SetName(receiptDetails, "防火墙历史详情");
+        receiptDetails.Text = "选择一条记录查看原状态及执行结果。";
+        panel.Children.Add(receiptDetails);
         rollback = Action("回滚所选已执行记录", async () =>
         {
             if (firewallHistory.SelectedItem is not SecurityFirewallReceipt receipt) throw new InvalidOperationException("请先选择已执行记录。");
-            if (MessageBox.Show(this, "恢复这次操作之前的本地配置。若当前状态已变化将拒绝回滚。\n" + receipt.Plan.Summary + "\n目标：" + receipt.Plan.TargetName + "\n恢复为：" + receipt.Plan.ExpectedStateJson,
-                "回滚防火墙变更", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-            var result = await service.RollbackFirewallAsync(receipt); await RefreshAsync(); status.Text = result.Message;
+            if (!canChangeFirewall) throw new UnauthorizedAccessException("请在管理员窗口核对记录后回滚。");
+            if (MessageBox.Show(this, "恢复这次操作之前的本地配置。若当前状态已变化将拒绝回滚。\n" + receipt.Plan.Summary + "\n恢复为：" + receipt.Plan.ExpectedStateJson,
+                "回滚防火墙变更", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            InvalidatePreview("已提交回滚，请查看历史记录。");
+            await ShowFirewallResultAsync(await service.RollbackFirewallAsync(receipt));
         }); panel.Children.Add(rollback);
         panel.Children.Add(Action("打开 Windows 高级防火墙", () => OpenTool("firewall")));
         UpdateButtons(); return Scroll(panel);
@@ -177,12 +222,16 @@ public sealed class SecurityCenterWindow : Window
 
     private async Task RefreshAsync()
     {
+        if (pendingPlan is not null) InvalidatePreview("已刷新状态，请重新生成变更预览。");
         var snapshot = await service.ReadSnapshotAsync(lifetime.Token);
         var defender = snapshot.Defender;
         protection.Text = defender is null ? "Defender 状态未知；请查看查询错误。"
             : $"Defender：{defender.RunningMode}\n引擎服务：{Flag(defender.ServiceEnabled)}　病毒防护：{Flag(defender.AntivirusEnabled)}　实时保护：{Flag(defender.RealTimeProtectionEnabled)}\n病毒库：{(defender.SignatureVersion.Length == 0 ? "未知" : defender.SignatureVersion)}　更新：{(defender.SignatureUpdatedAt.Length == 0 ? "未知" : defender.SignatureUpdatedAt)}\n注册安全产品：{string.Join("、", snapshot.Products.Select(product => product.Name))}";
         queryErrors.Text = string.Join("\n", snapshot.Errors); queryErrors.SetResourceReference(TextBlock.ForegroundProperty, "ErrorInk");
         firewallProfiles.ItemsSource = snapshot.FirewallProfiles; rules.ItemsSource = snapshot.ManagedRules; detections.ItemsSource = snapshot.Detections;
+        effectiveState.Text = snapshot.FirewallProfiles.Length == 0
+            ? snapshot.Errors.FirstOrDefault(error => error.StartsWith("防火墙状态：", StringComparison.Ordinal)) ?? "未返回生效配置。不能据此判断防火墙是否开启。"
+            : $"读取时间：{snapshot.ObservedAt.ToLocalTime():HH:mm:ss} · Windows ActiveStore。预览只读取本地策略。";
         scanHistory.ItemsSource = await Task.Run(service.ReadScanHistory);
         firewallHistory.ItemsSource = await Task.Run(service.ReadFirewallHistory);
         status.Text = $"已读取系统状态 · {snapshot.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}" + (snapshot.Errors.Length == 0 ? "" : " · 部分查询失败");
@@ -205,7 +254,74 @@ public sealed class SecurityCenterWindow : Window
         finally { timer.Stop(); scanActive = false; cancelScan.IsEnabled = false; progress.IsIndeterminate = false; progress.Visibility = Visibility.Collapsed; }
     }
 
-    private void SetPlan(SecurityFirewallPlan plan) { pendingPlan = plan; preview.Text = plan.Summary; status.Text = "预览已生成，尚未修改系统。10 分钟内有效。"; UpdateButtons(); }
+    private async Task PreviewAsync(Func<Task<SecurityFirewallPlan>> read)
+    {
+        InvalidatePreview("正在读取所选本地策略。这个步骤不会修改系统。");
+        var revision = firewallInputRevision;
+        readingPreview = true;
+        try
+        {
+            var plan = await read();
+            if (revision != firewallInputRevision)
+            {
+                status.Text = "输入在读取期间已变化，未发布预览。";
+                return;
+            }
+            pendingPlan = plan;
+            preview.Text = plan.Summary;
+            var expires = plan.CreatedAt + SecurityCenterService.FirewallPreviewLifetime;
+            var timeLeft = expires - DateTimeOffset.UtcNow;
+            if (timeLeft <= TimeSpan.Zero)
+            {
+                InvalidatePreview("读取完成时预览已过期，请重新生成。未修改系统。");
+                return;
+            }
+            previewExpiry.Interval = timeLeft;
+            previewExpiry.Start();
+            previewState.Text = canChangeFirewall
+                ? $"尚未修改系统。预览有效至 {expires.ToLocalTime():HH:mm:ss}。"
+                : "尚未修改系统。此窗口仅供预览；执行需在管理员窗口重新预览。";
+            status.Text = "已生成只读预览，可选择「查看当前预览」核对对象与范围。";
+        }
+        catch
+        {
+            if (revision == firewallInputRevision) previewState.Text = "未生成预览，未修改系统。请核对所选目标和页面底部的错误。";
+            throw;
+        }
+        finally { readingPreview = false; }
+    }
+
+    private void OnFirewallInputChanged()
+    {
+        if (!readingPreview && pendingPlan is null) return;
+        const string message = "目标或选项已变化，旧预览已失效。请重新预览。";
+        InvalidatePreview(message);
+        status.Text = message;
+    }
+
+    private void InvalidatePreview(string message)
+    {
+        firewallInputRevision++;
+        previewExpiry.Stop();
+        pendingPlan = null;
+        preview.Clear();
+        previewState.Text = message;
+        UpdateButtons();
+    }
+
+    private async Task ShowFirewallResultAsync(SecurityFirewallReceipt receipt)
+    {
+        receiptDetails.Text = receipt.Message;
+        try { await RefreshAsync(); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            status.Text = $"{receipt.Message} 概览刷新未完成：{error.Message}";
+            return;
+        }
+        firewallHistory.SelectedItem = firewallHistory.Items.OfType<SecurityFirewallReceipt>().FirstOrDefault(item => item.Plan.Id == receipt.Plan.Id);
+        previewState.Text = "当前没有待执行的预览。操作详情与原状态见历史记录。";
+        status.Text = receipt.Message;
+    }
     private static string Flag(bool? value) => value.HasValue ? value.Value ? "开启" : "关闭" : "未知";
     private static string Selected(ComboBox choice) => (string)((ComboBoxItem)choice.SelectedItem).Tag;
     private static Task OpenTool(string tool) { SecurityCenterService.OpenSystemTool(tool); return Task.CompletedTask; }
@@ -230,8 +346,9 @@ public sealed class SecurityCenterWindow : Window
     private void UpdateButtons()
     {
         foreach (var button in actions) button.IsEnabled = !busy;
-        if (execute is not null) execute.IsEnabled = !busy && pendingPlan is not null;
-        if (rollback is not null) rollback.IsEnabled = !busy && firewallHistory.SelectedItem is SecurityFirewallReceipt { Phase: "Applied" or "RollingBack" };
+        if (openPreview is not null) openPreview.IsEnabled = !busy && pendingPlan is not null;
+        if (execute is not null) execute.IsEnabled = !busy && canChangeFirewall && pendingPlan is not null;
+        if (rollback is not null) rollback.IsEnabled = !busy && canChangeFirewall && firewallHistory.SelectedItem is SecurityFirewallReceipt { Phase: "Applied" or "RollingBack" };
     }
 
     private static StackPanel Page() => new() { Margin = new(0, 0, 8, 8) };
