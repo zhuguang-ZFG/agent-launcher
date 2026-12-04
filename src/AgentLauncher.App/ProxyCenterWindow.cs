@@ -224,7 +224,7 @@ internal sealed class ProxyCenterWindow : Window
         var source = new ComboBox { MinWidth = 300, MaxWidth = 800 };
         var directory = ClashMigrationService.FindVergeDirectory();
         if (directory is not null) source.ItemsSource = ClashMigrationService.FindVergeConfigs(directory);
-        panel.Children.Add(Note("从 Verge 迁移订阅、更新计划、节点选择与常见增强附件，并创建还原点。原配置不变；identity 脚本无需执行，其他 JavaScript 和服务/TUN 设置仍需单独处理。"));
+        panel.Children.Add(Note("从 Verge 迁移订阅、更新计划、节点选择与常见增强附件，并创建还原点。原配置不变；导入后若已修改本应用配置，还原会拒绝覆盖，归档保留。identity 脚本无需执行，其他 JavaScript 和服务/TUN 设置仍需单独处理。"));
         panel.Children.Add(Field("发现的 Verge 配置", source));
         panel.Children.Add(Row(Button("迁移全部 Verge 订阅与归档", async () =>
         {
@@ -238,7 +238,8 @@ internal sealed class ProxyCenterWindow : Window
             var item = ClashMigrationService.ImportWithCheckpoint("Verge · " + Path.GetFileNameWithoutExtension(path), path); ReloadProfiles(item.Id); status.Text = "已导入加密副本，原 Verge 配置未更改。"; await Task.CompletedTask;
         }), Button("还原导入前配置", async () =>
         {
-            await StopAsync(); ClashMigrationService.RestoreCheckpoint(); ReloadProfiles(); status.Text = "已还原导入前的本应用配置。";
+            ClashMigrationService.CheckRestoreCheckpoint();
+            await StopAsync(); ClashMigrationService.RestoreCheckpoint(); ReloadProfiles(); status.Text = "已还原导入前的本应用配置，迁移归档保留。";
         }), Button("保留导入并清除还原点", async () => { ClashMigrationService.DiscardCheckpoint(); status.Text = "已保留当前配置并清除还原点。"; await Task.CompletedTask; }),
         Button("迁移旧明文配置", async () => { ClashControllerService.MigrateLegacyProfiles(); ReloadProfiles(); await Task.CompletedTask; })));
         panel.Children.Add(Note("内核输出最多保留 128 KiB；链接和常见凭据字段会隐藏。支持普通 YAML / JSON；复杂 YAML 锚点和外部本地资源需先展开。"));

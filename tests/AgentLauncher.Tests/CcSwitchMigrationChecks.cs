@@ -120,16 +120,18 @@ internal static class CcSwitchMigrationChecks
         {
             using var plan = f.Service.Preview(f.Source.SourcePath); var receipt = f.Service.Apply(plan);
             var client = Path.Combine(f.Target, "managed-clients", "claude");
+            var target = Path.Combine(f.Target, "managed-clients", ".claude.json");
             using var mcp = f.Service.PreviewMcp(receipt.Id, "claude", client);
-            Require(!Directory.Exists(client), "MCP preview must not write client config");
+            Require(!File.Exists(target) && !Directory.Exists(client), "MCP preview must not write client config");
             mcp.Apply();
-            using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(client, ".claude.json")));
+            using var config = JsonDocument.Parse(File.ReadAllText(target));
+            Require(!File.Exists(Path.Combine(client, ".claude.json")), "MCP apply must not write inside Claude's config directory");
             var server = config.RootElement.GetProperty("mcpServers").GetProperty("demo-mcp");
             Require(server.GetProperty("env").GetProperty("MCP_SECRET").GetString() == "mcp-secret-value", "explicit client apply preserves required environment");
             Require(f.Store.Load().McpServers.Count == 0, "client apply never stores raw MCP environment in Hub state");
             Require(!mcp.Summary.Contains("mcp-secret-value", StringComparison.Ordinal), "MCP review contains no secret");
             f.Service.RestoreMcp(receipt.Id, "claude", client);
-            Require(!File.Exists(Path.Combine(client, ".claude.json")), "restore exact missing-file baseline after controlled MCP apply");
+            Require(!File.Exists(target), "restore exact missing-file baseline after controlled MCP apply");
         }));
         test("H2.8 CCS rejects tampered archive without changing Hub", () => WithFixture(f =>
         {

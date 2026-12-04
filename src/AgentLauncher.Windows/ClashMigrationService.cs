@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,6 +11,9 @@ public static class ClashMigrationService
     private const string CheckpointName = "clash-import-checkpoint.json";
     private const string ArchiveName = "clash-verge-migration-archive.json";
     private const string ArchiveMarker = "clash-import-checkpoint-owns-archive.json";
+    private const string TransactionName = "clash-import-transaction.json";
+    private sealed record ImportTransaction(int SchemaVersion, string Phase, string OriginalHash, string BeforeHash, string AfterHash);
+
     public static string? FindVergeDirectory()
     {
         var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "io.github.clash-verge-rev.clash-verge-rev");
@@ -29,18 +33,23 @@ public static class ClashMigrationService
         if (!File.Exists(effective)) throw new FileNotFoundException("未找到 Verge 生成的 clash-verge.yaml；config.yaml 仅含 GUI 基础设置，不是完整运行配置。", effective);
         return effective;
     }
-    public static IReadOnlyList<ClashVergeImportCandidate> ReadVergeCandidates(string directory)
+    public static IReadOnlyList<ClashVergeImportCandidate> ReadVergeCandidates(string directory) => ReadVergeCandidates(Path.GetFullPath(directory), null);
+
+    private static IReadOnlyList<ClashVergeImportCandidate> ReadVergeCandidates(string directory, IReadOnlyDictionary<string, string>? snapshot)
     {
-        var indexPath = Path.Combine(Path.GetFullPath(directory), "profiles.yaml");
-        if (new FileInfo(indexPath).Length > ClashProfileSecrets.MaxConfigBytes) throw new InvalidDataException("Verge 索引超过读取上限。");
-        var lines = File.ReadAllLines(indexPath, Encoding.UTF8);
-        var current = lines.FirstOrDefault(l => l.StartsWith("current:", StringComparison.Ordinal));
-        var currentId = current is null ? "" : Scalar(current[8..]);
+        using var reader = new StringReader(ReadSource(Path.Combine(directory, "profiles.yaml")));
+        var currentId = "";
+        var hasCurrent = false;
         var result = new List<ClashVergeImportCandidate>(); Dictionary<string, string>? entry = null;
         var entries = new List<(Dictionary<string, string> Fields, Dictionary<string, string> Selections)>();
         Dictionary<string, string>? selections = null; string? selectedGroup = null;
-        foreach (var line in lines)
+        while (reader.ReadLine() is { } line)
         {
+            if (!hasCurrent && line.StartsWith("current:", StringComparison.Ordinal))
+            {
+                currentId = Scalar(line[8..]);
+                hasCurrent = true;
+            }
             if (line.StartsWith("- uid:", StringComparison.Ordinal))
             {
                 entry = new(StringComparer.Ordinal) { ["uid"] = Scalar(line[6..]) }; selections = new(StringComparer.Ordinal); selectedGroup = null;
@@ -68,8 +77,7 @@ public static class ClashMigrationService
             {
                 var found = entries.FirstOrDefault(e => e.Fields.GetValueOrDefault("uid") == uid).Fields;
                 if (found is null) return "";
-                var source = ProfilePath(found); if (new FileInfo(source).Length > ClashProfileSecrets.MaxConfigBytes) throw new InvalidDataException("Verge 附件超过 2 MiB。");
-                return File.ReadAllText(source, Encoding.UTF8);
+                return ReadSource(ProfilePath(found));
             }
             var bundle = new ClashEnhancementBundle
             {
@@ -89,9 +97,22 @@ public static class ClashMigrationService
         string ProfilePath(Dictionary<string, string> fields)
         {
             if (!fields.TryGetValue("file", out var file) || file != Path.GetFileName(file) || Path.IsPathRooted(file)) throw new InvalidDataException("Verge 配置文件名越界。");
-            var path = Path.Combine(directory, "profiles", file); if (!File.Exists(path)) throw new FileNotFoundException("Verge 索引中的配置文件缺失。", path);
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Verge 配置不能是符号链接。");
+            var path = Path.Combine(directory, "profiles", file);
+            if (snapshot is null)
+            {
+                if (!File.Exists(path)) throw new FileNotFoundException("Verge 索引中的配置文件缺失。", path);
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Verge 配置不能是符号链接。");
+            }
+            else if (!snapshot.ContainsKey(path)) throw new FileNotFoundException("Verge 索引中的配置文件缺失。", path);
             return path;
+        }
+
+        string ReadSource(string path)
+        {
+            if (snapshot is not null && snapshot.TryGetValue(path, out var content)) return content;
+            if (snapshot is not null) throw new FileNotFoundException("Verge 索引或附件缺失。", path);
+            long remaining = ClashProfileSecrets.MaxConfigBytes;
+            return ReadSourceFile(path, ref remaining);
         }
     }
     private static string Scalar(string value)
@@ -104,64 +125,201 @@ public static class ClashMigrationService
     }
     public static ClashVergeImportSummary ImportVergeProfiles(string directory, string? dataRoot = null)
     {
-        var candidates = ReadVergeCandidates(directory); if (candidates.Count == 0) throw new InvalidDataException("未发现可导入的 remote/local 配置。");
-        var root = dataRoot ?? Store.Root; var checkpoint = Path.Combine(root, CheckpointName); var archive = Path.Combine(root, ArchiveName);
-        if (File.Exists(checkpoint) || File.Exists(archive)) throw new IOException("已有导入还原点或 Verge 迁移归档；请先核对现有迁移结果。");
-        var state = ClashControllerService.LoadState(root);
-        if (state.Profiles.Any(p => p.SubscriptionUrl.Length != 0 || p.LocalConfigPath.Length != 0)) throw new InvalidDataException("请先迁移应用已有的明文配置。");
-        var archiveFiles = new List<ClashVergeArchiveFile>();
-        var sourceFiles = new[] { Path.Combine(directory, "profiles.yaml"), Path.Combine(directory, "config.yaml"), Path.Combine(directory, "clash-verge.yaml"), Path.Combine(directory, "verge.yaml") }
-            .Where(File.Exists).Concat(Directory.EnumerateFiles(Path.Combine(directory, "profiles"))).ToArray();
-        if (sourceFiles.Length > 200 || sourceFiles.Sum(p => new FileInfo(p).Length) > 4 * 1024 * 1024) throw new InvalidDataException("Verge 迁移归档超过安全读取上限。");
-        foreach (var path in sourceFiles)
+        directory = Path.GetFullPath(directory);
+        var profiles = Path.Combine(directory, "profiles");
+        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0 || (File.GetAttributes(profiles) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Verge 配置目录不能是符号链接。");
+        var snapshot = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        long remaining = 4 * 1024 * 1024;
+        var files = new[] { "profiles.yaml", "config.yaml", "clash-verge.yaml", "verge.yaml" }
+            .Select(name => Path.Combine(directory, name)).Where(File.Exists).Concat(Directory.EnumerateFiles(profiles));
+        foreach (var path in files)
         {
-            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).Length > ClashProfileSecrets.MaxConfigBytes) throw new InvalidDataException("不支持链接文件或超过 2 MiB 的配置。");
-            archiveFiles.Add(new(Path.GetRelativePath(directory, path), ClashProfileSecrets.Protect(File.ReadAllText(path, Encoding.UTF8))));
+            if (snapshot.Count == 200) throw new InvalidDataException("Verge 迁移归档超过安全读取上限。");
+            snapshot.Add(path, ReadSourceFile(path, ref remaining));
         }
-        Directory.CreateDirectory(root); Store.Save(checkpoint, state);
-        try
+        var candidates = ReadVergeCandidates(directory, snapshot);
+        if (candidates.Count == 0) throw new InvalidDataException("未发现可导入的 remote/local 配置。");
+        var entries = new List<ClashProfileEntry>(candidates.Count);
+        Guid? active = null;
+        foreach (var candidate in candidates)
         {
-            Store.Save(archive, archiveFiles);
-            Store.Save(Path.Combine(root, ArchiveMarker), new { OwnsArchive = true });
+            var entry = ClashControllerService.CreateLocalProfile(candidate.Name, snapshot[candidate.ConfigPath]);
+            entry.EncryptedSubscriptionUrl = candidate.EncryptedSubscriptionUrl;
+            entry.EncryptedEnhancements = candidate.EncryptedEnhancements;
+            entry.AutoUpdate = candidate.AutoUpdate;
+            entry.UpdateIntervalMinutes = candidate.UpdateIntervalMinutes;
+            entry.SelectedNodes = candidate.SelectedNodes;
+            entry.LastRefreshAttemptUtc = DateTimeOffset.UtcNow;
+            entries.Add(entry);
+            if (candidate.IsCurrent) active = entry.Id;
+        }
+        var archive = snapshot.Select(file => new ClashVergeArchiveFile(Path.GetRelativePath(directory, file.Key), ClashProfileSecrets.Protect(file.Value))).ToArray();
+        return WithStateLock(dataRoot, root =>
+        {
+            var state = LoadImportState(root);
             ClashGeoDataAssets.CopyAvailable(directory, Path.Combine(root, "clash-assets"));
-            Guid? active = null;
-            foreach (var candidate in candidates)
+            var archivePath = Path.Combine(root, ArchiveName);
+            PreservePreviousArchive(root, archivePath);
+            Store.Save(archivePath, archive);
+            PublishImport(root, state, () =>
             {
-                var imported = ClashControllerService.ImportLocalProfile(candidate.Name, candidate.ConfigPath, root);
-                var importedState = ClashControllerService.LoadState(root);
-                var saved = importedState.Profiles.Single(p => p.Id == imported.Id);
-                saved.EncryptedSubscriptionUrl = candidate.EncryptedSubscriptionUrl; saved.EncryptedEnhancements = candidate.EncryptedEnhancements;
-                saved.AutoUpdate = candidate.AutoUpdate; saved.UpdateIntervalMinutes = candidate.UpdateIntervalMinutes; saved.SelectedNodes = candidate.SelectedNodes;
-                saved.LastRefreshAttemptUtc = DateTimeOffset.UtcNow;
-                ClashControllerService.SaveState(importedState, root); if (candidate.IsCurrent) active = imported.Id;
-            }
-            if (active is not null) ClashControllerService.SetActiveProfile(active.Value, root);
-            return new(candidates.Count, archiveFiles.Count, active);
-        }
-        catch { ClashControllerService.SaveState(state, root); File.Delete(archive); File.Delete(archive + ".bak"); DiscardCheckpoint(root); throw; }
+                foreach (var entry in entries) ClashControllerService.AddProfile(state, entry);
+                if (active is Guid id) ClashControllerService.SelectActiveProfile(state, id);
+            });
+            return new ClashVergeImportSummary(entries.Count, archive.Length, active);
+        });
     }
+
     public static ClashProfileEntry ImportWithCheckpoint(string name, string path, string? dataRoot = null)
     {
-        var state = ClashControllerService.LoadState(dataRoot);
-        if (state.Profiles.Any(p => p.SubscriptionUrl.Length != 0 || p.LocalConfigPath.Length != 0)) throw new InvalidDataException("请先迁移应用已有的明文配置。");
-        var checkpoint = Path.Combine(dataRoot ?? Store.Root, CheckpointName);
-        if (File.Exists(checkpoint)) throw new IOException("已有导入还原点，请先保留当前导入或还原，然后创建下一次还原点。");
-        Directory.CreateDirectory(dataRoot ?? Store.Root);
+        long remaining = ClashProfileSecrets.MaxConfigBytes;
+        var entry = ClashControllerService.CreateLocalProfile(name, ReadSourceFile(path, ref remaining));
+        return WithStateLock(dataRoot, root =>
+        {
+            var state = LoadImportState(root);
+            PublishImport(root, state, () => ClashControllerService.AddProfile(state, entry));
+            return entry;
+        });
+    }
+
+    public static void CheckRestoreCheckpoint(string? dataRoot = null) => WithStateLock(dataRoot, root =>
+    {
+        _ = ReadRestorePlan(root, out _);
+        return true;
+    });
+
+    public static void RestoreCheckpoint(string? dataRoot = null) => WithStateLock(dataRoot, root =>
+    {
+        var transaction = ReadRestorePlan(root, out var restorePending);
+        var path = Path.Combine(root, TransactionName);
+        if (transaction.Phase != "Restored")
+        {
+            if (restorePending)
+            {
+                var checkpoint = Path.Combine(root, CheckpointName);
+                using var stream = OpenRecord(checkpoint);
+                if (Fingerprint(stream) != transaction.BeforeHash) throw new InvalidDataException("导入还原点已变化；当前配置保留。");
+                stream.Position = 0;
+                var before = JsonSerializer.Deserialize<ClashStoreState>(stream, Store.Json) ?? throw new InvalidDataException("导入还原点无效；当前配置保留。");
+                if (transaction.Phase != "Restoring") Store.Save(path, transaction with { Phase = "Restoring" });
+                ClashControllerService.SaveState(before, root);
+            }
+            Store.Save(path, transaction with { Phase = "Restored" });
+        }
+        ClearCheckpoint(root);
+        return true;
+    });
+
+    public static void DiscardCheckpoint(string? dataRoot = null) => WithStateLock(dataRoot, root =>
+    {
+        ClearCheckpoint(root);
+        return true;
+    });
+
+    private static ClashStoreState LoadImportState(string root)
+    {
+        if (File.Exists(Path.Combine(root, CheckpointName)) || File.Exists(Path.Combine(root, TransactionName)))
+            throw new IOException("已有导入还原点，请先保留当前导入或还原，然后创建下一次还原点。");
+        var state = ClashControllerService.LoadState(root);
+        if (state.Profiles.Any(p => p.SubscriptionUrl.Length != 0 || p.LocalConfigPath.Length != 0))
+            throw new InvalidDataException("请先迁移应用已有的明文配置。");
+        return state;
+    }
+
+    private static void PublishImport(string root, ClashStoreState state, Action apply)
+    {
+        var checkpoint = Path.Combine(root, CheckpointName);
+        var path = Path.Combine(root, TransactionName);
+        var original = Fingerprint(ClashControllerService.GetStorePath(root));
         Store.Save(checkpoint, state);
-        return ClashControllerService.ImportLocalProfile(name, path, dataRoot);
+        apply();
+        var transaction = new ImportTransaction(1, "Prepared", original, Fingerprint(checkpoint),
+            Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(state, Store.Json))));
+        Store.Save(path, transaction);
+        ClashControllerService.SaveState(state, root);
+        Store.Save(path, transaction with { Phase = "Applied" });
     }
-    public static void RestoreCheckpoint(string? dataRoot = null)
+
+    private static ImportTransaction ReadRestorePlan(string root, out bool restorePending)
     {
-        var path = Path.Combine(dataRoot ?? Store.Root, CheckpointName);
-        var state = Store.Read<ClashStoreState>(path) ?? throw new FileNotFoundException("没有可用的导入还原点。");
-        ClashControllerService.SaveState(state, dataRoot);
-        if (File.Exists(Path.Combine(dataRoot ?? Store.Root, ArchiveMarker)))
-        { File.Delete(Path.Combine(dataRoot ?? Store.Root, ArchiveName)); File.Delete(Path.Combine(dataRoot ?? Store.Root, ArchiveName) + ".bak"); }
-        DiscardCheckpoint(dataRoot);
+        var checkpoint = Path.Combine(root, CheckpointName);
+        var transaction = Store.Read<ImportTransaction>(Path.Combine(root, TransactionName));
+        if (transaction is null)
+        {
+            if (File.Exists(checkpoint)) throw new InvalidDataException("还原点缺少可核对的导入结果；当前配置保留，可选择清除旧还原点。");
+            throw new FileNotFoundException("没有可用的导入还原点。");
+        }
+        if (transaction.SchemaVersion != 1) throw new InvalidDataException("无法识别导入还原记录；当前配置保留。");
+        restorePending = false;
+        if (transaction.Phase == "Restored") return transaction;
+        if (transaction.Phase is not ("Prepared" or "Applied" or "Restoring") || transaction.BeforeHash == "missing" || transaction.BeforeHash != Fingerprint(checkpoint))
+            throw new InvalidDataException("导入还原点无法核对；当前配置保留。");
+        var current = Fingerprint(ClashControllerService.GetStorePath(root));
+        if ((transaction.Phase == "Prepared" && current == transaction.OriginalHash) || (transaction.Phase == "Restoring" && current == transaction.BeforeHash))
+            return transaction;
+        if (current == "missing" || current != transaction.AfterHash)
+            throw new IOException("代理配置在导入后已变化，未覆盖后来更改；可选择保留当前配置并清除还原点。");
+        restorePending = true;
+        return transaction;
     }
-    public static void DiscardCheckpoint(string? dataRoot = null)
+
+    private static T WithStateLock<T>(string? dataRoot, Func<string, T> action)
     {
-        var path = Path.Combine(dataRoot ?? Store.Root, CheckpointName); File.Delete(path); File.Delete(path + ".bak");
-        var marker = Path.Combine(dataRoot ?? Store.Root, ArchiveMarker); File.Delete(marker); File.Delete(marker + ".bak");
+        var path = ClashControllerService.GetStorePath(dataRoot);
+        return Store.WithFileLock(path, () => action(Path.GetDirectoryName(path)!));
+    }
+
+    private static string Fingerprint(string path)
+    {
+        try
+        {
+            using var stream = OpenRecord(path);
+            return Fingerprint(stream);
+        }
+        catch (FileNotFoundException) { return "missing"; }
+        catch (DirectoryNotFoundException) { return "missing"; }
+    }
+
+    private static FileStream OpenRecord(string path) => File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+
+    private static string Fingerprint(FileStream stream)
+    {
+        if (stream.Length > 8 * 1024 * 1024) throw new InvalidDataException("代理记录超出读取上限。");
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    private static string ReadSourceFile(string path, ref long remaining)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException("Verge 配置不能是符号链接。");
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length > ClashProfileSecrets.MaxConfigBytes || stream.Length > remaining) throw new InvalidDataException("Verge 配置超过安全读取上限。");
+        remaining -= stream.Length;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    private static void PreservePreviousArchive(string root, string archive)
+    {
+        var backup = archive + ".bak";
+        if (!File.Exists(archive) && !File.Exists(backup)) return;
+        var history = Path.Combine(root, "clash-verge-archives", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(history);
+        var retained = Path.Combine(history, ArchiveName);
+        if (File.Exists(archive)) File.Move(archive, retained);
+        if (File.Exists(backup)) File.Move(backup, retained + ".bak");
+    }
+
+    private static void ClearCheckpoint(string root)
+    {
+        Delete(CheckpointName);
+        Delete(ArchiveMarker);
+        Delete(TransactionName);
+        void Delete(string name)
+        {
+            var path = Path.Combine(root, name);
+            File.Delete(path + ".bak");
+            File.Delete(path);
+        }
     }
 }

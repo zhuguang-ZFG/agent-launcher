@@ -16,6 +16,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
     internal string ClientConfigurationRoot { get; }
     internal GatewayUsageLedgerStore UsageLedger { get; }
     internal ApiHubAdminStore AdminStore { get; }
+    internal ApiHubManagedClientCredentials ClientCredentials { get; }
     private readonly string sessionRoot;
     internal event Action<HubAutoCheckInBatchResult>? SummaryUpdated;
     private readonly SemaphoreSlim saveLock = new(1, 1);
@@ -37,6 +38,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
         sessionRoot = System.IO.Path.GetFullPath(root);
         UsageLedger = new(sessionRoot);
         AdminStore = new(sessionRoot);
+        ClientCredentials = new(sessionRoot);
         ClientConfigurationRoot = System.IO.Path.Combine(System.IO.Path.GetFullPath(root), "client-config-transactions");
         State = Store.Load();
         Browser = browser ?? new(Store.ProfilesDirectory);
@@ -137,7 +139,7 @@ internal sealed class ApiHubSession : IAsyncDisposable
     internal ApiHubEcosystemManager EcosystemManager(string claudeDir, string codexHome) =>
         new(System.IO.Path.Combine(ClientConfigurationRoot, "ecosystem"), claudeDir, codexHome);
 
-    internal HubClientConnection ResolveClientConnection(HubClientProfile profile)
+    internal HubClientConnection ResolveClientConnection(HubClientProfile profile, Func<Guid, string, string, string>? resolveLocalKey = null)
     {
         profile.Validate();
         HubClientConnection connection;
@@ -146,7 +148,9 @@ internal sealed class ApiHubSession : IAsyncDisposable
             if (!IsRunning) throw new InvalidOperationException("请先启动本机聚合，再应用此客户端配置。");
             if (!State.LocalGateway.Upstreams.Any(upstream => upstream.Enabled && upstream.Protocol is "anthropic" or "openai" && upstream.Models.ContainsKey(profile.Model)))
                 throw new InvalidOperationException("本机聚合没有此模型的已启用 Anthropic 或 OpenAI 上游，请先添加对应模型映射。count_tokens 仅支持原生 Anthropic 上游。");
-            connection = new() { BaseUrl = $"http://127.0.0.1:{State.LocalGateway.Port}", ApiKey = Store.Unprotect(State.LocalGateway.EncryptedAccessKey), Model = profile.Model, AuthMode = profile.AuthMode };
+            var key = resolveLocalKey is null ? ClientCredentials.Resolve(profile.Id, profile.Name, profile.Model, State.LocalGateway)
+                : resolveLocalKey(profile.Id, profile.Name, profile.Model);
+            connection = new() { BaseUrl = $"http://127.0.0.1:{State.LocalGateway.Port}", ApiKey = key, Model = profile.Model, AuthMode = profile.AuthMode };
         }
         else connection = new() { BaseUrl = profile.BaseUrl, ApiKey = Store.Unprotect(profile.EncryptedApiKey), Model = profile.Model, AuthMode = profile.AuthMode };
         connection.Validate(); return connection;

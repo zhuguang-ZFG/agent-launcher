@@ -313,25 +313,17 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
                         .Select(x => x.Route)
                         .ToList();
                 }
-                else if (current.RoutingStrategy == HubRoutingStrategy.Weighted && healthyRoutes.Count > 1)
-                {
-                    var snapshots = healthyRoutes
-                        .Select((r, idx) => (Route: r, Index: idx, Health: r.Health.Snapshot(now)))
-                        .ToList();
-                    var minFailures = snapshots.Min(x => x.Health.ConsecutiveFailures);
-                    var candidates = snapshots.Where(x => x.Health.ConsecutiveFailures == minFailures).ToList();
-                    var winner = candidates.Count == 1
-                        ? candidates[0].Route
-                        : current.SelectWeightedRoute(candidates);
-                    healthyRoutes = [winner, .. snapshots.Where(x => !ReferenceEquals(x.Route, winner)).Select(x => x.Route)];
-                }
 
                 // Never automatically replay a submitted request to another upstream after SendAsync begins.
                 var route = healthyRoutes[0];
-                if (current.RoutingStrategy == HubRoutingStrategy.Weighted && healthyRoutes.Count > 1)
+                if (current.RoutingStrategy == HubRoutingStrategy.Weighted && authorizedRoutes.Count > 1)
                 {
-                    var selectedId = current.Weighted.Select(protocol + ":" + resolved.ModelAlias, healthyRoutes.Select(item => (item.Health.UpstreamId, item.Weight)).ToArray());
-                    route = healthyRoutes.Single(item => item.Health.UpstreamId == selectedId);
+                    var snapshots = healthyRoutes.Select(item => (Route: item, Failures: item.Health.Snapshot(now).ConsecutiveFailures)).ToArray();
+                    var minFailures = snapshots.Min(item => item.Failures);
+                    var candidates = snapshots.Where(item => item.Failures == minFailures).Select(item => item.Route).ToArray();
+                    var scope = $"{request.Principal?.TokenId}:{protocol}:{resolved.ModelAlias}";
+                    var selectedId = current.Weighted.Select(scope, candidates.Select(item => (item.Health.UpstreamId, item.Weight)).ToArray());
+                    route = candidates.Single(item => item.Health.UpstreamId == selectedId);
                 }
                 {
                     var isCrossProtocolAnthropicToOpenAi = request.IsAnthropic && request.Endpoint == "/v1/messages" && route.Protocol == "openai";
@@ -1063,8 +1055,6 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
         public volatile bool AccountingFailed;
         public HubRoutingStrategy RoutingStrategy { get; }
         public GatewayBudgetPolicy? BudgetPolicy { get; }
-        private readonly object weightSync = new();
-        private readonly Dictionary<Guid, int> currentWeights = new();
         public byte[] Models { get; }
         public TcpListener Listener { get; }
         public CancellationTokenSource Stopping { get; }
@@ -1111,43 +1101,10 @@ public sealed class ApiHubLocalGateway : IAsyncDisposable
             return Health.Select(item => item.Snapshot(now)).ToArray();
         }
 
-        public Route SelectWeightedRoute(List<(Route Route, int Index, HubUpstreamHealth Health)> candidates)
-        {
-            lock (weightSync)
-            {
-                var totalWeight = 0;
-                (Route Route, int Index, HubUpstreamHealth Health, int CurrentWeight)? best = null;
-                foreach (var candidate in candidates)
-                {
-                    totalWeight += candidate.Route.Weight;
-                    var id = candidate.Route.Health.UpstreamId;
-                    var updated = (currentWeights.TryGetValue(id, out var existing) ? existing : 0) + candidate.Route.Weight;
-                    currentWeights[id] = updated;
-                    if (best is null || IsBetterWeightedCandidate(updated, candidate.Health.LastLatencyMs, candidate.Index, best.Value))
-                        best = (candidate.Route, candidate.Index, candidate.Health, updated);
-                }
-                var winner = best!.Value;
-                currentWeights[winner.Route.Health.UpstreamId] = winner.CurrentWeight - totalWeight;
-                return winner.Route;
-            }
-        }
-
-        private static bool IsBetterWeightedCandidate(int currentWeight, long latency, int index, (Route Route, int Index, HubUpstreamHealth Health, int CurrentWeight) best)
-        {
-            if (currentWeight != best.CurrentWeight) return currentWeight > best.CurrentWeight;
-            var candLatencyOrder = latency > 0 ? 0 : 1;
-            var bestLatencyOrder = best.Health.LastLatencyMs > 0 ? 0 : 1;
-            if (candLatencyOrder != bestLatencyOrder) return candLatencyOrder < bestLatencyOrder;
-            var candLatency = latency > 0 ? latency : long.MaxValue;
-            var bestLatency = best.Health.LastLatencyMs > 0 ? best.Health.LastLatencyMs : long.MaxValue;
-            if (candLatency != bestLatency) return candLatency < bestLatency;
-            return index < best.Index;
-        }
-
         public void ResetHealth()
         {
             foreach (var item in Health) item.Reset();
-            lock (weightSync) currentWeights.Clear();
+            Weighted.Reset();
         }
 
         public void Dispose()

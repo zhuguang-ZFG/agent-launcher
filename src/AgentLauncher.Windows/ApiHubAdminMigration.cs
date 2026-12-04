@@ -15,21 +15,93 @@ public static partial class ApiHubAdminMigration
 {
     private static readonly string[] ExcludedHistoryTables = ["logs", "quota_data", "perf_metrics", "system_tasks", "sqlite_sequence"];
 
+    public sealed class ImportPreview
+    {
+        internal string Source { get; }
+        internal decimal QuotaPerUnit { get; }
+        internal string Digest { get; }
+        public int Channels { get; }
+        public int EnabledChannels { get; }
+        public IReadOnlyDictionary<long, int> ChannelTypes { get; }
+        public int Users { get; }
+        public int Tokens { get; }
+        public int Options { get; }
+        public int Abilities { get; }
+
+        internal ImportPreview(string source, decimal quotaPerUnit, Dictionary<string, JsonElement[]> tables)
+        {
+            Source = source; QuotaPerUnit = quotaPerUnit; Digest = SourceDigest(tables);
+            var channels = tables["channels"];
+            Channels = channels.Length;
+            EnabledChannels = channels.Count(row => Number(row, "status") == 1);
+            ChannelTypes = channels.GroupBy(row => Number(row, "type")).ToDictionary(group => group.Key, group => group.Count());
+            Users = tables["users"].Length;
+            Tokens = tables["tokens"].Length;
+            Options = tables["options"].Length;
+            Abilities = tables["abilities"].Length;
+        }
+    }
+
+    public static ImportPreview Preview(string sourceDatabase, decimal quotaPerUnit)
+    {
+        RequireQuota(quotaPerUnit);
+        var source = Path.GetFullPath(sourceDatabase);
+        return new(source, quotaPerUnit, ReadSource(source));
+    }
+
+    public static ApiHubAdminMigrationReport Apply(ImportPreview preview, string targetRoot) =>
+        WithTargetLocks(targetRoot, () => ImportCore(preview.Source, targetRoot, preview.QuotaPerUnit, preview.Digest));
+
+    public static ApiHubAdminMigrationReport ResumeImport(string sourceDatabase, string targetRoot) => WithTargetLocks(targetRoot, () =>
+    {
+        targetRoot = Path.GetFullPath(targetRoot);
+        var pendingPath = Path.Combine(targetRoot, "new-api-migration.pending.json");
+        RejectPendingDirectory(pendingPath);
+        if (!File.Exists(pendingPath)) throw new InvalidOperationException("当前工作区没有待继续的 New API 导入。");
+        return ResumeFrozen(targetRoot, Path.GetFullPath(sourceDatabase), importOnly: true);
+    });
+
+    private static Dictionary<string, JsonElement[]> ReadSource(string sourceDatabase)
+    {
+        var tables = WindowsSqlite.ReadConfigurationTables(sourceDatabase, ExcludedHistoryTables);
+        foreach (var required in new[] { "channels", "tokens", "users", "options", "abilities" })
+            if (!tables.ContainsKey(required)) throw new InvalidDataException("原配置缺少必需数据表：" + required);
+        return tables;
+    }
+
+    private static string SourceDigest(Dictionary<string, JsonElement[]> tables)
+    {
+        using var hash = SHA256.Create();
+        using var writer = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        JsonSerializer.Serialize(writer, tables, Store.Json);
+        writer.FlushFinalBlock();
+        return Convert.ToHexString(hash.Hash!);
+    }
+
+    private static void RequireQuota(decimal quotaPerUnit)
+    {
+        if (quotaPerUnit <= 0) throw new InvalidDataException("必须提供从原服务只读状态接口核实的额度换算单位。");
+    }
+
     // The caller stops the gateway and serializes this operation with session saves.
     public static ApiHubAdminMigrationReport Import(string sourceDatabase, string targetRoot, decimal quotaPerUnit) =>
         WithTargetLocks(targetRoot, () => ImportCore(sourceDatabase, targetRoot, quotaPerUnit));
-    private static ApiHubAdminMigrationReport ImportCore(string sourceDatabase, string targetRoot, decimal quotaPerUnit)
+    private static ApiHubAdminMigrationReport ImportCore(string sourceDatabase, string targetRoot, decimal quotaPerUnit, string? previewDigest = null)
     {
-        if (quotaPerUnit <= 0) throw new InvalidDataException("必须提供从原服务只读状态接口核实的额度换算单位。");
+        RequireQuota(quotaPerUnit);
         sourceDatabase = Path.GetFullPath(sourceDatabase); targetRoot = Path.GetFullPath(targetRoot);
         if (targetRoot.Equals(Path.GetDirectoryName(sourceDatabase), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("迁移目录不能覆盖原数据库目录。");
         var pendingPath = Path.Combine(targetRoot, "new-api-migration.pending.json");
-        if (File.Exists(pendingPath)) return ResumeFrozen(targetRoot, sourceDatabase);
+        if (File.Exists(pendingPath))
+        {
+            if (previewDigest is not null) throw new InvalidDataException("已有中断的迁移，请先继续该导入或恢复事务。");
+            return ResumeFrozen(targetRoot, sourceDatabase);
+        }
         RejectPendingDirectory(pendingPath);
-        var tables = WindowsSqlite.ReadConfigurationTables(sourceDatabase, ExcludedHistoryTables);
-        foreach (var required in new[] { "channels", "tokens", "users", "options", "abilities" })
-            if (!tables.ContainsKey(required)) throw new InvalidDataException("原配置缺少必需数据表：" + required);
+        var tables = ReadSource(sourceDatabase);
+        if (previewDigest is not null && SourceDigest(tables) != previewDigest)
+            throw new InvalidDataException("原数据库配置在预览后已变化，未导入；请重新预览。");
         var store = new ApiHubStore(targetRoot); var state = store.Load();
         var archive = SaveArchive(store, targetRoot, new { SchemaVersion = 1, Source = sourceDatabase, At = DateTimeOffset.UtcNow,
             QuotaPerUnit = quotaPerUnit, ExcludedHistoryTables, Tables = tables });

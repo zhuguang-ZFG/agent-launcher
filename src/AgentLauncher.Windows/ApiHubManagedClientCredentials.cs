@@ -11,7 +11,13 @@ public sealed class ApiHubManagedClientCredentials
     private readonly ApiHubAdminStore admin;
     public ApiHubManagedClientCredentials(string root)
     { this.root = Path.GetFullPath(root); hub = new(root); admin = new(root); }
-    public string Resolve(Guid profileId, string name, string model, HubLocalGatewaySettings settings)
+    public string Resolve(Guid profileId, string name, string model, HubLocalGatewaySettings settings) =>
+        ResolveCore(profileId, name, model, settings, issueIfMissing: true)!;
+
+    public string? ReadExisting(Guid profileId, string model, HubLocalGatewaySettings settings) =>
+        ResolveCore(profileId, "", model, settings, issueIfMissing: false);
+
+    private string? ResolveCore(Guid profileId, string name, string model, HubLocalGatewaySettings settings, bool issueIfMissing)
     {
         if (admin.IsMigrationPending) throw new InvalidOperationException("配置迁移未完成，暂不能写入客户端凭据。");
         if (admin.LegacyAccessKeyEnabled) return hub.Unprotect(settings.EncryptedAccessKey);
@@ -37,6 +43,7 @@ public sealed class ApiHubManagedClientCredentials
                     throw new InvalidDataException("已保存的客户端令牌权限不匹配。");
                 return key;
             }
+            if (!issueIfMissing) return null;
             const string username = "托管 CCS 客户端";
             var user = admin.Snapshot().Users.FirstOrDefault(item => item.Name == username && item.Role == ApiHubAdminRole.User && item.Enabled && item.MigrationMaximumUsd is null)
                 ?? admin.CreateUser(new(username));

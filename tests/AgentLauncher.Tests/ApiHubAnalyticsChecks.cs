@@ -46,7 +46,7 @@ internal static class ApiHubAnalyticsChecks
 
         test("A02 routing strategies Sequential, LeastLatency, and Weighted", () =>
         {
-            var u1 = new HubUpstream { Id = Guid.NewGuid(), Name = "slow-healthy", BaseUrl = "https://a.example.invalid", EncryptedApiKey = "k", Enabled = true, Weight = 3, Models = new() { ["m"] = "m" } };
+            var u1 = new HubUpstream { Id = Guid.NewGuid(), Name = "slow-healthy", BaseUrl = "https://a.example.invalid", EncryptedApiKey = "k", Enabled = true, Models = new() { ["m"] = "m" } };
             var u2 = new HubUpstream { Id = Guid.NewGuid(), Name = "fast-healthy", BaseUrl = "https://b.example.invalid", EncryptedApiKey = "k", Enabled = true, Models = new() { ["m"] = "m" } };
             var u3 = new HubUpstream { Id = Guid.NewGuid(), Name = "cooldown", BaseUrl = "https://c.example.invalid", EncryptedApiKey = "k", Enabled = true, Models = new() { ["m"] = "m" } };
             var u4 = new HubUpstream { Id = Guid.NewGuid(), Name = "disabled", BaseUrl = "https://d.example.invalid", EncryptedApiKey = "k", Enabled = false, Models = new() { ["m"] = "m" } };

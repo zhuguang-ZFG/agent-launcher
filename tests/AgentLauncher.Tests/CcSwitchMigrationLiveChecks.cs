@@ -66,7 +66,7 @@ internal static class CcSwitchMigrationLiveChecks
                 var servers = CcSwitchMigrationMapper.McpServers(archive.Source, client);
                 if (servers.Length == 0) { observations.Add(new { Check = client + " MCP", Status = "源未启用此客户端，无应用动作" }); continue; }
                 var directory = Path.Combine(verificationRoot, client); Directory.CreateDirectory(directory);
-                var path = Path.Combine(directory, client == "claude" ? ".claude.json" : "config.toml");
+                var path = client == "claude" ? Path.Combine(verificationRoot, ".claude.json") : Path.Combine(directory, "config.toml");
                 var baseline = Encoding.UTF8.GetBytes(client == "claude" ? "{\"verificationMarker\":\"original\"}\n" : "model = \"verification-original\"\n");
                 await File.WriteAllBytesAsync(path, baseline);
                 using var preview = service.PreviewMcp(receipt.Id, client, directory);

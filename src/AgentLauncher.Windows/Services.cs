@@ -53,7 +53,7 @@ public static class Store
         catch(FileNotFoundException){return default(T);}
         catch(DirectoryNotFoundException){return default(T);}
     });
-    private static T WithFileLock<T>(string path,Func<T> operation)
+    internal static T WithFileLock<T>(string path,Func<T> operation)
     {
         var key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
         using var mutex=new Mutex(false,@"Local\AgentLauncher-file-"+key);bool owned;

@@ -173,7 +173,19 @@ public static class ClashControllerService
             throw new FileNotFoundException("指定的本地配置文件不存在。", sourceFilePath);
 
         if (new FileInfo(sourceFilePath).Length > ClashProfileSecrets.MaxConfigBytes) throw new InvalidDataException("代理配置超过 2 MiB。");
-        var content = File.ReadAllText(sourceFilePath, Encoding.UTF8);
+        var entry = CreateLocalProfile(name, File.ReadAllText(sourceFilePath, Encoding.UTF8));
+        return Store.WithFileLock(GetStorePath(dataDir), () =>
+        {
+            var state = LoadState(dataDir);
+            AddProfile(state, entry);
+            SaveState(state, dataDir);
+            return entry;
+        });
+    }
+
+    internal static ClashProfileEntry CreateLocalProfile(string name, string content)
+    {
+        if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("配置名称不能为空。", nameof(name));
         var nodeCount = 0;
         try
         {
@@ -184,33 +196,36 @@ public static class ClashControllerService
             nodeCount = 0;
         }
 
-        var id = Guid.NewGuid();
-
-
-        var entry = new ClashProfileEntry
+        return new ClashProfileEntry
         {
-            Id = id,
+            Id = Guid.NewGuid(),
             Name = name.Trim(),
             EncryptedConfig = ClashProfileSecrets.Protect(content),
             NodeCount = nodeCount,
-            UpdatedAtUtc = DateTimeOffset.UtcNow,
-            IsActive = false
+            UpdatedAtUtc = DateTimeOffset.UtcNow
         };
+    }
 
-        var state = LoadState(dataDir);
+    internal static void AddProfile(ClashStoreState state, ClashProfileEntry entry)
+    {
         if (state.Profiles.Count == 0 || state.ActiveProfileId is null)
         {
             entry.IsActive = true;
             state.ActiveProfileId = entry.Id;
         }
         state.Profiles.Add(entry);
-        SaveState(state, dataDir);
-        return entry;
     }
 
-    public static ClashStoreState SetActiveProfile(Guid profileId, string? dataDir = null)
+    public static ClashStoreState SetActiveProfile(Guid profileId, string? dataDir = null) => Store.WithFileLock(GetStorePath(dataDir), () =>
     {
         var state = LoadState(dataDir);
+        SelectActiveProfile(state, profileId);
+        SaveState(state, dataDir);
+        return state;
+    });
+
+    internal static void SelectActiveProfile(ClashStoreState state, Guid profileId)
+    {
         var found = false;
         foreach (var profile in state.Profiles)
         {
@@ -229,8 +244,6 @@ public static class ClashControllerService
             throw new InvalidOperationException("未找到指定的订阅配置。");
 
         state.ActiveProfileId = profileId;
-        SaveState(state, dataDir);
-        return state;
     }
 
     public static async Task<ClashProfileEntry> RefreshSubscriptionAsync(
@@ -551,7 +564,7 @@ public static class ClashControllerService
     private static string GetDataRoot(string? dataDir)
         => string.IsNullOrWhiteSpace(dataDir) ? Store.Root : Path.GetFullPath(dataDir);
 
-    private static string GetStorePath(string? dataDir)
+    internal static string GetStorePath(string? dataDir)
         => Path.Combine(GetDataRoot(dataDir), StoreFileName);
 
     [DllImport("wininet.dll", SetLastError = true)]

@@ -16,8 +16,7 @@ public sealed class HubWeightedRouteSelector
                 if (schedules.Count >= 4096) schedules.Clear();
                 scores = []; schedules.Add(scope, scores);
             }
-            var ids = candidates.Select(item => item.Id).ToHashSet();
-            foreach (var stale in scores.Keys.Where(id => !ids.Contains(id)).ToArray()) scores.Remove(stale);
+            if (scores.Count != candidates.Count || candidates.Any(item => !scores.ContainsKey(item.Id))) scores.Clear();
             var total = candidates.Sum(item => item.Weight); Guid selected = default; long highest = long.MinValue;
             foreach (var candidate in candidates)
             {
@@ -26,5 +25,10 @@ public sealed class HubWeightedRouteSelector
             }
             scores[selected] -= total; return selected;
         }
+    }
+
+    public void Reset()
+    {
+        lock (sync) schedules.Clear();
     }
 }

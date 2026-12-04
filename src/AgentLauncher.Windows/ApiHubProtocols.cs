@@ -149,6 +149,12 @@ internal static class ApiHubProtocols
             if (Text(root, "reason") == "CHECKIN_ALREADY_DONE") return new(true, null);
             ThrowResponse(response);
         }
+        if (protocol is "new-api" or "veloera" && response.StatusCode is >= 200 and < 300 && !response.VerificationChallenge && !response.SecurityDenied)
+        {
+            var root = Parse(response.Body);
+            if (TryProperty(root, "success", out var flag) && flag.ValueKind == JsonValueKind.False && IsAlreadyCheckedMessage(Text(root, "message")))
+                return new(true, null);
+        }
         var data = protocol == "xiaobai" ? SidecarData(response) : protocol == "sub2api-chatflows" ? ChatflowsData(response) : Data(response, IsSub(protocol));
         string reward;
         switch (protocol)

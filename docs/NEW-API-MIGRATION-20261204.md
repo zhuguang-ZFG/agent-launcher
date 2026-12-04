@@ -34,6 +34,8 @@ Source HTTP outside loopback is retained only through a per-upstream `AllowInsec
 
 ## Recovery
 
+The reviewed quota unit and configuration snapshot are bound to the preview. Apply reads and checks one configuration snapshot before writing any target files; source configuration drift requires a fresh preview. New history log rows are not part of this comparison. The separate “continue interrupted import” action replays the already-approved pending plan for the same source path without rereading the source database.
+
 Each migration freezes the exact target projection plus the target's before/after primary and backup bytes in an authenticated encrypted plan. A pending marker blocks gateway startup and requests until all target files have been published. Recovery replays that frozen plan and does not reread a changing live source. Every file must still match its recorded before or after hash.
 
 The migration window's restore action restores the prior Hub/Admin files only when the current state matches the completed migration. Later edits or usage that changed those files cause a compare-and-swap conflict, not an overwrite. A restore interrupted during publication can resume through the same pending plan. Original source archives and consumption ledger files remain retained.

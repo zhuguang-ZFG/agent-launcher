@@ -55,9 +55,10 @@ public static partial class ApiHubAdminMigration
         File.Delete(Path.Combine(targetRoot, "new-api-migration.pending.json")); return report;
     }
 
-    private static ApiHubAdminMigrationReport ResumeFrozen(string targetRoot, string source)
+    private static ApiHubAdminMigrationReport ResumeFrozen(string targetRoot, string source, bool importOnly = false)
     {
         var pendingPath = Path.Combine(targetRoot, "new-api-migration.pending.json"); var pending = ReadPending(pendingPath);
+        if (importOnly && pending.Restoring) throw new InvalidDataException("待继续的是恢复事务，请再次选择原归档执行恢复。");
         var plan = ReadPlan(targetRoot, pending.Plan);
         if (!string.Equals(plan.Report.Source, source, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("另一来源的冻结迁移未完成，请恢复该来源。");
         ApplyPlan(targetRoot, plan, pending.Restoring);
