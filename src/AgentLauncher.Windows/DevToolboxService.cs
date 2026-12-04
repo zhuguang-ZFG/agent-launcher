@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -135,6 +136,71 @@ public static class DevToolboxService
         }
 
         return GetListeningPortsFallback();
+    }
+
+    public static bool TryPlanListeningPortRelease(int port, IReadOnlyList<ListeningPortInfo> listeners, out ProcessSummaryInfo? snapshot, out string message)
+    {
+        snapshot = null;
+        if (port is < 1 or > 65535)
+        {
+            message = "端口号必须在 1 到 65535 之间。";
+            return false;
+        }
+
+        var owners = listeners.Where(item => item.Port == port).Select(item => item.ProcessId).Distinct().ToArray();
+        if (owners.Length == 0)
+        {
+            message = $"端口 {port} 当前未被占用。";
+            return false;
+        }
+
+        if (owners.Length != 1)
+        {
+            message = $"端口 {port} 由 {owners.Length} 个进程占用，请先在列表中核对后再结束。";
+            return false;
+        }
+
+        var pid = owners[0];
+        if (pid <= 4 || pid == Environment.ProcessId)
+        {
+            message = "受保护的系统或当前启动器进程，禁止结束。";
+            return false;
+        }
+
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            _ = proc.SafeHandle;
+            var name = proc.ProcessName;
+            if (SystemDeepCleanerService.IsCriticalProcessName(name))
+            {
+                message = $"进程 {name} (PID {pid}) 属于 Windows 核心系统进程，已拦截结束操作。";
+                return false;
+            }
+
+            DateTimeOffset? started = null;
+            try { started = new DateTimeOffset(proc.StartTime.ToUniversalTime()); }
+            catch (Exception ex) when (ex is Win32Exception or UnauthorizedAccessException or InvalidOperationException or NotSupportedException) { }
+
+            var path = "";
+            try { path = proc.MainModule?.FileName ?? ""; }
+            catch (Exception ex) when (ex is Win32Exception or UnauthorizedAccessException or InvalidOperationException or NotSupportedException) { }
+
+            if (started is null || string.IsNullOrWhiteSpace(name) || !Path.IsPathFullyQualified(path))
+            {
+                message = "进程身份无法核对，请刷新列表；未结束任何进程。";
+                return false;
+            }
+
+            snapshot = new ProcessSummaryInfo(pid, name, 0, path, false, false, started);
+            message = $"确认结束占用端口 {port} 的进程 {name} (PID {pid})？只结束该进程，不结束其子进程。";
+            return true;
+        }
+        catch (ArgumentException)
+        {
+            message = $"进程 PID {pid} 已退出或不存在。";
+            return false;
+        }
     }
 
     public static IReadOnlyList<DoctorCheckItem> RunEnvironmentDoctor(

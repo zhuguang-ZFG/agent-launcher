@@ -229,7 +229,7 @@ internal sealed partial class ApiHubWindow
         await session.SaveAsync(state => state.CodexProfiles.RemoveAll(profile => profile.Id == conflictTemplate.Id)); RenderClientProfiles();
 
         // MCP server creation, preview, apply, inspect, restore
-        var claudeMcpJsonPath = Path.Combine(clientTargetDirectory, ".claude.json");
+        var claudeMcpJsonPath = ApiHubMcpSettings.ResolveClaudeMcpPath(clientTargetDirectory);
         File.WriteAllText(claudeMcpJsonPath, "{\"numStartups\":1}\n");
         var mcpForm = CreateMcpServerForm(null);
         mcpForm.SetValue("name", "ui-mcp-fs");

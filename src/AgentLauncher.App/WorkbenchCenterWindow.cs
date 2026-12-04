@@ -1515,13 +1515,15 @@ internal sealed partial class WorkbenchCenterWindow : Window
                 diagOutput.Text = "请在左侧输入框填写要释放的监听端口号（如 3000 或 8080）。";
                 return;
             }
-            var hit = DevToolboxService.GetListeningPorts().FirstOrDefault(p => p.Port == targetPort);
-            if (hit is null) { diagOutput.Text = $"端口 {targetPort} 当前未被占用。"; return; }
-            if (hit.ProcessId <= 4) { diagOutput.Text = $"PID {hit.ProcessId} 为系统核心进程，已拒绝终止。"; return; }
-            if (MessageBox.Show(this, $"确认结束占用端口 {targetPort} 的进程 {hit.ProcessName} (PID {hit.ProcessId})？", "释放端口", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            using var proc = System.Diagnostics.Process.GetProcessById(hit.ProcessId);
-            proc.Kill(entireProcessTree: true);
-            diagOutput.Text = $"已终止进程 {hit.ProcessName} (PID {hit.ProcessId})，端口 {targetPort} 已释放。";
+            if (!DevToolboxService.TryPlanListeningPortRelease(targetPort, DevToolboxService.GetListeningPorts(), out var snapshot, out var planMessage) || snapshot is null)
+            {
+                diagOutput.Text = planMessage;
+                return;
+            }
+            if (MessageBox.Show(this, planMessage, "释放端口", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            SystemDeepCleanerService.TryTerminateProcessSafe(snapshot, out var terminated);
+            var stillListening = DevToolboxService.GetListeningPorts().Any(item => item.Port == targetPort);
+            diagOutput.Text = stillListening ? terminated + " 该端口仍有监听，请刷新后核对。" : terminated;
         }));
         diagRow.Children.Add(ActionBtn("代理内核探测与调度看板", () =>
         {

@@ -109,6 +109,21 @@ internal static class GatewayBudgetChecks
             Require(!fallbackStatus.Allowed && fallbackStatus.IsTripped && fallbackStatus.ErrorCode == "budget_accounting_unknown", "unknown USD cost must stop budgeted inference");
         });
 
+        test("H2.4 rejected upstream calls do not freeze the day and missing records still do", () =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "AgentLauncher-tests-gateway-ledger-reject-" + Guid.NewGuid().ToString("N"));
+            var policy = new GatewayBudgetPolicy { DailyTokenLimit = 100, Pricing = [new("model", 1m, 1m)] };
+            var ledger = new GatewayUsageLedgerStore(root);
+            var rejected = ledger.BeginRequest("model", policy);
+            ExpectInvalid(() => ledger.BeginRequest("model", policy));
+            ledger.CompleteRequest(rejected, new(DateTimeOffset.Now, "openai", "model", "fixture", 429, 1, null, null, "http_429"));
+            var status = ledger.GetStatus(policy);
+            Require(status.Allowed && status.UsedTokensToday == 0, "Rejected upstream call froze or billed the day.");
+            var missing = ledger.BeginRequest("model", policy);
+            ledger.CompleteRequest(missing, null);
+            Require(!ledger.GetStatus(policy).Allowed, "A completion without a usage record was treated as known.");
+        });
+
         test("H2.4 policy validation bounds", () =>
         {
             ExpectInvalid(() => new GatewayBudgetPolicy { DailyTokenLimit = 0 }.Validate());

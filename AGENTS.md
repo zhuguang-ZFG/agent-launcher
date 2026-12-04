@@ -89,7 +89,7 @@ powershell -NoProfile -File scripts/test.ps1 -SkipUi -SkipBrowser
 ## Runtime/Tooling Preferences
 
 - **.NET SDK 8.0.419**, target `net8.0-windows`, `PlatformTarget=x64`, framework-dependent deployment → running the preview requires .NET 8 **Desktop** Runtime x64. Do not retarget to .NET 10 or AnyCPU; that migration is explicit future work requiring re-validation.
-- **Node 24** for `tests/prototype.test.cjs` and `scripts/test-browser.mjs` (raw CDP; Edge path is hardcoded to `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe` — use `-SkipBrowser` where absent).
+- **Node 24** for `tests/prototype.test.cjs` and `scripts/test-browser.mjs` (raw CDP; Chrome is used when installed, otherwise Edge at `C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe` or `C:/Program Files/Microsoft/Edge/Application/msedge.exe` — use `-SkipBrowser` where both are absent).
 - **PowerShell 5.1** scripts; no Bun, no package managers besides dotnet/node built-ins.
 - External programs (Git, Windows Terminal, agent CLIs) are user-installed and never bundled or copied.
 - Runtime state lives in `%LOCALAPPDATA%\AgentLauncher` (config, backups, grants, prepared dirs); no auto-delete policy. Never put long-lived secrets in launch arguments.
@@ -97,7 +97,7 @@ powershell -NoProfile -File scripts/test.ps1 -SkipUi -SkipBrowser
 
 ## Testing & QA
 
-- **Single supported gate**: `scripts/test.ps1`. Phases: pure models; sequential `INTEGRATION_TESTS` publishes; isolated model/Win32 tests; repair checks; startup queue, direct 16-Worker, real 16-pane Terminal and full integration suites in separate fresh test roots; WPF checks (30 s without progress, 90 s total maximum); prototype and headless-Edge CDP checks. WPF expects `artifacts/ui/ui-checks.json`; failed CI retains diagnostics.
+- **Single supported gate**: `scripts/test.ps1`. Phases: pure models; sequential `INTEGRATION_TESTS` publishes; isolated model/Win32 tests; repair checks; startup queue, direct 16-Worker, real 16-pane Terminal and full integration suites in separate fresh test roots; WPF checks (30 s without progress, 90 s total maximum); prototype and headless Chrome or Edge CDP checks. WPF expects `artifacts/ui/ui-checks.json`; failed CI retains diagnostics.
 - **Never run test-build exes from `artifacts/test-runtime` interactively** (README warning); integration tests require `AGENT_LAUNCHER_TEST_ROOT` containing `AgentLauncher-tests-` as a hard guard.
 - Pi checks use a temporary `PI_CODING_AGENT_DIR` and restore the caller's value; never depend on or write to real user agent configuration.
 - No coverage tooling, no mocking framework; the test exe doubles as a child-process fixture (`--echo`, `--hold`, `--allocate`).

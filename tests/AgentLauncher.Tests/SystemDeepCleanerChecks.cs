@@ -43,6 +43,7 @@ internal static class SystemDeepCleanerChecks
                 WriteSizedFile(devPkgFile, 640, staleTime);
                 Directory.SetLastWriteTimeUtc(Path.Combine(devRoot, "pkg-cache"), staleTime);
                 WriteSizedFile(browserCacheFile, 200, staleTime);
+                Directory.SetLastWriteTimeUtc(Path.GetDirectoryName(browserCacheFile)!, staleTime);
                 WriteSizedFile(largeInstallerFile, 4096, staleTime);
                 Directory.CreateDirectory(emptySubdir);
                 Directory.SetLastWriteTimeUtc(emptySubdir, staleTime);
@@ -105,6 +106,7 @@ internal static class SystemDeepCleanerChecks
                 var csFile = Path.Combine(root, "temp", "Program.cs");
 
                 WriteSizedFile(Path.Combine(cacheDir, "f_0"), 128, staleTime);
+                Directory.SetLastWriteTimeUtc(cacheDir, staleTime);
                 WriteSizedFile(Path.Combine(cookiesDir, "Cookies"), 128, staleTime);
                 WriteSizedFile(Path.Combine(loginDir, "Login Data"), 128, staleTime);
                 WriteSizedFile(Path.Combine(lsDir, "leveldb.log"), 128, staleTime);
@@ -274,6 +276,40 @@ internal static class SystemDeepCleanerChecks
             }
         });
 
+        test("SDC05b browser cache younger than the age floor is not default-selected or deleted", () =>
+        {
+            var root = CreateTempFixtureRoot("fresh-cache");
+            try
+            {
+                var now = new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+                var cacheDir = Path.Combine(root, "browser", "Default", "Cache");
+                var freshFile = Path.Combine(cacheDir, "today.bin");
+                WriteSizedFile(freshFile, 128, now.UtcDateTime);
+                Directory.SetLastWriteTimeUtc(cacheDir, now.UtcDateTime);
+
+                var scan = SystemDeepCleanerService.ScanDeep(new DeepCleanScanOptions
+                {
+                    TempRoots = [],
+                    CrashDumpRoots = [],
+                    WindowsUpdateRoots = [],
+                    ThumbnailCacheRoots = [],
+                    DevCacheRoots = [],
+                    BrowserCacheRoots = [Path.Combine(root, "browser")],
+                    LargeFileRoots = [],
+                    EmptyDirRoots = [],
+                    MinAgeDays = 7,
+                    UtcNow = now
+                });
+                Assert(scan.Candidates.All(item => item.Category != DeepCleanCategory.BrowserCache), "fresh browser cache must not be a cleanup candidate");
+                var report = SystemDeepCleanerService.ExecuteDefaultDeepClean(scan, dryRun: false);
+                Assert(report.DeletedFiles == 0 && File.Exists(freshFile), "agent default clean must not delete fresh browser cache");
+            }
+            finally
+            {
+                CleanupTempFixtureRoot(root);
+            }
+        });
+
         test("SDC05 skips locked in-use files cleanly without reporting them as errors", () =>
         {
             var root = CreateTempFixtureRoot("locked");
@@ -287,6 +323,7 @@ internal static class SystemDeepCleanerChecks
 
                 WriteSizedFile(freeFile, 256, staleTime);
                 WriteSizedFile(lockedFile, 128, staleTime);
+                Directory.SetLastWriteTimeUtc(cacheDir, staleTime);
 
                 using (var lockStream = new FileStream(lockedFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 {

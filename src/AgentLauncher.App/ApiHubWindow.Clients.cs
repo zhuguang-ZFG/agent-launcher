@@ -816,7 +816,7 @@ internal sealed partial class ApiHubWindow
             throw new InvalidOperationException("Claude 与 Codex 均无可恢复的 MCP 备份。");
 
         var targets = new List<string>();
-        if (claudeState.CanRestore) targets.Add($"Claude ({Path.Combine(clientTargetDirectory, ".claude.json")})");
+        if (claudeState.CanRestore) targets.Add($"Claude ({ApiHubMcpSettings.ResolveClaudeMcpPath(clientTargetDirectory)})");
         if (codexState.CanRestore) targets.Add($"Codex ({Path.Combine(codexHomeDirectory, "config.toml")})");
         if (MessageBox.Show(this, $"恢复以下 MCP 配置到第一次接管前的原始内容？\n{string.Join("\n", targets)}", "恢复 MCP 配置", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
 
@@ -930,7 +930,7 @@ internal sealed partial class ApiHubWindow
         var profile = SelectedClientProfile().Copy(); var connection = session.ResolveClientConnection(profile);
         var configuration = ClientConfiguration(); var preview = await Task.Run(() => configuration.Preview(connection));
         var form = new FormWindow(this, "确认应用 Claude Code 配置", [],
-            $"配置：{profile.Name}\n目标：{preview.SettingsPath}\nAPI 地址：{connection.BaseUrl}\n模型及 Haiku / Sonnet / Opus 别名：{connection.Model}\n认证方式：{connection.AuthMode}（密钥已隐藏）\n\n{preview.Summary}\n\nClaude Code 需要在目标 settings.json 中读取明文访问密钥；启动器保存的配置和原文件备份均加密。连续切换保留第一次接管前的原文件，可在此页恢复；其他工具修改文件后将拒绝覆盖。\n\n应用后请重启 Claude Code，并用 /status 核对实际连接。", applyLabel: "确认应用");
+            $"配置：{profile.Name}\n目标：{preview.SettingsPath}\nAPI 地址：{connection.BaseUrl}\n模型及 Haiku / Sonnet / Opus 别名：{connection.Model}\n认证方式：{connection.AuthMode}（密钥已隐藏）\n\n{preview.Summary}\n\nClaude Code 需要在目标 settings.json 中读取明文访问密钥；启动器保存的配置和原文件备份均加密。连续切换保留第一次接管前的原文件。其他工具修改文件后不再覆盖，仍可恢复到第一次接管前的原文件。\n\n应用后请重启 Claude Code，并用 /status 核对实际连接。", applyLabel: "确认应用");
         form.ApplyAsync = async _ =>
         {
             if (profile.UseLocalGateway)
@@ -1027,7 +1027,7 @@ internal sealed partial class ApiHubWindow
         clientTarget.Text = "Claude 配置目录：" + clientTargetDirectory;
         codexTarget.Text = "Codex CODEX_HOME：" + codexHomeDirectory;
         multiClientTarget.Text = "支持目标：Gemini CLI (~/.gemini/.env) · OpenCode (~/.config/opencode/opencode.json) · 通用 CLI (~/.agent-cli/agent-env.json)";
-        mcpTarget.Text = $"Claude 目标：{Path.Combine(clientTargetDirectory, ".claude.json")} · Codex 目标：{Path.Combine(codexHomeDirectory, "config.toml")}";
+        mcpTarget.Text = $"Claude 目标：{ApiHubMcpSettings.ResolveClaudeMcpPath(clientTargetDirectory)} · Codex 目标：{Path.Combine(codexHomeDirectory, "config.toml")}";
         promptTarget.Text = $"Claude 目标：{Path.Combine(clientTargetDirectory, "CLAUDE.md")} · Codex 目标：{Path.Combine(codexHomeDirectory, "AGENTS.md")}";
     }
 
@@ -1048,9 +1048,13 @@ internal sealed partial class ApiHubWindow
             var preview = await Task.Run(() => AgentPolicyManager.PreviewApplyClaudePolicy(settingsPath, selected));
             if (MessageBox.Show(this, $"{preview.Summary}\n\n确认写入 {preview.TargetPath}？", "确认应用策略预设", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
                 return false;
+            var before = File.Exists(settingsPath) ? await Task.Run(() => File.ReadAllBytes(settingsPath)) : null;
             await Task.Run(() => AgentPolicyManager.ApplyClaudePolicy(settingsPath, selected));
+            var noted = ClientConfiguration().AcknowledgeOwnWrite(before, await Task.Run(() => File.ReadAllBytes(settingsPath)));
             await RefreshClientDetailsAsync("claude");
-            clientStatus.Text = $"已应用策略预设「{selected.Name}」到 {settingsPath}。";
+            clientStatus.Text = noted
+                ? $"已应用策略预设「{selected.Name}」到 {settingsPath}，并更新了配置恢复记录。"
+                : $"已应用策略预设「{selected.Name}」到 {settingsPath}。";
             return true;
         };
         form.ShowDialog();

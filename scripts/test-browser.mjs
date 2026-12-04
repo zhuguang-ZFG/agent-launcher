@@ -1,4 +1,5 @@
 import {spawn} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import {mkdir,mkdtemp,readFile,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -8,7 +9,19 @@ const root=path.resolve(import.meta.dirname,'..');
 const report=path.resolve(process.argv[2]??path.join(root,'artifacts'));
 await mkdir(report,{recursive:true});
 const profile=await mkdtemp(path.join(tmpdir(),'AgentLauncher-browser-'));
-const executable='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const candidates=[
+ 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+ 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+ process.env.LOCALAPPDATA?path.join(process.env.LOCALAPPDATA,'Google/Chrome/Application/chrome.exe'):'',
+ 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+ 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+].filter(Boolean);
+const executable=candidates.find(candidate=>existsSync(candidate));
+if(!executable){
+ const message='Browser startup failed: Google Chrome or Microsoft Edge was not found';
+ await writeFile(path.join(report,'prototype-browser-results.json'),JSON.stringify({status:'failed',passed:[],failed:message,candidates,profile},null,2));
+ console.error(message);process.exit(1);
+}
 const browser=spawn(executable,['--headless=new','--disable-gpu','--no-first-run','--enable-logging=stderr','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
 let ws;let nextId=0;const pending=new Map();let failure;let rejectOpen;let closing=false;let stderr='';let version;let lastMethod;let results=[];
 function fail(error){failure??=error;rejectOpen?.(failure);for(const waiter of pending.values())waiter.reject(failure);pending.clear();}

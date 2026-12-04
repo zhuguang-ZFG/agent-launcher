@@ -99,15 +99,41 @@ public sealed class ApiHubClientConfiguration
                 try
                 {
                     if (loaded is null) return new HubClientConfigStatus("None", "尚未应用客户端配置。", false);
-                    var canRestore = CanRestore(loaded, Hash(current));
+                    var currentHash = Hash(current);
+                    var canRestore = CanRestore(loaded, currentHash);
+                    var drifted = loaded.Record.State == "Applied" && currentHash != loaded.Payload.AfterHash;
                     return new HubClientConfigStatus(loaded.Record.State,
                         loaded.Record.State == "Restored" ? "已恢复第一次接管前的配置。"
+                        : drifted ? "目标 settings.json 已在应用后被修改。预览和应用已停止，仍可恢复到第一次接管前的原文件。"
                         : canRestore ? "已保存加密原始备份，可恢复。" : "客户端文件已被其他操作修改，或恢复证据不匹配；保留原文件并停止修改。", canRestore);
                 }
                 finally { Clear(current); }
             });
         }
         catch (Exception error) when (IsExpected(error)) { return new("Blocked", "客户端配置或加密恢复记录无法安全核对；原文件保留，请先修复。", false); }
+    }
+
+    public bool AcknowledgeOwnWrite(byte[]? previous, byte[] current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        try
+        {
+            return WithLock(() =>
+            {
+                ValidatePaths();
+                using var loaded = ReadJournal();
+                if (loaded is null || loaded.Record.State != "Applied" || Hash(previous) != loaded.Payload.AfterHash) return false;
+                loaded.Payload.AfterHash = Hash(current);
+                loaded.Payload.RestoreFrom = loaded.Payload.AfterHash;
+                WriteJournal("Applied", loaded.Payload);
+                return true;
+            });
+        }
+        finally
+        {
+            if (previous is not null) CryptographicOperations.ZeroMemory(previous);
+            CryptographicOperations.ZeroMemory(current);
+        }
     }
 
     public void Restore() => Guard(() => WithLock(() =>
@@ -130,7 +156,7 @@ public sealed class ApiHubClientConfiguration
     private static bool CanRestore(Loaded loaded, string currentHash) => loaded.Record.State switch
     {
         "Prepared" => currentHash == loaded.Payload.BeforeHash || currentHash == loaded.Payload.AfterHash,
-        "Applied" => currentHash == loaded.Payload.AfterHash,
+        "Applied" => true,
         "Restoring" => currentHash == loaded.Payload.RestoreFrom || currentHash == loaded.Payload.BaselineHash,
         _ => false
     };

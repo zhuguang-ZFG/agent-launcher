@@ -7,8 +7,12 @@ namespace AgentLauncher.Windows;
 
 public static class SystemOpsService
 {
+    public const int MaxHostsFileBytes = 1024 * 1024;
     private const string HostsBeginPrefix = "# BEGIN AGENT-LAUNCHER HOSTS:";
     private const string HostsEndPrefix = "# END AGENT-LAUNCHER HOSTS:";
+
+    public static string SystemHostsFilePath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
 
     private static readonly (string FileName, string Name, string Kind)[] KnownProxyKernels =
     [
@@ -97,9 +101,10 @@ public static class SystemOpsService
     public static string PreviewHostsGroup(
         string hostsPath,
         string groupName,
-        IReadOnlyList<HostMappingEntry> entries)
+        IReadOnlyList<HostMappingEntry> entries,
+        string? approvedCopyPath = null)
     {
-        var fullPath = ValidateHostsPath(hostsPath);
+        var fullPath = ValidateHostsPath(hostsPath, approvedCopyPath);
         var normalizedGroup = ValidateGroupName(groupName);
         var normalizedEntries = ValidateAndNormalizeEntries(entries);
 
@@ -115,9 +120,10 @@ public static class SystemOpsService
     public static void ApplyHostsGroup(
         string hostsPath,
         string groupName,
-        IReadOnlyList<HostMappingEntry> entries)
+        IReadOnlyList<HostMappingEntry> entries,
+        string? approvedCopyPath = null)
     {
-        var fullPath = ValidateHostsPath(hostsPath);
+        var fullPath = ValidateHostsPath(hostsPath, approvedCopyPath);
         var normalizedGroup = ValidateGroupName(groupName);
         var normalizedEntries = ValidateAndNormalizeEntries(entries);
 
@@ -229,7 +235,7 @@ public static class SystemOpsService
         }
     }
 
-    private static string ValidateHostsPath(string hostsPath)
+    private static string ValidateHostsPath(string hostsPath, string? approvedCopyPath)
     {
         if (string.IsNullOrWhiteSpace(hostsPath))
             throw new InvalidDataException("Hosts 文件路径不能为空。");
@@ -237,7 +243,20 @@ public static class SystemOpsService
             throw new InvalidDataException("不支持设备路径作为 Hosts 文件目标。");
         if (!Path.IsPathFullyQualified(hostsPath))
             throw new InvalidDataException("Hosts 文件路径必须为绝对路径。");
-        return Path.GetFullPath(hostsPath);
+
+        var fullPath = Path.GetFullPath(hostsPath);
+        if (!string.Equals(Path.GetFileName(fullPath), "hosts", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("只能操作名为 hosts 的文件。");
+
+        var systemPath = Path.GetFullPath(SystemHostsFilePath);
+        var approvedPath = string.IsNullOrWhiteSpace(approvedCopyPath) ? null : Path.GetFullPath(approvedCopyPath);
+        if (!string.Equals(fullPath, systemPath, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(fullPath, approvedPath, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("只能预览或修改系统 Hosts 文件，或调用方已选定的 hosts 副本。");
+
+        if (File.Exists(fullPath) && new FileInfo(fullPath).Length > MaxHostsFileBytes)
+            throw new InvalidDataException($"Hosts 文件超过 {MaxHostsFileBytes} 字节，已拒绝读取。");
+        return fullPath;
     }
 
     private static string ValidateGroupName(string groupName)

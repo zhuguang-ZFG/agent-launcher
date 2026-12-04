@@ -29,10 +29,10 @@ public static class WorkbenchAgentBridge
                 ["minAgeDays"] = Prop("integer", "最小文件陈旧天数，默认 7"),
                 ["largeFileThresholdMb"] = Prop("integer", "大安装包阈值(MB)，默认 100")
             })),
-        new("workbench_deep_clean_execute", "清理扫描默认勾选且仍选中的项。默认 dryRun=true 仅预演；categories 只缩小范围，不会选中更新缓存、安装包或开发包缓存。这些项必须在桌面界面逐项选择并确认路径。最小陈旧天数为 7。",
+        new("workbench_deep_clean_execute", "只预演扫描默认勾选的清理项，不删除文件。dryRun 必须省略或为 true；真实删除只能在工程工具箱里逐项核对并确认。categories 只缩小预演范围，不会选中更新缓存、安装包或开发包缓存。最小陈旧天数为 7。",
             Schema(new JsonObject
             {
-                ["dryRun"] = Prop("boolean", "是否仅预演而不删除，默认 true"),
+                ["dryRun"] = Prop("boolean", "只能为 true 或省略。传 false 会被拒绝，Agent 不能删除文件"),
                 ["categories"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "string" }, ["description"] = "可选，仅过滤扫描默认勾选分类（如 SystemTemp、BrowserCache），不能授权其他分类" },
                 ["minAgeDays"] = new JsonObject { ["type"] = "integer", ["description"] = "最小文件陈旧天数，默认 7，不能低于 7", ["minimum"] = 7, ["maximum"] = 3650 }
             })),
@@ -89,10 +89,10 @@ public static class WorkbenchAgentBridge
                 ["command"] = Prop("string", "可选，发送的文本指令"),
                 ["readWindowMs"] = Prop("integer", "等待读取窗口(ms)，默认 500")
             }, ["portName"])),
-        new("workbench_hosts_preview", "预览安全的 Hosts 分组映射变更内容（仅生成预览文本，不直接修改系统文件）。",
+        new("workbench_hosts_preview", "预览系统 Hosts 文件的分组映射（仅生成预览文本，不修改文件，也不能读取其他路径）。",
             Schema(new JsonObject
             {
-                ["hostsPath"] = Prop("string", "Hosts 文件路径"),
+                ["hostsPath"] = Prop("string", "可选。省略或填写系统 Hosts 路径；其他路径会被拒绝"),
                 ["groupName"] = Prop("string", "分组名称"),
                 ["entries"] = new JsonObject
                 {
@@ -108,7 +108,7 @@ public static class WorkbenchAgentBridge
                     },
                     ["description"] = "IP 与域名映射列表"
                 }
-            }, ["hostsPath", "groupName", "entries"])),
+            }, ["groupName", "entries"])),
         new("workbench_learning_sm2_schedule", "按 SM-2 间隔重复算法计算学习闪卡的下次复习时间与难度系数。",
             Schema(new JsonObject
             {
@@ -284,7 +284,9 @@ public static class WorkbenchAgentBridge
                 }
                 case "workbench_deep_clean_execute":
                 {
-                    var dryRun = GetBool(args, "dryRun", true);
+                    if (!GetBool(args, "dryRun", true))
+                        throw new InvalidDataException("Agent 不能直接删除文件。请在工程工具箱中逐项核对并确认。");
+                    var dryRun = true;
                     var minAgeDays = GetInt(args, "minAgeDays", 7);
                     if (minAgeDays is < 7 or > 3650) throw new InvalidDataException("Agent 清理的文件陈旧天数必须在 7 到 3650 之间。");
                     HashSet<string>? categoryFilter = null;
@@ -408,6 +410,12 @@ public static class WorkbenchAgentBridge
                     var portName = RequireString(args, "portName");
                     var baudRate = GetInt(args, "baudRate", 115200);
                     var command = args?["command"]?.GetValue<string>();
+                    if (!string.IsNullOrEmpty(command))
+                    {
+                        var payload = command.EndsWith('\n') ? command : command + "\r\n";
+                        if (Encoding.UTF8.GetByteCount(payload) > Win32SerialSession.MaxSendBytes)
+                            throw new InvalidDataException($"串口单次发送不能超过 {Win32SerialSession.MaxSendBytes} 字节。");
+                    }
                     var waitMs = Math.Clamp(GetInt(args, "readWindowMs", 500), 50, 3000);
                     var received = new List<SerialLineEntry>();
                     using var session = new Win32SerialSession(new SerialPortConfig { PortName = portName, BaudRate = baudRate });
@@ -423,7 +431,6 @@ public static class WorkbenchAgentBridge
                 }
                 case "workbench_hosts_preview":
                 {
-                    var hostsPath = RequireString(args, "hostsPath");
                     var groupName = RequireString(args, "groupName");
                     var entriesNode = args?["entries"] as JsonArray ?? throw new ArgumentException("缺少必需参数: entries");
                     var entries = entriesNode
@@ -431,7 +438,11 @@ public static class WorkbenchAgentBridge
                             e?["ip"]?.GetValue<string>() ?? "",
                             e?["host"]?.GetValue<string>() ?? ""))
                         .ToArray();
-                    var preview = SystemOpsService.PreviewHostsGroup(hostsPath, groupName, entries);
+                    var systemHosts = SystemOpsService.SystemHostsFilePath;
+                    var requested = GetString(args, "hostsPath", "");
+                    if (requested.Length > 0 && !IsSystemHostsPath(requested, systemHosts))
+                        throw new InvalidDataException("Agent 只能预览系统 Hosts 文件，不能读取其他路径。");
+                    var preview = SystemOpsService.PreviewHostsGroup(systemHosts, groupName, entries);
                     return (true, preview);
                 }
                 case "workbench_learning_sm2_schedule":
@@ -504,6 +515,20 @@ public static class WorkbenchAgentBridge
         ["type"] = type,
         ["description"] = description
     };
+
+    private static bool IsSystemHostsPath(string requested, string systemHosts)
+    {
+        if (!Path.IsPathFullyQualified(requested))
+            return false;
+        try
+        {
+            return string.Equals(Path.GetFullPath(requested), Path.GetFullPath(systemHosts), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
 
     private static string RequireString(JsonObject? args, string key)
     {

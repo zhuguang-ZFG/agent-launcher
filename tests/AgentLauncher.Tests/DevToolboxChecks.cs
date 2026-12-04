@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
@@ -39,6 +40,45 @@ internal static class DevToolboxChecks
             Assert(ports.Any(p => p is { Protocol: "UDP", LocalAddress: "0.0.0.0", Port: 5353, ProcessId: 2210 }), "UDP IPv4");
             Assert(ports.Any(p => p is { Protocol: "UDP", LocalAddress: "::1", Port: 5355, ProcessId: 2211 }), "UDP IPv6");
             Assert(!ports.Any(p => p.Port == 5000), "ESTABLISHED row must be excluded");
+        });
+
+        test("TryPlanListeningPortRelease refuses multiple owners and captures one confirmed process", () =>
+        {
+            Assert(!DevToolboxService.TryPlanListeningPortRelease(8080,
+                [new ListeningPortInfo("TCP", "127.0.0.1", 8080, 100), new ListeningPortInfo("TCP", "::1", 8080, 200)],
+                out _, out var multiple), "two processes on one port must not be killed together");
+            Assert(multiple.Contains("2", StringComparison.Ordinal), multiple);
+
+            Assert(!DevToolboxService.TryPlanListeningPortRelease(135,
+                [new ListeningPortInfo("TCP", "0.0.0.0", 135, 4)],
+                out _, out var system), "PID 4 must be refused");
+            Assert(system.Contains("系统", StringComparison.Ordinal), system);
+
+            var child = Process.Start(new ProcessStartInfo
+            {
+                FileName = "cmd.exe",
+                Arguments = "/c ping -n 20 127.0.0.1",
+                CreateNoWindow = true,
+                UseShellExecute = false
+            }) ?? throw new InvalidOperationException("failed to start fixture process");
+            try
+            {
+                Assert(DevToolboxService.TryPlanListeningPortRelease(9,
+                    [new ListeningPortInfo("TCP", "127.0.0.1", 9, child.Id), new ListeningPortInfo("UDP", "0.0.0.0", 9, child.Id)],
+                    out var snapshot, out var ready) && snapshot is not null, ready);
+                Assert(string.Equals(snapshot!.ProcessName, child.ProcessName, StringComparison.OrdinalIgnoreCase)
+                    && snapshot.StartTimeUtc is not null
+                    && Path.IsPathFullyQualified(snapshot.ExecutablePath)
+                    && !snapshot.IsProtected, "captured listener must keep name, start time and path");
+                var mismatched = snapshot with { ProcessName = snapshot.ProcessName + "-replaced" };
+                Assert(!SystemDeepCleanerService.TryTerminateProcessSafe(mismatched, out var refused), refused);
+                Assert(!child.HasExited, "a mismatched confirmation must not kill the process");
+            }
+            finally
+            {
+                try { if (!child.HasExited) child.Kill(); } catch { }
+                child.Dispose();
+            }
         });
 
         test("RunEnvironmentDoctor detects tools in isolated temp directory", () =>

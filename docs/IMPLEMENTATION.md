@@ -1,5 +1,17 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-04 API 中枢与工具箱 P1
+
+Agent 的 `workbench_deep_clean_execute` 在扫描前拒绝 `dryRun=false`，真实删除仍只走工程工具箱的确认。Claude MCP 在传入配置目录时写到该目录的上一级 `.claude.json`，不再写到 `.claude\.claude.json`。客户端 `settings.json` 被外部改动后，预览和应用继续拒绝覆盖，恢复仍回到第一次接管前的原文件；权限预设若写在本工具刚刚应用的内容上，会把新的文件哈希记入同一恢复日志。网关预算仍按请求串行，避免并发请求一起穿过同一上限。上游 429、5xx、超时和网络错误在没有 token 计数时不再把当天标成用量未知；成功响应缺用量、或结算时没有记录，仍然停止后续请求。
+
+验证：`dotnet publish`（`INTEGRATION_TESTS`）后 `--api-hub-local-checks` 退出 0，含协议 69 项。App Release 构建 0 警告。没有重跑完整 `scripts/test.ps1`。
+
+## 2026-12-04 端口、Hosts、串口复位与浏览器缓存复查
+
+延续清理/广播审查之后的五项。Agent 的 Hosts 预览只接受系统 Hosts 文件，库方法另需调用方显式传入已选定的 `hosts` 副本；其他文件名、未获准副本和超过 1 MiB 的文件拒绝读取，预览仍不写盘。按端口结束改为先核对唯一进程的名称、启动时间和路径，再调用不结束子进程的安全结束；多个进程占用同一端口、系统进程或身份对不上时不结束。确认后若端口仍在监听，结果会说明这一点。DTR/RTS 复位在对应线关闭时恢复为拉低，并检查这次调用的结果。浏览器缓存使用与其他清理项相同的陈旧天数，未到期的目录不进入默认可删集合。串口打开会再次校验波特率等参数，单次发送限制为 4096 字节，超限在打开端口前拒绝。
+
+验证：`dotnet publish`（`INTEGRATION_TESTS`）后 `--api-hub-local-checks` 退出 0。随后完整 `scripts/test.ps1 -ArtifactDirectory artifacts/review-followup-20261204/gate` 跑到浏览器步骤才退出 1。此前入口 20、原型路由 2、终端模型 39、接力、native/model **395**、同步 6、账号/网关本地专项、修复 38、受管停止 15、集成 0 失败、账号/工具箱 WPF **197**、主窗口 WPF（`ui/ui-checks.json` 已写出且进程退出 0）、嵌入式终端、四窗排空和关闭核对均通过；JS 原型 5、Omp 守卫 15 通过。唯一失败是本机没有 `C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe`，`scripts/test-browser.mjs` 无法启动 Edge。随后浏览器检查改为优先使用已安装的 Google Chrome，没有 Chrome 时再使用 Edge。用 `node scripts/test-browser.mjs artifacts/review-followup-20261204/gate` 复跑，**5 项通过、退出 0**，产品为 `Chrome/158.0.8127.108`，报告在同一目录的 `prototype-browser-results.json`。没有改用户的系统 Hosts，也没有用界面按钮结束本机用户进程。
+
 ## 2026-12-04 PR #29 小屏 CI 夹具修复
 
 首次 PR CI（`83756df`，run `47332526319`）完成 native/model、API／清理专项和完整集成后，主 WPF 在第 509 项后失败于 WS04 宽屏会话导航断言。CI 的 96 DPI 小屏将原生窗口宽度钳制到约 1040，测试却把请求 1440 当作已获得宽屏视口；产品按不足 1100 的真实工作区正确选择抽屉模式。残留错误栏“内存不足”来自此前故障夹具，并非此次失败原因。

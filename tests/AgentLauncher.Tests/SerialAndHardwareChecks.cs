@@ -76,6 +76,18 @@ internal static class SerialAndHardwareChecks
             AssertThrows<ArgumentException>(() => Win32SerialSession.ValidateComPortName("LPT1"), "Non-COM name");
         });
 
+        test("Win32SerialSession restores disabled DTR low and rejects an invalid open or oversized send before touching the port", () =>
+        {
+            Assert(Win32SerialSession.SelectRestoreFunction(false, 5, 6) == 6, "disabled DTR/RTS must restore the clear function");
+            Assert(Win32SerialSession.SelectRestoreFunction(true, 5, 6) == 5, "enabled DTR/RTS must restore the set function");
+
+            using var session = new Win32SerialSession(new SerialPortConfig { PortName = "COM200", BaudRate = 115200 });
+            session.Config.BaudRate = 1199;
+            AssertThrows<InvalidDataException>(() => session.Open(), "Open must validate baud before creating the port");
+            var oversized = new string('A', Win32SerialSession.MaxSendBytes);
+            AssertThrows<InvalidDataException>(() => session.SendTextAsync(oversized).GetAwaiter().GetResult(), "Send must reject an oversized payload before the port is open");
+        });
+
         test("Win32SerialSession.ExtractRecentCrashLines highlights and bounds crash output", () =>
         {
             var entries = new[]

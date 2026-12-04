@@ -65,12 +65,16 @@ public sealed class GatewayUsageLedgerStore
         var pending = ledger.Pending.SingleOrDefault(item => item.Id == id) ?? throw new InvalidDataException("日账本在途请求缺失。");
         var day = ledger.Days.SingleOrDefault(item => item.Date == pending.Date);
         if (day is null) throw new InvalidDataException("日账本在途日期缺失。");
-        var input = entry?.InputTokens is >= 0 ? entry.InputTokens.Value : 0;
-        var output = entry?.OutputTokens is >= 0 ? entry.OutputTokens.Value : 0;
-        day.InputTokens = checked(day.InputTokens + input); day.OutputTokens = checked(day.OutputTokens + output);
-        var known = entry?.InputTokens is >= 0 && entry.OutputTokens is >= 0 && entry.ErrorCode is null && entry.StatusCode is >= 200 and < 300;
-        day.UsageUnknown |= !known; day.CostUnknown |= !known || pending.Pricing is null;
-        if (pending.Pricing is { } price) day.KnownUsd += input / 1_000_000m * price.InputPerMillionUsd + output / 1_000_000m * price.OutputPerMillionUsd;
+        var unbilled = entry is { ErrorCode: not null, InputTokens: null, OutputTokens: null };
+        if (!unbilled)
+        {
+            var input = entry?.InputTokens is >= 0 ? entry.InputTokens.Value : 0;
+            var output = entry?.OutputTokens is >= 0 ? entry.OutputTokens.Value : 0;
+            day.InputTokens = checked(day.InputTokens + input); day.OutputTokens = checked(day.OutputTokens + output);
+            var known = entry?.InputTokens is >= 0 && entry.OutputTokens is >= 0 && entry.ErrorCode is null && entry.StatusCode is >= 200 and < 300;
+            day.UsageUnknown |= !known; day.CostUnknown |= !known || pending.Pricing is null;
+            if (pending.Pricing is { } price) day.KnownUsd += input / 1_000_000m * price.InputPerMillionUsd + output / 1_000_000m * price.OutputPerMillionUsd;
+        }
         ledger.Pending.Remove(pending);
         Save(ledger);
         return true;
