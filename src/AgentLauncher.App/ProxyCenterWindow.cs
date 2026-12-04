@@ -11,7 +11,7 @@ using Microsoft.Win32;
 
 namespace AgentLauncher.App;
 
-internal sealed class ProxyCenterWindow : Window
+internal sealed partial class ProxyCenterWindow : Window
 {
     private readonly WorkspaceShell pages = new();
     private readonly CancellationTokenSource lifetime = new();
@@ -37,9 +37,6 @@ internal sealed class ProxyCenterWindow : Window
     private readonly TextBox nodeOutput = Output();
     private readonly TextBox connectionOutput = Output();
     private readonly ListBox connections = new() { MinHeight = 180, MaxHeight = 320, DisplayMemberPath = "Host" };
-    private readonly TextBox providerOutput = Output();
-    private readonly ComboBox providerKind = new() { ItemsSource = new[] { "节点供应商", "规则供应商" }, SelectedIndex = 0, MinWidth = 180 };
-    private readonly ComboBox providerNames = new() { MinWidth = 220 };
     private readonly TextBox dnsName = Input("example.com");
     private readonly ComboBox dnsType = new() { ItemsSource = new[] { "A", "AAAA", "HTTPS", "TXT", "MX" }, SelectedIndex = 0, MinWidth = 120 };
     private readonly TextBox dnsOutput = Output();
@@ -200,22 +197,6 @@ internal sealed class ProxyCenterWindow : Window
         panel.Children.Add(connections); panel.Children.Add(connectionOutput); return panel;
     }
 
-    private UIElement BuildProviders()
-    {
-        var panel = Stack(); panel.Children.Add(Field("供应商类型", providerKind)); panel.Children.Add(Field("供应商", providerNames));
-        panel.Children.Add(Row(Button("读取供应商", async () =>
-        {
-            var result = await RequireSession().Controller.ProvidersAsync(providerKind.SelectedIndex == 1, lifetime.Token);
-            providerNames.ItemsSource = result.GetProperty("providers").EnumerateObject().Select(p => p.Name).ToArray(); providerOutput.Text = Pretty(result);
-        }), Button("更新所选供应商", async () =>
-        {
-            if (providerNames.SelectedItem is not string name) throw new InvalidOperationException("请先读取并选择供应商。");
-            await RequireSession().Controller.UpdateProviderAsync(providerKind.SelectedIndex == 1, name, lifetime.Token); status.Text = "供应商已更新。";
-        }), Button("查看规则", async () => providerOutput.Text = Pretty(await RequireSession().Controller.RulesAsync(lifetime.Token))),
-        Button("查看运行配置", async () => providerOutput.Text = Pretty(await RequireSession().Controller.ConfigsAsync(lifetime.Token)))));
-        panel.Children.Add(providerOutput); return panel;
-    }
-
     private UIElement BuildDns()
     {
         var panel = Stack(); panel.Children.Add(Field("域名", dnsName)); panel.Children.Add(Field("记录类型", dnsType));
@@ -267,10 +248,12 @@ internal sealed class ProxyCenterWindow : Window
         catch { await StopAsync(); throw; }
         status.Text = $"已就绪 · {selected.Name} · 127.0.0.1:{mixed} · 系统代理需手动启用";
         UpdateRunSummary();
+        ResetProviderView("请读取当前运行配置的供应商。");
         await RefreshNodesAsync();
     }
     private async Task StopAsync()
     {
+        ResetProviderView("供应商列表已清除；需要重新读取。");
         if (session is not null) { await session.DisposeAsync(); session = null; }
         ShowNodes([], []);
         UpdateRunSummary();
@@ -279,7 +262,11 @@ internal sealed class ProxyCenterWindow : Window
     private async Task UseSelectedAsync()
     {
         var selected = SelectedProfile(); var previous = session?.Profile;
-        if (session is not null) await session.SwitchProfileAsync(selected, lifetime.Token);
+        if (session is not null)
+        {
+            ResetProviderView("配置切换后需要重新读取供应商。");
+            await session.SwitchProfileAsync(selected, lifetime.Token);
+        }
         try { ClashControllerService.SetActiveProfile(selected.Id); }
         catch { if (session is not null && previous is not null) await session.SwitchProfileAsync(previous); throw; }
         ReloadProfiles(selected.Id); if (session is not null) await RefreshNodesAsync(); status.Text = session is null ? "已选为下次启动配置。" : "配置已验证并热切换。";
@@ -294,6 +281,7 @@ internal sealed class ProxyCenterWindow : Window
     private async Task RefreshOneAsync(Guid id, CancellationToken ct)
     {
         var active = session?.Profile.Id == id ? session : null; var executable = corePath.Text;
+        if (active is not null) ResetProviderView("运行配置更新后需要重新读取供应商。");
         await ClashSubscriptionUpdateService.RefreshAsync(id,
             (candidate, token) => active is null ? ClashOwnedSession.ValidateProfileAsync(executable, candidate, token) : active.SwitchProfileAsync(candidate, token),
             active is null ? null : (previous, token) => active.SwitchProfileAsync(previous, token), ct: ct);
@@ -428,10 +416,11 @@ internal sealed class ProxyCenterWindow : Window
     {
         if (busy || closing) { status.Text = "上一项操作仍在进行。"; return; }
         busy = true;
+        SyncProviderAction();
         try { operation = action(); await operation; }
         catch (OperationCanceledException) { status.Text = "操作已取消或超时。"; }
         catch (Exception ex) when (ex is not OutOfMemoryException) { status.Text = ClashOwnedSession.SanitizeLog(ex.Message); }
-        finally { operation = null; busy = false; }
+        finally { operation = null; busy = false; SyncProviderAction(); }
     }
     private void AppendLog(string text)
     { if (closeReady) return; logs.AppendText(text); if (logs.Text.Length > 128 * 1024) logs.Text = logs.Text[^ (128 * 1024)..]; logs.ScrollToEnd(); }
