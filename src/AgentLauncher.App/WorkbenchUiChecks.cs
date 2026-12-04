@@ -80,28 +80,16 @@ public partial class MainWindow
                 && buttonAt.Y + LaunchButton.ActualHeight <= ActualHeight + 0.5
                 && footerAt.Y >= scrollBottom - 0.5 && buttonAt.Y >= footerAt.Y - 0.5);
 
-            Color? ChipFill(ToggleButton chip)
-            {
-                chip.ApplyTemplate();
-                if (chip.Template?.FindName("Chrome", chip) is Border chrome && chrome.Background is SolidColorBrush direct) return direct.Color;
-                Border? Walk(DependencyObject node)
-                {
-                    if (node is Border { Name: "Chrome" } border) return border;
-                    for (var i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++)
-                        if (Walk(VisualTreeHelper.GetChild(node, i)) is { } found) return found;
-                    return null;
-                }
-                return Walk(chip)?.Background is SolidColorBrush brush ? brush.Color : null;
-            }
             bool PaleFill(Color color) => 0.299 * color.R + 0.587 * color.G + 0.114 * color.B > 180;
-            var selectedChip = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked == true);
-            var unreadyChipFill = ReviewFind<ToggleButton>(AgentChipPanel).FirstOrDefault(chip => chip.Tag is Guid && chip.IsChecked != true);
-            var selectedFill = selectedChip is null ? null : ChipFill(selectedChip);
-            var idleFill = unreadyChipFill is null ? null : ChipFill(unreadyChipFill);
-            check("selected chips are not light fills on the dark page",
+            var projectBackgrounds = AgentChipPanel.Children.OfType<Border>().Select(row =>
+                (Checked: ReviewFind<ToggleButton>(row).FirstOrDefault()?.IsChecked == true,
+                 Fill: (row.Background ?? ProjectListFrame.Background) as SolidColorBrush)).ToArray();
+            var selectedFill = projectBackgrounds.FirstOrDefault(row => row.Checked).Fill;
+            var idleFill = projectBackgrounds.FirstOrDefault(row => !row.Checked).Fill;
+            check("selected and idle project rows use distinct dark fills",
                 SystemParameters.HighContrast
-                || (selectedFill is { } selectedColor && !PaleFill(selectedColor)
-                    && idleFill is { } idleColor && !PaleFill(idleColor)));
+                || (selectedFill is { Color: var selectedColor } && !PaleFill(selectedColor)
+                    && idleFill is { Color: var idleColor } && !PaleFill(idleColor) && selectedColor != idleColor));
 
             var readyCount = config.Draft.Slots.Count(IsSlotReady);
             check("seven ready chips are available beyond the old six-pane limit", readyCount == 7 && CountReadySelected() == 6);
@@ -697,6 +685,8 @@ public partial class MainWindow
             if (focusTitle is not null) DoubleClick(focusTitle);
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
 
+            await RunWorkbenchNavigationUiChecksAsync(check, resize, folder);
+
             ResetWorkbenchForChecks();
             var narrowPlans = Enumerable.Range(1, 3).Select(index => FakePlan(index, "窄列" + index)).ToArray();
             EnterWorkbench(narrowPlans);
@@ -784,8 +774,10 @@ public partial class MainWindow
                         && at.Y + element.ActualHeight <= WorkbenchTopBar.ActualHeight + 1;
                 }
                 var actions = WorkbenchActions.Children.OfType<FrameworkElement>().Where(element => element.IsVisible).ToArray();
+                check($"ACC-U07 workbench exposes its five existing actions and session navigation at {width}px and {scale}%",
+                    actions.Length == 6 && actions.Contains(WorkbenchNavigationToggle));
                 check($"ACC-U07 workbench actions and long summary fit {width}px at {scale}%",
-                    actions.Length == 5 && actions.All(FitsHeader) && FitsHeader(WorkbenchProjectTitle)
+                    actions.All(FitsHeader) && FitsHeader(WorkbenchProjectTitle)
                     && FitsHeader(WorkbenchResource) && WorkbenchScroll.ViewportHeight > 100);
                 var summaryBottom = WorkbenchSummary.TranslatePoint(new Point(0, WorkbenchSummary.ActualHeight),WorkbenchTopBar).Y;
                 check($"ACC-U07 workbench actions do not overlap summary at {width}px and {scale}%",
@@ -1048,9 +1040,11 @@ public partial class MainWindow
             var items = menu.Items.OfType<MenuItem>().ToArray();
             menu.IsOpen = false;
             var showChanges = items.Single(item => Equals(item.Header, "查看代码改动…"));
-            check("PW02 worktree actions are in the pane menu with the original five toolbar controls",
+            check("PW02 worktree actions stay in the pane menu while the toolbar adds only session navigation",
                 showChanges.IsEnabled && items.Any(item => Equals(item.Header, "在编辑器中打开") && item.IsEnabled)
-                && WorkbenchActions.Children.Count == 5);
+                && WorkbenchActions.Children.Count == 6 && WorkbenchActions.Children.Contains(WorkbenchNavigationToggle)
+                && !ReviewFind<Button>(WorkbenchActions).Any(button => button.Content is string label
+                    && (label.Contains("代码改动", StringComparison.Ordinal) || label.Contains("编辑器", StringComparison.Ordinal))));
             var inspected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var inspect = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
             inspect.Tick += (_, _) =>

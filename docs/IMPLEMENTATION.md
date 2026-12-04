@@ -1,8 +1,99 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-04 PR #29 小屏 CI 夹具修复
+
+首次 PR CI（`83756df`，run `47332526319`）完成 native/model、API／清理专项和完整集成后，主 WPF 在第 509 项后失败于 WS04 宽屏会话导航断言。CI 的 96 DPI 小屏将原生窗口宽度钳制到约 1040，测试却把请求 1440 当作已获得宽屏视口；产品按不足 1100 的真实工作区正确选择抽屉模式。残留错误栏“内存不足”来自此前故障夹具，并非此次失败原因。
+
+在本地用 `MaxWidth=1040` 精确复现同一断言失败：工作区 1025.6 DIP，导航隐藏。修复仅限测试夹具，在受限原生窗口内通过 WPF `LayoutTransform` 建立 1440 DIP 逻辑视口，宽／窄阶段及收尾恢复原变换和尺寸。保留 1100 产品断点、180 侧栏宽度、几何、焦点和会话身份断言，另加三个视口前提断言及几何日志。修复后主 WPF **957 项通过、exit 0**，宽逻辑视口 1440、侧栏 180，证据在 `artifacts/release-20261204/ui-red/`、`ui-green/` 及对应 exit 文件；这些会话截图是受限原生窗口内的逻辑宽视口，不代表 1440 像素原生窗口。
+
+本次 CI 约 19 分钟才进入主 WPF，新 API／工具箱专项和后续生产检查已超过旧 20 分钟任务预算，因此工作流总预算改为 30 分钟；各测试独立期限及断言保持，增加 API UI JSON 诊断上传。远端 CI 以该修复推送后的运行结果为准。
+
+## 2026-12-04 专业开发工作台重构
+
+用户选择「紧凑侧栏、清晰列表、细致状态、减少卡片堆叠」。在同一未提交分支继续实现；规格与分工见 `docs/superpowers/specs/2026-12-04-professional-workspace.md` 和对应 plan。
+
+- 主项目页使用 180 DIP 常驻导航，窄窗变为同一组横向入口；顶部与环境工具栏压缩，项目名称/目录/Agent/状态/操作对齐。添加项目为次级操作，启动区和导航在滚动时保持位置，保留原控件身份与启动语义。
+- API 账号和网关统计改为紧凑状态带；账号列表、搜索与详情共用可伸缩空间。客户端展示目标路径、来源与实际磁盘核对状态；Codex 检查/恢复绑定所选配置。异步读取用世代号防止旧选择覆盖当前详情，文件接管状态不冒充当前模板已生效。
+- 网关测试显式确认协议/模型，支持 OpenAI、Anthropic、Gemini；确认窗关闭后才请求，页面可取消等待。每次确认只能发送一次，结果保留 HTTP、耗时和受控错误码；取消保持上游可能执行/计费的不确定性。PowerShell 复制请求使用托管 Invoke-RestMethod，保留 JSON 引号。
+- 清理页拆出候选、完整路径详情、执行与报告；勾选/筛选只计算本地统计，体检由明确动作异步执行。按候选保留实际完成、部分完成、保护跳过、占用、失败、缺失及预演结果，重扫不覆盖报告，实际执行后需重新扫描。原扫描对象、根与子树授权保护保持。启动项扫描不再把 `.disabled` 误报为启用项。
+- 硬件页字段改为对齐网格，长路径独占一行。共享导航、面板和列表减少大圆角/阴影，维持深浅主题和文字对比度约束。
+- 按用户后续指定，读取 ZCode 官方开源仓库 `zai-org/ZCode@a4b4445141eb7d3b3e99eada9292775383bfc44e`，参考固定导航、会话列表及内容面板的结构。终端工作台增加可收起的会话侧栏，按既有 pane ID 显示项目/Agent/状态并复用聚焦入口；窄窗使用覆盖抽屉，切回终端自动收起。侧栏不创建、重连或结束终端。共享导航补页面查找及显式收起，页面构造失败在局部回滚选择并保留原内容。仅参考布局原则，未复制源码或图标；来源与 Apache-2.0 说明见 DESIGN。
+
+验证证据在 `artifacts/workspace-redesign-20261204/`：本地专项第二轮 **410 PASS、0 FAIL、exit 0**；最终主窗口 **954 项**、API/工具箱 **197 项**通过，项目设计独立检查 **164 项**通过。独立源码复核后修正导航 Enter 误触启动（真实键盘 red → green）、Missing/部分预演分类、发送中取消、非对象响应及错误信息过滤。实际截图发现窄窗展开报告挤掉候选区，已增加整体滚动与列表可用高度，并以 660×620 / 660×500 的实际命中、滚动和报告保留检查验证。ZCode 参考后的两次主 UI 早期运行停在旧“五控件”计数假设；按新增导航按钮精确更新数量，几何、最小视口及对比度要求保持，随后 954 项通过。
+
+已查看真实 WPF 的项目、会话、API 列表/详情、硬件表单、清理候选/报告深浅与宽窄截图。主要证据：`zcode-main-green/ui-checks.json`、`zcode-api-hub/api-hub-ui.json`、`local-checks2.log`；项目截图 `zcode-main-green/projects-dark-1440-100.png`，会话截图 `zcode-main-green/workbench-session-navigation-dark.png`，API 截图 `zcode-api-hub/api-hub-client-dark-1120.png`，清理截图 `zcode-api-hub/cleaner-workspace-light-narrow.png`。会话截图来自无真实 Agent 推理的测试夹具，不能当成真实模型验收。
+
+供仓库和 PR 审阅的真实 WPF 截图：[项目工作台](screenshots/workspace-20261204/projects-dark.png)、[API 客户端详情](screenshots/workspace-20261204/api-client-dark.png)。截图使用隔离测试数据。
+
+当前源码完整门禁 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1 -ArtifactDirectory artifacts/workspace-redesign-20261204/gate` 一次运行全部完成，**退出 0**（`gate.log`、`gate-exit.txt`）。启动入口 20、报告目录 2、native/model 395、同步 6、修复 38、受管停止 15 项通过，API／清理本地专项及内存、队列、多 Terminal 集成阶段通过；完整集成报告为 131 项断言通过、另 7 条环境记录。此次门禁内主窗口 WPF **954 项**、API／工具箱 WPF **197 项**通过；嵌入式终端、四窗排空和关闭进程核对均 Passed，JS 原型 5、Omp 守卫协议 15、Edge 浏览器 5 项通过。
+
+源码散列见 `final-source-hashes.json`，完整门禁与生产构建后核对 437 个源文件均未变化。独立生产预览 `artifacts/workspace-redesign-20261204/preview/` 构建退出 0，生产程序集测试钩子隔离、伴随文件散列和 .NET 8 Desktop Runtime x64 检查通过；发布目录内 `Launch.ps1 -CheckOnly` 再次退出 0（`production-build.log`、`production-launch-check.log` 及对应 exit 文件）。没有切换桌面选包、提交或推送。付费上游、真实用户配置、实物烧录和系统清理仍未作为验证目标。
+
+## 2026-12-04 清理、广播和系统操作审查修复
+
+审查范围为 `codex-profile-p1` 相对 `040d7e4` 的未提交工作区。按用户列出的七项源码问题修复，保留此前 API 中枢和工作台改动；没有提交、推送或切换桌面选包。
+
+- 清理工具的分类参数只缩小扫描默认勾选集合，不能将更新缓存、安装包或开发缓存提升为可删除项；Agent 执行的年龄下限为 7 天。开发包缓存默认不勾选。手动选择默认未勾选项后，界面还要求显式确认。
+- 清理授权绑定扫描返回的候选对象、原扫描根、Windows 文件身份与元数据；复制、伪造、路径替换、重解析点及扫描后的深层文件变化均拒绝。目录保存完整子树元数据指纹，受 10000 项、4 MiB 元数据、128 层深度上限约束，超限或无法读取不授权删除。
+- 分类后的安全全选直接操作可见对象，全不选清空全部候选；删除确认显示冻结候选的全部路径，默认取消，不能以数量摘要代替路径核对。
+- 广播区分取消、已写入、确定未写入和送达未知。同一对话框在首次提交后固定内容与回车选项；重试仅发送确定未写入的窗格，重连也不会重发已写入或未知的内容。上下文粘贴复用此机制。
+- 结束进程持有进程句柄并核对确认时的名称、启动时间及路径，仅结束所选进程；PID-only 入口拒绝执行。防火墙读取失败或缺失返回未知，界面显示“未能读取”。
+- 启动文件禁用先持久化所有权记录，恢复核对身份和内容，并对同一已验证句柄执行不覆盖的重命名。只恢复记录中的文件，不再遍历所有 `.disabled`；同名现有文件、外部替换、损坏或缺主记录保留证据。Run 项保留原始值类型，当前不同值不覆盖；失败逐项报告，已恢复但备份清理失败会如实计数且可再次清理。
+
+证据位于 `artifacts/review-fixes-20261204/`。先复现清理服务 4 项、筛选 WCUI20、广播 PW03、启动项路径与已有 `.disabled` 冲突；独立复核后补充深层新增/修改及启动备份同内容替换、清理失败的红绿回归。工具箱/API WPF **126 项通过**，主窗口/广播 WPF **918 项通过**；真实管道验证已写入及未知状态不重复发送，截图 `green-api-ui/cleaner-path-confirmation.png` 与 `green-ui/workbench-broadcast-partial.png` 已查看。
+
+最终本地专项已通过本轮全部行为回归，但首次整组结果为 **400 PASS、1 FAIL**：既有 WC13 测试用 `File.Exists` 读取尚未关闭的异步就绪文件，发生共享冲突。已将测试夹具改为写临时文件后原子发布标记；不放宽断言或超时。随后完整 `scripts/test.ps1` 一次运行退出 0（`gate.log`、`gate-exit.txt`），覆盖 native/model 395、同步 6、修复 38、受管停止 15、API/工程工具本地专项、完整集成、账号/工具箱 WPF 126、主窗口/广播 WPF 918，以及嵌入式终端、四窗排空、关闭检查、JS 和 Edge。此结果绑定重构前运行时；后续专业工作台重构另行验证。生产预览 `artifacts/review-fixes-20261204/preview/` 构建退出 0，伴随文件、运行时和生产测试钩子隔离检查通过。
+
+验证边界：仅操作隔离文件、假注册表、测试自建进程与本机假站，未清理用户目录或恢复真实启动项。遗留的、没有本程序所有权记录的 `.disabled` 文件保持原状，需人工核对。目录复核不等于与任意外部写入者的 OS 级 CAS；注册表最终检查和写入同样不能阻止其他程序在两者之间竞争修改，本轮不声称跨程序原子事务。
+
+## 2026-12-04 配置恢复与网关异常流程加固
+
+在现有未提交工作区上继续修复三个异常流程，保留此前功能与布局改动：
+
+- 多客户端恢复被文件锁阻止后，`Restoring` 重试继续核对文件身份与内容，拒绝同内容的外部替换文件；实际删除句柄再次校验。原文件存在/不存在、正常解锁重试、Prepared 中断与已恢复基线收尾均有回归。
+- 网关健康状态须考虑响应体是否成功读取；成功响应头后的上游传输故障计入连续失败，冷却只影响之后的新请求，已提交请求不重放。客户端断开和主动停止不应记为上游故障。
+- Anthropic 转 OpenAI 的流式请求显式设置 `stream_options.include_usage=true`，读取最终 `choices=[]` 的用量事件，避免正常完成的请求因未索取统计而阻止后续预算请求。协议依据：[OpenAI 流式事件文档](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)。真正缺失的统计继续保持未知。
+
+验证证据位于 `artifacts/reliability-20261204/`。改动前本地专项 **370 PASS、0 FAIL、退出0**；配置身份回归先观察到两项预期失败，流式用量/冷却有四项预期失败。独立复核补充 `[DONE]` 后 HTTP 截断回归，先失败后通过；只有完整 HTTP 响应才能发送转换后的完成事件并结算已知用量。早期门禁分别因该未修复回归、随后加入的清理回归停止，日志保留。修复后的网关与配置回归在本页顶部的新范围验证中一并运行；不将早期运行表述为完整门禁通过。
+
+范围边界：测试使用隔离临时目录和本机 HTTP 假站，不调用真实账号或付费模型。配置原子替换仍不保证任意外部写入者之间的操作系统级 CAS；首次 Prepared 发布前的候选身份持久化不在本次修复范围。
+
+## 2026-12-04 功能完整性修复与桌面布局重构
+
+本轮针对 `artifacts/functional-audit-20261204/功能完整性检查.md` 的确认项，在 `agent-launcher-completion-20261204` 隔离副本开发，按副本创建时的快照做三方合并，保留原工作区其他 Agent 的并发修改。设计依据为用户指定的 VoltAgent/awesome-design-md 中 GitHub/Retool 参考，桌面规范见根目录 `DESIGN.md`。
+
+- 网关使用独立于最近 500 条诊断日志的有界持久日账本，发送前记录在途请求、响应后结算；三种原生协议 SSE 用量、断流/缺用量明确区分。USD 单价由用户配置，未知不按免费处理。预算请求串行准入，达到限额停止下一次请求；单个请求仍可能超过剩余额度。停止网关后可按账单核对累计值。
+- API Hub 保存、启停与退出排空串行处理；MCP 拒绝同名 TOML 表，覆盖引号、点号、注释。多客户端默认目录及 Gemini 重复环境赋值已修复；OpenCode v1、Kimi 使用各自实际变量契约。
+- Claude、Codex、Gemini、OpenCode 与环境兼容 CLI 可绑定到本机项目，密钥以 DPAPI 密文随任务/队列冻结，Worker 创建受管进程前解密。任务编辑/继承保留绑定；Codex 核对实际命名配置能力与模板，运行前验证文件散列并持有读锁，防止旧密钥与新端点错配。项目设置提供解除绑定。Pi 专页继续使用其文件格式，未声称它会读取通用 OpenAI 环境文件。
+- GitHub 切换核对 credential helper 的实际凭据，失败回滚 Git 身份；隐藏邮箱使用已核对用户 ID 的 noreply 地址。学习中心提供持久闪卡/复习、路线/笔记、导入导出和 OpenAI 兼容请求；损坏文件与空学习库不会被样本覆盖。
+- 烧录具备项目配置、工具/芯片/固件选择、确认、输出、取消与串口让位/重连，工具生命周期由 Job 管理。原生 KiCad 解析导线/引脚/显式连接点；不支持的层级/总线/隐藏电源等拒绝生成不完整 pinout，提供完整网表导入/导出。
+- Clash Controller 支持 secret，持续排空输出；系统代理保存完整原值，仅在仍由本应用持有时恢复，崩溃由 Worker 看护恢复。订阅 URL/YAML 加密保存，临时文件限定当前用户 ACL，退出/崩溃后清理；旧明文通过显式迁移处理。
+- 签到增加 UTC 时间窗、跨午夜与分散执行；加密配置包提供预览和安全元数据合并，不携带密钥/登录/MCP 命令。余额逐账号显示未知/失败，New API 默认换算明确标为参考。胶囊支持日志/串口记录、脱敏预览、保存/复制及向指定活跃 Agent 粘贴；Builder→Reviewer 交接复用此路径，默认不附加回车。
+- API Hub/工具箱共用分组导航，宽屏侧栏、窄屏选择器；精简摘要和低频按钮，增加结果列表空间；烧录、串口及诊断独立页内标签，保留深浅主题与终端独立配色。
+
+实际验证环境：Windows x64、.NET SDK 8.0.419、WPF 120 DPI、Node/Edge；基线提交 `040d7e4` 加本轮工作区改动，测试数据均在独立 `AgentLauncher-tests-*` 根。`scripts/test.ps1` 的全部阶段已完成；早期失败修复后从未通过的阶段继续执行，并非一次未中断的完整脚本运行。入口检查复用同一源码的 20/20 结果，未反复执行。证据在 `artifacts/completion-20261204/`：
+
+| 检查 | 实际结果 | 证据 |
+| --- | --- | --- |
+| 启动入口、报告目录、终端模型与手动接力 | 20/20、2/2、39/39；接力通过 | `gate.log`、`gate3.log` |
+| Native/model、同步、修复、受管停止 | 395/395、6/6、38/38、15/15 | `gate3.log`、`gate3/repair-results.json` |
+| API Hub、预算、配置、工程工具本地专项 | 最新源码 366 PASS、0 FAIL，包含合并保留的预算与 KiCad 回归 | `final-local.log` |
+| 完整集成、内存策略、本机边界、队列、任务停止与 Terminal | 集成131项断言通过，另7条为环境记录；其余对应阶段退出0 | `gate3/integration-results.json`、`gate3/ci-diagnostics/` |
+| 账号/API/工具箱真实 WPF | 84/84，含关闭完成回归，11 张截图 | `final-api-ui/api-hub-ui.json` |
+| 主窗口 WPF | 912/912；深浅色、宽窄窗、100/125/150%文字缩放与真实启动 | `gate-final5/ui/ui-checks.json` |
+| 嵌入式终端、四窗排空、关闭任务 | 全部 Passed；每窗排空2 MiB，关闭后核对进程退出 | `gate-final5/embedded-ui.json`、`drain-four.json`、`close-ui.json` |
+| JS 原型、Omp 守卫协议、Edge | 5/5、15/15、浏览器5项通过；尾段脚本退出0 | `gate-final5.log`、`gate-final5/prototype-browser-results.json` |
+| 生产包 | 构建退出0，伴随文件散列和 Desktop Runtime 检查通过，无测试入口 | `production-final.log`、`preview/distribution.json` |
+
+验证中修复了工具箱 `Closing` 内同步重复 `Close()` 的真实异常（改为 Dispatcher 调度并等待 `Closed`）、窄窗重复标题挤占列表、深色主按钮悬停及浅色等待文字对比度不足；保留4.5:1门槛。旧色板字面值断言按 `DESIGN.md` 更新。早期失败日志与关闭异常证据保留在隔离副本，不能当作最终通过结果。
+
+三方合并只应用本轮相对快照的文件差异，原目录文件先备份、写入前后校验散列；保留并发增加的测试。两处测试语义冲突经审查解决：缺价格仍阻止费用预算请求且明确未知，不生成虚构价格；KiCad 连线案例改用真实 `lib_symbols` 引脚结构。合并清单及核对结果见 `merge-review.json`、`source-verification.json`，原文件备份在 `../tmp/completion-merge-20261204/target-backup`。
+
+真实付费模型、实物烧录、实际用户代理切换与外部站点登录未在本轮自动验证；隔离 HTTP、假工具、Win32 Job、假注册表及真实 WPF 各自验证本地流程，不等同于外部验收。完整 New API 计费/用户服务端替代、订阅 OAuth 平台和所有协议双向无损转换不属于现有支持范围。
+
 日期：2026-11-09。结论：**已交付可运行技术预览；未达到完整稳定发布门禁。** 本页区分实现、已测子场景、未测要求。测试由实现者执行；§0 第三轮经三个独立评审代理审查并修复确认项，仍无人类独立可用性测试。
 
-> **现行主窗口路径（2026-11-27 起）。** 起步页与嵌入式工作台的可见窗格上限是 6，见[工作区界面重设计规格](superpowers/specs/2026-11-27-workspace-ui-redesign.md)。下文历史章节里的 1–16 布局或并发 8，指当时的预览布局或资源池策略，不要把它理解成现行主窗口工作台上限。
+> **历史窗口上限（2026-11-27，已被取代）。** 起步页与嵌入式工作台的可见窗格上限曾定为 6，见[工作区界面重设计规格](superpowers/specs/2026-11-27-workspace-ui-redesign.md)；该 6 格上限已被 2026-11-29 / 2026-12-01 的持续运行决定取代，现行本机可见窗格与并发上限统一为 **16**（见 `docs/SPEC.md` 第 67 行及本文顶部 2026-12-04 总结）。下文历史章节里的 1–16 布局或并发 8，指当时的预览布局或资源池策略。
 
 最新已记录实现：2026-11-18 的远程免密维护、R28/R29、R30/R31、Node 堆参数与全槽位云选择器见 §83–§84（`main` `6daa7de`）。§85 只说明权威文档已按这些记录对齐，没有新的门禁。§88 记录同日产品决定「三台同权」（本机 / 京云 / 阿里云的工作区同权）。§89 记录操作员确认的断线重新挂接（R33）。旧章节是各自时点的记录，不代表当前实现。2026-11-17 的操作便利性与空闲工作集回收仍见 §79、§78。
 
@@ -2199,3 +2290,86 @@ Windows x64、.NET SDK 8.0.419 下，测量同一三窗格布局的第二个窗�
 - 最终完整 `scripts/test.ps1` **退出 0**，约 17 分钟；日志 `artifacts/terminal-themes-20261203/gate.log`，结束记录 `gate-result.json`（2026-12-03 06:48:14 UTC）。入口 **20/20**、路由 **2/2**、终端模型 **39/39**、ManualRelay、本机 **395/395**、同步审阅 **6/6**、修复 **37/37**、停止 API **15/15**、不限内存 **6/6**、任务停止 **11/11** 通过；其余本机范围、领取归档、准入、排队、直接并发及真实 Terminal 16 窗格和完整集成均通过，集成失败数 **0**。最终 WPF **900/900**（含实际设置保存、重开恢复、保存失败回滚及窗口清理），内置终端、四窗格排空、关闭窗口均 `Passed=true`；Node 原型 **5/5**、旧资源守卫 **15/15**、无头 Edge **5/5** 通过。报告位于 `gate/`。`git diff --check` 通过。
 
 没有执行真实 Agent 登录/模型推理、人工输入法验收、高对比度专项或长期运行验证；普通无 ANSI 输出不会自动获得语法高亮。
+
+## 145. 首页项目列表视觉整理（2026-12-03）
+
+待启动项目改为共享外框的连续列表，使用细分隔线、整行浅底色和勾选框表示选中。普通行最小高度为 64 DIP，首尾圆角与外框衔接。标题层级、添加项目图标和底部操作区留白同步调整，设置、检测详情及项目菜单采用轻量按钮。删去重复的启动步骤说明，空列表显示实际空状态。同项目的目录方式固定在标题右侧，长名称自动省略；未就绪项目的名称和路径保持可读，完整原因与修复入口仍在本行显示。
+
+- Windows x64、.NET SDK 8.0.419 上执行设计及项目交互专项，**135/135，退出 0**，报告为 `artifacts/ui-polish/design/design-checks.json`。截图覆盖深浅主题、560–1440 DIP 窗口宽度与 100% / 150% 字号，已检查浅色常规、深色宽屏和浅色窄屏布局。
+- 完整 WPF 检查 **900/900，退出 0**，约 64 秒，报告为 `artifacts/ui-polish/ui-verified/ui-checks.json`，包含真实启动入口、键盘焦点、项目菜单、路径显示、修复入口、底部操作区和隔离测试进程清理。首次完整检查在 416 项后停于旧的控件背景断言，调整为检查整行实际背景，并验证选中与未选中背景不同，随后全部通过。
+- 首次失败运行留下的测试 custody 已核对可执行文件路径、创建时间、BootId 及空根 Job 后退出，证据为 `artifacts/ui-polish/failed-fixture-cleanup.json`。最终 WPF 运行自动完成隔离进程清理。`git diff --check` 通过。
+- `scripts/build.ps1` 生成 `artifacts/ui-polish/preview/`，**退出 0**，发布文件哈希、测试钩子隔离及 .NET 8 Desktop Runtime x64 检查通过。构建使用工作区内临时离线 NuGet 配置，解决子 PowerShell 无权读取用户 NuGet 配置的问题。清单记录源码 `040d7e4f7a4e0a30a747bd89908327e6553afa76` 和 `SourceDirty=true`，可通过包内 `Start-AgentLauncher.cmd` 查看本次界面。
+- 本次验证范围为原生 WPF 和生产包构建。完整 `scripts/test.ps1` 门禁、真实 Agent 推理、高对比度专项及长期运行验证均未执行。
+
+## 146. 项目移除与撤销的键盘焦点（2026-12-03）
+
+移除当前聚焦项目后，焦点转到下一可见项目；末项回到上一项，空列表回到添加项目。撤销聚焦恢复的项目，从项目菜单移除同样有效；移除未聚焦项目不会抢走外部控件焦点。补充真实焦点行为断言。
+
+- 新断言红灯见 `artifacts/project-focus-20261203/red-result.json`；实现后设计专项 **141/141、退出 0**，随后增加菜单实际聚焦断言。完整 UI 初次因测试 worktree 目标位于源码仓库内部而失败；改用仓库外隔离目录后，发现首个 Tab 检查未等待 Dispatcher 输入优先级刷新。复用已有严格 `FocusElementForChecksAsync`（聚焦失败抛出诊断），不增加延迟阈值或放松断言。
+- 本轮完整 WPF 报告 `artifacts/api-hub/full-ui/ui-checks.json` 为 **907 项通过**，含菜单/移除/撤销、真实启动与隔离进程清理；约 80 秒。原工具调用等待 60 秒后返回仍在运行，之后检查最终报告及进程已退出，未把等待到期当作测试失败或强杀。
+- 前两次失败检查遗留的隔离 custody 已只读核对路径、BootId、创建时间和记录；当前环境拒绝打开进程句柄，无法完成“固定进程身份 + 空根 Job”清理前置证明，因此保留，未尝试宽泛终止。证据为 `artifacts/api-hub/focus-cleanup/`。本轮通过的完整 UI 已按测试清理流程完成自身退出。
+
+## 147. 账号与网关中心（2026-12-03）
+
+按先写规格、固定接口再并行实施的方式，新增 Core 模型、Windows 浏览器/协议/持久化/转发服务以及 WPF 窗口。入口为首页「账号与网关」与设置同名按钮；工作台也可通过设置打开。详细范围见 `docs/superpowers/specs/2026-12-03-api-hub-design.md`。
+
+- 同站多账号分别使用专用 Edge/Chrome profile。浏览器完成登录后确认服务端身份；签到逐账号执行，可取消，结果分别持久化。New API、Veloera、Sub2API Pro、经识别的 Genius/Clawhud user/checkin 分支与小白侧车分别严格解析，未知或禁用协议不提交；已签不重复 POST，发送后的不确定结果不自动重放。账号/凭证变化立即拒绝写入；列表完成前再次核对身份。
+- 已有网关展示账号余额/用量、模型、令牌和管理员渠道/上游账号摘要；提供创建令牌与启用/禁用操作，完整设置打开所选账号原站。令牌原值不展示；新令牌无单独额度和过期限制，表单明确说明由原站后续调整。首批列表 100 条，分页/权限限制有提示，列表不完整拒绝重复敏感的创建操作。
+- 本机聚合只监听 IPv4 loopback，支持 `/v1/models`、`/v1/chat/completions`、`/v1/responses` 与流式输出；明确模型别名按启用上游顺序匹配，不自动切换站点重放。独立访问密钥与各上游 API Key 用当前用户 DPAPI 保存；密码框遮蔽，复制密钥需显式点击。关闭管理窗口保留服务，正常退出等待浏览器保存登录并停止服务；异常退出仅清理拥有的进程。
+- 新配置独立于原 Agent 配置，使用原子保存、备份和互斥；损坏、未来格式、主文件缺失但有备份、缺少固定账号 ID、明文或不可解密密钥均拒绝覆盖。表单先保存成功再发布内存状态，失败保持原状态。
+- 专项初次集成：**47 协议 + 13 TCP 网关 + 4 组实际 Edge 测试通过，退出 0**，见 `artifacts/api-hub/native-results.txt`。随后审阅修复可选 `/api/status` 失败丢弃已验证身份的问题，独立协议测试增至 **54/54**，先观察到 4 项红灯再修复。浏览器可见登录→实际 App 会话正常退出→无头重开补测通过，旧退出逻辑会丢失新 Cookie 的回归已观察红灯；此测试已进入正式 `ApiHubSessionChecks`。
+- 桌面专项 **18/18、退出 0**，`artifacts/api-hub/ui-final/api-hub-ui.json`；覆盖同站账号、身份绑定、批量签到、脱敏摘要、换号清表、密钥遮蔽/密文、重复映射、存储失败回滚、服务启停与窗口生命周期。截图 `ui-final/api-hub-local.png` 已检查；修复默认 ListView 在深色主题中白底选中行造成的低对比度。
+- Node 原型/入口/报告路由 **27/27、退出 0**。新增专项已接入 `scripts/test.ps1`；本轮完整门禁 **退出 0**，日志 `artifacts/api-hub/gate-output.txt`，报告目录 `artifacts/api-hub/gate/`。原生 **395/395**、同步审阅 **6/6**、修复 **37/37**、停止 API **15/15**、无限内存 **6/6**、任务停止 **11/11**；准入、排队、直接并发、真实 Terminal 16 窗格及完整集成通过，集成失败数 **0**。完整 WPF **907/907**、账号网关 UI **18/18**，内置终端/四窗格排空/关闭窗口均 `Passed=true`；原型 **5/5**、旧资源守卫 **15/15**、无头 Edge **5/5**。
+- 完整门禁日志发现 Chromium 会把站点控制台错误写入继承的 stderr。末轮修正为启动时重定向 stdout/stderr，异步直接丢弃字节，既不保留站点控制台内容，也不因未读管道堵塞浏览器。修正前的完整门禁继续使用已发布的不可变测试运行时；修正后的专项重新发布与验证，分别记录证据。
+- 最终源码重新发布到 `artifacts/api-hub/runtime-final/` 后，原生专项 **54 协议 + 13 TCP 网关 + 4 组浏览器/存储 + 1 应用会话回归全部通过，退出 0**，日志 `artifacts/api-hub/native-final.txt`。可见登录、正常退出、无头重开均使用本机假站；输出未出现站点控制台模拟敏感标记或 DevTools 日志。最终 WPF 专项再次 **18/18、退出 0**，报告 `artifacts/api-hub/ui-source-final/api-hub-ui.json`。完整门禁比最终源码仅早于上述浏览器输出隔离修正，未将其表述为最终源码的第二次完整门禁。
+- 最终生产预览 `artifacts/api-hub/preview-final/` 构建 **退出 0**，日志 `artifacts/api-hub/build-final.txt`；分发文件哈希、测试钩子隔离、.NET 8 Desktop Runtime x64 检查通过，另行执行 `Launch.ps1 -CheckOnly` **退出 0**。入口为包内 `Start-AgentLauncher.cmd`。清单记录源码基线 `040d7e4f7a4e0a30a747bd89908327e6553afa76`、`SourceDirty=true`；桌面选包保持原值。`git diff --check` 通过。
+
+尚未执行真实公益站账号、第三方 OAuth/验证码、付费模型请求、真实 CC Switch/CCS 配置迁移或长期运行验证。浏览器/协议/TCP 的本机假站结果不等于所有公益站兼容认证。本机转发尚不支持 Anthropic/Gemini 原生协议、订阅 OAuth 代理、计费/充值、完整用户/渠道管理或复杂故障转移。因此不能据此卸载现有 CCS/CC Switch/New API；已有网关管理依然要求原服务运行。本轮不操作这些程序及其配置，也不提交、发布或切换桌面选包。
+
+## 148. Claude Code 配置接入与 Anthropic 本机转发（2026-12-03）
+
+用户要求继续下一步，并确认 CCS 同时用于 API 切换与订阅代理。按[第二阶段规格](superpowers/specs/2026-12-03-api-hub-clients-design.md)并行实现配置格式、恢复事务及原生协议，再整合 WPF。此节更新 §147 的历史功能边界：已支持 Claude Code API 配置切换和 Anthropic 原生转发，仍未迁移独立订阅 OAuth 或 Codex 配置。
+
+- “客户端接入”页保存具名 Claude Code 配置，支持自定义 API/已有订阅代理以及本机聚合。保存密钥使用 PasswordBox 与当前用户 DPAPI；本机来源只保存模型选择，不复制网关密钥。默认目录尊重 `CLAUDE_CONFIG_DIR`，否则为用户 `.claude`；选择目录不读写客户端文件。
+- “预览应用”读取并严格校验明确目标 `settings.json`，显示地址、模型、认证方式与固定变化摘要，密钥隐藏。确认后才写文件；Claude 需要读取的目标文件含明文访问密钥，表单明确告知；启动器配置及原始备份均加密。保留未知 JSON 字段语义，覆盖明确认证/模型字段并清空旧认证/路由，登录策略存在时拒绝。
+- 单目标跨进程 mutex、预览指纹、DPAPI 加密原始字节与事务状态；Prepared/Applied/Restoring/Restored 记录支持中断后显式恢复。连续切换保留第一次接管基线，恢复原 BOM/换行或原先缺失状态；恢复完成后用户编辑可开始新基线。外部编辑、锁文件、重解析点、未来/损坏记录、状态篡改和主文件缺失但备份存在均保留证据。交叉审阅发现外层状态最初未受 DPAPI 保护，已用红灯测试复现并修正为内外状态必须一致。
+- 本机新增 `/v1/messages`、`/v1/messages/count_tokens` 及精确 `?beta=true`，协议与模型别名联合路由。Anthropic 基址使用无 `/v1` 的根地址；客户端支持 Bearer 与 x-api-key，同时提供时均需正确。只转发受限版本/beta头，上游认证来自明确配置；只替换请求模型，成功 JSON/SSE 保持内容，不转换为 OpenAI。非2xx仍脱敏并返回 Anthropic 错误信封，断线不重放。
+- 账号网关配置升至 schema2，schema1 只在内存补默认协议/空配置集合，正常保存才升级；新版缺字段/重复字段拒绝，旧格式混入新协议字段拒绝。审阅修复缺失 Enabled 被默认为启用，以及合法大配置保存超过读取8MiB上限的问题；大小拒绝在写盘之前，保留旧文件。
+- 红绿证据：schema 初次 **3项失败**后修正；过大配置新增测试先失败后通过；第四页 UI 先失败后接入；Claude 格式 **46/46**、事务 **13组**、网关 **18组** 独立通过。主代理最终整合 `--api-hub-checks` **144条 PASS、0 FAIL、退出0**（8配置存储、46格式、13事务、54站点协议、18网关、4浏览器/存储、1应用会话），日志 `artifacts/api-hub-clients/native-final.txt`。
+- 最终原生 WPF 专项 **30/30、退出0**，报告 `artifacts/api-hub-clients/ui-final/api-hub-ui.json`。实际临时文件覆盖预览零写、密钥遮蔽、确认写入、同源配置连续切换、网关未启动/无模型拒绝、当前本机地址与密钥、原始字节恢复。客户端页截图 `api-hub-clients.png` 已检查；其中账户与配置均为本机合成数据。
+- 生产预览构建 **退出0**，输出 `artifacts/api-hub-clients/preview/`，入口 `Start-AgentLauncher.cmd`；日志 `artifacts/api-hub-clients/build-preview.txt`。发布文件哈希、生产测试钩子隔离及 .NET8 Desktop Runtime x64检查通过；另行执行 `Launch.ps1 -CheckOnly` **退出0**。清单源码基线 `040d7e4f7a4e0a30a747bd89908327e6553afa76`、`SourceDirty=true`，构建时间 `2026-12-03T11:09:55Z`，桌面选包未变。
+- 完整门禁正在执行，完成后补录；以上专项通过不代表完整门禁结论。
+
+测试未读取或改写真实 Claude/Codex 认证文件，未调用真实订阅 OAuth、公益站模型或付费推理。现有订阅代理仍需运行；Gemini 原生接口、跨协议转换、独立订阅登录/刷新、Codex 配置切换及完整 New API 计费/用户管理不在本次交付。项目、进程或组织配置仍可能覆盖 Claude 用户设置，需要用户重启后 `/status` 核对。
+
+已知实现限制：hash校验、跨本工具实例mutex与原子替换不能提供任意外部写入者之间的操作系统级 CAS；路径检查覆盖静态与悬空 reparse，但没有证明抵御并发恶意路径交换。原子写入需要同目录明文临时文件，正常异常会清理，进程被硬终止可能遗留 `.agent-launcher-*.tmp`；没有自动删除未知临时文件。以上是边界，不作为已完成的崩溃零残留或对抗性验证结论。本轮未卸载原工具，未提交/发布或切换桌面选包。
+
+## 149. CCS / New API 迁移总规格与 Codex profile 首步（2026-12-03）
+
+按用户授权建立[迁移总规格](superpowers/specs/2026-12-03-cc-switch-newapi-migration-design.md)和[分阶段计划](superpowers/plans/2026-12-03-cc-switch-newapi-migration.md)，并行只读审计分别见 `artifacts/api-hub-clients/cc-switch-gap-audit.md`、`newapi-gap-audit.md`、`client-migration-audit.md`。将 CCS 桌面客户端能力与 New API 完整服务端区分：当前仅有有限远端网关管理客户端及个人 loopback 聚合，不具备 New API 用户认证、额度/账本计费、完整渠道调度和服务端运维。因此不能据此停服或卸载 CCS/New API。指定 CCS 工作区没有产品源代码，仅有仓库说明与运维文档；本次没有改动它。
+
+- 新增 `ApiHubCodexProfile` 纯内存序列化器，按 Codex 命名 profile 格式生成 UTF-8 TOML 候选，配置 Responses 自定义 provider、endpoint、模型及可选 API key 环境变量名。校验 profile 文件名、URL、模型、环境变量标识并安全转义 TOML 字符串；方法不接受 secret 参数、不读写客户端文件、不做持久化或进程环境注入。官方配置资料确认 profile 使用 `$CODEX_HOME/<name>.config.toml`、通过 `--profile` 选择，自定义 provider 字段为 `model_providers`、`base_url`、`wire_api`、`requires_openai_auth` 与 `env_key`；细节来源记录于本轮 API Hub 协议研究。
+- 原生 Codex serializer 专项 **30/30 PASS、退出 0**；测试项目重新构建 **0 警告、0 错误**，已将专项注册到统一 `--api-hub-checks`。初步 `git diff --check` 仅有既有 csproj 行尾转换提示，无 whitespace 错误。
+- 完整门禁已在隔离 NuGet 用户配置后重跑：**退出 0**，准确记录于 `artifacts/gate-migration-20261203b/gate-result.json`，日志与报告在同一门禁目录。原生 **395/395**、API Hub 格式/事务/协议/网关/浏览器/会话专项 **174/174**（含 Codex 30 项）、修复 **37/37**、停止 API **15/15**、无限内存 **6/6**、任务停止 **11/11**、准入/队列/并发/真实 16 Terminal 窗格/集成通过（集成失败 **0**）；完整 WPF **907/907**、API Hub WPF **30/30**、原型 **5/5**、旧资源守卫 **15/15**、无头 Edge **5/5**。首次门禁因默认 NuGet 配置 ACL 拒绝而在前置构建停止；隔离用户配置下同一终端模型测试 **39/39**，完整重跑通过。
+- 当前仍未提供 Codex profile UI、文件写入/事务恢复、密钥由 Agent Launcher 安全注入进程、MCP/prompts/skills/sessions/云同步、通用多客户端 profile 或完整 New API 管理/服务端替代。
+- 未访问真实 `~/.codex`、Claude 配置、真实公益站/网关或付费模型；未修改 CCS 工作区、卸载程序、发布版本或切换桌面选包。
+
+## 150. Codex 命名 profile 文件事务与接入页（2026-12-03）
+
+阶段 B 增加 Codex Responses provider 命名 profile 文件管理：显式选择 CODEX_HOME，在独立的 `<name>.config.toml` 中预览并仅创建新文件；不改默认 `config.toml`、`auth.json` 或 sessions。secret 不进入 TOML；用户只提供环境变量名，Codex 需由用户在其启动环境中获得对应密钥，Agent Launcher 暂不自动注入。创建后通过 `codex --profile <name>` 手动选择。
+
+- `ApiHubCodexSettings` 以 DPAPI 保护事务证据，记录 staged 文件身份与哈希；对同一已验证 Windows 文件句柄进行 create-only 重命名和恢复删除，并以 `Prepared/Applied/Restoring/Restored` 支持中断后检查与续作。损坏、空字段、未来版本、文件锁、外部同内容替换、身份/哈希变更、尾分隔符、预览过期及发布/恢复中断均有隔离测试。独立审查未发现 Critical/Important；旧有五项缺陷已覆盖修复。
+- Codex Settings 原生专项 **27/27 PASS，退出 0**；使用独立 `INTEGRATION_TESTS` publish 复跑，证据位于系统临时目录 `AgentLauncher-codex-verify-73ec583f64a740a1ae30340386bd38bf`。
+- API Hub WPF 专项 **38/38 PASS，退出 0**；含 Claude/Codex 子页切换、Codex 预览零写、取消零写、确认新建、认证/default 配置隔离、恢复与外部编辑拒绝。构建 **0 警告、0 错误**。Codex 页截图保存在本机临时目录 `api-hub-codex-ui-d157e8d56a17431faf287b264f8dbb40/api-hub-codex.png`，为合成数据演示。
+- 完整 `--api-hub-checks`、总门禁与生产预览尚待当前代码最终复验；阶段 C–F 的 New API 管理扩展、路由日志、MCP/prompts/skills/sessions 与替代评估仍未完成。不得据此卸载 CCS/New API。
+- 未读取真实 Claude/Codex 配置、认证文件、真实网关或付费模型；未修改 CCS 目录、卸载软件、提交或发布。
+
+## 151. 启动自动签到、签到诊断增强与审计收尾验证（2026-12-04）
+
+完成近期多阶段功能的审计修复、启动自动签到闭环以及签到协议诊断增强，并在隔离测试环境下执行源码验证与生产包构建：
+
+- **审计修复与布局回归**：修复 `WeightedRoutingDistributionAsync` 用例，完善 3:1 平滑加权轮询、`minFailures` 优先及失败冷却断言（`tests/AgentLauncher.Tests/ApiHubGatewayChecks.cs`）；收紧 `ApiHubWindow` 账号页纵向间距，使 `680×760` 窄窗口下账号表格可用高度从 `632×162` 恢复为 `632×194`（`src/AgentLauncher.App/ApiHubWindow.cs`）。
+- **启动即后台自动签到**：`MainWindow.LoadAsync()` 末尾调用 `TryAutoStartApiHubAsync()`，经 `ApiHubSession.ShouldAutoStartAtLaunch()` 校验 `api-hub.json` 存在、反序列化成功且 `AutoCheckIn.Enabled == true` 时在后台静默初始化 `ApiHubSession` 与 `ApiHubAutoCheckInScheduler`（不弹窗、不自动打开浏览器，损坏配置原样保留）；退出时通过 `ApiHubAutoCheckInScheduler.RequestStop()` 停止调度。新增 `AC1` 四项启动隔离回归（缺失/禁用/损坏/启用）。
+- **签到诊断与零额外请求额度差值**：继续坚持不保存站点明文密码、不绕过 Cloudflare/Turnstile 与严格响应校验；在 `ApiHubBrowser.cs`、`ApiHubTransport.cs` 与 `ApiHubProtocols.cs` 识别 `Cf-Mitigated: challenge`、`X-Tengine-Error: denied` 与人机验证提示并统一映射为 `VerificationRequired`，同时兼容 `new-api`/`veloera` POST 返回的已签到语义；在 `ApiHubClient.cs` 复用既有签到前后 `/api/user/self` 查询的 `quota`/`used_quota` 差值估算实际奖励并补充签到后余额摘要。
+- **已验证通过项**：Release 与 `INTEGRATION_TESTS` 构建均 **0 警告、0 错误**；`--api-hub-check` **120/120 通过，退出 0**（含 `AC1`、`680×760` 窄屏高度、`MC1`、`T1`、`D1` 与 `WCUI01..WCUI19`，报告 `artifacts/gate-verified-20261204/api-hub-ui/api-hub-ui.json`）；`--api-hub-checks` 全部通过（含 **69/69 `ApiHubProtocolChecks`**、**100% `ApiHubGatewayChecks`** 与 `ApiHubSessionChecks`）。其余独立通过项：`launcher-entry` **20/20**、`test-runner-artifacts` **2/2**、`TerminalModel.Tests`/`ManualRelay.Tests`/默认原生/`--sync-review-checks`、`--repair-checks` **38/38**、`--managed-stop-api-checks` **15/15**、`--unlimited-memory-checks` **6/6**、`--local-execution-checks`/`--task-claim-archive-checks`/`--admission-integration`/`--startup-queue-checks`/`--parallel-batch-checks`（16 窗格）、`--task-stop-checks` **11/11**；`--embedded-check`、`drain-four`、`close-window` 均 `Passed=true`（退出 0）；`prototype.test.cjs` **5/5**、`omp-memory-guard.test.mjs` **15/15**、`test-browser.mjs` **5/5**。生产预览包 `artifacts/preview` 通过 `scripts/build.ps1` 构建（0 测试钩子、.NET 8 Desktop Runtime x64 检查通过）及 `use-validated-preview.ps1 -PackageDirectory artifacts\preview -CheckOnly`（退出 0）。
+- **沙箱桌面 IPC 受限项（不计入通过）**：受限于 Agent 沙箱终端与交互式 Windows 桌面的 IPC 隔离，`wt.exe` 窗格拉起与 Explorer 通知区域图标注册（`Shell_NotifyIcon`）在当前终端内不可用：`--ui-check` 在前 17 项通过后于 `UX16 backgrounding a maximized window keeps it maximized` 报「无法创建通知区域图标」；`terminal-batch`、`--integration` 中 3 项 WT 用例与 `scripts/test-production-pane.ps1` 未能在此环境通过。因此未切换 `artifacts/current-preview.json` 与桌面快捷方式（仍指向 `artifacts/preview-main-20261204`），待在交互式桌面 PowerShell 中运行 `scripts/test.ps1` 与 `scripts/test-production-pane.ps1 -PackageDirectory artifacts\preview` 通过后再执行 `scripts/use-validated-preview.ps1 -PackageDirectory artifacts\preview`。

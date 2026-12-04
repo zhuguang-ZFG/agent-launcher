@@ -29,6 +29,8 @@ public sealed record QuickLaunchItem(Guid SlotId, string Project, WorkspaceIdent
         if (Command is null || string.IsNullOrEmpty(Command.Executable) || Command.Executable.Contains('\0')) throw new InvalidDataException("快捷启动命令无效。");
         if (Command.Arguments is null || Command.Adapter is null || Command.Adapter.Contains('\0')) throw new InvalidDataException("快捷启动命令适配器或参数无效。");
         if (Command.Arguments.Any(argument => argument is null || argument.Contains('\0'))) throw new InvalidDataException("快捷启动命令参数含 NUL。");
+        LaunchEnvironment.Validate(Command.EncryptedEnvironment);
+        LaunchEnvironment.ValidateCodexBinding(Command.CodexBinding, Command.Arguments);
         if (ProgramFingerprint is null || ProgramFingerprint.Length != 64) throw new InvalidDataException("快捷启动程序指纹无效。");
     }
 }
@@ -95,7 +97,7 @@ internal static class QuickLaunchQueue
             {
                 Id = Guid.NewGuid(), TaskId = task.Id, TaskRevision = task.Revision, Priority = task.Priority, Sequence = sequence,
                 EnqueuedAt = now, Project = task.Project, AgentId = task.AgentId,
-                Command = import.Item.Command with { Arguments = [.. import.Item.Command.Arguments] },
+                Command = import.Item.Command with { Arguments = [.. import.Item.Command.Arguments], EncryptedEnvironment = LaunchEnvironment.Copy(import.Item.Command.EncryptedEnvironment) },
                 ProgramFingerprint = import.Item.ProgramFingerprint, DirectoryMode = task.DirectoryMode,
                 Resource = resource.Copy(), DependsOn = [], QuickLaunch = source
             };
@@ -147,7 +149,7 @@ internal static class QuickLaunchQueue
                 Project = import.Item.Project.Trim(),
                 WorkspacePath = import.Item.Workspace.Path,
                 WorkspaceKey = import.Item.Workspace.Key,
-                Command = new { import.Item.Command.Executable, Arguments = import.Item.Command.Arguments, import.Item.Command.Adapter },
+                Command = import.Item.Command,
                 import.Item.ProgramFingerprint,
                 import.Isolate
             }).ToArray()

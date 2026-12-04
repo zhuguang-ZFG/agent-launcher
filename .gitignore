@@ -8,3 +8,4 @@ artifacts/
 .superpowers/
 .dotnet-cli/
 .local-appdata/
+.claude/

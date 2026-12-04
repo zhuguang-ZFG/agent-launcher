@@ -8,7 +8,9 @@ on:
 jobs:
   test:
     runs-on: windows-latest
-    timeout-minutes: 20
+    # The expanded API/toolbox and WPF gate reaches UI checks after about 19 minutes.
+    # Keep the individual test deadlines; allow production validation and artifact upload to finish.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -46,6 +48,7 @@ jobs:
           path: |
             artifacts/ci-diagnostics
             artifacts/ui/*.json
+            artifacts/api-hub-ui/*.json
             artifacts/embedded-ui.json
             artifacts/close-ui.json
             artifacts/prototype-browser-results.json

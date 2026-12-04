@@ -302,7 +302,7 @@ public partial class MainWindow
 
     private AgentProfile ConfiguredTaskProfile(string agentId) =>
         config.Draft.Slots.Where(slot => !IsRemoteSlot(slot)).OrderByDescending(slot => slot.Enabled && slot.AgentId == agentId)
-            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0))?.Copy() ?? new();
+            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0 || profile.EncryptedEnvironment is not null))?.Copy() ?? new();
 
     private async Task NewTaskAsync()
     {
@@ -323,6 +323,8 @@ public partial class MainWindow
 
     private Task EditTaskFormAsync(TaskCard? task, string agentId, AgentProfile initialProfile)
     {
+        var selectedProfile = initialProfile.Copy();
+        var selectedProfileAgent = agentId;
         var modeChoices = new List<(string,string)> { ("isolated", "独立工作目录（可并行）"), ("shared", "共享项目目录") };
         if (task?.DirectoryMode == "prepared") modeChoices.Add(("prepared", "沿用此任务已准备的工作目录"));
         var dialog = new FormWindow(this, task is null ? "新建任务" : "任务 · " + task.Name,
@@ -343,8 +345,9 @@ public partial class MainWindow
             actions: new() { ["继承所选 Agent 配置"] = owner =>
             {
                 var form = (FormWindow)owner; var profile = ConfiguredTaskProfile(form.ReadValue("agent"));
+                selectedProfile = profile.Copy(); selectedProfileAgent = form.ReadValue("agent");
                 form.SetValue("exe", profile.Executable); form.SetArguments("args", profile.Arguments);
-                form.SetNote("已继承当前槽位的所选 Agent 程序和参数。保存前可继续修改；留空程序会自动查找。");
+                form.SetNote("已继承当前槽位的所选 Agent 程序、参数和 API 绑定。保存前可继续修改；留空程序会自动查找。");
             } });
         dialog.ApplyAsync = async form =>
         {
@@ -353,9 +356,13 @@ public partial class MainWindow
             if (!int.TryParse(form.Values["priority"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var priority) || priority is < 0 or > 100) throw new InvalidDataException("优先级必须是 0–100 的整数。");
             var executable = form.Values["exe"].Trim();
             if (executable.Length > 0 && (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))) throw new InvalidDataException("Agent 程序必须是存在的绝对文件路径，或留空自动查找。");
-            var profile = new AgentProfile { Executable = executable, Arguments = [.. form.ArgumentValues["args"]] };
+            var agent = form.Values["agent"];
+            if (agent != selectedProfileAgent && selectedProfile.EncryptedEnvironment is not null)
+                throw new InvalidDataException("所选 Agent 已改变，请先点击「继承所选 Agent 配置」，避免将原 API 绑定用于其他客户端。");
+            var profile = agent == selectedProfileAgent ? selectedProfile.Copy() : new AgentProfile();
+            profile.Executable = executable; profile.Arguments = [.. form.ArgumentValues["args"]];
             var acceptance = form.Values["acceptance"].Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
-            var name = form.Values["name"].Trim(); var agent = form.Values["agent"]; var mode = form.Values["mode"];
+            var name = form.Values["name"].Trim(); var mode = form.Values["mode"];
             var description = form.Values["description"]; var delivery = form.Values["delivery"];
             if (!Agents.IsSupported(agent)) throw new InvalidDataException("请选择受支持的 Agent。");
             if (task is null) await MaintainTaskCapacityAsync(1);
