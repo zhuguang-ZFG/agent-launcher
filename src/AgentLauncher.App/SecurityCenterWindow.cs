@@ -25,6 +25,7 @@ public sealed class SecurityCenterWindow : Window
     private readonly TextBox scanOutput = Output(180);
     private readonly ProgressBar progress = new() { Height = 4, Visibility = Visibility.Collapsed, Margin = new(0, 8, 0, 8) };
     private readonly Button cancelScan = new() { Content = "请求取消扫描", IsEnabled = false, MinHeight = 32, Margin = new(0, 0, 8, 8) };
+    private readonly TextBlock scanCancelStatus = Note("");
     private readonly DataGrid scanHistory = Grid(("结束时间", "FinishedAt"), ("扫描", "Kind"), ("结果", "Summary"), ("退出码", "ExitCode"));
     private readonly DataGrid detections = Grid(("检测时间", "DetectedAt"), ("威胁 ID", "ThreatId"), ("系统状态码", "Status"), ("处理成功", "ActionSucceeded"));
     private readonly TextBox detectionDetails = Output(120);
@@ -47,7 +48,8 @@ public sealed class SecurityCenterWindow : Window
     private Button? execute;
     private Button? rollback;
     private bool busy;
-    private bool scanActive;
+    private Task<SecurityScanRecord>? activeScan;
+    private Task? scanCancellation;
 #if INTEGRATION_TESTS
     internal WorkspaceShell Shell => shell;
     internal bool IsBusy => busy;
@@ -81,14 +83,7 @@ public sealed class SecurityCenterWindow : Window
         shell.AddPage("启动与系统", "网络与系统", "检查启动项并打开系统管理工具。", BuildToolsPage);
         root.Children.Add(shell); Content = root;
         shell.SelectedIndex = 0;
-        cancelScan.Click += async (_, _) =>
-        {
-            if (MessageBox.Show(this, "Defender 取消命令可能影响其他快速/完整扫描，自定义扫描可能继续运行。发送取消请求？", "取消扫描", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-            cancelScan.IsEnabled = false;
-            try { status.Text = await service.CancelScanAsync(); }
-            catch (Exception ex) when (ex is not OutOfMemoryException) { status.Text = ex.Message; }
-            finally { cancelScan.IsEnabled = scanActive; }
-        };
+        cancelScan.Click += async (_, _) => await RequestScanCancellationAsync();
         scanHistory.SelectionChanged += (_, _) => { if (scanHistory.SelectedItem is SecurityScanRecord record) scanOutput.Text = record.Summary + "\n" + record.Output; };
         detections.SelectionChanged += (_, _) => { if (detections.SelectedItem is SecurityDetectionInfo item) detectionDetails.Text = $"检测 ID：{item.DetectionId}\n资源：\n" + string.Join("\n", item.Resources); };
         firewallHistory.SelectionChanged += (_, _) =>
@@ -102,7 +97,11 @@ public sealed class SecurityCenterWindow : Window
         Loaded += (_, _) => initialRefresh = RunAsync(RefreshAsync);
         Closing += (_, e) =>
         {
-            if (busy || !initialRefresh.IsCompleted) { e.Cancel = true; status.Text = scanActive ? "扫描尚未结束。可请求取消，并等待 Defender 进程返回后关闭。" : "操作尚未结束，请等待系统返回结果后关闭。"; }
+            if (!busy && initialRefresh.IsCompleted) return;
+            e.Cancel = true;
+            status.Text = scanCancellation is { IsCompleted: false }
+                ? "仍在等待本次扫描和 Defender 取消命令结束，暂不能关闭。"
+                : activeScan is not null ? "扫描尚未结束。请等待 Defender 返回结果后关闭。" : "操作尚未结束，请等待系统返回结果后关闭。";
         };
         Closed += (_, _) => { previewExpiry.Stop(); lifetime.Cancel(); lifetime.Dispose(); };
     }
@@ -118,7 +117,11 @@ public sealed class SecurityCenterWindow : Window
         bar.Children.Add(Action("选择文件", () => { var dialog = new OpenFileDialog { Title = "选择扫描文件" }; if (dialog.ShowDialog(this) == true) scanPath.Text = dialog.FileName; return Task.CompletedTask; }));
         bar.Children.Add(Action("快速扫描", () => ScanAsync(SecurityScanKind.Quick)));
         bar.Children.Add(Action("扫描所选路径", () => ScanAsync(SecurityScanKind.Custom), primary: true));
-        bar.Children.Add(cancelScan); panel.Children.Add(bar); panel.Children.Add(progress); panel.Children.Add(scanOutput);
+        bar.Children.Add(cancelScan); panel.Children.Add(bar);
+        AutomationProperties.SetName(scanCancelStatus, "扫描取消状态");
+        AutomationProperties.SetLiveSetting(scanCancelStatus, AutomationLiveSetting.Polite);
+        scanCancelStatus.Visibility = Visibility.Collapsed;
+        panel.Children.Add(scanCancelStatus); panel.Children.Add(progress); panel.Children.Add(scanOutput);
         panel.Children.Add(Heading("本工具扫描记录（最近 100 条）")); panel.Children.Add(scanHistory);
         return Scroll(panel);
     }
@@ -240,18 +243,77 @@ public sealed class SecurityCenterWindow : Window
     private async Task ScanAsync(SecurityScanKind kind)
     {
         if (kind == SecurityScanKind.Quick && MessageBox.Show(this, "快速扫描可能按 Defender 当前策略隔离或处理检测项。开始扫描？", "快速扫描", MessageBoxButton.OKCancel, MessageBoxImage.Question) != MessageBoxResult.OK) return;
-        scanActive = true; cancelScan.IsEnabled = true; scanOutput.Clear(); progress.Visibility = Visibility.Visible; progress.IsIndeterminate = true;
+        scanCancelStatus.Text = ""; scanCancelStatus.Visibility = Visibility.Collapsed;
+        scanOutput.Clear(); progress.Visibility = Visibility.Visible; progress.IsIndeterminate = true;
         var startedAt = DateTimeOffset.UtcNow;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        timer.Tick += (_, _) => status.Text = $"Defender 扫描中 · 已用时 {(DateTimeOffset.UtcNow - startedAt).TotalSeconds:F0} 秒 · 等待系统返回结果";
+        timer.Tick += (_, _) =>
+        {
+            var phase = scanCancellation is null ? "Defender 扫描中" : "等待 Defender 结束本次操作";
+            status.Text = $"{phase} · 已用时 {(DateTimeOffset.UtcNow - startedAt).TotalSeconds:F0} 秒";
+        };
         timer.Start();
+        SecurityScanRecord record;
         try
         {
-            var record = await service.ScanAsync(kind, scanPath.Text, new Progress<string>(text => { if (scanOutput.Text.Length < 524288) scanOutput.AppendText(text); scanOutput.ScrollToEnd(); }));
-            scanOutput.Text = record.Summary + "\n" + record.Output;
-            await RefreshAsync(); status.Text = record.Summary;
+            Task<SecurityScanRecord>? scan = null;
+            var output = new Progress<string>(text =>
+            {
+                if (scan is null || !ReferenceEquals(activeScan, scan)) return;
+                if (scanOutput.Text.Length < 524288) scanOutput.AppendText(text);
+                scanOutput.ScrollToEnd();
+            });
+            activeScan = scan = service.ScanAsync(kind, scanPath.Text, output);
+            cancelScan.IsEnabled = !scan.IsCompleted;
+            record = await scan;
         }
-        finally { timer.Stop(); scanActive = false; cancelScan.IsEnabled = false; progress.IsIndeterminate = false; progress.Visibility = Visibility.Collapsed; }
+        finally
+        {
+            timer.Stop(); cancelScan.IsEnabled = false;
+            if (scanCancellation is { } cancellation) await cancellation;
+            activeScan = null; scanCancellation = null;
+            progress.IsIndeterminate = false; progress.Visibility = Visibility.Collapsed;
+        }
+        scanOutput.Text = record.Summary + "\n" + record.Output;
+        try { await RefreshAsync(); }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            status.Text = $"{record.Summary} 状态刷新未完成：{error.Message}";
+            return;
+        }
+        status.Text = record.Summary;
+    }
+
+    private async Task RequestScanCancellationAsync()
+    {
+        if (activeScan is not { IsCompleted: false } scan || scanCancellation is not null || !cancelScan.IsEnabled) return;
+        cancelScan.IsEnabled = false;
+        var answer = MessageBox.Show(this, "Defender 取消命令可能影响其他快速/完整扫描，自定义扫描可能继续运行。发送取消请求？",
+            "取消扫描", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel);
+        if (!ReferenceEquals(activeScan, scan) || scan.IsCompleted) return;
+        if (answer != MessageBoxResult.OK) { cancelScan.IsEnabled = true; return; }
+        scanCancellation = RunCancelCommandAsync();
+        await scanCancellation;
+    }
+
+    private async Task RunCancelCommandAsync()
+    {
+        scanCancelStatus.Text = "已请求取消，仍在等待 Defender 取消命令和本次扫描结束。";
+        scanCancelStatus.Visibility = Visibility.Visible;
+        try
+        {
+            scanCancelStatus.Text = CancelFeedback(await service.CancelScanAsync());
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            scanCancelStatus.Text = CancelFeedback("取消未确认：" + error.Message);
+        }
+    }
+
+    private static string CancelFeedback(string text)
+    {
+        const int maximum = 220;
+        return text.Length <= maximum ? text.TrimEnd() : text[..maximum].TrimEnd() + "…";
     }
 
     private async Task PreviewAsync(Func<Task<SecurityFirewallPlan>> read)
