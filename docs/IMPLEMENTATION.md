@@ -21,6 +21,12 @@ ESP-IDF 多镜像：选择 `flasher_args.json` 后按清单核对芯片、Flash 
 
 在 Windows PowerShell 5.1 实测：规则不存在时原脚本没有输出 JSON；显式返回 `null` 后只读预览可用。旧界面换目标后仍保留可执行预览；修复后真实窄窗验证输入变化、迟到结果及查询失败均不保留旧计划，并直接提示失效。现有 H2.7 安全检查 **16/16**；实际 NetSecurity 查询只读，未执行管理员变更或回滚，也未修改系统防护。证据：`artifacts/firmware-precision/firewall-form-red.log`、`firewall-final.log`、`ui-firewall-final/`。
 
+## Defender 扫描取消
+
+发送取消请求不等于扫描已取消。安全中心进程内，新的扫描须等本次扫描进程和已发出的取消命令都结束；同一扫描不重复发送取消命令。窗口等待期间不能关闭。取消命令的反馈与引擎的退出结果分开显示，失败也不会覆盖扫描回执。Defender 的取消命令本身仍可能影响其他快速或完整扫描。
+
+隔离回归中，旧版在扫描 A 退出、取消命令仍未结束时就允许启动扫描 B；修复后原生服务及实际 680 DIP WPF 均拒绝提前开始。另验证取消确认拒绝、不同窗口、重复或迟到取消、取消命令失败及下一次扫描结果独立。固定安全检查 **16/16**，WPF **224/224**（安全中心 **9/9**）。证据：`artifacts/firmware-precision/scan-cancel-{native,ui}-{red,green}.log`、`ui-scan-cancel-green/`。本轮未调用真实 Defender 执行扫描或取消，也未修改系统防护。
+
 ## CC Switch 导入、恢复与 MCP
 
 迁移窗口区分导入预览、Hub 恢复点和客户端 MCP。切换恢复点或客户端目标会清除旧 MCP 预览；迟到的结果不会重新启用确认。预览与确认均显示实际文件（Claude 目录的上一级 `.claude.json`，或 Codex 的 `config.toml`）；记录变更后拒绝写入，恢复仍按独立客户端回执核对原始文件。

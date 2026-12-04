@@ -18,11 +18,11 @@ public sealed class SecurityCenterService
     private readonly Func<bool> isAdministrator;
     private readonly Func<string> defenderExecutable;
     private readonly string recordsRoot;
-    private readonly SemaphoreSlim scanGate = new(1, 1);
+    private static readonly SemaphoreSlim ScanGate = new(1, 1);
     private readonly SemaphoreSlim firewallGate = new(1, 1);
-    private bool scanRunning;
-    private bool cancelRequested;
-    private string? activeDefenderExecutable;
+    private readonly object scanState = new();
+    private (string Executable, Task<SecurityCommandResult> Completion)? activeScan;
+    private TaskCompletionSource? cancelDrain;
     internal Action<string>? FaultInjector { get; set; }
 
     public SecurityCenterService() : this(RunProcessAsync, IsAdministrator, FindDefenderExecutable,
@@ -61,39 +61,70 @@ public sealed class SecurityCenterService
     {
         if (!Enum.IsDefined(kind)) throw new ArgumentException("扫描类型无效。");
         var fullTarget = kind == SecurityScanKind.Custom ? ValidateExistingPath(target, executable: false) : "";
-        if (!await scanGate.WaitAsync(0)) throw new InvalidOperationException("本窗口已有扫描，等待结束后再启动。");
+        if (!await ScanGate.WaitAsync(0).ConfigureAwait(false))
+            throw new InvalidOperationException("安全中心已有扫描或取消命令未结束，请等待后再启动。");
         try
         {
             var executable = defenderExecutable();
             var args = kind == SecurityScanKind.Quick ? new[] { "-Scan", "-ScanType", "1" }
                 : new[] { "-Scan", "-ScanType", "3", "-File", fullTarget, "-DisableRemediation" };
             var startedAt = DateTimeOffset.UtcNow;
-            cancelRequested = false; activeDefenderExecutable = executable; scanRunning = true;
-            progress?.Report("已提交 Defender 扫描；等待引擎输出。Defender 不提供可靠的百分比。\n");
+            progress?.Report("正在启动 Defender 扫描；Defender 不提供可靠的百分比。\n");
             // Killing this client is not proof that the engine stopped. Cancellation uses its documented command.
-            var result = await run(new(executable, args), progress, CancellationToken.None);
-            var outcome = cancelRequested ? SecurityScanOutcome.FinishedAfterCancelRequest
+            var command = run(new(executable, args), progress, CancellationToken.None);
+            lock (scanState) activeScan = (executable, command);
+            SecurityCommandResult result;
+            Task? cancellation;
+            DateTimeOffset finishedAt;
+            try { result = await command.ConfigureAwait(false); }
+            finally
+            {
+                finishedAt = DateTimeOffset.UtcNow;
+                lock (scanState)
+                {
+                    activeScan = null;
+                    cancellation = cancelDrain?.Task;
+                }
+                // Defender cancellation is not targeted at a PID. Do not let it overlap the next owned scan.
+                if (cancellation is not null) await cancellation.ConfigureAwait(false);
+            }
+            var outcome = cancellation is not null ? SecurityScanOutcome.FinishedAfterCancelRequest
                 : result.ExitCode == 0 ? SecurityScanOutcome.Completed : SecurityScanOutcome.NeedsAttention;
-            var summary = cancelRequested ? "已请求取消且扫描进程已结束；请核对输出，不能据此认定扫描完整或取消生效。"
+            var summary = cancellation is not null ? "已尝试请求取消，本次扫描进程已结束；请核对输出，不能据此认定扫描完整或取消生效。"
                 : result.ExitCode == 0 ? "Defender 报告扫描完成；可能未发现威胁或已按系统策略处理，请核对检测记录。"
                 : $"Defender 返回 {result.ExitCode}，扫描错误或威胁仍需处理。请查看输出及 Windows 安全中心。";
-            var record = new SecurityScanRecord(Guid.NewGuid(), kind, RedactOutput(fullTarget), startedAt, DateTimeOffset.UtcNow,
+            var record = new SecurityScanRecord(Guid.NewGuid(), kind, RedactOutput(fullTarget), startedAt, finishedAt,
                 result.ExitCode, outcome, RedactOutput(result.Output + (result.Error.Length == 0 ? "" : "\n" + result.Error)), summary);
-            await Task.Run(() => SaveRecord("scan-" + record.Id.ToString("N") + ".json", record));
+            await Task.Run(() => SaveRecord("scan-" + record.Id.ToString("N") + ".json", record)).ConfigureAwait(false);
             return record;
         }
-        finally { scanRunning = false; activeDefenderExecutable = null; scanGate.Release(); }
+        finally
+        {
+            lock (scanState) cancelDrain = null;
+            ScanGate.Release();
+        }
     }
 
     public async Task<string> CancelScanAsync()
     {
-        var executable = activeDefenderExecutable;
-        if (!scanRunning || executable is null) throw new InvalidOperationException("本窗口没有正在执行的扫描。");
-        cancelRequested = true;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var result = await run(new(executable, ["-Scan", "-Cancel"]), null, timeout.Token);
-        EnsureSuccess(result, "请求取消扫描");
-        return "已发送取消命令，仍需等待扫描进程结束。Defender 的取消命令可能影响其他快速/完整扫描，自定义扫描可能继续运行。\n" + RedactOutput(result.Output);
+        string executable;
+        TaskCompletionSource drained;
+        lock (scanState)
+        {
+            if (activeScan is not { } active || active.Completion.IsCompleted)
+                throw new InvalidOperationException("本窗口没有正在执行的扫描。");
+            if (cancelDrain is not null) throw new InvalidOperationException("本次扫描已请求取消，请等待结果。");
+            executable = active.Executable;
+            cancelDrain = drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            var result = await run(new(executable, ["-Scan", "-Cancel"]), null, timeout.Token).ConfigureAwait(false);
+            EnsureSuccess(result, "请求取消扫描");
+            return "Defender 已返回取消命令结果；不能据此认定扫描已取消。\n" + RedactOutput(result.Output);
+        }
+        finally { drained.SetResult(); }
     }
 
     public IReadOnlyList<SecurityScanRecord> ReadScanHistory()
