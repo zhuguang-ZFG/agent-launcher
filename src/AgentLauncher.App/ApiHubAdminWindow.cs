@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
 using AgentLauncher.Core;
+using AgentLauncher.Windows;
 
 namespace AgentLauncher.App;
 
@@ -197,23 +198,15 @@ internal sealed class ApiHubAdminWindow : Window
         };
         form.ShowDialog(); return Task.CompletedTask;
     }
-    private Task ReconcileUserAsync()
+    private async Task ReconcileUserAsync()
     {
-        var user = SelectedUser();
+        var userId = SelectedUser().Id;
         if (session.Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对共享消费。");
-        var day = user.SharedDays.SingleOrDefault(item => item.Date == DateOnly.FromDateTime(DateTime.Now))?.Usage ?? ApiHubAdminUsage.Empty();
-        var form = new FormWindow(this, "核对用户共享累计",
-            [("totalInput", "总输入 Token", Number(user.SharedLifetime.InputTokens), false), ("totalOutput", "总输出 Token", Number(user.SharedLifetime.OutputTokens), false), ("totalCost", "总费用 USD", Number(user.SharedLifetime.KnownUsd), false),
-             ("dayInput", "今日输入 Token", Number(day.InputTokens), false), ("dayOutput", "今日输出 Token", Number(day.OutputTokens), false), ("dayCost", "今日费用 USD", Number(day.KnownUsd), false)],
-            "先核对此用户每个令牌的在途消费，再核对共享账本。数值仅覆盖本机启用后的消费，不得低于已记录累计。全局网关账本仍须另行核对。");
-        form.ApplyAsync = async draft =>
-        {
-            ApiHubAdminUsage Read(string prefix) => new() { InputTokens = ParseLong(draft.ReadValue(prefix + "Input")) ?? throw new InvalidDataException("请输入完整累计。"),
-                OutputTokens = ParseLong(draft.ReadValue(prefix + "Output")) ?? throw new InvalidDataException("请输入完整累计。"),
-                KnownUsd = ParseDecimal(draft.ReadValue(prefix + "Cost")) ?? throw new InvalidDataException("请输入完整费用。"), UsageUnknown = false, CostUnknown = false };
-            await session.ReconcileUserUsageAsync(user.Id, Read("total"), Read("day")); await RefreshAsync(); return true;
-        };
-        form.ShowDialog(); return Task.CompletedTask;
+        var (name, lifetime, today, review) = await Task.Run(() => session.AdminStore.ReadUserReconciliationReview(userId));
+        var form = UsageReviewForm("核对用户共享累计", $"用户「{name}」的共享账本", review, lifetime, today,
+            "此用户当前没有在途令牌请求。全局网关账本仍须另行核对。",
+            (total, day) => session.ReconcileUserUsageAsync(review, userId, total, day));
+        if (form.ShowDialog() == true) await RefreshAsync();
     }
     private Task UserForm(ApiHubAdminUser? user)
     {
@@ -293,20 +286,39 @@ internal sealed class ApiHubAdminWindow : Window
         form.ApplyAsync = async draft => { var enabled = draft.ReadValue("enabled") == "true"; await Task.Run(() => session.AdminStore.SetLegacyAccess(enabled)); await RefreshAsync(); return true; };
         form.ShowDialog(); return Task.CompletedTask;
     }
-    private Task ReconcileAsync()
+    private async Task ReconcileAsync()
     {
-        var token = SelectedToken();
+        var tokenId = SelectedToken().Id;
         if (session.Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对令牌消费。");
-        var form = new FormWindow(this, "核对令牌累计",
-            [("totalInput", "总输入 Token", Number(token.Lifetime.InputTokens), false), ("totalOutput", "总输出 Token", Number(token.Lifetime.OutputTokens), false), ("totalCost", "总费用 USD", Number(token.Lifetime.KnownUsd), false),
-             ("dayInput", "今日输入 Token", Number(token.Today.InputTokens), false), ("dayOutput", "今日输出 Token", Number(token.Today.OutputTokens), false), ("dayCost", "今日费用 USD", Number(token.Today.KnownUsd), false)],
-            "先对照上游账单。数值不得低于已记录累计；保存后将明确确认未知消费并解除在途记录。网关全局账本需要另行核对。");
+        var (name, owner, lifetime, today, pending, review) = await Task.Run(() => session.AdminStore.ReadTokenReconciliationReview(tokenId));
+        var form = UsageReviewForm("核对令牌累计", $"用户「{owner}」的令牌「{name}」", review, lifetime, today,
+            $"此令牌有 {pending} 条在途记录（含往日）。保存会解除本次核对的在途记录；共享和全局账本仍须另行核对。",
+            (total, day) => session.ReconcileTokenUsageAsync(review, tokenId, total, day));
+        if (form.ShowDialog() == true) await RefreshAsync();
+    }
+
+    private FormWindow UsageReviewForm(string title, string subject, GatewayLedgerReview review, ApiHubAdminUsage lifetime,
+        ApiHubAdminUsage today, string guidance, Func<ApiHubAdminUsage, ApiHubAdminUsage, Task> save)
+    {
+        var form = new FormWindow(this, title,
+            [("totalInput", "累计输入 Token", Number(lifetime.InputTokens), false), ("totalOutput", "累计输出 Token", Number(lifetime.OutputTokens), false),
+             ("totalCost", "累计费用 USD", Number(lifetime.KnownUsd), false), ("dayInput", "当日输入 Token", Number(today.InputTokens), false),
+             ("dayOutput", "当日输出 Token", Number(today.OutputTokens), false), ("dayCost", "当日费用 USD", Number(today.KnownUsd), false)],
+            $"{subject} · 本地账本日 {review.Date:yyyy-MM-dd}\n{guidance}\n预填的是已入账的下限；请对照上游账单填写本机启用后的完整累计，不填差额。",
+            applyLabel: "保存核对结果");
         form.ApplyAsync = async draft =>
         {
-            ApiHubAdminUsage Read(string prefix) => new() { InputTokens = ParseLong(draft.ReadValue(prefix + "Input")) ?? throw new InvalidDataException("请输入完整总额。"), OutputTokens = ParseLong(draft.ReadValue(prefix + "Output")) ?? throw new InvalidDataException("请输入完整总额。"), KnownUsd = ParseDecimal(draft.ReadValue(prefix + "Cost")) ?? throw new InvalidDataException("请输入完整费用。"), UsageUnknown = false, CostUnknown = false };
-            await session.ReconcileTokenUsageAsync(token.Id, Read("total"), Read("day")); await RefreshAsync(); return true;
+            ApiHubAdminUsage Read(string prefix) => new()
+            {
+                InputTokens = ParseLong(draft.ReadValue(prefix + "Input")) ?? throw new InvalidDataException("请输入完整输入量。"),
+                OutputTokens = ParseLong(draft.ReadValue(prefix + "Output")) ?? throw new InvalidDataException("请输入完整输出量。"),
+                KnownUsd = ParseDecimal(draft.ReadValue(prefix + "Cost")) ?? throw new InvalidDataException("请输入完整费用。"),
+                UsageUnknown = false, CostUnknown = false
+            };
+            await save(Read("total"), Read("day"));
+            return true;
         };
-        form.ShowDialog(); return Task.CompletedTask;
+        return form;
     }
     private WrapPanel Actions(params (string Label, Func<Task> Action)[] items)
     {

@@ -237,8 +237,8 @@ internal sealed class ApiHubSession : IAsyncDisposable
     internal Task ApplyMigrationAsync(Action<ApiHubStore> import) => ApplyMigrationAsync(store => { import(store); return true; });
 
     internal Task AcceptMigratedUserAsync(ApiHubAdminAcceptMigration request) => ApplyMigrationAsync(_ => AdminStore.AcceptMigration(request));
-    internal Task ReconcileUserUsageAsync(Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today) =>
-        ApplyMigrationAsync(_ => AdminStore.ReconcileUser(userId, lifetime, today));
+    internal Task ReconcileUserUsageAsync(GatewayLedgerReview review, Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today) =>
+        ReconcileUsageAsync(() => AdminStore.ReconcileUserReviewed(review, userId, lifetime, today));
 
     internal async Task StopAsync()
     {
@@ -247,26 +247,20 @@ internal sealed class ApiHubSession : IAsyncDisposable
         finally { gatewayLifecycle.Release(); }
     }
 
-    internal async Task ReconcileGatewayUsageAsync(long inputTokens, long outputTokens, decimal totalUsd)
-    {
-        await gatewayLifecycle.WaitAsync();
-        try
-        {
-            if (stopping) throw new InvalidOperationException("应用正在退出。");
-            if (Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对上游账单并登记今日总额。");
-            await Task.Run(() => UsageLedger.ReconcileToday(inputTokens, outputTokens, totalUsd));
-        }
-        finally { gatewayLifecycle.Release(); }
-    }
+    internal Task ReconcileGatewayUsageAsync(GatewayLedgerReview review, long inputTokens, long outputTokens, decimal totalUsd) =>
+        ReconcileUsageAsync(() => UsageLedger.ReconcileReviewedToday(review, inputTokens, outputTokens, totalUsd));
 
-    internal async Task ReconcileTokenUsageAsync(Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today)
+    internal Task ReconcileTokenUsageAsync(GatewayLedgerReview review, Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage today) =>
+        ReconcileUsageAsync(() => AdminStore.ReconcileReviewed(review, tokenId, lifetime, today));
+
+    private async Task ReconcileUsageAsync(Action save)
     {
-        await gatewayLifecycle.WaitAsync();
+        await gatewayLifecycle.WaitAsync().ConfigureAwait(false);
         try
         {
             if (stopping) throw new InvalidOperationException("应用正在退出。");
-            if (Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对令牌账单。");
-            await Task.Run(() => AdminStore.Reconcile(tokenId, lifetime, today));
+            if (Gateway is not null) throw new InvalidOperationException("请先停止网关，再核对账本。");
+            await Task.Run(save).ConfigureAwait(false);
         }
         finally { gatewayLifecycle.Release(); }
     }
