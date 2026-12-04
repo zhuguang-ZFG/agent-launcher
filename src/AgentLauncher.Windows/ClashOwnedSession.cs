@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using AgentLauncher.Core;
 
 namespace AgentLauncher.Windows;
@@ -153,8 +154,28 @@ public sealed class ClashOwnedSession : IAsyncDisposable
     {
         ObjectDisposedException.ThrowIf(disposalStarted, this);
         var updated = ClashConfigComposer.Compose(effectiveConfig, MixedPort, ControllerPort, secret, mode);
-        await Controller.SetModeAsync(mode, ct).ConfigureAwait(false); Mode = mode; effectiveConfig = updated;
-        await File.WriteAllTextAsync(runtime.ConfigPath, updated, new UTF8Encoding(false), ct).ConfigureAwait(false);
+        await Controller.SetModeAsync(mode, ct).ConfigureAwait(false);
+
+        JsonElement reply;
+        try { reply = await Controller.ConfigsAsync(ct).ConfigureAwait(false); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is (HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException))
+        {
+            throw new IOException("内核已接收模式请求，但无法核对实际模式，未保存。" + ex.Message, ex);
+        }
+        var actual = reply.ValueKind == JsonValueKind.Object && reply.TryGetProperty("mode", out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+        if (actual is not ("rule" or "global" or "direct"))
+            throw new InvalidDataException("内核未报告可识别的运行模式，未保存。请核对内核状态。");
+        if (actual != mode)
+            throw new InvalidDataException($"内核报告「{actual}」，不是所选的「{mode}」。未保存。");
+
+        Mode = actual;
+        effectiveConfig = updated;
+        try { await File.WriteAllTextAsync(runtime.ConfigPath, updated, new UTF8Encoding(false), ct).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new IOException($"本次运行使用「{actual}」，但临时配置未保存；下次启动设置未修改。{ex.Message}", ex);
+        }
     }
 
     private async Task RestoreSelectionsAsync(ClashProfileEntry profile, CancellationToken ct)

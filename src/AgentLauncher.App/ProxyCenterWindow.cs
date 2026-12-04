@@ -165,11 +165,8 @@ internal sealed partial class ProxyCenterWindow : Window
     private UIElement BuildNodes()
     {
         var panel = Stack(); panel.Children.Add(Field("运行模式", mode));
-        panel.Children.Add(Row(Button("应用模式", async () =>
-        {
-            var active = RequireSession(); await active.SetModeAsync((string)mode.SelectedItem, lifetime.Token);
-            var state = ClashControllerService.LoadState(); state.Mode = active.Mode; ClashControllerService.SaveState(state); status.Text = "运行模式已更新。";
-        }), Button("刷新节点", RefreshNodesAsync)));
+        panel.Children.Add(Note("选择后使用「应用模式」；下次启动使用最后成功保存的模式。"));
+        panel.Children.Add(Row(Button("应用模式", ApplyModeAsync), Button("刷新节点", RefreshNodesAsync)));
         panel.Children.Add(Field("策略组", groups)); panel.Children.Add(currentNode);
         panel.Children.Add(Field("节点", nodes)); panel.Children.Add(nodeDetails);
         panel.Children.Add(Row(Button("切换节点", SelectNodeAsync)));
@@ -184,6 +181,29 @@ internal sealed partial class ProxyCenterWindow : Window
             nodeOutput.Text = Pretty(await RequireSession().Controller.DelayAsync(group.Name, delayUrl.Text, true, lifetime.Token));
         })));
         panel.Children.Add(Note("整组测试会清除自动策略组的固定选择；Selector 组可手动选定节点。")); panel.Children.Add(nodeOutput); return panel;
+    }
+
+    private async Task ApplyModeAsync()
+    {
+        if (mode.SelectedItem is not string requested) throw new InvalidOperationException("请选择要应用的运行模式。");
+        var active = RequireSession();
+        status.Text = "正在核对内核运行模式…";
+        await active.SetModeAsync(requested, lifetime.Token);
+
+        try
+        {
+            var state = ClashControllerService.LoadState();
+            if (state.Mode != requested)
+            {
+                state.Mode = requested;
+                ClashControllerService.SaveState(state);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            throw new IOException($"本次运行使用「{requested}」，但未保存为下次启动模式。{ex.Message}", ex);
+        }
+        status.Text = $"已核对运行模式「{requested}」，也是下次启动模式。";
     }
 
     private UIElement BuildConnections()
@@ -239,13 +259,15 @@ internal sealed partial class ProxyCenterWindow : Window
         if (session is not null) throw new InvalidOperationException("内核正在运行，请使用配置热切换或先停止。");
         var selected = SelectedProfile();
         if (!int.TryParse(mixedPort.Text, out var mixed) || !int.TryParse(controllerPort.Text, out var controller)) throw new ArgumentException("端口必须为数字。");
-        session = await ClashOwnedSession.StartAsync(corePath.Text, selected, mixed, controller, (string)mode.SelectedItem,
+        var startupMode = ClashControllerService.LoadState().Mode;
+        session = await ClashOwnedSession.StartAsync(corePath.Text, selected, mixed, controller, startupMode,
             text => Dispatcher.BeginInvoke(() => AppendLog(text)), lifetime.Token);
         try
         {
             var state = ClashControllerService.SetActiveProfile(selected.Id); state.MixedPort = mixed; state.ControllerPort = controller; ClashControllerService.SaveState(state);
         }
         catch { await StopAsync(); throw; }
+        mode.SelectedItem = startupMode;
         status.Text = $"已就绪 · {selected.Name} · 127.0.0.1:{mixed} · 系统代理需手动启用";
         UpdateRunSummary();
         ResetProviderView("请读取当前运行配置的供应商。");

@@ -45,6 +45,8 @@ ESP-IDF 多镜像：选择 `flasher_args.json` 后按清单核对芯片、Flash 
 
 隔离 WPF 复现：旧界面把已选节点供应商 `Shared` 用于同名规则供应商的更新；修复后切换类型时实测零写入。另验证迟到结果、HTTP 拒绝、更新时间不变及回读失败；实际 Mihomo 更新回环规则源后，窄窗数量从 1 变 2。现有 WPF `--api-hub-check` **224/224**（代理 **11/11**）。证据见 `artifacts/firmware-precision/proxy-provider-{red,green}.log` 和 `ui-proxy-provider-green/`。
 
+「应用模式」回读内核后才保存为下次启动模式；回读不符或失败不覆盖原设置。运行已切换但配置未保存时，分别显示本次运行与下次启动的状态。隔离回归从 `PATCH 204 → 内核 rule / 磁盘 direct` 变为内核和磁盘均保持 `rule`；另验证真实 Mihomo 切换、写锁失败、重试与热重载。现有真实 Mihomo **27/27**，现有 WPF **224/224**（代理 **11/11**）。证据：`artifacts/firmware-precision/proxy-mode-{red,green}.log`、`ui-proxy-mode-green/`。
+
 ## 替代功能合并前的迁移验证
 
 - 代理中心的「还原导入前配置」只还原未被后续修改的迁移结果。若添加、更新或重命名过代理配置，保留当前配置并提示冲突；导入中断和还原中断可按已记录的文件状态继续恢复。Verge 的加密源归档不会随还原删除。
