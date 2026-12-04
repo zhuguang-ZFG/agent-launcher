@@ -17,6 +17,7 @@ public sealed class ManagedToolProcess : IAsyncDisposable
     public Process Process { get; }
     public Task<int> Completion { get; }
     public string Output => stdout.ToString() + stderr;
+    internal string StandardOutput => stdout.ToString();
 
     public ManagedToolProcess(ProcessStartInfo start, Action<string>? onOutput = null)
     {

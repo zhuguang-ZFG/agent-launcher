@@ -15,6 +15,8 @@ internal sealed partial class WorkbenchCenterWindow : Window
     private readonly CancellationTokenSource lifetime = new();
     private CancellationTokenSource? flashCancellation;
     private Task? flashTask;
+    private string? flashSerialReservation;
+    private Task? crashDecodeTask;
     private ProxyCenterWindow? proxyCenter;
     private bool closing;
     private bool closeReady;
@@ -55,7 +57,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
         tabs.AddPage("代理", "网络与系统", "接管前核对配置；退出后恢复原有系统代理。", () => ScrollPage(BuildProxyPage));
         tabs.AddPage("安全", "网络与系统", "检查启动项、凭据与安全状态。", () => ScrollPage(BuildSecurityPage));
         tabs.AddPage("环境清理", "网络与系统", "先扫描与检查，再执行所选清理。", BuildCleanerPage);
-        tabs.AddPage("串口与烧录", "硬件", "选择项目、工具与目标，确认后执行固件烧录。", () => ScrollPage(BuildEmbeddedPage));
+        tabs.AddPage("串口与烧录", "硬件", "预检固件与目标，再确认写入；串口监视独立保留。", () => ScrollPage(BuildEmbeddedPage));
         tabs.AddPage("电路图", "硬件", "解析器件与连接，验证后导出网表或硬件规则。", () => ScrollPage(BuildSchematicPage));
         tabs.AddPage("学习", "学习", "模型问答、复习卡片与学习路线。", () => ScrollPage(BuildLearningPage));
         root.Children.Add(tabs); Content = root;
@@ -70,6 +72,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
             try
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
+                if (crashDecodeTask is not null) await crashDecodeTask;
                 serialSession?.Dispose(); serialSession = null;
                 if (staticFileServer is not null) { await staticFileServer.DisposeAsync(); staticFileServer = null; }
                 closeReady = true;
@@ -96,6 +99,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
             try
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
+                if (crashDecodeTask is not null) await crashDecodeTask;
                 if (staticFileServer is not null) await staticFileServer.DisposeAsync();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -123,11 +127,12 @@ internal sealed partial class WorkbenchCenterWindow : Window
 
     private UIElement BuildEmbeddedPage()
     {
-        var panel = new DockPanel { Margin = new(8) };
-        var output = OutputBox("嵌入式探测与崩溃日志摘要");
-        output.Text = "选择项目与固件后，先预览烧录命令，再确认写入硬件。\n串口输出、执行进度和退出结果会显示在这里。";
-        var top = SectionCard("按项目保存烧录配置。执行前核对目标与命令，取消后等待硬件工具完全退出。");
-        var stack = (StackPanel)top.Child;
+        var output = OutputBox("协议与诊断结果");
+        output.Text = "扫描串口、检测工具链，或检查协议帧。";
+        var serialOutput = OutputBox("串口终端日志");
+        var serialStatus = new TextBlock { Text = "串口终端未连接。", Margin = new(0, 4, 0, 8) };
+        AutomationProperties.SetName(serialStatus, "串口终端状态");
+        AutomationProperties.SetLiveSetting(serialStatus, AutomationLiveSetting.Polite);
         var row = new WrapPanel { Margin = new(0, 0, 0, 8) };
         row.Children.Add(ActionBtn("扫描串口", () =>
         {
@@ -140,12 +145,6 @@ internal sealed partial class WorkbenchCenterWindow : Window
         {
             var tools = EmbeddedProbeAndFlasher.DetectToolchains();
             output.Text = string.Join(Environment.NewLine, tools.Select(t => $"{t.ToolName}: {(t.Available ? $"可用 ({t.ExecutablePath}) {t.Version}" : "未检测到")}"));
-        }));
-        row.Children.Add(ActionBtn("示例崩溃日志分析", () =>
-        {
-            var sample = "HardFault_Handler at PC=0x08001234 LR=0x08001100\nGuru Meditation Error: Core  0 panic'ed (LoadProhibited)";
-            var hits = EmbeddedProbeAndFlasher.ExtractCrashHighlights(sample);
-            output.Text = hits.Count == 0 ? "未发现异常关键词。" : string.Join(Environment.NewLine, hits);
         }));
         row.Children.Add(ActionBtn("注入引脚图到项目规则", () =>
         {
@@ -173,7 +172,8 @@ internal sealed partial class WorkbenchCenterWindow : Window
             var parsed = ProtocolFrameService.ParseHexFrame(rawHex, FrameEndianness.BigEndian, checkTrailingModbusCrc: true);
             output.Text = $"输入帧：{rawHex}\n字节数：{parsed.Bytes.Length}\nModbus CRC16：0x{parsed.Crc16Modbus:X4}（尾字节校验：{(parsed.ModbusCrcValid == true ? "通过" : "未通过")}）\nIEEE CRC32：0x{parsed.Crc32:X8}\nUInt16 (BigEndian)：{string.Join(", ", parsed.UInt16Values.Select(v => $"0x{v:X4}"))}";
         }));
-        stack.Children.Add(row);
+        var diagnostics = new StackPanel { Margin = new(0, 8, 0, 0) };
+        diagnostics.Children.Add(row); diagnostics.Children.Add(output);
 
         var serialBar = new WrapPanel { Margin = new(0, 4, 0, 0) };
         var portBox = new ComboBox { MinWidth = 120, Margin = new(0, 0, 8, 6) };
@@ -192,48 +192,40 @@ internal sealed partial class WorkbenchCenterWindow : Window
         serialBar.Children.Add(baudBox);
         serialBar.Children.Add(ActionBtn("刷新 COM", () =>
         {
-            portBox.Items.Clear();
-            foreach (var p in EmbeddedProbeAndFlasher.ListSerialPorts()) portBox.Items.Add(p.PortName);
-            if (portBox.Items.Count > 0) portBox.SelectedIndex = 0;
-            output.Text = portBox.Items.Count == 0 ? "未发现可用 COM 端口。" : $"已刷新串口列表：共 {portBox.Items.Count} 个。";
+            var selected = portBox.Text;
+            var ports = EmbeddedProbeAndFlasher.ListSerialPorts();
+            portBox.ItemsSource = ports.Select(port => port.PortName).ToArray();
+            portBox.Text = selected;
+            serialStatus.Text = ports.Count == 0 ? "未发现 COM 端口。" : $"已刷新：{ports.Count} 个 COM 口，请按实际设备选择。";
         }));
+        IReadOnlyList<SerialLineEntry> lastSerialLines = [];
         serialBar.Children.Add(ActionBtn("打开 / 关闭串口", () =>
         {
             if (serialSession is not null)
             {
+                lastSerialLines = serialSession.SnapshotRecentLines();
                 serialSession.Dispose();
                 serialSession = null;
-                output.AppendText($"{Environment.NewLine}[串口已关闭]{Environment.NewLine}");
+                serialStatus.Text = "串口终端已关闭。";
+                AppendBounded(serialOutput, "\n[串口已关闭]\n");
                 return;
             }
-            if (flashTask is { IsCompleted: false }) throw new InvalidOperationException("请先等待烧录退出。");
             var portName = portBox.Text.Trim();
-            if (string.IsNullOrWhiteSpace(portName))
+            if (portName.Length == 0)
             {
-                output.Text = "请先扫描并选择一个可用的 COM 端口。";
+                serialStatus.Text = "请刷新列表并选择要监视的 COM 口。";
                 return;
             }
-            var baud = baudBox.SelectedItem is int b ? b : 115200;
-            var session = new Win32SerialSession(new SerialPortConfig { PortName = portName, BaudRate = baud });
-            session.LineReceived += entry =>
-            {
-                Dispatcher.BeginInvoke(() =>
-                {
-                    var prefix = entry.IsErrorHighlight ? "[CRASH!] " : "";
-                    AppendBounded(output, $"{prefix}{entry.TimestampUtc:HH:mm:ss} [{entry.Direction}] {entry.Text}{Environment.NewLine}");
-                    output.ScrollToEnd();
-                });
-            };
-            session.Open();
-            serialSession = session;
-            output.Text = $"已打开串口 {portName} @ {baud} bps（实时监听中，再次点击关闭）。{Environment.NewLine}";
+            if (closing || Win32SerialSession.ValidateComPortName(portName).Equals(flashSerialReservation, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("该串口正在等待烧录工具释放。");
+            OpenSerial(new SerialPortConfig { PortName = portName, BaudRate = baudBox.SelectedItem is int b ? b : 115200 });
         }));
         serialBar.Children.Add(txBox);
         serialBar.Children.Add(ActionBtnAsync("发送指令", async () =>
         {
             if (serialSession is null || !serialSession.IsOpen)
             {
-                output.Text = "请先打开串口。";
+                serialStatus.Text = "请先打开串口。";
                 return;
             }
             await serialSession.SendTextAsync(txBox.Text);
@@ -242,7 +234,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
         {
             if (serialSession is null || !serialSession.IsOpen)
             {
-                output.Text = "请先打开串口。";
+                serialStatus.Text = "请先打开串口。";
                 return;
             }
             await serialSession.PulseResetAsync();
@@ -251,159 +243,64 @@ internal sealed partial class WorkbenchCenterWindow : Window
         {
             if (serialSession is null)
             {
-                output.Text = "当前没有活跃串口会话。";
+                serialStatus.Text = "当前没有活跃串口会话。";
                 return;
             }
             var crashes = serialSession.ExtractRecentCrashLines();
-            output.Text = crashes.Count == 0
-                ? "当前串口会话暂未捕获 HardFault / Guru Meditation / Panic 日志。"
-                : string.Join(Environment.NewLine, crashes.Select(c => $"{c.TimestampUtc:HH:mm:ss} {c.Text}"));
+            AppendBounded(serialOutput, crashes.Count == 0
+                ? "\n[当前会话暂无崩溃日志]\n"
+                : "\n[会话崩溃行]\n" + string.Join(Environment.NewLine, crashes.Select(c => $"{c.TimestampUtc:HH:mm:ss} {c.Text}")) + "\n");
         }));
-        stack.Children.Add(serialBar);
 
-        var project = new TextBox { MinWidth = 240, Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(project, "烧录项目目录"); Hint.SetText(project, "项目目录（用于独立保存烧录配置）");
-        var nameBox = new TextBox { MinWidth = 120, Text = "默认烧录配置", Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(nameBox, "烧录配置名称");
-        var familyBox = new ComboBox { MinWidth = 100, Margin = new(0, 0, 8, 6), ItemsSource = Enum.GetValues<EmbeddedTargetFamily>(), SelectedItem = EmbeddedTargetFamily.Stm32 };
-        AutomationProperties.SetName(familyBox, "烧录芯片家族");
-        var chipBox = new TextBox { MinWidth = 160, Text = "STM32F407VET6", Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(chipBox, "烧录芯片型号");
-        var toolBox = new TextBox { MinWidth = 240, Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(toolBox, "烧录工具路径"); Hint.SetText(toolBox, "选择工具可执行文件，不会自动选首个工具");
-        var fwPathBox = new TextBox { MinWidth = 240, Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(fwPathBox, "固件路径"); Hint.SetText(fwPathBox, "固件文件路径 (.bin / .hex / .elf)");
-        var ifaceBox = new ComboBox { MinWidth = 100, Margin = new(0, 0, 8, 6), ItemsSource = Enum.GetValues<EmbeddedInterface>(), SelectedItem = EmbeddedInterface.Swd };
-        AutomationProperties.SetName(ifaceBox, "烧录接口");
-        var baseAddrBox = new TextBox { MinWidth = 110, Text = "0x08000000", Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(baseAddrBox, "固件基地址");
-        var adapterBox = new TextBox { MinWidth = 240, Text = "interface/stlink.cfg", Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(adapterBox, "OpenOCD 调试适配器配置");
-        var reset = new CheckBox { Content = "烧录后复位", IsChecked = true, Margin = new(0, 6, 8, 6) };
-        var projectRow = new WrapPanel(); projectRow.Children.Add(project);
-        projectRow.Children.Add(ActionBtn("选择烧录项目", () => { var dialog = new OpenFolderDialog(); if (dialog.ShowDialog(this) == true) project.Text = dialog.FolderName; }));
-        projectRow.Children.Add(nameBox); stack.Children.Add(projectRow);
-        var targetRow = new WrapPanel(); targetRow.Children.Add(familyBox); targetRow.Children.Add(chipBox); targetRow.Children.Add(ifaceBox); targetRow.Children.Add(baseAddrBox); targetRow.Children.Add(adapterBox); targetRow.Children.Add(reset); stack.Children.Add(targetRow);
-        var filesRow = new WrapPanel(); filesRow.Children.Add(toolBox);
-        filesRow.Children.Add(ActionBtn("选择烧录工具", () => { var dialog = new OpenFileDialog { Filter = "烧录工具|*.exe", Title = "选择 STM32_Programmer_CLI、openocd、probe-rs 或 esptool" }; if (dialog.ShowDialog(this) == true) toolBox.Text = dialog.FileName; }));
-        filesRow.Children.Add(fwPathBox);
-        filesRow.Children.Add(ActionBtn("选择固件", () => { var dialog = new OpenFileDialog { Filter = "固件|*.bin;*.hex;*.elf" }; if (dialog.ShowDialog(this) == true) fwPathBox.Text = dialog.FileName; })); stack.Children.Add(filesRow);
-        EmbeddedProjectSettings ReadFlashSettings() => new()
+        void OpenSerial(SerialPortConfig settings)
         {
-            ProjectDirectory = project.Text.Trim(), ToolPath = toolBox.Text.Trim(), SerialPort = portBox.Text.Trim(),
-            Profile = new EmbeddedFlashProfile { Name = nameBox.Text.Trim(), Family = (EmbeddedTargetFamily)familyBox.SelectedItem,
-                ChipModel = chipBox.Text.Trim(), Interface = (EmbeddedInterface)ifaceBox.SelectedItem, FirmwarePath = fwPathBox.Text.Trim(),
-                BaseAddress = baseAddrBox.Text.Trim(), BaudRate = baudBox.SelectedItem is int baud ? baud : 115200, ResetAfterFlash = reset.IsChecked == true, OpenOcdInterfaceConfig = adapterBox.Text.Trim() }
-        };
-        var actions = new WrapPanel();
-        actions.Children.Add(ActionBtn("保存项目烧录配置", () => { EmbeddedProjectStore.Save(ReadFlashSettings()); output.Text = "已保存该项目的烧录工具、芯片、固件、端口和接口配置。"; }));
-        actions.Children.Add(ActionBtn("载入项目烧录配置", () =>
-        {
-            var saved = EmbeddedProjectStore.Load(project.Text.Trim()) ?? throw new IOException("此项目尚未保存烧录配置。");
-            nameBox.Text = saved.Profile.Name; familyBox.SelectedItem = saved.Profile.Family; chipBox.Text = saved.Profile.ChipModel;
-            ifaceBox.SelectedItem = saved.Profile.Interface; fwPathBox.Text = saved.Profile.FirmwarePath; baseAddrBox.Text = saved.Profile.BaseAddress;
-            adapterBox.Text = saved.Profile.OpenOcdInterfaceConfig; baudBox.SelectedItem = saved.Profile.BaudRate; reset.IsChecked = saved.Profile.ResetAfterFlash; toolBox.Text = saved.ToolPath; portBox.Text = saved.SerialPort;
-            output.Text = "已载入配置。执行前请核对硬件和固件。";
-        }));
-        actions.Children.Add(ActionBtn("预览烧录命令", () =>
-        {
-            var settings = ReadFlashSettings();
-            var args = EmbeddedProbeAndFlasher.BuildFlashCommand(settings.Profile, settings.ToolPath, settings.SerialPort);
-            output.Text = settings.ToolPath + "\n" + string.Join("\n", args.Select((arg, i) => $"[{i}] {arg}"));
-        }));
-        var execute = ActionBtnAsync("确认并烧录", async () =>
-        {
-            if (flashTask is { IsCompleted: false }) throw new InvalidOperationException("另一个烧录仍在运行。");
-            var settings = ReadFlashSettings();
-            var args = EmbeddedProbeAndFlasher.BuildFlashCommand(settings.Profile, settings.ToolPath, settings.SerialPort);
-            if (!File.Exists(settings.Profile.FirmwarePath) || !File.Exists(settings.ToolPath)) throw new FileNotFoundException("固件或烧录工具不存在。");
-            if (MessageBox.Show(this, $"即将写入真实硬件，请核对：\n芯片：{settings.Profile.ChipModel}\n接口：{settings.Profile.Interface} / {settings.SerialPort}\n地址：{settings.Profile.BaseAddress}\n固件：{settings.Profile.FirmwarePath}\n工具：{settings.ToolPath}\n\n{string.Join(" ", args.Select(ProtectedProcess.Quote))}\n\n确认执行烧录？", "确认固件写入", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            var previousSerial = serialSession?.Config.Copy();
-            serialSession?.Dispose(); serialSession = null;
-            flashCancellation?.Dispose(); flashCancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-            output.Text = "正在烧录；取消后会等待进程和子进程退出。\n";
-            async Task RunFlash()
+            var session = new Win32SerialSession(settings);
+            session.LineReceived += entry => Dispatcher.BeginInvoke(() =>
             {
-                try
-                {
-                    var result = await EmbeddedProbeAndFlasher.ExecuteFlashAsync(settings.Profile, settings.ToolPath, settings.SerialPort,
-                        text => Dispatcher.Invoke(() => AppendBounded(output, text)), flashCancellation.Token);
-                    AppendBounded(output, $"\n[烧录{(result.Success ? "成功" : "失败")}] 退出码：{result.ExitCode}\n");
-                }
-                catch (OperationCanceledException) { AppendBounded(output, "\n[烧录已取消，进程已退出]\n"); }
-                finally
-                {
-                    if (previousSerial is not null && !closing)
-                    {
-                        var restored = new Win32SerialSession(previousSerial);
-                        try
-                        {
-                            restored.LineReceived += entry => Dispatcher.InvokeAsync(() => AppendBounded(output, $"{entry.TimestampUtc:HH:mm:ss} [{entry.Direction}] {entry.Text}\n"));
-                            restored.Open(); serialSession = restored;
-                            AppendBounded(output, $"[已恢复原串口 {previousSerial.PortName} @ {previousSerial.BaudRate}]\n");
-                        }
-                        catch (Exception ex) when (ex is not OutOfMemoryException) { restored.Dispose(); AppendBounded(output, "[串口恢复失败，请手动重开] " + ex.Message + "\n"); }
-                    }
-                }
-            }
-            flashTask = RunFlash();
-            try { await flashTask; } finally { flashTask = null; }
-        });
-        execute.Style = (Style)Application.Current.FindResource("PrimaryButton"); actions.Children.Add(execute);
-        actions.Children.Add(ActionBtn("取消烧录", () => { flashCancellation?.Cancel(); AppendBounded(output, "\n[正在取消，等待退出]\n"); }));
-        stack.Children.Add(actions);
-        // Keep the firmware task primary; serial and protocol helpers remain one tab away.
-        targetRow.Children.Clear();
-        foreach (var (label, control) in new (string, FrameworkElement)[] { ("芯片家族", familyBox), ("芯片型号", chipBox), ("接口", ifaceBox), ("基地址", baseAddrBox), ("OpenOCD 适配器", adapterBox) })
-            targetRow.Children.Add(LabeledField(label, control));
-        targetRow.Children.Add(reset);
-        var flashPort = new TextBox { Text = portBox.Text, MinWidth = 100, Margin = new(0, 0, 8, 6) };
-        AutomationProperties.SetName(flashPort, "烧录串口"); Hint.SetText(flashPort, "COM3");
-        flashPort.SetBinding(TextBox.TextProperty, new System.Windows.Data.Binding("Text") { Source = portBox, Mode = System.Windows.Data.BindingMode.TwoWay, UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged });
-        targetRow.Children.Add(LabeledField("串口（UART / USB）", flashPort));
-        var flashBaud = new ComboBox { ItemsSource = new[] { 9600, 115200, 460800, 921600 }, SelectedItem = 115200, MinWidth = 100, Margin = new(0, 0, 8, 6) };
-        flashBaud.SelectionChanged += (_, _) => baudBox.SelectedItem = flashBaud.SelectedItem;
-        baudBox.SelectionChanged += (_, _) => flashBaud.SelectedItem = baudBox.SelectedItem;
-        targetRow.Children.Add(LabeledField("波特率", flashBaud));
-        foreach (var element in new UIElement[] { row, serialBar, projectRow, targetRow, filesRow, actions }) stack.Children.Remove(element);
-        var projectPicker = projectRow.Children.OfType<Button>().Single();
-        var filePickers = filesRow.Children.OfType<Button>().ToArray();
-        projectRow.Children.Clear(); filesRow.Children.Clear(); targetRow.Children.Clear();
-        UIElement PathField(string label, TextBox input, Button choose)
-        {
-            input.MinWidth = 0; input.Margin = new(0, 0, 8, 0); choose.Margin = new(0);
-            var grid = new Grid { Margin = new(0, 0, 0, 10) };
-            grid.ColumnDefinitions.Add(new() { Width = new(1, GridUnitType.Star) }); grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            grid.Children.Add(input); Grid.SetColumn(choose, 1); grid.Children.Add(choose);
-            return LabeledField(label, grid);
+                if (!ReferenceEquals(serialSession, session)) return;
+                var prefix = entry.IsErrorHighlight ? "[CRASH!] " : "";
+                AppendBounded(serialOutput, $"{prefix}{entry.TimestampUtc:HH:mm:ss} [{entry.Direction}] {entry.Text}\n");
+            });
+            try { session.Open(); }
+            catch { session.Dispose(); throw; }
+            serialSession = session;
+            serialStatus.Text = $"正在监视 {session.Config.PortName} · {session.Config.BaudRate} bps";
+            AppendBounded(serialOutput, $"\n[已连接 {session.Config.PortName} @ {session.Config.BaudRate}]\n");
         }
-        var flashPanel = new StackPanel { Margin = new(0, 10, 0, 0) };
-        flashPanel.Children.Add(PathField("项目目录", project, projectPicker));
-        var targetFields = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
-        foreach (var (label, control) in new (string, FrameworkElement)[] { ("配置名称", nameBox), ("芯片家族", familyBox), ("芯片型号", chipBox),
-            ("接口", ifaceBox), ("基地址", baseAddrBox), ("OpenOCD 适配器", adapterBox), ("串口（UART / USB）", flashPort), ("波特率", flashBaud) })
+        SerialPortConfig? PauseSerial(string? actualPort)
         {
-            // Controls previously lived in temporary label groups; detach before composing the aligned form.
-            if (control.Parent is Panel parent) parent.Children.Remove(control);
-            control.MinWidth = 0; control.Margin = new(0); targetFields.Children.Add(LabeledField(label, control));
+            if (actualPort is null || serialSession is not { IsOpen: true } session || !actualPort.Equals(session.Config.PortName, StringComparison.OrdinalIgnoreCase)) return null;
+            var settings = session.Config.Copy();
+            lastSerialLines = session.SnapshotRecentLines();
+            session.Dispose(); serialSession = null;
+            serialStatus.Text = $"{actualPort} 暂让给烧录工具，工具退出后恢复监视。";
+            AppendBounded(serialOutput, $"\n[{actualPort} 暂停监视，正在烧录]\n");
+            return settings;
         }
-        targetFields.Children.Add(reset);
-        flashPanel.SizeChanged += (_, _) => targetFields.Columns = flashPanel.ActualWidth < 650 ? 2 : 3;
-        flashPanel.Children.Add(targetFields);
-        flashPanel.Children.Add(PathField("烧录工具", toolBox, filePickers[0]));
-        flashPanel.Children.Add(PathField("固件文件", fwPathBox, filePickers[1]));
-        flashPanel.Children.Add(actions);
+        void ReopenSerial(SerialPortConfig settings)
+        {
+            if (serialSession is not null)
+                throw new InvalidOperationException($"已在监视 {serialSession.Config.PortName}，未切换回 {settings.PortName}。");
+            try { OpenSerial(settings); }
+            catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            { serialStatus.Text = $"{settings.PortName} 未能恢复，请手动重新连接。"; throw; }
+        }
+
+        var serial = new StackPanel { Margin = new(0, 8, 0, 0) };
+        serial.Children.Add(serialStatus); serial.Children.Add(serialBar); serial.Children.Add(serialOutput);
         var embeddedTabs = new TabControl();
-        embeddedTabs.Items.Add(new TabItem { Header = "固件烧录", Content = flashPanel });
-        embeddedTabs.Items.Add(new TabItem { Header = "串口终端", Content = serialBar });
-        embeddedTabs.Items.Add(new TabItem { Header = "协议与诊断", Content = row });
-        stack.Children.Add(embeddedTabs);
-
-
-        DockPanel.SetDock(top, Dock.Top);
-        panel.Children.Add(top);
-        panel.Children.Add(output);
-        return panel;
+        var crashPage = BuildCrashPage(out var importCrashLog);
+        var crashTab = new TabItem { Header = "崩溃定位", Content = crashPage };
+        serialBar.Children.Add(ActionBtn("载入串口日志进行定位", () =>
+        {
+            importCrashLog(RecentSerialInput(serialSession?.SnapshotRecentLines() ?? lastSerialLines));
+            embeddedTabs.SelectedItem = crashTab;
+        }));
+        embeddedTabs.Items.Add(new TabItem { Header = "固件烧录", Content = BuildFirmwarePage(PauseSerial, ReopenSerial) });
+        embeddedTabs.Items.Add(new TabItem { Header = "串口终端", Content = serial });
+        embeddedTabs.Items.Add(new TabItem { Header = "协议与诊断", Content = diagnostics });
+        embeddedTabs.Items.Add(crashTab);
+        return embeddedTabs;
     }
 
     private UIElement BuildSchematicPage()

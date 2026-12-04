@@ -61,6 +61,8 @@ Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICE
 
 2026-11-29 按用户要求移除 VPS Agent，当前仅支持本机 Agent（Omp、Codex、Claude Code、Antigravity），最多同时 16 个本机窗格。远程主机管理、维护与升级、同步、后台远程轮询、新远程派发和重新挂接均退出当前产品入口。旧远程配置及未知历史只读保留，不转成本机任务、不伪造结束，也不自动连接远端；过往规格与活测证据保留为历史，不再是当前发布待办。
 
+在「工程工具箱 → 串口与烧录」中，先选固件、烧录工具和接线方式，再预检文件、地址和校验方式；确认后才写入。ESP32 的应用 BIN 与整片镜像须按构建输出选择各自地址，切换芯片家族不会沿用 STM32 地址。串口终端有独立波特率和日志。「崩溃定位」使用同次构建的 ELF 和匹配的 `addr2line` 处理串口回溯，明确标注无法定位的地址。实物兼容与验证状态见[实现记录](docs/IMPLEMENTATION.md)。
+
 - [实现状态、实测与未完成门禁](docs/IMPLEMENTATION.md)
 - [模块架构和 UI 信息来源](docs/ARCHITECTURE.md)
 - [UI 详细设计](docs/UI-DESIGN.md)
