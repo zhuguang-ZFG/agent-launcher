@@ -1617,16 +1617,19 @@ internal sealed partial class ApiHubWindow : Window
 
     internal FormWindow CreateReconcileBudgetForm()
     {
+        var (today, pending, review) = session.UsageLedger.ReadReconciliationReview();
         var form = new FormWindow(this, "核对今日累计用量",
             [("input", "今日累计输入 Token", "", false), ("output", "今日累计输出 Token", "", false), ("usd", "今日累计费用 USD", "", false)],
-            "先到上游账单核对今日全部请求，再填写累计总量（不是差额）。仅用于处理断流、崩溃或上游未返回用量；不能低于已知累计，核对后才恢复预算判断。", applyLabel: "保存核对结果");
+            $"网关全局账本 · 本地账本日 {review.Date:yyyy-MM-dd} · 当日在途 {pending} 条\n"
+            + $"已入账下限：输入 {today?.InputTokens ?? 0} Token，输出 {today?.OutputTokens ?? 0} Token，费用 {(today?.KnownUsd ?? 0).ToString(CultureInfo.InvariantCulture)} USD。\n"
+            + "请对照上游账单填写当日完整累计，不填差额。此操作不核对令牌或用户共享账本。", applyLabel: "保存核对结果");
         form.ApplyAsync = async draft =>
         {
             RequireStopped();
             if (!long.TryParse(draft.ReadValue("input"), out var input) || input < 0 || !long.TryParse(draft.ReadValue("output"), out var output) || output < 0
                 || !decimal.TryParse(draft.ReadValue("usd"), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var usd) || usd < 0)
                 throw new InvalidDataException("请填写非负 Token 整数和有效费用。");
-            await session.ReconcileGatewayUsageAsync(input, output, usd);
+            await session.ReconcileGatewayUsageAsync(review, input, output, usd);
             await CheckDailyBudgetAsync(); return true;
         };
         return form;

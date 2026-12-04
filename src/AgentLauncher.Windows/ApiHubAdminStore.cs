@@ -37,6 +37,35 @@ public sealed class ApiHubAdminStore
                 state.Pending.Count(item => item.TokenId == token.Id), token.AllowedUpstreamIds?.ToArray(), token.InferenceBlockedReason)).ToArray(), state.Audit.ToArray());
     });
 
+    public (string Name, string Owner, ApiHubAdminUsage Lifetime, ApiHubAdminUsage Today, int PendingRequests, GatewayLedgerReview Review)
+        ReadTokenReconciliationReview(Guid tokenId, DateTimeOffset? now = null) => WithLock(() =>
+    {
+        var (state, review) = ReadReconciliationState(GatewayLedgerScope.Token, tokenId, now);
+        var token = Token(state, tokenId);
+        var owner = state.Users.Single(user => user.Id == token.UserId);
+        var day = token.Days.SingleOrDefault(item => item.Date == review.Date)?.Usage ?? ApiHubAdminUsage.Empty();
+        return (token.Name, owner.Name, token.Lifetime, day, state.Pending.Count(item => item.TokenId == tokenId), review);
+    });
+
+    public (string Name, ApiHubAdminUsage Lifetime, ApiHubAdminUsage Today, GatewayLedgerReview Review)
+        ReadUserReconciliationReview(Guid userId, DateTimeOffset? now = null) => WithLock(() =>
+    {
+        var (state, review) = ReadReconciliationState(GatewayLedgerScope.SharedUser, userId, now);
+        var user = state.Users.SingleOrDefault(item => item.Id == userId) ?? throw new ApiHubAdminException(404, "user_not_found");
+        var pending = state.Pending.Count(item => state.Tokens.Any(token => token.Id == item.TokenId && token.UserId == userId));
+        if (pending != 0) throw new InvalidDataException($"用户「{user.Name}」有 {pending} 条在途记录，请先逐一核对其令牌账本。");
+        var day = user.SharedDays.SingleOrDefault(item => item.Date == review.Date)?.Usage ?? ApiHubAdminUsage.Empty();
+        return (user.Name, user.SharedLifetime, day, review);
+    });
+
+    private (ApiHubAdminState State, GatewayLedgerReview Review) ReadReconciliationState(GatewayLedgerScope scope, Guid subjectId, DateTimeOffset? now)
+    {
+        var state = Read(captureRevision: true, out var revision);
+        var today = AccountingDate(now);
+        RequireReconciliationAvailable(state, today);
+        return (state, new GatewayLedgerReview(path, today, revision, scope, subjectId));
+    }
+
     public ApiHubAdminPrincipal Authenticate(string key, DateTimeOffset? now = null) => WithLock(() =>
     {
         if (key.Length is < 32 or > 8192) throw new ApiHubAdminException(401, "invalid_api_key");
@@ -163,10 +192,19 @@ public sealed class ApiHubAdminStore
         state.Pending.Remove(item); Save(state); return true;
     });
 
-    public void Reconcile(Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage, DateTimeOffset? now = null) => Mutate(null, state =>
+    public void Reconcile(Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage, DateTimeOffset? now = null) =>
+        ReconcileTokenCore(tokenId, lifetime, todayUsage, now, null);
+
+    public void ReconcileReviewed(GatewayLedgerReview review, Guid tokenId, ApiHubAdminUsage lifetime,
+        ApiHubAdminUsage todayUsage, DateTimeOffset? now = null)
     {
-        var today = DateOnly.FromDateTime((now ?? DateTimeOffset.Now).LocalDateTime);
-        if (today < state.LatestDate) throw new InvalidDataException("系统日期早于账本日期。");
+        ArgumentNullException.ThrowIfNull(review);
+        ReconcileTokenCore(tokenId, lifetime, todayUsage, now, review);
+    }
+
+    private void ReconcileTokenCore(Guid tokenId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage,
+        DateTimeOffset? now, GatewayLedgerReview? review) => ReconcileLedger(review, GatewayLedgerScope.Token, tokenId, now, (state, today) =>
+    {
         state.LatestDate = today; var token = Token(state, tokenId); var day = Day(state, token, today);
         // Verified lifetime totals settle older reservations without inventing their daily split.
         foreach (var pending in state.Pending.Where(item => item.TokenId == tokenId && item.Date != today))
@@ -182,7 +220,7 @@ public sealed class ApiHubAdminStore
         var sharedDay = UserDay(state, user, today); sharedDay.Usage.UsageUnknown = true; sharedDay.Usage.CostUnknown = true;
         if (token.Lifetime.InputTokens < day.Usage.InputTokens || token.Lifetime.OutputTokens < day.Usage.OutputTokens || token.Lifetime.KnownUsd < day.Usage.KnownUsd)
             throw new InvalidDataException("总累计不能小于今日累计。");
-        state.Pending.RemoveAll(item => item.TokenId == tokenId); Audit(state, null, "reconcile_token_usage", tokenId); return true;
+        state.Pending.RemoveAll(item => item.TokenId == tokenId); Audit(state, null, "reconcile_token_usage", tokenId);
     });
 
     private static void SetVerified(ApiHubAdminUsage target, ApiHubAdminUsage verified)
@@ -207,10 +245,19 @@ public sealed class ApiHubAdminStore
             token.InferenceBlockedReason = "";
         Audit(state, actorTokenId, "accept_local_migration_budget", user.Id); return true;
     });
-    public void ReconcileUser(Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage, DateTimeOffset? now = null) => Mutate(null, state =>
+    public void ReconcileUser(Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage, DateTimeOffset? now = null) =>
+        ReconcileUserCore(userId, lifetime, todayUsage, now, null);
+
+    public void ReconcileUserReviewed(GatewayLedgerReview review, Guid userId, ApiHubAdminUsage lifetime,
+        ApiHubAdminUsage todayUsage, DateTimeOffset? now = null)
     {
-        var today = DateOnly.FromDateTime((now ?? DateTimeOffset.Now).LocalDateTime);
-        if (today < state.LatestDate) throw new InvalidDataException("系统日期早于账本日期。");
+        ArgumentNullException.ThrowIfNull(review);
+        ReconcileUserCore(userId, lifetime, todayUsage, now, review);
+    }
+
+    private void ReconcileUserCore(Guid userId, ApiHubAdminUsage lifetime, ApiHubAdminUsage todayUsage,
+        DateTimeOffset? now, GatewayLedgerReview? review) => ReconcileLedger(review, GatewayLedgerScope.SharedUser, userId, now, (state, today) =>
+    {
         var user = state.Users.SingleOrDefault(item => item.Id == userId) ?? throw new ApiHubAdminException(404, "user_not_found");
         if (state.Pending.Any(item => state.Tokens.Any(token => token.Id == item.TokenId && token.UserId == user.Id)))
             throw new InvalidDataException("请先逐一核对此用户令牌的在途记录。");
@@ -218,8 +265,28 @@ public sealed class ApiHubAdminStore
         SetVerified(user.SharedLifetime, lifetime); SetVerified(day.Usage, todayUsage);
         if (lifetime.InputTokens < todayUsage.InputTokens || lifetime.OutputTokens < todayUsage.OutputTokens || lifetime.KnownUsd < todayUsage.KnownUsd)
             throw new InvalidDataException("总累计不能小于今日累计。");
-        Audit(state, null, "reconcile_user_usage", user.Id); return true;
+        Audit(state, null, "reconcile_user_usage", user.Id);
     });
+
+    private void ReconcileLedger(GatewayLedgerReview? review, GatewayLedgerScope scope, Guid subjectId, DateTimeOffset? now,
+        Action<ApiHubAdminState, DateOnly> change) => WithLock(() =>
+    {
+        var state = Read(review is not null, out var revision);
+        var today = AccountingDate(now);
+        review?.RequireCurrent(path, today, revision, scope, subjectId);
+        if (review is not null) RequireReconciliationAvailable(state, today);
+        else if (today < state.LatestDate) throw new InvalidDataException("系统日期早于账本日期。");
+        change(state, today);
+        Save(state);
+        return true;
+    });
+    private void RequireReconciliationAvailable(ApiHubAdminState state, DateOnly today)
+    {
+        if (IsMigrationPending) throw new InvalidDataException("网关迁移尚未完成，不能核对账本。请先完成迁移，再重新打开核对窗口。");
+        if (today < state.LatestDate) throw new InvalidDataException("系统日期早于账本日期。");
+    }
+
+    private static DateOnly AccountingDate(DateTimeOffset? now) => DateOnly.FromDateTime((now ?? DateTimeOffset.Now).LocalDateTime);
     private static bool HasLimits(ApiHubAdminLimits limits) => limits.DailyTokens is not null || limits.TotalTokens is not null || limits.DailyUsd is not null || limits.TotalUsd is not null;
     private static void ValidateImageAllowance(ApiHubAdminLimits limits, ApiHubAdminUsage total, ApiHubAdminUsage day, HubModelPricing? price, long images, string subject)
     {
@@ -292,21 +359,24 @@ public sealed class ApiHubAdminStore
     }
     private T Mutate<T>(Guid? actor, Func<ApiHubAdminState, T> change) => WithLock(() =>
     { var state = Read(); RequireAdmin(state, actor); var result = change(state); Save(state); return result; });
-    private ApiHubAdminState Read()
+    private ApiHubAdminState Read() => Read(captureRevision: false, out _);
+    private ApiHubAdminState Read(bool captureRevision, out GatewayLedgerFileRevision? revision)
     {
-        var backup = File.Exists(path + ".bak"); if (backup) _ = ReadFile(path + ".bak");
+        revision = null;
+        var backup = File.Exists(path + ".bak"); if (backup) _ = ReadFile(path + ".bak", captureRevision: false, out _);
         if (!File.Exists(path))
         {
             if (backup || Directory.Exists(path)) throw new InvalidDataException("本机用户与令牌主文件缺失。");
             return new() { SchemaVersion = 1, LegacyAccessKeyEnabled = true, LatestDate = DateOnly.FromDateTime(DateTime.Now),
                 Users = [new() { Id = LocalAdminId, Name = "本机管理员", Role = ApiHubAdminRole.Admin, Enabled = true }], Tokens = [], Pending = [], Audit = [] };
         }
-        return ReadFile(path);
+        return ReadFile(path, captureRevision, out revision);
     }
-    private static ApiHubAdminState ReadFile(string file)
+    private static ApiHubAdminState ReadFile(string file, bool captureRevision, out GatewayLedgerFileRevision? revision)
     {
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var stream = File.Open(file, FileMode.Open, FileAccess.Read, captureRevision ? FileShare.Read : FileShare.ReadWrite | FileShare.Delete);
         if (stream.Length > 8 * 1024 * 1024) throw new InvalidDataException("本机用户与令牌文件超过大小上限。");
+        revision = captureRevision ? GatewayLedgerFileRevision.Capture(stream) : null;
         try
         {
             using var document = JsonDocument.Parse(stream); Unique(document.RootElement);

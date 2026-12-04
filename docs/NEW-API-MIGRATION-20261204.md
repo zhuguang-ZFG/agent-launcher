@@ -20,6 +20,16 @@ The target is `artifacts/replacement-20261204/migrated-data`. The original servi
 - Per-token and shared-user consumption is persisted before/after the upstream request. A pending request or unknown consumption blocks additional spend. Token-only reconciliation leaves the shared aggregate unknown until it is separately verified.
 - The legacy shared key is disabled on token migration. Deterministically matched CCS profiles obtain separate managed tokens scoped to exactly their provider route and alias; the saved client secret is DPAPI encrypted. Unidentified manual profiles cannot receive a broad token automatically.
 
+### Manual ledger reconciliation
+
+- Scope: after the local gateway stops, review either one token, one user's shared aggregate, or the gateway's daily total. No HTTP endpoint or persisted schema changes.
+- Entry points: `ReadTokenReconciliationReview` → `ReconcileReviewed`, `ReadUserReconciliationReview` → `ReconcileUserReviewed`, and `ReadReconciliationReview` → `ReconcileReviewedToday` on the daily store.
+- The review binds the accounting date, ledger publication, scope, and selected identity. The values pictured in the form come from that same read. The store compares the review and writes under its ledger mutex.
+- A different date, subject, or publication requires closing and reopening the form. Unfinished migration blocks admin-ledger reconciliation. Refusal changes neither the primary file nor its backup.
+- A fresh review may clear the reviewed token's pending requests, but not its owner's shared usage flags. The shared form requires all of that user's token reservations to be settled first. The daily form reconciles only the selected local day; it does not verify earlier days.
+- Regression: replace one pending request while the form is open, without changing the count or totals. The replacement must remain pending after refusal, and a newly opened form must still be able to save. Cover date rollover and republishing identical bytes.
+- Do not resolve “today” and clear whatever is pending only at save time. Save the specific ledger the operator verified, or require a fresh review.
+
 ## Routing and endpoint behavior
 
 `GET /v1/models` lists all authorized aliases, de-duplicates aliases and includes `supported_protocols`. Native Anthropic and Gemini models require their native inference endpoints. Model discovery is not a claim of arbitrary protocol translation.

@@ -96,11 +96,32 @@ public sealed class GatewayUsageLedgerStore
         ledger.Pending.Remove(pending); Save(ledger); return true;
     });
 
-    // The application must stop its gateway before the operator enters verified upstream totals.
-    public void ReconcileToday(long inputTokens, long outputTokens, decimal totalUsd, DateTimeOffset? now = null) => WithLock(() =>
+    public (GatewayUsageDay? Day, int PendingRequests, GatewayLedgerReview Review) ReadReconciliationReview(DateTimeOffset? now = null) => WithLock(() =>
     {
+        var full = path ?? throw new InvalidOperationException("核对需要持久日账本。");
+        var ledger = Read(captureRevision: true, out var revision);
+        var today = DateOnly.FromDateTime((now ?? DateTimeOffset.Now).LocalDateTime);
+        if (ledger is not null && today < ledger.LatestDate) throw new InvalidDataException("系统日期早于账本最近日期。");
+        return (ledger?.Days.SingleOrDefault(day => day.Date == today), ledger?.Pending.Count(item => item.Date == today) ?? 0,
+            new GatewayLedgerReview(full, today, revision, GatewayLedgerScope.Day));
+    });
+
+    // The application must stop its gateway before the operator enters verified upstream totals.
+    public void ReconcileToday(long inputTokens, long outputTokens, decimal totalUsd, DateTimeOffset? now = null) =>
+        ReconcileCore(inputTokens, outputTokens, totalUsd, now, null);
+
+    public void ReconcileReviewedToday(GatewayLedgerReview review, long inputTokens, long outputTokens, decimal totalUsd, DateTimeOffset? now = null)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        ReconcileCore(inputTokens, outputTokens, totalUsd, now, review);
+    }
+
+    private void ReconcileCore(long inputTokens, long outputTokens, decimal totalUsd, DateTimeOffset? now, GatewayLedgerReview? review) => WithLock(() =>
+    {
+        var ledger = Read(review is not null, out var revision);
         var at = now ?? DateTimeOffset.Now;
-        var ledger = Read() ?? NewLedger(at);
+        review?.RequireCurrent(path, DateOnly.FromDateTime(at.LocalDateTime), revision, GatewayLedgerScope.Day);
+        ledger ??= NewLedger(at);
         var day = Day(ledger, at);
         if (inputTokens < day.InputTokens || outputTokens < day.OutputTokens || totalUsd < day.KnownUsd
             || inputTokens > long.MaxValue - outputTokens || inputTokens < 0 || outputTokens < 0)
@@ -135,22 +156,25 @@ public sealed class GatewayUsageLedgerStore
         ledger.Days.Add(day); return day;
     }
 
-    private GatewayUsageLedger? Read()
+    private GatewayUsageLedger? Read() => Read(captureRevision: false, out _);
+    private GatewayUsageLedger? Read(bool captureRevision, out GatewayLedgerFileRevision? revision)
     {
+        revision = null;
         if (path is null) return memory is null ? null : JsonSerializer.Deserialize<GatewayUsageLedger>(JsonSerializer.SerializeToUtf8Bytes(memory, Store.Json), Store.Json);
         var backup = File.Exists(path + ".bak");
-        if (backup) _ = ReadFile(path + ".bak");
+        if (backup) _ = ReadFile(path + ".bak", captureRevision: false, out _);
         if (!File.Exists(path))
         {
             if (backup || Directory.Exists(path)) throw new InvalidDataException("日账本主文件缺失或不是文件。");
             return null;
         }
-        return ReadFile(path);
+        return ReadFile(path, captureRevision, out revision);
     }
-    private static GatewayUsageLedger ReadFile(string file)
+    private static GatewayUsageLedger ReadFile(string file, bool captureRevision, out GatewayLedgerFileRevision? revision)
     {
-        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var stream = File.Open(file, FileMode.Open, FileAccess.Read, captureRevision ? FileShare.Read : FileShare.ReadWrite | FileShare.Delete);
         if (stream.Length > 65536) throw new InvalidDataException("日账本超过大小边界。");
+        revision = captureRevision ? GatewayLedgerFileRevision.Capture(stream) : null;
         try
         {
             using var document = JsonDocument.Parse(stream);
