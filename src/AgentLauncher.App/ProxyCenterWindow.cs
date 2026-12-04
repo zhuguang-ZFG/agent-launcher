@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -29,6 +30,9 @@ internal sealed class ProxyCenterWindow : Window
     private readonly ComboBox mode = new() { ItemsSource = new[] { "rule", "global", "direct" }, SelectedIndex = 0, MinWidth = 140 };
     private readonly ComboBox groups = new() { DisplayMemberPath = "Name", MinWidth = 220 };
     private readonly ComboBox nodes = new() { MinWidth = 220 };
+    private readonly TextBlock currentNode = Note("请先启动内核并读取策略组。");
+    private readonly TextBlock nodeDetails = Note("");
+    private IReadOnlyList<ClashProxyNodeInfo> nodeSnapshot = [];
     private readonly TextBox delayUrl = Input("https://www.gstatic.com/generate_204");
     private readonly TextBox nodeOutput = Output();
     private readonly TextBox connectionOutput = Output();
@@ -64,7 +68,15 @@ internal sealed class ProxyCenterWindow : Window
         pages.AddPage("DNS", "运行情况", "查询内核 DNS，清理 DNS 与 Fake-IP 缓存。", () => Page(BuildDns));
         pages.AddPage("日志与迁移", "维护", "查看脱敏内核日志、导入 Verge 配置并保留还原点。", () => Page(BuildMaintenance));
         root.Children.Add(pages); Content = root; UiScale.Apply(this);
-        groups.SelectionChanged += (_, _) => { nodes.ItemsSource = (groups.SelectedItem as ClashProxyGroupInfo)?.AllNodes; if (groups.SelectedItem is ClashProxyGroupInfo group) nodes.SelectedItem = group.CurrentNode; };
+        groups.SelectionChanged += (_, _) =>
+        {
+            var group = groups.SelectedItem as ClashProxyGroupInfo;
+            nodes.ItemsSource = group?.AllNodes;
+            nodes.SelectedItem = group?.CurrentNode;
+            currentNode.Text = group is null ? "请选择策略组。" : $"内核上次报告：{(group.CurrentNode.Length > 0 ? group.CurrentNode : "未知")} · {group.Type}";
+            UpdateNodeDetails();
+        };
+        nodes.SelectionChanged += (_, _) => UpdateNodeDetails();
         profiles.SelectionChanged += (_, _) =>
         {
             if (profiles.SelectedItem is not ClashProfileEntry profile) return;
@@ -161,14 +173,9 @@ internal sealed class ProxyCenterWindow : Window
             var active = RequireSession(); await active.SetModeAsync((string)mode.SelectedItem, lifetime.Token);
             var state = ClashControllerService.LoadState(); state.Mode = active.Mode; ClashControllerService.SaveState(state); status.Text = "运行模式已更新。";
         }), Button("刷新节点", RefreshNodesAsync)));
-        panel.Children.Add(Field("策略组", groups)); panel.Children.Add(Field("节点", nodes));
-        panel.Children.Add(Row(Button("切换节点", async () =>
-        {
-            if (groups.SelectedItem is not ClashProxyGroupInfo group || nodes.SelectedItem is not string node) throw new InvalidOperationException("请选择策略组和节点。");
-            await RequireSession().Controller.SelectProxyAsync(group.Name, node, lifetime.Token); await RefreshNodesAsync(); status.Text = "节点已切换。";
-            var active = RequireSession(); var state = ClashControllerService.LoadState(); var profile = state.Profiles.Single(p => p.Id == active.Profile.Id);
-            profile.SelectedNodes[group.Name] = node; ClashControllerService.SaveState(state); active.Profile.SelectedNodes[group.Name] = node;
-        })));
+        panel.Children.Add(Field("策略组", groups)); panel.Children.Add(currentNode);
+        panel.Children.Add(Field("节点", nodes)); panel.Children.Add(nodeDetails);
+        panel.Children.Add(Row(Button("切换节点", SelectNodeAsync)));
         panel.Children.Add(Field("延迟测试地址", delayUrl));
         panel.Children.Add(Row(Button("测试所选节点", async () =>
         {
@@ -265,6 +272,7 @@ internal sealed class ProxyCenterWindow : Window
     private async Task StopAsync()
     {
         if (session is not null) { await session.DisposeAsync(); session = null; }
+        ShowNodes([], []);
         UpdateRunSummary();
         status.Text = "本应用内核已停止。";
     }
@@ -309,13 +317,90 @@ internal sealed class ProxyCenterWindow : Window
         }
         finally { refreshCancellation = null; ReloadProfiles(selected); }
     }
+    private async Task SelectNodeAsync()
+    {
+        if (groups.SelectedItem is not ClashProxyGroupInfo group || nodes.SelectedItem is not string node)
+            throw new InvalidOperationException("请选择策略组和节点。");
+        var active = RequireSession();
+        try { await active.Controller.SelectProxyAsync(group.Name, node, lifetime.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException)
+        {
+            throw new IOException("切换请求未获内核确认，未保存。请刷新节点后再试。" + ex.Message, ex);
+        }
+
+        (IReadOnlyList<ClashProxyGroupInfo> Groups, IReadOnlyList<ClashProxyNodeInfo> Nodes) observed;
+        try { observed = await active.Controller.ProxiesAsync(lifetime.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or JsonException or OperationCanceledException or InvalidOperationException or KeyNotFoundException)
+        {
+            throw new IOException("内核已接收切换请求，但无法核对实际节点，未保存。请刷新节点。" + ex.Message, ex);
+        }
+        ShowNodes(observed.Groups, observed.Nodes);
+        var actual = observed.Groups.FirstOrDefault(g => g.Name == group.Name)?.CurrentNode;
+        if (string.IsNullOrEmpty(actual))
+        {
+            status.Text = $"内核未报告「{group.Name}」策略组的当前节点，未保存。请刷新节点。";
+            return;
+        }
+        if (actual != node)
+        {
+            status.Text = $"内核报告「{group.Name}」使用「{actual}」，不是请求的「{node}」。未保存。";
+            return;
+        }
+
+        try
+        {
+            var state = ClashControllerService.LoadState();
+            var profile = state.Profiles.FirstOrDefault(p => p.Id == active.Profile.Id)
+                ?? throw new InvalidDataException("正在运行的配置不在已保存列表中。");
+            profile.SelectedNodes[group.Name] = node;
+            ClashControllerService.SaveState(state);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or System.Security.Cryptography.CryptographicException)
+        {
+            throw new IOException($"「{group.Name}」本次运行使用「{node}」，但未保存到配置。请核对配置后重试。{ex.Message}", ex);
+        }
+        active.Profile.SelectedNodes[group.Name] = node;
+        status.Text = $"「{group.Name}」已切换并保存：{node}。";
+    }
+
     private async Task RefreshNodesAsync()
     {
-        var selected = (groups.SelectedItem as ClashProxyGroupInfo)?.Name;
-        var result = await RequireSession().Controller.ProxiesAsync(lifetime.Token); groups.ItemsSource = result.Groups;
-        groups.SelectedItem = result.Groups.FirstOrDefault(g => g.Name == selected) ?? result.Groups.FirstOrDefault();
-        nodeOutput.Text = string.Join(Environment.NewLine, result.Nodes.Select(n => $"{n.Name} · {n.Type} · {(n.DelayMs?.ToString() ?? "未测试")} ms"));
+        var result = await RequireSession().Controller.ProxiesAsync(lifetime.Token);
+        ShowNodes(result.Groups, result.Nodes);
     }
+
+    private void ShowNodes(IReadOnlyList<ClashProxyGroupInfo> latestGroups, IReadOnlyList<ClashProxyNodeInfo> latestNodes)
+    {
+        var groupName = (groups.SelectedItem as ClashProxyGroupInfo)?.Name;
+        var node = nodes.SelectedItem as string;
+        nodeSnapshot = latestNodes;
+        groups.ItemsSource = latestGroups;
+        var selected = groupName is null ? latestGroups.FirstOrDefault() : latestGroups.FirstOrDefault(g => g.Name == groupName);
+        groups.SelectedItem = selected;
+        if (node is not null && selected?.AllNodes.Contains(node) == true) nodes.SelectedItem = node;
+        if (selected is null) currentNode.Text = latestGroups.Count == 0 ? "暂无策略组。" : "请选择策略组。";
+        UpdateNodeDetails();
+        nodeOutput.Text = string.Join(Environment.NewLine, latestNodes.Select(n => $"{n.Name} · {DescribeNode(n)}"));
+    }
+
+    private void UpdateNodeDetails()
+    {
+        if (nodes.SelectedItem is not string selected)
+        {
+            nodeDetails.Text = "";
+            nodeDetails.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var node = nodeSnapshot.FirstOrDefault(n => n.Name == selected);
+        var group = node is null && groups.ItemsSource is IReadOnlyList<ClashProxyGroupInfo> loaded ? loaded.FirstOrDefault(g => g.Name == selected) : null;
+        nodeDetails.Text = node is not null ? $"所选节点：{DescribeNode(node)}"
+            : group is not null ? $"所选节点是策略组 · {group.Type} · 当前节点：{(group.CurrentNode.Length > 0 ? group.CurrentNode : "未知")}"
+            : "内核未报告该节点的状态。";
+        nodeDetails.Visibility = Visibility.Visible;
+    }
+
+    private static string DescribeNode(ClashProxyNodeInfo node) =>
+        $"{node.Type} · 内核标记{(node.Alive ? "可用" : "不可用")} · 延迟：{(node.DelayMs is int delay ? $"{delay} ms" : "未测试")}";
     private async Task RefreshConnectionsAsync()
     {
         var result = await RequireSession().Controller.ConnectionsAsync(lifetime.Token); connections.ItemsSource = result.Connections;
