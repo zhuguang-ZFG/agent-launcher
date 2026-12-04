@@ -70,6 +70,6 @@ public sealed class ClashControllerClient : IDisposable
         return ClashControllerService.ParseProxiesJson(JsonSerializer.Serialize(new { proxies = combined }));
     }
     public async Task<ClashConnectionsSnapshot> ConnectionsAsync(CancellationToken ct = default)
-        => ClashControllerService.ParseConnectionsJson((await RequestAsync(HttpMethod.Get, "/connections", ct: ct).ConfigureAwait(false)).GetRawText());
+        => ClashControllerService.ParseConnections(await RequestAsync(HttpMethod.Get, "/connections", ct: ct).ConfigureAwait(false), requireSnapshot: true);
     public void Dispose() => http.Dispose();
 }

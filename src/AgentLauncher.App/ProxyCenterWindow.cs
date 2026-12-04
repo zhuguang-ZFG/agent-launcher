@@ -35,8 +35,6 @@ internal sealed partial class ProxyCenterWindow : Window
     private IReadOnlyList<ClashProxyNodeInfo> nodeSnapshot = [];
     private readonly TextBox delayUrl = Input("https://www.gstatic.com/generate_204");
     private readonly TextBox nodeOutput = Output();
-    private readonly TextBox connectionOutput = Output();
-    private readonly ListBox connections = new() { MinHeight = 180, MaxHeight = 320, DisplayMemberPath = "Host" };
     private readonly TextBox dnsName = Input("example.com");
     private readonly ComboBox dnsType = new() { ItemsSource = new[] { "A", "AAAA", "HTTPS", "TXT", "MX" }, SelectedIndex = 0, MinWidth = 120 };
     private readonly TextBox dnsOutput = Output();
@@ -206,17 +204,6 @@ internal sealed partial class ProxyCenterWindow : Window
         status.Text = $"已核对运行模式「{requested}」，也是下次启动模式。";
     }
 
-    private UIElement BuildConnections()
-    {
-        var panel = Stack();
-        panel.Children.Add(Row(Button("刷新连接", RefreshConnectionsAsync), Button("关闭所选连接", async () =>
-        {
-            if (connections.SelectedItem is not ClashConnectionInfo connection) throw new InvalidOperationException("请选择连接。");
-            await RequireSession().Controller.CloseConnectionAsync(connection.Id, lifetime.Token); await RefreshConnectionsAsync();
-        }), Button("关闭全部连接", async () => { await RequireSession().Controller.CloseConnectionAsync(ct: lifetime.Token); await RefreshConnectionsAsync(); })));
-        panel.Children.Add(connections); panel.Children.Add(connectionOutput); return panel;
-    }
-
     private UIElement BuildDns()
     {
         var panel = Stack(); panel.Children.Add(Field("域名", dnsName)); panel.Children.Add(Field("记录类型", dnsType));
@@ -271,11 +258,13 @@ internal sealed partial class ProxyCenterWindow : Window
         status.Text = $"已就绪 · {selected.Name} · 127.0.0.1:{mixed} · 系统代理需手动启用";
         UpdateRunSummary();
         ResetProviderView("请读取当前运行配置的供应商。");
+        ResetConnectionView("请刷新当前内核的连接。");
         await RefreshNodesAsync();
     }
     private async Task StopAsync()
     {
         ResetProviderView("供应商列表已清除；需要重新读取。");
+        ResetConnectionView("停止后需重新读取连接。");
         if (session is not null) { await session.DisposeAsync(); session = null; }
         ShowNodes([], []);
         UpdateRunSummary();
@@ -287,6 +276,7 @@ internal sealed partial class ProxyCenterWindow : Window
         if (session is not null)
         {
             ResetProviderView("配置切换后需要重新读取供应商。");
+            ResetConnectionView("配置切换后需要重新读取连接。");
             await session.SwitchProfileAsync(selected, lifetime.Token);
         }
         try { ClashControllerService.SetActiveProfile(selected.Id); }
@@ -303,7 +293,11 @@ internal sealed partial class ProxyCenterWindow : Window
     private async Task RefreshOneAsync(Guid id, CancellationToken ct)
     {
         var active = session?.Profile.Id == id ? session : null; var executable = corePath.Text;
-        if (active is not null) ResetProviderView("运行配置更新后需要重新读取供应商。");
+        if (active is not null)
+        {
+            ResetProviderView("运行配置更新后需要重新读取供应商。");
+            ResetConnectionView("运行配置更新后需要重新读取连接。");
+        }
         await ClashSubscriptionUpdateService.RefreshAsync(id,
             (candidate, token) => active is null ? ClashOwnedSession.ValidateProfileAsync(executable, candidate, token) : active.SwitchProfileAsync(candidate, token),
             active is null ? null : (previous, token) => active.SwitchProfileAsync(previous, token), ct: ct);
@@ -411,12 +405,6 @@ internal sealed partial class ProxyCenterWindow : Window
 
     private static string DescribeNode(ClashProxyNodeInfo node) =>
         $"{node.Type} · 内核标记{(node.Alive ? "可用" : "不可用")} · 延迟：{(node.DelayMs is int delay ? $"{delay} ms" : "未测试")}";
-    private async Task RefreshConnectionsAsync()
-    {
-        var result = await RequireSession().Controller.ConnectionsAsync(lifetime.Token); connections.ItemsSource = result.Connections;
-        connectionOutput.Text = $"上传 {result.UploadTotalBytes:N0} B · 下载 {result.DownloadTotalBytes:N0} B\n" +
-            string.Join('\n', result.Connections.Select(c => $"{c.Host} · {c.Network} · {c.Rule} · {c.Chain} · ↑{c.UploadBytes} ↓{c.DownloadBytes}"));
-    }
     private void ReloadProfiles(Guid? selected = null)
     {
         var state = ClashControllerService.LoadState(); profiles.ItemsSource = state.Profiles;
@@ -439,10 +427,11 @@ internal sealed partial class ProxyCenterWindow : Window
         if (busy || closing) { status.Text = "上一项操作仍在进行。"; return; }
         busy = true;
         SyncProviderAction();
+        SyncConnectionActions();
         try { operation = action(); await operation; }
         catch (OperationCanceledException) { status.Text = "操作已取消或超时。"; }
         catch (Exception ex) when (ex is not OutOfMemoryException) { status.Text = ClashOwnedSession.SanitizeLog(ex.Message); }
-        finally { operation = null; busy = false; SyncProviderAction(); }
+        finally { operation = null; busy = false; SyncProviderAction(); SyncConnectionActions(); }
     }
     private void AppendLog(string text)
     { if (closeReady) return; logs.AppendText(text); if (logs.Text.Length > 128 * 1024) logs.Text = logs.Text[^ (128 * 1024)..]; logs.ScrollToEnd(); }

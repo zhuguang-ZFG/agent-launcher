@@ -307,16 +307,30 @@ public static class ClashControllerService
             return new ClashConnectionsSnapshot(0, 0, []);
 
         using var doc = JsonDocument.Parse(json);
-        var root = doc.RootElement;
+        return ParseConnections(doc.RootElement, requireSnapshot: false);
+    }
+
+    internal static ClashConnectionsSnapshot ParseConnections(JsonElement root, bool requireSnapshot)
+    {
+        if (requireSnapshot && root.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException("内核未返回有效的连接列表。");
+        var hasConnections = root.TryGetProperty("connections", out var arr);
+        if (requireSnapshot && (!hasConnections || arr.ValueKind is not (JsonValueKind.Null or JsonValueKind.Array)))
+            throw new InvalidDataException("内核未返回有效的连接列表。");
         var upTotal = root.TryGetProperty("uploadTotal", out var upProp) && upProp.TryGetInt64(out var upVal) ? upVal : 0L;
         var downTotal = root.TryGetProperty("downloadTotal", out var downProp) && downProp.TryGetInt64(out var downVal) ? downVal : 0L;
 
         var list = new List<ClashConnectionInfo>();
-        if (root.TryGetProperty("connections", out var arr) && arr.ValueKind == JsonValueKind.Array)
+        if (hasConnections && arr.ValueKind == JsonValueKind.Array)
         {
+            var ids = requireSnapshot && arr.GetArrayLength() > 0 ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var item in arr.EnumerateArray())
             {
+                if (requireSnapshot && item.ValueKind != JsonValueKind.Object)
+                    throw new InvalidDataException("内核返回了无效的连接条目。");
                 var id = item.TryGetProperty("id", out var idP) ? idP.GetString() ?? "" : "";
+                if (ids is not null && (string.IsNullOrWhiteSpace(id) || !ids.Add(id)))
+                    throw new InvalidDataException("内核返回的连接 ID 缺失或重复。");
                 var upload = item.TryGetProperty("upload", out var uP) && uP.TryGetInt64(out var uV) ? uV : 0L;
                 var download = item.TryGetProperty("download", out var dP) && dP.TryGetInt64(out var dV) ? dV : 0L;
                 var rule = item.TryGetProperty("rule", out var rP) ? rP.GetString() ?? "" : "";
