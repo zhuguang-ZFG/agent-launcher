@@ -19,6 +19,12 @@
 
 在 Windows PowerShell 5.1 实测：规则不存在时原脚本没有输出 JSON；显式返回 `null` 后只读预览可用。旧界面换目标后仍保留可执行预览；修复后真实窄窗验证输入变化、迟到结果及查询失败均不保留旧计划，并直接提示失效。现有 H2.7 安全检查 **16/16**；实际 NetSecurity 查询只读，未执行管理员变更或回滚，也未修改系统防护。证据：`artifacts/firmware-precision/firewall-form-red.log`、`firewall-final.log`、`ui-firewall-final/`。
 
+## CC Switch 导入、恢复与 MCP
+
+迁移窗口区分导入预览、Hub 恢复点和客户端 MCP。切换恢复点或客户端目标会清除旧 MCP 预览；迟到的结果不会重新启用确认。预览与确认均显示实际文件（Claude 目录的上一级 `.claude.json`，或 Codex 的 `config.toml`）；记录变更后拒绝写入，恢复仍按独立客户端回执核对原始文件。
+
+用两个隔离 SQLite 来源复现：旧窗口在切到记录 B 后仍启用记录 A 的应用。修复后，实际 720 DIP WPF 验证更换选择和目录、默认取消、确认写入所选记录及恢复原不存在状态。另验证持久恢复点变化会拒写、源数据库字节未改变。原生 CC Switch 与 MCP **26/26** 通过。证据见 `artifacts/firmware-precision/ccswitch-red.log`、`ccswitch-green.log`、`ccs-native.log` 和 `ui-ccswitch-green/`。未访问真实客户端文件、运行 MCP 或迁移订阅登录。
+
 ## 替代功能合并前的迁移验证
 
 - 代理中心的「还原导入前配置」只还原未被后续修改的迁移结果。若添加、更新或重命名过代理配置，保留当前配置并提示冲突；导入中断和还原中断可按已记录的文件状态继续恢复。Verge 的加密源归档不会随还原删除。

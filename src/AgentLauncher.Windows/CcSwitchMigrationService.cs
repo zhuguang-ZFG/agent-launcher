@@ -20,12 +20,13 @@ public sealed class CcSwitchMigrationPlan : IDisposable
 
 public sealed class CcSwitchMcpApplyPlan : IDisposable
 {
-    internal ApiHubMcpSettings Manager { get; }
-    internal HubMcpPreview Preview { get; }
-    public string Summary => Preview.Summary;
-    internal CcSwitchMcpApplyPlan(ApiHubMcpSettings manager, HubMcpPreview preview) { Manager = manager; Preview = preview; }
-    public void Apply() => Manager.Apply(Preview);
-    public void Dispose() => Preview.Dispose();
+    private readonly HubMcpPreview preview;
+    private readonly Action apply;
+    public string Summary => preview.Summary;
+    public string TargetPath => preview.ConfigPath;
+    internal CcSwitchMcpApplyPlan(HubMcpPreview preview, Action apply) { this.preview = preview; this.apply = apply; }
+    public void Apply() => apply();
+    public void Dispose() => preview.Dispose();
 }
 
 public sealed class CcSwitchMigrationService
@@ -147,19 +148,48 @@ public sealed class CcSwitchMigrationService
         var source = ReadArchive(receipt).Source;
         var servers = CcSwitchMigrationMapper.McpServers(source, client);
         if (servers.Length == 0) throw new InvalidOperationException("源配置未为此客户端启用任何可应用 MCP。");
-        var evidence = Path.Combine(migrationRoot, receipt.Id.ToString("N"), "mcp-apply");
-        var manager = client == "claude" ? new ApiHubMcpSettings(evidence, claudeConfigPathOrDir: clientDirectory)
-            : client == "codex" ? new ApiHubMcpSettings(evidence, codexHome: clientDirectory) : throw new ArgumentException("客户端无效。");
-        return new(manager, client == "claude" ? manager.PreviewClaude(servers) : manager.PreviewCodex(servers));
+        var manager = CreateMcpManager(receipt.Id, client, clientDirectory);
+        var preview = client == "claude" ? manager.PreviewClaude(servers) : manager.PreviewCodex(servers);
+        return new(preview, () => WithTargetLock(() =>
+        {
+            var current = ReadReceipt(receipt.Id);
+            if (current.Phase != "Applied" || current.At != receipt.At || current.SourceFingerprint != receipt.SourceFingerprint
+                || current.ArchiveRelativePath != receipt.ArchiveRelativePath || current.AfterStateHash != receipt.AfterStateHash)
+                throw new InvalidOperationException("迁移记录在预览后已变化，未写入客户端。请重新预览。");
+            manager.Apply(preview);
+            return true;
+        }));
     }
 
     public void RestoreMcp(Guid receiptId, string client, string clientDirectory)
     {
-        var receipt = ReadReceipt(receiptId);
-        var evidence = Path.Combine(migrationRoot, receipt.Id.ToString("N"), "mcp-apply");
-        if (client == "claude") new ApiHubMcpSettings(evidence, claudeConfigPathOrDir: clientDirectory).RestoreClaude();
-        else if (client == "codex") new ApiHubMcpSettings(evidence, codexHome: clientDirectory).RestoreCodex();
-        else throw new ArgumentException("客户端无效。");
+        var manager = CreateMcpManager(ReadReceipt(receiptId).Id, client, clientDirectory);
+        if (client == "claude") manager.RestoreClaude(); else manager.RestoreCodex();
+    }
+
+    public HubMcpStatus InspectMcp(Guid receiptId, string client, string clientDirectory)
+    {
+        var manager = CreateMcpManager(ReadReceipt(receiptId).Id, client, clientDirectory);
+        return client == "claude" ? manager.InspectClaude() : manager.InspectCodex();
+    }
+
+    public static string ResolveMcpTargetPath(string client, string clientDirectory) => client switch
+    {
+        "claude" => ApiHubMcpSettings.ResolveClaudeMcpPath(clientDirectory),
+        "codex" when Path.IsPathFullyQualified(clientDirectory) => Path.Combine(Path.GetFullPath(clientDirectory), "config.toml"),
+        "codex" => throw new InvalidDataException("请选择 CODEX_HOME 的绝对路径。"),
+        _ => throw new ArgumentException("客户端无效。", nameof(client))
+    };
+
+    private ApiHubMcpSettings CreateMcpManager(Guid receiptId, string client, string clientDirectory)
+    {
+        var evidence = Path.Combine(migrationRoot, receiptId.ToString("N"), "mcp-apply");
+        return client switch
+        {
+            "claude" => new(evidence, claudeConfigPathOrDir: clientDirectory),
+            "codex" => new(evidence, codexHome: clientDirectory),
+            _ => throw new ArgumentException("客户端无效。", nameof(client))
+        };
     }
 
     private CcSwitchArchivePayload ReadArchive(CcSwitchMigrationReceipt receipt)
