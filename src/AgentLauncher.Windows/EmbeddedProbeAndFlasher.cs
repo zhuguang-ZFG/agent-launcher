@@ -7,7 +7,7 @@ using Microsoft.Win32;
 
 namespace AgentLauncher.Windows;
 
-public static class EmbeddedProbeAndFlasher
+public static partial class EmbeddedProbeAndFlasher
 {
     private static readonly string[] KnownTools =
     [
@@ -115,7 +115,45 @@ public static class EmbeddedProbeAndFlasher
         };
     }
 
-    public sealed record FlashExecutionResult(bool Success, int ExitCode, string CommandLine, string OutputLog);
+    public sealed record FlashExecutionResult(bool Success, int ExitCode, string CommandLine, string OutputLog)
+    {
+        public bool VerificationReported { get; init; }
+        public bool ResetFailed { get; init; }
+    }
+
+    public static bool UsesFlashSerialPort(EmbeddedTargetFamily family, EmbeddedInterface connection) =>
+        connection == EmbeddedInterface.Uart || family == EmbeddedTargetFamily.Esp32 && connection == EmbeddedInterface.UsbCdc;
+
+    public static async Task<EmbeddedFlashPlan> PrepareFlashAsync(EmbeddedFlashProfile profile, string toolPath,
+        string? serialPort = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var reviewed = profile.Copy();
+        reviewed.Validate();
+        if (IsEspIdfManifestPath(reviewed.FirmwarePath))
+            return await PrepareEspIdfFlashAsync(reviewed, toolPath, serialPort, cancellationToken).ConfigureAwait(false);
+        if (!Path.IsPathFullyQualified(toolPath) || !Path.GetExtension(toolPath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("请选择烧录工具的完整 .exe 路径；不执行脚本或命令别名。");
+        if (!Path.IsPathFullyQualified(reviewed.FirmwarePath))
+            throw new InvalidDataException("请选择固件文件的完整路径。");
+        if (reviewed.Family == EmbeddedTargetFamily.Stm32 && !reviewed.ChipModel.StartsWith("STM32", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("芯片型号与 STM32 家族不匹配，请核对板卡标识。");
+        if (reviewed.Family == EmbeddedTargetFamily.Esp32) _ = NormalizeEspChip(reviewed.ChipModel);
+        var port = UsesFlashSerialPort(reviewed.Family, reviewed.Interface)
+            ? Win32SerialSession.ValidateComPortName(serialPort ?? "") : null;
+        var arguments = BuildFlashCommand(reviewed, toolPath, port);
+        var firmware = await FlashInput.ReadAsync(reviewed.FirmwarePath, "固件文件", 128L * 1024 * 1024, cancellationToken).ConfigureAwait(false);
+        if (Path.GetExtension(reviewed.FirmwarePath).Equals(".bin", StringComparison.OrdinalIgnoreCase)
+            && (!uint.TryParse(reviewed.BaseAddress.AsSpan().Trim()[2..], NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var address)
+                || address + firmware.Length > (long)uint.MaxValue + 1))
+            throw new InvalidDataException("BIN 起始地址与固件长度超出 32 位地址范围。");
+        var tool = await FlashInput.ReadAsync(toolPath, "烧录工具", 256L * 1024 * 1024, cancellationToken).ConfigureAwait(false);
+        FlashInput? adapter = null;
+        if (Path.GetFileNameWithoutExtension(toolPath).Equals("openocd", StringComparison.OrdinalIgnoreCase)
+            && Path.IsPathFullyQualified(reviewed.OpenOcdInterfaceConfig))
+            adapter = await FlashInput.ReadAsync(reviewed.OpenOcdInterfaceConfig, "OpenOCD 适配器配置", 1024 * 1024, cancellationToken).ConfigureAwait(false);
+        return new(reviewed, tool, firmware, adapter, port, arguments);
+    }
 
     public static async Task<FlashExecutionResult> ExecuteFlashAsync(
         EmbeddedFlashProfile profile,
@@ -124,7 +162,36 @@ public static class EmbeddedProbeAndFlasher
         Action<string>? onOutputLine = null,
         CancellationToken cancellationToken = default)
     {
-        var args = BuildFlashCommand(profile, toolPath, serialPort);
+        var plan = await PrepareFlashAsync(profile, toolPath, serialPort, cancellationToken).ConfigureAwait(false);
+        return await ExecuteFlashAsync(plan, onOutputLine, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<FlashExecutionResult> ExecuteFlashAsync(EmbeddedFlashPlan plan,
+        Action<string>? onOutputLine = null, CancellationToken cancellationToken = default,
+        Func<Task>? beforeStart = null, Action? onStarted = null)
+    {
+        await using var firmwareLease = await plan.Firmware.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false);
+        await using var toolLease = await plan.Tool.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false);
+        await using var adapterLease = plan.Adapter is { } adapter
+            ? await adapter.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false) : null;
+        var imageLeases = plan.Images.Count == 0 ? [] : new FileStream?[plan.Images.Count];
+        try
+        {
+            for (var i = 0; i < imageLeases.Length; i++)
+                imageLeases[i] = await plan.Images[i].Input.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false);
+            return await RunFlashToolAsync(plan, onOutputLine, cancellationToken, beforeStart, onStarted).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (var lease in imageLeases)
+                if (lease is not null) await lease.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<FlashExecutionResult> RunFlashToolAsync(EmbeddedFlashPlan plan, Action<string>? onOutputLine,
+        CancellationToken cancellationToken, Func<Task>? beforeStart, Action? onStarted)
+    {
+        var toolPath = plan.ToolPath;
         var psi = new ProcessStartInfo
         {
             FileName = toolPath,
@@ -135,28 +202,40 @@ public static class EmbeddedProbeAndFlasher
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
-        foreach (var arg in args)
+        if (plan.EspIdfOptions is not null) psi.Environment["NO_COLOR"] = "1";
+        foreach (var arg in plan.Arguments)
             psi.ArgumentList.Add(arg);
 
-        var commandText = $"{Path.GetFileName(toolPath)} {string.Join(" ", args.Select(a => a.Contains(' ') ? $"\"{a}\"" : a))}";
         cancellationToken.ThrowIfCancellationRequested();
-        if (!File.Exists(profile.FirmwarePath)) throw new FileNotFoundException("固件文件不存在。", profile.FirmwarePath);
-        await using var tool = new ManagedToolProcess(psi, onOutputLine);
+        if (beforeStart is not null) await beforeStart().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var receipts = plan.Images.Count == 0 ? null : new EspIdfVerification(plan.Images);
+        await using var tool = new ManagedToolProcess(psi, onOutputLine, receipts is null ? null : receipts.Append);
         using var reg = cancellationToken.Register(tool.RequestStop);
+        onStarted?.Invoke();
         var code = await tool.Completion.ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (code == 0 && profile.ResetAfterFlash && Path.GetFileNameWithoutExtension(toolPath).Equals("probe-rs", StringComparison.OrdinalIgnoreCase))
+        if (code == 0 && plan.ResetAfterFlash && Path.GetFileNameWithoutExtension(toolPath).Equals("probe-rs", StringComparison.OrdinalIgnoreCase))
         {
             var resetStart = new ProcessStartInfo(toolPath);
-            foreach (var arg in new[] { "reset", "--chip", profile.ChipModel, "--protocol", profile.Interface == EmbeddedInterface.Jtag ? "jtag" : "swd" }) resetStart.ArgumentList.Add(arg);
+            foreach (var arg in ProbeResetArguments(plan.Profile)) resetStart.ArgumentList.Add(arg);
             await using var reset = new ManagedToolProcess(resetStart, onOutputLine);
             using var resetReg = cancellationToken.Register(reset.RequestStop);
             var resetCode = await reset.Completion.ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            return new FlashExecutionResult(resetCode == 0, resetCode, commandText + " ; probe-rs reset", (tool.Output + reset.Output)[^Math.Min(tool.Output.Length + reset.Output.Length, ManagedToolProcess.MaxLogCharacters)..]);
+            var log = tool.Output + reset.Output;
+            return new FlashExecutionResult(resetCode == 0, resetCode, plan.CommandLine, log[^Math.Min(log.Length, ManagedToolProcess.MaxLogCharacters)..])
+            { VerificationReported = true, ResetFailed = resetCode != 0 };
         }
-        return new FlashExecutionResult(code == 0, code, commandText, tool.Output);
+        var output = tool.Output;
+        return new FlashExecutionResult(code == 0, code, plan.CommandLine, output)
+        {
+            VerificationReported = code == 0 && (receipts?.AllVerified() ?? (!plan.IsEspSerialTool || output.Contains("Hash of data verified", StringComparison.OrdinalIgnoreCase)))
+        };
     }
+
+    private static string[] ProbeResetArguments(EmbeddedFlashProfile profile) =>
+        ["reset", "--chip", profile.ChipModel, "--protocol", profile.Interface == EmbeddedInterface.Jtag ? "jtag" : "swd"];
 
     public static IReadOnlyList<string> ExtractCrashHighlights(string? serialLog)
     {
@@ -293,15 +372,10 @@ public static class EmbeddedProbeAndFlasher
 
     private static string ResolveOpenOcdTargetConfig(EmbeddedFlashProfile profile)
     {
-        var chip = profile.ChipModel.ToUpperInvariant();
         if (profile.Family == EmbeddedTargetFamily.Esp32)
-        {
-            if (chip.Contains("S3", StringComparison.Ordinal)) return "target/esp32s3.cfg";
-            if (chip.Contains("S2", StringComparison.Ordinal)) return "target/esp32s2.cfg";
-            if (chip.Contains("C3", StringComparison.Ordinal)) return "target/esp32c3.cfg";
-            if (chip.Contains("C6", StringComparison.Ordinal)) return "target/esp32c6.cfg";
-            return "target/esp32.cfg";
-        }
+            return "target/" + NormalizeEspChip(profile.ChipModel) + ".cfg";
+
+        var chip = profile.ChipModel.ToUpperInvariant();
 
         if (chip.StartsWith("STM32F1", StringComparison.Ordinal)) return "target/stm32f1x.cfg";
         if (chip.StartsWith("STM32F4", StringComparison.Ordinal)) return "target/stm32f4x.cfg";
@@ -320,8 +394,8 @@ public static class EmbeddedProbeAndFlasher
         if (compact.StartsWith("esp32c3", StringComparison.Ordinal)) return "esp32c3";
         if (compact.StartsWith("esp32c6", StringComparison.Ordinal)) return "esp32c6";
         if (compact.StartsWith("esp32h2", StringComparison.Ordinal)) return "esp32h2";
-        if (compact.StartsWith("esp32", StringComparison.Ordinal)) return "esp32";
-        return "auto";
+        if (compact is "esp32" || compact.StartsWith("esp32wroom", StringComparison.Ordinal) || compact.StartsWith("esp32wrover", StringComparison.Ordinal) || compact.StartsWith("esp32pico", StringComparison.Ordinal)) return "esp32";
+        throw new InvalidDataException("未支持该 ESP32 型号，请选用已核对的 ESP32、S2、S3、C3、C6 或 H2；不会替换成其他芯片型号。");
     }
 
     private static void ValidateSafePath(string? path, string label, bool requireExtension)

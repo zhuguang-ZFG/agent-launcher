@@ -47,7 +47,10 @@ public static class EmbeddedProjectStore
         if (state.SchemaVersion != 1 || !Path.IsPathFullyQualified(state.ProjectDirectory))
             throw new InvalidDataException("烧录配置版本或项目目录无效。");
         state.Profile.Validate();
-        _ = EmbeddedProbeAndFlasher.BuildFlashCommand(state.Profile, state.ToolPath,
-            string.IsNullOrWhiteSpace(state.SerialPort) ? null : state.SerialPort);
+        if (EmbeddedProbeAndFlasher.IsEspIdfManifestPath(state.Profile.FirmwarePath))
+            _ = EmbeddedProbeAndFlasher.ValidateEspIdfSetup(state.Profile, state.ToolPath, state.SerialPort);
+        else
+            _ = EmbeddedProbeAndFlasher.BuildFlashCommand(state.Profile, state.ToolPath,
+                string.IsNullOrWhiteSpace(state.SerialPort) ? null : state.SerialPort);
     }
 }

@@ -13,9 +13,14 @@ internal sealed class ApiHubAdminWindow : Window
 {
     private readonly ApiHubSession session;
     private readonly ListView users = Grid("本机用户", ("名称", "Name", 200), ("角色", "Role", 100), ("启用", "Enabled", 80), ("共享总限额 USD", "SharedLimits.TotalUsd", 140), ("本机累计 USD", "SharedLifetime.KnownUsd", 140), ("迁入余额上界 USD", "MigrationMaximumUsd", 160));
-    private readonly ListView tokens = Grid("下游令牌", ("名称", "Name", 160), ("用户", "UserName", 150), ("状态", "State", 95), ("模型", "Models", 190), ("今日用量", "Today", 210), ("总用量", "Lifetime", 210));
+    private readonly ListView tokens = Grid("下游令牌", ("名称", "Name", 176), ("所属用户", "UserName", 158), ("状态", "State", 125), ("模型数", "ModelCount", 66));
+    private readonly TextBlock tokenHint = new() { Text = "正在读取令牌…", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 8) };
+    private readonly TextBlock ledgerSummary = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 4) };
+    private readonly TextBox tokenDetails = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 150 };
+    private readonly List<(Button Control, Func<bool>? Available)> controls = [];
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(12) };
     private ApiHubAdminSnapshot? snapshot;
+    private bool migrationPending;
     private bool busy;
 
     internal ApiHubAdminWindow(Window owner, ApiHubSession session)
@@ -25,28 +30,57 @@ internal sealed class ApiHubAdminWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         SetResourceReference(BackgroundProperty, "Surface"); SetResourceReference(ForegroundProperty, "Ink");
         var root = new DockPanel(); status.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetName(status, "网关管理操作状态");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         DockPanel.SetDock(status, Dock.Bottom); root.Children.Add(status);
         var shell = new WorkspaceShell(); root.Children.Add(shell);
         shell.AddPage("用户与角色", "本机服务", "Windows 当前操作者管理本机服务。Admin 令牌可访问 /admin/v1；User 令牌只能访问获准模型。", UsersPage);
         shell.AddPage("下游令牌", "本机服务", "密钥只在创建时显示一次。撤销和用户停用立即阻止新请求，已经发出的上游请求不会重放。", TokensPage);
         shell.AddPage("管理审计", "本机服务", "最近 500 条管理操作，不记录密钥或提示词。此控制面采用自有 /admin/v1 协议。", AuditPage);
-        Content = root; Loaded += async (_, _) => await GuardAsync(RefreshAsync);
+        Content = root;
+        UiScale.Apply(this);
+        users.SelectionChanged += (_, _) => UpdateControls();
+        tokens.SelectionChanged += (_, _) => UpdateTokenDetails();
+        Activated += (_, _) => UpdateTokenDetails();
+        Loaded += async (_, _) => await GuardAsync(RefreshAsync);
     }
 
     private UIElement UsersPage()
     {
         var panel = new DockPanel();
-        var actions = Actions(("新增用户", CreateUserAsync), ("编辑角色与状态", EditUserAsync), ("验收迁移与共享预算", AcceptMigrationAsync), ("核对用户共享账本", ReconcileUserAsync), ("刷新", RefreshAsync));
+        var actions = Actions();
+        actions.Children.Add(ActionButton("新增用户", CreateUserAsync, () => snapshot is not null, primary: true));
+        actions.Children.Add(ActionButton("编辑角色与状态", EditUserAsync, () => users.SelectedItem is ApiHubAdminUser));
+        actions.Children.Add(ActionButton("验收迁移与共享预算", AcceptMigrationAsync, () => session.Gateway is null && users.SelectedItem is ApiHubAdminUser { MigrationMaximumUsd: not null }));
+        actions.Children.Add(ActionButton("核对用户共享账本", ReconcileUserAsync, () => session.Gateway is null && users.SelectedItem is ApiHubAdminUser));
+        actions.Children.Add(ActionButton("刷新", RefreshAsync));
         DockPanel.SetDock(actions, Dock.Top); panel.Children.Add(actions); panel.Children.Add(users); return panel;
     }
     private UIElement TokensPage()
     {
         var panel = new DockPanel();
-        var actions = Actions(("创建令牌", CreateTokenAsync), ("编辑授权与限额", EditTokenAsync), ("撤销令牌", RevokeTokenAsync),
-            ("核对未知账本", ReconcileAsync), ("旧共享入口", LegacyAsync), ("刷新", RefreshAsync));
+        var actions = Actions();
+        actions.Children.Add(ActionButton("创建令牌", CreateTokenAsync, () => snapshot?.Users.Any(user => user.Enabled) == true, primary: true));
+        actions.Children.Add(ActionButton("编辑授权与限额", EditTokenAsync, () => tokens.SelectedItem is TokenRow { Token.Revoked: false }));
+        actions.Children.Add(ActionButton("撤销令牌", RevokeTokenAsync, () => tokens.SelectedItem is TokenRow { Token.Revoked: false }));
+        actions.Children.Add(ActionButton("核对未知账本", ReconcileAsync, () => session.Gateway is null && tokens.SelectedItem is TokenRow row && NeedsReconciliation(row.Token)));
+        actions.Children.Add(ActionButton("旧共享入口", LegacyAsync, () => snapshot is not null));
+        actions.Children.Add(ActionButton("刷新", RefreshAsync));
         DockPanel.SetDock(actions, Dock.Top); panel.Children.Add(actions);
-        var note = new TextBlock { Text = "额度为响应后累计门槛，最后一条请求可能超过剩余额度。美元限额使用网关价格表的估算价；缺价格或未知消费会拒绝后续请求。空模型列表不授予任何模型。", TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 12, 12) };
-        note.SetResourceReference(TextBlock.ForegroundProperty, "Muted"); DockPanel.SetDock(note, Dock.Top); panel.Children.Add(note); panel.Children.Add(tokens); return panel;
+        tokenHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetName(tokenHint, "令牌列表提示");
+        DockPanel.SetDock(tokenHint, Dock.Top); panel.Children.Add(tokenHint);
+        AutomationProperties.SetName(tokenDetails, "所选令牌详情");
+        var details = new DockPanel { Margin = new(0, 8, 0, 0) };
+        var title = new TextBlock { Text = "所选令牌 · 授权与账本", Style = (Style)FindResource("Heading"), Margin = new(0, 0, 0, 4) };
+        DockPanel.SetDock(title, Dock.Top); details.Children.Add(title);
+        AutomationProperties.SetName(ledgerSummary, "所选令牌账本状态");
+        DockPanel.SetDock(ledgerSummary, Dock.Top); details.Children.Add(ledgerSummary);
+        details.Children.Add(tokenDetails);
+        DockPanel.SetDock(details, Dock.Bottom); panel.Children.Add(details);
+        panel.Children.Add(tokens);
+        UpdateTokenDetails();
+        return panel;
     }
     private UIElement AuditPage()
     {
@@ -57,24 +91,90 @@ internal sealed class ApiHubAdminWindow : Window
 
     private async Task RefreshAsync()
     {
-        snapshot = await Task.Run(() => { session.AdminStore.Initialize(); return session.AdminStore.Snapshot(); });
-        users.ItemsSource = snapshot.Users;
-        tokens.ItemsSource = snapshot.Tokens.Select(token => new TokenRow(token.Id, token.Name,
-            snapshot.Users.Single(user => user.Id == token.UserId).Name,
-            token.Revoked ? "已撤销" : token.ExpiresAt <= DateTimeOffset.UtcNow ? "已过期" : token.InferenceBlockedReason.Length > 0 ? "迁移待验收" : "有效",
-            string.Join(", ", token.Models), UsageText(token.Today, token.PendingRequests), UsageText(token.Lifetime, token.PendingRequests))).ToArray();
+        var (loaded, pending, observed) = await Task.Run(() =>
+        {
+            session.AdminStore.Initialize();
+            var now = DateTimeOffset.Now;
+            return (session.AdminStore.Snapshot(now: now), session.AdminStore.IsMigrationPending, now);
+        });
+        var selectedUser = (users.SelectedItem as ApiHubAdminUser)?.Id;
+        var selectedToken = (tokens.SelectedItem as TokenRow)?.Id;
+        snapshot = loaded;
+        migrationPending = pending;
+        users.ItemsSource = loaded.Users;
+        var owners = loaded.Users.ToDictionary(user => user.Id);
+        var rows = loaded.Tokens.Select(token =>
+        {
+            var owner = owners[token.UserId];
+            return new TokenRow(token, owner, DescribeState(token, owner, pending, observed));
+        }).ToArray();
+        tokens.ItemsSource = rows;
+        users.SelectedItem = loaded.Users.FirstOrDefault(user => user.Id == selectedUser);
+        tokens.SelectedItem = rows.FirstOrDefault(row => row.Id == selectedToken);
+        UpdateTokenDetails();
         Tag = snapshot.Audit.Reverse().Select(item => $"{item.At.ToLocalTime():yyyy-MM-dd HH:mm:ss}  {item.Action}  {item.SubjectId}  操作者：{item.ActorTokenId?.ToString() ?? "Windows 本机操作者"}").ToArray();
-        status.Text = $"用户 {snapshot.Users.Length} · 令牌 {snapshot.Tokens.Length} · 旧共享入口{(snapshot.LegacyAccessKeyEnabled ? "启用（不受独立令牌授权限制）" : "关闭")}。";
+        status.Text = $"读取于 {observed:HH:mm:ss} · 用户 {loaded.Users.Length} · 令牌 {loaded.Tokens.Length} · 旧共享入口{(loaded.LegacyAccessKeyEnabled ? "已开启，不受独立令牌限额约束" : "已关闭")}。";
     }
-    private static string UsageText(ApiHubAdminUsage usage, int pending) => $"{usage.InputTokens + usage.OutputTokens} tokens / ${usage.KnownUsd:0.######}"
-        + (usage.Images > 0 ? $" / {usage.Images} 张图片" : "")
-        + (usage.UsageUnknown || usage.CostUnknown || pending > 0 ? $"（已知下限；待核对 {pending}）" : "");
-    private ApiHubAdminUser SelectedUser() => users.SelectedItem as ApiHubAdminUser ?? throw new InvalidOperationException("请选择一个用户。");
-    private ApiHubAdminTokenView SelectedToken()
+
+    private static string DescribeState(ApiHubAdminTokenView token, ApiHubAdminUser owner, bool pending, DateTimeOffset now)
     {
-        if (tokens.SelectedItem is not TokenRow row) throw new InvalidOperationException("请选择一个令牌。");
-        return snapshot!.Tokens.Single(token => token.Id == row.Id);
+        if (token.Revoked) return "已撤销";
+        if (!owner.Enabled) return "用户已停用";
+        if (token.ExpiresAt <= now) return "已过期";
+        if (pending) return "网关迁移未完成";
+        if (token.InferenceBlockedReason.Length > 0) return token.InferenceBlockedReason switch
+        {
+            "migration_billing_acceptance_required" => "待验收迁移预算",
+            "migration_authorization_review_required" => "待核对迁移授权",
+            _ => "推理受限"
+        };
+        if (token.Models.Length == 0) return "未授权模型";
+        if (token.AllowedUpstreamIds is { Length: 0 }) return "未授权上游";
+        if (NeedsReconciliation(token)) return "账本待核对";
+        return "已配置授权";
     }
+
+    private static bool NeedsReconciliation(ApiHubAdminTokenView token) => token.PendingRequests > 0
+        || token.Today.UsageUnknown || token.Today.CostUnknown || token.Lifetime.UsageUnknown || token.Lifetime.CostUnknown;
+
+    private void UpdateTokenDetails()
+    {
+        tokenHint.Text = snapshot is null ? "尚未读取令牌。" : snapshot.Tokens.Length == 0
+            ? "尚无下游令牌。先创建令牌，再选择允许的模型。"
+            : migrationPending ? "网关迁移尚未完成；网关暂不接受请求。"
+            : "选择一条令牌查看内容；密钥不会重新显示。";
+        if (tokens.SelectedItem is not TokenRow row)
+        {
+            ledgerSummary.Text = "";
+            tokenDetails.Text = "未选择令牌。";
+            UpdateControls();
+            return;
+        }
+
+        var token = row.Token;
+        var models = token.Models.Length == 0 ? "未授权任何模型" : string.Join("、", token.Models);
+        var routes = token.AllowedUpstreamIds is null ? "未限制渠道，仍须匹配授权模型" : token.AllowedUpstreamIds.Length == 0
+            ? "未授权任何渠道" : string.Join("、", token.AllowedUpstreamIds.Select(id => session.State.LocalGateway.Upstreams.FirstOrDefault(route => route.Id == id) is { } route
+                ? (route.Enabled ? route.Name : route.Name + "（停用）") : $"已不存在 ({id})"));
+        var expiry = token.ExpiresAt is { } expires ? expires.ToLocalTime().ToString("yyyy-MM-dd HH:mm zzz", CultureInfo.InvariantCulture) : "不过期";
+        var needsReview = NeedsReconciliation(token);
+        var ledgerHint = needsReview && session.Gateway is not null ? " · 停止网关后可核对" : "";
+        ledgerSummary.Text = needsReview ? $"账本待核对 · 在途 {token.PendingRequests}{ledgerHint}" : "账本没有待核对项";
+        ledgerSummary.SetResourceReference(TextBlock.ForegroundProperty, needsReview ? "StatusWaitInk" : "Muted");
+        tokenDetails.Text = $"{row.Name} · {row.State}\n所属用户：{row.UserName}（{row.Owner.Role}） · {expiry}\n模型：{models}\n渠道：{routes}\n"
+            + $"今日已入账：{UsageText(token.Today)}\n累计已入账：{UsageText(token.Lifetime)} · 在途 {token.PendingRequests}\n"
+            + $"令牌上限：{LimitsText(token.Limits)}\n用户共享上限：{LimitsText(row.Owner.SharedLimits)}\n"
+            + "金额为本机估算，不含未结算请求。实际请求还取决于渠道、当前网关与预算。";
+        UpdateControls();
+    }
+
+    private static string LimitsText(ApiHubAdminLimits limits) => $"每日 {DisplayLimit(limits.DailyTokens)} Token / {DisplayLimit(limits.DailyUsd)} USD；累计 {DisplayLimit(limits.TotalTokens)} Token / {DisplayLimit(limits.TotalUsd)} USD";
+    private static string DisplayLimit<T>(T? limit) where T : struct => limit.HasValue ? Number(limit) : "不限";
+
+    private static string UsageText(ApiHubAdminUsage usage) => $"{usage.InputTokens + usage.OutputTokens} Token{(usage.UsageUnknown ? "（已知下限）" : "")} / {usage.KnownUsd:0.######} USD{(usage.CostUnknown ? "（费用待核对）" : "")}"
+        + (usage.Images > 0 ? $" / {usage.Images} 张图片" : "");
+    private ApiHubAdminUser SelectedUser() => users.SelectedItem as ApiHubAdminUser ?? throw new InvalidOperationException("请选择一个用户。");
+    private ApiHubAdminTokenView SelectedToken() => (tokens.SelectedItem as TokenRow)?.Token ?? throw new InvalidOperationException("请选择一个令牌。");
 
     private Task CreateUserAsync() => UserForm(null);
     private Task EditUserAsync() => UserForm(SelectedUser());
@@ -138,12 +238,12 @@ internal sealed class ApiHubAdminWindow : Window
     private Task EditTokenAsync() => TokenForm(SelectedToken());
     private Task TokenForm(ApiHubAdminTokenView? token)
     {
-        var enabled = snapshot?.Users.Where(user => user.Enabled).ToArray() ?? [];
-        if (enabled.Length == 0) throw new InvalidOperationException("请先创建已启用用户。");
-        var choices = new Dictionary<string, (string Value, string Label)[]> { ["user"] = enabled.Select(user => (user.Id.ToString(), user.Name + " · " + user.Role)).ToArray() };
+        var owners = snapshot is { } loaded ? loaded.Users.Where(user => token is null ? user.Enabled : user.Id == token.UserId).ToArray() : [];
+        if (owners.Length == 0) throw new InvalidOperationException("未找到可用的所属用户，请刷新列表。");
+        var choices = new Dictionary<string, (string Value, string Label)[]> { ["user"] = owners.Select(user => (user.Id.ToString(), user.Name + " · " + user.Role)).ToArray() };
         var limits = token?.Limits ?? new();
         var form = new FormWindow(this, token is null ? "创建独立下游令牌" : "编辑令牌授权",
-            [("name", "令牌名称", token?.Name ?? "", false), ("user", "所属用户（已有令牌归属不可更换）", (token?.UserId ?? enabled[0].Id).ToString(), false),
+            [("name", "令牌名称", token?.Name ?? "", false), ("user", "所属用户（已有令牌归属不可更换）", owners[0].Id.ToString(), false),
              ("models", "精确模型别名，每行一个；留空不授予模型", string.Join("\n", token?.Models ?? []), true),
              ("dailyTokens", "每日 Token 上限（留空不限）", Number(limits.DailyTokens), false), ("totalTokens", "总 Token 上限（留空不限）", Number(limits.TotalTokens), false),
              ("dailyUsd", "每日 USD 上限（留空不限）", Number(limits.DailyUsd), false), ("totalUsd", "总 USD 上限（留空不限）", Number(limits.TotalUsd), false),
@@ -183,7 +283,7 @@ internal sealed class ApiHubAdminWindow : Window
     private async Task RevokeTokenAsync()
     {
         var token = SelectedToken();
-        if (MessageBox.Show(this, $"撤销「{token.Name}」？此密钥将永久失效。", "撤销令牌", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        if (MessageBox.Show(this, $"撤销「{token.Name}」？此密钥将永久失效。", "撤销令牌", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         await Task.Run(() => session.AdminStore.RevokeToken(token.Id)); await RefreshAsync();
     }
     private Task LegacyAsync()
@@ -211,27 +311,55 @@ internal sealed class ApiHubAdminWindow : Window
     private WrapPanel Actions(params (string Label, Func<Task> Action)[] items)
     {
         var panel = new WrapPanel { Margin = new(0, 0, 12, 12) };
-        foreach (var item in items)
-        {
-            var button = new Button { Content = item.Label, Margin = new(0, 0, 8, 6), Padding = new(12, 7, 12, 7) };
-            AutomationProperties.SetName(button, item.Label); button.Click += async (_, _) => await GuardAsync(item.Action); panel.Children.Add(button);
-        }
+        foreach (var item in items) panel.Children.Add(ActionButton(item.Label, item.Action));
         return panel;
+    }
+
+    private Button ActionButton(string label, Func<Task> action, Func<bool>? available = null, bool primary = false)
+    {
+        var button = new Button { Content = label, Margin = new(0, 0, 8, 6), Padding = new(12, 7, 12, 7), Style = (Style)FindResource(primary ? "PrimaryButton" : "ChipButton") };
+        AutomationProperties.SetName(button, label);
+        button.IsEnabled = !busy && (available?.Invoke() ?? true);
+        button.Click += async (_, _) => { if (available?.Invoke() ?? true) await GuardAsync(action); };
+        controls.Add((button, available));
+        return button;
+    }
+
+    private void UpdateControls()
+    {
+        foreach (var item in controls) item.Control.IsEnabled = !busy && (item.Available?.Invoke() ?? true);
     }
     private async Task GuardAsync(Func<Task> action)
     {
-        if (busy) return; busy = true;
+        if (busy) return; busy = true; UpdateControls();
         try { await action(); }
         catch (Exception error) when (error is not OutOfMemoryException) { status.Text = "操作未完成：" + error.Message; }
-        finally { busy = false; }
+        finally { busy = false; UpdateTokenDetails(); }
     }
     private static ListView Grid(string name, params (string Label, string Property, double Width)[] columns)
     {
-        var view = new GridView(); foreach (var column in columns) view.Columns.Add(new() { Header = column.Label, DisplayMemberBinding = new Binding(column.Property), Width = column.Width });
-        var list = new ListView { View = view, Margin = new(0, 0, 12, 0) }; AutomationProperties.SetName(list, name); return list;
+        var resources = Application.Current;
+        var view = new GridView { ColumnHeaderContainerStyle = (Style)resources.FindResource("ApiHubColumnHeader") };
+        foreach (var column in columns)
+        {
+            var cell = new FrameworkElementFactory(typeof(TextBlock));
+            cell.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            cell.SetBinding(TextBlock.TextProperty, new Binding(column.Property));
+            cell.SetBinding(ToolTipProperty, new Binding(column.Property));
+            view.Columns.Add(new() { Header = column.Label, CellTemplate = new DataTemplate { VisualTree = cell }, Width = column.Width });
+        }
+        var list = new ListView { View = view, SelectionMode = SelectionMode.Single, Margin = new(0, 0, 8, 0), ItemContainerStyle = (Style)resources.FindResource("ApiHubListItem") };
+        list.SetResourceReference(BackgroundProperty, "Surface"); list.SetResourceReference(ForegroundProperty, "Ink");
+        AutomationProperties.SetName(list, name); return list;
     }
     private static string Number<T>(T? value) => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
     private static long? ParseLong(string value) => string.IsNullOrWhiteSpace(value) ? null : long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed) ? parsed : throw new InvalidDataException("Token 数量必须是非负整数。");
     private static decimal? ParseDecimal(string value) => string.IsNullOrWhiteSpace(value) ? null : decimal.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var parsed) ? parsed : throw new InvalidDataException("费用必须是非负数字。");
-    private sealed record TokenRow(Guid Id, string Name, string UserName, string State, string Models, string Today, string Lifetime);
+    private sealed record TokenRow(ApiHubAdminTokenView Token, ApiHubAdminUser Owner, string State)
+    {
+        public Guid Id => Token.Id;
+        public string Name => Token.Name;
+        public string UserName => Owner.Name;
+        public int ModelCount => Token.Models.Length;
+    }
 }

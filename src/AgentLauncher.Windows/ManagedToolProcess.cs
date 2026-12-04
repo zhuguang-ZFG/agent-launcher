@@ -14,11 +14,16 @@ public sealed class ManagedToolProcess : IAsyncDisposable
     private readonly StringBuilder stderr = new();
     private readonly StreamReader outputReader;
     private readonly StreamReader errorReader;
+    private readonly StreamWriter? inputWriter;
     public Process Process { get; }
     public Task<int> Completion { get; }
     public string Output => stdout.ToString() + stderr;
+    internal string StandardOutput => stdout.ToString();
 
     public ManagedToolProcess(ProcessStartInfo start, Action<string>? onOutput = null)
+        : this(start, onOutput, onStandardOutput: null) { }
+
+    internal ManagedToolProcess(ProcessStartInfo start, Action<string>? onOutput, Action<string>? onStandardOutput)
     {
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
@@ -31,14 +36,14 @@ public sealed class ManagedToolProcess : IAsyncDisposable
         {
             Marshal.StructureToPtr(limits, memory, false);
             Native.Check(Native.SetInformationJobObject(job.Handle, 9, memory, (uint)Marshal.SizeOf<Native.ExtendedLimits>()));
-            (Process, outputReader, errorReader) = StartInsideJob(start, job);
-            Completion = MonitorAsync(onOutput);
+            (Process, outputReader, errorReader, inputWriter) = StartInsideJob(start, job);
+            Completion = MonitorAsync(onOutput, onStandardOutput);
         }
         catch { job.Dispose(); throw; }
         finally { Marshal.FreeHGlobal(memory); }
     }
 
-    private static (Process Process, StreamReader Output, StreamReader Error) StartInsideJob(ProcessStartInfo start, Job job)
+    private static (Process Process, StreamReader Output, StreamReader Error, StreamWriter? Input) StartInsideJob(ProcessStartInfo start, Job job)
     {
         if (!Path.IsPathFullyQualified(start.FileName) || start.Arguments.Length != 0)
             throw new ArgumentException("工具必须使用完整可执行文件路径及结构化参数。");
@@ -47,6 +52,7 @@ public sealed class ManagedToolProcess : IAsyncDisposable
         IntPtr attributes = IntPtr.Zero, jobs = IntPtr.Zero, handles = IntPtr.Zero, environment = IntPtr.Zero;
         var initialized = false; var success = false; Native.ProcessInfo info = default;
         StreamReader? output = null, error = null; Process? process = null;
+        StreamWriter? input = null;
         static void Close(ref IntPtr handle) { if (handle != IntPtr.Zero) { Native.CloseHandle(handle); handle = IntPtr.Zero; } }
         try
         {
@@ -67,15 +73,22 @@ public sealed class ManagedToolProcess : IAsyncDisposable
             Native.Check(Native.CreateProcess(start.FileName, line, IntPtr.Zero, IntPtr.Zero, true, 0x00080000 | 0x4 | 0x08000000 | 0x400, environment,
                 string.IsNullOrWhiteSpace(start.WorkingDirectory) ? Environment.CurrentDirectory : start.WorkingDirectory, ref startup, out info));
             process = Process.GetProcessById((int)info.Pid); _ = process.Handle;
-            Close(ref outWrite); Close(ref errWrite); Close(ref inRead); Close(ref inWrite);
+            Close(ref outWrite); Close(ref errWrite); Close(ref inRead);
+            if (start.RedirectStandardInput)
+            {
+                var handle = new SafeFileHandle(inWrite, true); inWrite = IntPtr.Zero;
+                try { input = new StreamWriter(new FileStream(handle, FileAccess.Write), new UTF8Encoding(false)) { NewLine = "\n" }; }
+                catch { handle.Dispose(); throw; }
+            }
+            else Close(ref inWrite);
             output = new StreamReader(new FileStream(new SafeFileHandle(outRead, true), FileAccess.Read), start.StandardOutputEncoding ?? Encoding.UTF8); outRead = IntPtr.Zero;
             error = new StreamReader(new FileStream(new SafeFileHandle(errRead, true), FileAccess.Read), start.StandardErrorEncoding ?? Encoding.UTF8); errRead = IntPtr.Zero;
             Native.Check(Native.ResumeThread(info.Thread) != uint.MaxValue);
-            success = true; return (process, output, error);
+            success = true; return (process, output, error, input);
         }
         finally
         {
-            if (!success) { Native.TerminateJobObject(job.Handle, 1); process?.Dispose(); output?.Dispose(); error?.Dispose(); }
+            if (!success) { Native.TerminateJobObject(job.Handle, 1); process?.Dispose(); output?.Dispose(); error?.Dispose(); input?.Dispose(); }
             Close(ref outRead); Close(ref outWrite); Close(ref errRead); Close(ref errWrite); Close(ref inRead); Close(ref inWrite);
             Close(ref info.Thread); Close(ref info.Process);
             if (initialized) Native.DeleteProcThreadAttributeList(attributes);
@@ -86,9 +99,16 @@ public sealed class ManagedToolProcess : IAsyncDisposable
         }
     }
 
-    private async Task<int> MonitorAsync(Action<string>? onOutput)
+    internal async Task WriteInputAsync(string line, CancellationToken cancellationToken)
     {
-        async Task Drain(StreamReader reader, StringBuilder tail)
+        var writer = inputWriter ?? throw new InvalidOperationException("工具未打开输入通道。");
+        await writer.WriteLineAsync(line.AsMemory(), cancellationToken).ConfigureAwait(false);
+        await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<int> MonitorAsync(Action<string>? onOutput, Action<string>? onStandardOutput)
+    {
+        async Task Drain(StreamReader reader, StringBuilder tail, Action<string>? observer)
         {
             var chars = new char[4096];
             int count;
@@ -96,11 +116,11 @@ public sealed class ManagedToolProcess : IAsyncDisposable
             {
                 tail.Append(chars, 0, count);
                 if (tail.Length > MaxLogCharacters / 2) tail.Remove(0, tail.Length - MaxLogCharacters / 2);
-                try { onOutput?.Invoke(new string(chars, 0, count)); }
+                try { observer?.Invoke(new string(chars, 0, count)); }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { /* A closed view must not block pipe drainage. */ }
             }
         }
-        var drains = Task.WhenAll(Drain(outputReader, stdout), Drain(errorReader, stderr));
+        var drains = Task.WhenAll(Drain(outputReader, stdout, onOutput + onStandardOutput), Drain(errorReader, stderr, onOutput));
         await Process.WaitForExitAsync().ConfigureAwait(false);
         var exitCode = Process.ExitCode;
         // A finished tool may leave a child holding the redirected pipe open.
@@ -122,6 +142,6 @@ public sealed class ManagedToolProcess : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         try { await StopAsync().ConfigureAwait(false); }
-        finally { job.Dispose(); Process.Dispose(); outputReader.Dispose(); errorReader.Dispose(); }
+        finally { job.Dispose(); Process.Dispose(); outputReader.Dispose(); errorReader.Dispose(); inputWriter?.BaseStream.Dispose(); }
     }
 }
