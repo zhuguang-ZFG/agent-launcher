@@ -211,6 +211,11 @@ internal sealed partial class WorkbenchCenterWindow
         async Task RunAsync(EmbeddedProbeAndFlasher.EmbeddedFlashPlan? reviewed)
         {
             if (closing || flashTask is not null) return;
+            if (reviewed is not null && (debugSession is not null || debugTask is not null))
+            {
+                Status("未启动烧录", "请先从在线调试页断开目标，再执行固件烧录。", "WarningInk");
+                return;
+            }
             if (reviewed is not null && MessageBox.Show(this,
                     Describe(reviewed) + "\n\n预检未连接板卡。请核对实际接线与设备；此步骤会写入真实硬件。",
                     "确认固件写入", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;

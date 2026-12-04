@@ -26,12 +26,17 @@ public static partial class EmbeddedProbeAndFlasher
         public string State => SourceLocation is not null ? "已定位源码" : Function is not null ? "仅有函数名" : "未解析";
     }
 
-    public static IReadOnlyList<EmbeddedCrashTool> FindCrashTools(string elfPath)
+    public sealed record EmbeddedCrashTool(string Name, string Path);
+
+    public static IReadOnlyList<EmbeddedCrashTool> FindCrashTools(string elfPath) => FindElfTools(elfPath, DecoderNames);
+    public static IReadOnlyList<EmbeddedCrashTool> FindDebugTools(string elfPath) => FindElfTools(elfPath, DebuggerNames);
+
+    private static IReadOnlyList<EmbeddedCrashTool> FindElfTools(string elfPath, Func<ushort, string[]> names)
     {
-        using var elf = OpenCrashElf(elfPath, out var machine);
+        using var elf = OpenLinkedElf(elfPath, out var machine);
         var dirs = BuildSearchDirectories(null);
         var tools = new List<EmbeddedCrashTool>();
-        foreach (var name in DecoderNames(machine))
+        foreach (var name in names(machine))
         {
             var path = FindToolExecutable(name, dirs);
             if (path is not null && Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase))
@@ -40,13 +45,11 @@ public static partial class EmbeddedProbeAndFlasher
         return tools;
     }
 
-    public sealed record EmbeddedCrashTool(string Name, string Path);
-
     public static async Task<IReadOnlyList<CrashLocation>> DecodeCrashAsync(string log, string elfPath, string toolPath, CancellationToken cancellationToken = default)
     {
         var addresses = ExtractCrashAddresses(log);
         if (addresses.Count == 0) throw new InvalidDataException("没有找到 PC、LR、MEPC、RA 或 Backtrace 中的指令地址。请粘贴故障寄存器或完整回溯。");
-        using var elf = OpenCrashElf(elfPath, out var machine);
+        using var elf = OpenLinkedElf(elfPath, out var machine);
         RequireLocalFile(toolPath, ".exe", "符号解析工具");
         if (!DecoderNames(machine).Contains(Path.GetFileNameWithoutExtension(toolPath), StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException("符号解析工具与 ELF 架构不匹配，请查找或选择匹配的 addr2line.exe。");
@@ -127,7 +130,19 @@ public static partial class EmbeddedProbeAndFlasher
         _ => throw new InvalidDataException("ELF 架构不是支持的 ARM、Xtensa 或 RISC-V。")
     };
 
-    private static FileStream OpenCrashElf(string path, out ushort machine)
+    private static readonly string[] ArmDebuggers = ["arm-none-eabi-gdb"];
+    private static readonly string[] XtensaDebuggers = ["xtensa-esp-elf-gdb", "xtensa-esp32-elf-gdb", "xtensa-esp32s2-elf-gdb", "xtensa-esp32s3-elf-gdb"];
+    private static readonly string[] RiscVDebuggers = ["riscv32-esp-elf-gdb"];
+
+    internal static string[] DebuggerNames(ushort machine) => machine switch
+    {
+        40 => ArmDebuggers,
+        94 => XtensaDebuggers,
+        243 => RiscVDebuggers,
+        _ => throw new InvalidDataException("ELF 架构不是支持的 ARM、Xtensa 或 RISC-V。")
+    };
+
+    internal static FileStream OpenLinkedElf(string path, out ushort machine)
     {
         RequireLocalFile(path, ".elf", "固件 ELF");
         var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -145,7 +160,7 @@ public static partial class EmbeddedProbeAndFlasher
         catch { stream.Dispose(); throw; }
     }
 
-    private static void RequireLocalFile(string path, string extension, string label)
+    internal static void RequireLocalFile(string path, string extension, string label)
     {
         if (!Path.IsPathFullyQualified(path) || Path.GetPathRoot(path) is not { Length: 3 } || path[1] != ':' ||
             !Path.GetExtension(path).Equals(extension, StringComparison.OrdinalIgnoreCase))

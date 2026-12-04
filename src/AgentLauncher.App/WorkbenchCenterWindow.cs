@@ -57,7 +57,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
         tabs.AddPage("代理", "网络与系统", "接管前核对配置；退出后恢复原有系统代理。", () => ScrollPage(BuildProxyPage));
         tabs.AddPage("安全", "网络与系统", "检查启动项、凭据与安全状态。", () => ScrollPage(BuildSecurityPage));
         tabs.AddPage("环境清理", "网络与系统", "先扫描与检查，再执行所选清理。", BuildCleanerPage);
-        tabs.AddPage("串口与烧录", "硬件", "预检固件与目标，再确认写入；串口监视独立保留。", () => ScrollPage(BuildEmbeddedPage));
+        tabs.AddPage("串口与烧录", "硬件", "预检固件与目标，再确认写入；串口监视独立保留。", BuildEmbeddedPage);
         tabs.AddPage("电路图", "硬件", "解析器件与连接，验证后导出网表或硬件规则。", () => ScrollPage(BuildSchematicPage));
         tabs.AddPage("学习", "学习", "模型问答、复习卡片与学习路线。", () => ScrollPage(BuildLearningPage));
         root.Children.Add(tabs); Content = root;
@@ -73,6 +73,9 @@ internal sealed partial class WorkbenchCenterWindow : Window
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
                 if (crashDecodeTask is not null) await crashDecodeTask;
+                if (debugTask is not null) await debugTask;
+                if (!await CloseDebugSessionAsync())
+                    MessageBox.Show(this, "本应用的 GDB 已退出，但未确认目标是否恢复运行。请在 GDB Server 端检查目标。", "调试连接未确认断开", MessageBoxButton.OK, MessageBoxImage.Warning);
                 serialSession?.Dispose(); serialSession = null;
                 if (staticFileServer is not null) { await staticFileServer.DisposeAsync(); staticFileServer = null; }
                 closeReady = true;
@@ -100,6 +103,8 @@ internal sealed partial class WorkbenchCenterWindow : Window
             {
                 if (flashTask is not null) { try { await flashTask; } catch (OperationCanceledException) { } }
                 if (crashDecodeTask is not null) await crashDecodeTask;
+                if (debugTask is not null) await debugTask;
+                _ = await CloseDebugSessionAsync();
                 if (staticFileServer is not null) await staticFileServer.DisposeAsync();
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -111,7 +116,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
 
     internal void NavigateTo(string title) => tabs.NavigateTo(title);
     internal WorkspaceShell Shell => tabs;
-    private static UIElement ScrollPage(Func<UIElement> factory) => new ScrollViewer
+    private static ScrollViewer ScrollPage(Func<UIElement> factory) => new()
     {
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         Content = factory(), Padding = new(0, 0, 8, 8)
@@ -289,6 +294,7 @@ internal sealed partial class WorkbenchCenterWindow : Window
         var serial = new StackPanel { Margin = new(0, 8, 0, 0) };
         serial.Children.Add(serialStatus); serial.Children.Add(serialBar); serial.Children.Add(serialOutput);
         var embeddedTabs = new TabControl();
+        var scroll = ScrollPage(() => embeddedTabs);
         var crashPage = BuildCrashPage(out var importCrashLog);
         var crashTab = new TabItem { Header = "崩溃定位", Content = crashPage };
         serialBar.Children.Add(ActionBtn("载入串口日志进行定位", () =>
@@ -300,7 +306,9 @@ internal sealed partial class WorkbenchCenterWindow : Window
         embeddedTabs.Items.Add(new TabItem { Header = "串口终端", Content = serial });
         embeddedTabs.Items.Add(new TabItem { Header = "协议与诊断", Content = diagnostics });
         embeddedTabs.Items.Add(crashTab);
-        return embeddedTabs;
+        embeddedTabs.Items.Add(new TabItem { Header = "在线调试", Content = BuildDebugPage(scroll.ScrollToTop) });
+        embeddedTabs.SelectionChanged += (_, change) => { if (ReferenceEquals(change.Source, embeddedTabs)) scroll.ScrollToTop(); };
+        return scroll;
     }
 
     private UIElement BuildSchematicPage()
