@@ -19,7 +19,7 @@ internal sealed partial class WorkbenchCenterWindow
         var status = new TextBlock { Margin = new(0, 0, 0, 6), FontWeight = FontWeights.SemiBold };
         AutomationProperties.SetName(status, "烧录状态");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
-        var hint = new TextBlock { Margin = new(0, 0, 0, 8) };
+        var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 8) };
         hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         var progress = new ProgressBar { IsIndeterminate = true, Height = 3, Margin = new(0, 0, 0, 8), Visibility = Visibility.Collapsed };
         var action = FirmwareButton("预检固件", primary: true);
@@ -32,7 +32,7 @@ internal sealed partial class WorkbenchCenterWindow
 
         var fields = new StackPanel(); panel.Children.Add(fields);
         var project = Input("烧录项目目录", "可选；用于保存本项目配置");
-        var firmware = Input("固件路径", "选择 BIN、HEX 或 ELF 文件");
+        var firmware = Input("固件路径", "选择 BIN、HEX、ELF 或 flasher_args.json");
         var tool = Input("烧录工具路径", "选择本机烧录工具的 EXE");
         var name = Input("烧录配置名称"); name.Text = "默认烧录配置";
         var chip = Input("烧录芯片型号", "例如 STM32F407VET6");
@@ -48,9 +48,9 @@ internal sealed partial class WorkbenchCenterWindow
         var reset = new CheckBox { Content = "校验后复位", IsChecked = true, Margin = new(0, 2, 8, 8) };
 
         fields.Children.Add(FirmwareHeading("固件与工具"));
-        fields.Children.Add(PathRow("固件文件", firmware, ActionBtn("选择固件", () =>
+        fields.Children.Add(PathRow("固件或 ESP-IDF 清单", firmware, ActionBtn("选择固件", () =>
         {
-            var dialog = new OpenFileDialog { Filter = "固件 (.bin / .hex / .elf)|*.bin;*.hex;*.elf", Title = "选择要写入的固件" };
+            var dialog = new OpenFileDialog { Filter = "固件与 ESP-IDF 清单|*.bin;*.hex;*.elf;flasher_args.json|ESP-IDF 清单|flasher_args.json|单个固件|*.bin;*.hex;*.elf", Title = "选择固件或 ESP-IDF 构建目录中的 flasher_args.json" };
             if (dialog.ShowDialog(this) == true) firmware.Text = dialog.FileName;
         })));
         fields.Children.Add(PathRow("烧录工具", tool, ActionBtn("选择烧录工具", () =>
@@ -119,6 +119,7 @@ internal sealed partial class WorkbenchCenterWindow
         EmbeddedInterface SelectedConnection() => (EmbeddedInterface)connection.SelectedValue;
         bool NeedsPort() => EmbeddedProbeAndFlasher.UsesFlashSerialPort(SelectedFamily(), SelectedConnection());
         bool IsBin() => firmware.Text.Trim().EndsWith(".bin", StringComparison.OrdinalIgnoreCase);
+        bool IsManifest() => EmbeddedProbeAndFlasher.IsEspIdfManifestPath(firmware.Text.Trim());
         bool IsOpenOcd() => Path.GetFileNameWithoutExtension(tool.Text.Trim()).Equals("openocd", StringComparison.OrdinalIgnoreCase);
         EmbeddedProjectSettings ReadSettings() => new()
         {
@@ -173,11 +174,14 @@ internal sealed partial class WorkbenchCenterWindow
             plan = null;
             UpdateActions();
             address.IsEnabled = IsBin() || firmware.Text.Length == 0;
+            reset.Visibility = IsManifest() ? Visibility.Collapsed : Visibility.Visible;
             adapterField.Visibility = IsOpenOcd() ? Visibility.Visible : Visibility.Collapsed;
             portField.Visibility = baudField.Visibility = NeedsPort() ? Visibility.Visible : Visibility.Collapsed;
-            var connectionHint = SelectedFamily() == EmbeddedTargetFamily.Esp32 && NeedsPort()
-                ? "选择板卡的 COM 口和实际 BIN 写入地址。应用 BIN 与整片镜像地址不同。"
-                : "先核对板卡型号和接口，选择固件与工具；预检不会连接板卡。";
+            var connectionHint = IsManifest()
+                ? "选择 ESP32、实际板卡型号和 COM 口，以及 esptool.exe。镜像地址、Flash 参数和复位取自清单。"
+                : SelectedFamily() == EmbeddedTargetFamily.Esp32 && NeedsPort()
+                    ? "选择板卡的 COM 口和实际 BIN 写入地址。应用 BIN 与整片镜像地址不同。"
+                    : "先核对板卡型号和接口，选择固件与工具；预检不会连接板卡。";
             Status(invalidated ? "配置已变化，须重新预检" : "等待预检", connectionHint);
             summary.Text = "尚未核对固件和工具。";
         }
@@ -216,9 +220,7 @@ internal sealed partial class WorkbenchCenterWindow
                 Status("未启动烧录", "请先从在线调试页断开目标，再执行固件烧录。", "WarningInk");
                 return;
             }
-            if (reviewed is not null && MessageBox.Show(this,
-                    Describe(reviewed) + "\n\n预检未连接板卡。请核对实际接线与设备；此步骤会写入真实硬件。",
-                    "确认固件写入", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (reviewed is not null && !ConfirmFirmwareWrite(reviewed)) return;
 
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             flashCancellation = cancellation;
@@ -245,7 +247,8 @@ internal sealed partial class WorkbenchCenterWindow
                 var prepared = await EmbeddedProbeAndFlasher.PrepareFlashAsync(settings.Profile, settings.ToolPath, settings.SerialPort, token);
                 plan = prepared;
                 summary.Text = Describe(prepared) + "\n\n命令\n" + prepared.CommandLine;
-                Status("预检通过 · 尚未写入", $"{prepared.ChipModel} · {prepared.SerialPort ?? prepared.Interface.ToString().ToUpperInvariant()} · {Path.GetFileName(prepared.FirmwarePath)}\n核对后选择「确认并烧录」。", "StatusOkInk");
+                var input = prepared.Images.Count == 0 ? Path.GetFileName(prepared.FirmwarePath) : $"ESP-IDF · {prepared.Images.Count} 个镜像";
+                Status("预检通过 · 尚未写入", $"{prepared.ChipModel} · {prepared.SerialPort ?? prepared.Interface.ToString().ToUpperInvariant()} · {input}\n核对后选择「确认并烧录」。", "StatusOkInk");
                 details.IsExpanded = true;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -276,7 +279,8 @@ internal sealed partial class WorkbenchCenterWindow
                     });
                 if (result.ResetFailed) Status("已写入并校验 · 复位失败", $"工具退出码 {result.ExitCode}；请手动复位，不要重复写入。", "WarningInk");
                 else if (!result.Success) Status("工具返回失败", $"退出码 {result.ExitCode}。检查日志，再核对接线与目标；不会自动重试。", "ErrorInk");
-                else if (!result.VerificationReported) Status("工具退出成功 · 未确认校验", "日志未报告哈希校验通过。核对设备后再使用固件。", "WarningInk");
+                else if (!result.VerificationReported) Status("工具退出成功 · 未确认校验", reviewed.Images.Count == 0
+                    ? "日志未报告哈希校验通过。核对设备后再使用固件。" : "没有收到全部镜像地址的校验回执。核对日志和设备后再使用固件。", "WarningInk");
                 else Status("写入与校验通过", reviewed.ResetAfterFlash ? "工具完成了写后校验与所选复位流程。" : "工具完成了写后校验；未请求复位。", "StatusOkInk");
                 AppendBounded(log, $"\n[{status.Text}] 退出码 {result.ExitCode}\n");
             }
@@ -344,9 +348,49 @@ internal sealed partial class WorkbenchCenterWindow
         return button;
     }
 
+    private bool ConfirmFirmwareWrite(EmbeddedProbeAndFlasher.EmbeddedFlashPlan plan)
+    {
+        const string title = "确认固件写入";
+        const string warning = "预检未连接板卡。请核对实际接线与设备；此步骤会写入真实硬件。";
+        if (plan.Images.Count == 0)
+            return MessageBox.Show(this, Describe(plan) + "\n\n" + warning, title,
+                MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+        var dialog = new Window
+        {
+            Owner = this, Title = title, Width = Math.Min(660, SystemParameters.WorkArea.Width - 32),
+            Height = Math.Min(620, SystemParameters.WorkArea.Height - 32), ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Style = (Style)Application.Current.Resources[typeof(Window)]
+        };
+        var root = new DockPanel { Margin = new(20) };
+        var actions = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 12, 0, 0) };
+        var cancel = FirmwareButton("取消"); cancel.IsCancel = cancel.IsDefault = true;
+        var write = FirmwareButton("写入全部镜像", primary: true);
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        write.Click += (_, _) => dialog.DialogResult = true;
+        actions.Children.Add(cancel); actions.Children.Add(write);
+        DockPanel.SetDock(actions, Dock.Bottom); root.Children.Add(actions);
+        var caution = new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap, Margin = new(0, 0, 0, 12) };
+        caution.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
+        DockPanel.SetDock(caution, Dock.Top); root.Children.Add(caution);
+        var manifest = OutputBox("确认写入的 ESP-IDF 镜像"); manifest.MinHeight = 0; manifest.MaxHeight = double.PositiveInfinity;
+        manifest.Text = Describe(plan) + "\n\n命令\n" + plan.CommandLine;
+        root.Children.Add(manifest); dialog.Content = root;
+        UiScale.Apply(dialog);
+        dialog.Loaded += (_, _) => cancel.Focus();
+        return dialog.ShowDialog() == true;
+    }
+
     private static string Describe(EmbeddedProbeAndFlasher.EmbeddedFlashPlan plan)
     {
         var target = plan.SerialPort is null ? plan.Interface.ToString().ToUpperInvariant() : $"{plan.Interface.ToString().ToUpperInvariant()} · {plan.SerialPort} · {plan.BaudRate} bps";
+        if (plan.EspIdfOptions is { } options)
+        {
+            var directory = Path.GetDirectoryName(plan.FirmwarePath)!;
+            var rows = string.Join("\n\n", plan.Images.Select(image =>
+                $"0x{image.Address:X} · {Path.GetRelativePath(directory, image.Path)} · {image.Bytes:N0} 字节\nSHA-256：{image.Sha256}"));
+            return $"目标：{plan.ChipModel} · {target}\nFlash：{options.Mode} · {options.Size} · {options.Frequency}\n写前进入下载模式：{(options.ResetBefore ? "自动复位" : "手动准备")} · Stub：{(options.UseStub ? "启用" : "禁用")}\n写后复位：{(plan.ResetAfterFlash ? "是" : "否")}\nESP-IDF 清单：{plan.FirmwarePath}\n工具：{plan.ToolPath}\n校验：{plan.VerificationSummary}\n\n写入 {plan.Images.Count} 个镜像\n{rows}";
+        }
         var address = Path.GetExtension(plan.FirmwarePath).Equals(".bin", StringComparison.OrdinalIgnoreCase) ? plan.BaseAddress : "由固件记录决定";
         return $"目标：{plan.ChipModel} · {target}\n固件：{plan.FirmwarePath}\n大小：{plan.FirmwareBytes:N0} 字节 · 地址：{address}\nSHA-256：{plan.FirmwareSha256}\n工具：{plan.ToolPath}\n校验：{plan.VerificationSummary}\n写后复位：{(plan.ResetAfterFlash ? "是" : "否")}";
     }

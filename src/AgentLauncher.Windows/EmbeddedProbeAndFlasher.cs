@@ -130,6 +130,8 @@ public static partial class EmbeddedProbeAndFlasher
         ArgumentNullException.ThrowIfNull(profile);
         var reviewed = profile.Copy();
         reviewed.Validate();
+        if (IsEspIdfManifestPath(reviewed.FirmwarePath))
+            return await PrepareEspIdfFlashAsync(reviewed, toolPath, serialPort, cancellationToken).ConfigureAwait(false);
         if (!Path.IsPathFullyQualified(toolPath) || !Path.GetExtension(toolPath).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("请选择烧录工具的完整 .exe 路径；不执行脚本或命令别名。");
         if (!Path.IsPathFullyQualified(reviewed.FirmwarePath))
@@ -172,6 +174,23 @@ public static partial class EmbeddedProbeAndFlasher
         await using var toolLease = await plan.Tool.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false);
         await using var adapterLease = plan.Adapter is { } adapter
             ? await adapter.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false) : null;
+        var imageLeases = plan.Images.Count == 0 ? [] : new FileStream?[plan.Images.Count];
+        try
+        {
+            for (var i = 0; i < imageLeases.Length; i++)
+                imageLeases[i] = await plan.Images[i].Input.OpenVerifiedAsync(cancellationToken).ConfigureAwait(false);
+            return await RunFlashToolAsync(plan, onOutputLine, cancellationToken, beforeStart, onStarted).ConfigureAwait(false);
+        }
+        finally
+        {
+            foreach (var lease in imageLeases)
+                if (lease is not null) await lease.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<FlashExecutionResult> RunFlashToolAsync(EmbeddedFlashPlan plan, Action<string>? onOutputLine,
+        CancellationToken cancellationToken, Func<Task>? beforeStart, Action? onStarted)
+    {
         var toolPath = plan.ToolPath;
         var psi = new ProcessStartInfo
         {
@@ -183,13 +202,15 @@ public static partial class EmbeddedProbeAndFlasher
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8
         };
+        if (plan.EspIdfOptions is not null) psi.Environment["NO_COLOR"] = "1";
         foreach (var arg in plan.Arguments)
             psi.ArgumentList.Add(arg);
 
         cancellationToken.ThrowIfCancellationRequested();
         if (beforeStart is not null) await beforeStart().ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        await using var tool = new ManagedToolProcess(psi, onOutputLine);
+        var receipts = plan.Images.Count == 0 ? null : new EspIdfVerification(plan.Images);
+        await using var tool = new ManagedToolProcess(psi, onOutputLine, receipts is null ? null : receipts.Append);
         using var reg = cancellationToken.Register(tool.RequestStop);
         onStarted?.Invoke();
         var code = await tool.Completion.ConfigureAwait(false);
@@ -209,7 +230,7 @@ public static partial class EmbeddedProbeAndFlasher
         var output = tool.Output;
         return new FlashExecutionResult(code == 0, code, plan.CommandLine, output)
         {
-            VerificationReported = code == 0 && (!plan.IsEspSerialTool || output.Contains("Hash of data verified", StringComparison.OrdinalIgnoreCase))
+            VerificationReported = code == 0 && (receipts?.AllVerified() ?? (!plan.IsEspSerialTool || output.Contains("Hash of data verified", StringComparison.OrdinalIgnoreCase)))
         };
     }
 

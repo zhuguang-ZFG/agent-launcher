@@ -5,6 +5,17 @@ namespace AgentLauncher.Windows;
 
 public static partial class EmbeddedProbeAndFlasher
 {
+    public sealed class EmbeddedFlashImage
+    {
+        internal FlashInput Input { get; }
+        public uint Address { get; }
+        public string Path => Input.Path;
+        public long Bytes => Input.Length;
+        public string Sha256 => Input.Digest;
+
+        internal EmbeddedFlashImage(uint address, FlashInput input) => (Address, Input) = (address, input);
+    }
+
     public sealed class EmbeddedFlashPlan
     {
         internal EmbeddedFlashProfile Profile { get; }
@@ -26,9 +37,12 @@ public static partial class EmbeddedProbeAndFlasher
         public string? SerialPort { get; }
         public string CommandLine { get; }
         public string VerificationSummary { get; }
+        public IReadOnlyList<EmbeddedFlashImage> Images { get; }
+        public EspIdfFlashOptions? EspIdfOptions { get; }
 
         internal EmbeddedFlashPlan(EmbeddedFlashProfile profile, FlashInput tool, FlashInput firmware,
-            FlashInput? adapter, string? serialPort, IReadOnlyList<string> arguments)
+            FlashInput? adapter, string? serialPort, IReadOnlyList<string> arguments, EmbeddedFlashImage[]? images = null,
+            EspIdfFlashOptions? espIdfOptions = null)
         {
             Profile = profile;
             Tool = tool;
@@ -36,30 +50,33 @@ public static partial class EmbeddedProbeAndFlasher
             Adapter = adapter;
             SerialPort = serialPort;
             Arguments = arguments;
+            Images = images is null ? [] : Array.AsReadOnly(images);
+            EspIdfOptions = espIdfOptions;
             CommandLine = string.Join(" ", new[] { tool.Path }.Concat(arguments).Select(ProtectedProcess.Quote));
             if (profile.ResetAfterFlash && Path.GetFileNameWithoutExtension(tool.Path).Equals("probe-rs", StringComparison.OrdinalIgnoreCase))
                 CommandLine += "\n" + string.Join(" ", new[] { tool.Path }.Concat(ProbeResetArguments(profile)).Select(ProtectedProcess.Quote));
-            VerificationSummary = IsEspSerialTool ? "读取工具的哈希校验结果；无报告不等于校验通过。" : "下载命令包含写后校验；以工具的退出结果为准。";
+            VerificationSummary = images is not null ? "每个镜像地址均须收到工具的哈希校验回执。"
+                : IsEspSerialTool ? "读取工具的哈希校验结果；无报告不等于校验通过。" : "下载命令包含写后校验；以工具的退出结果为准。";
         }
     }
 
-    internal sealed record FlashInput(string Path, string Label, long Length, string Digest)
+    internal sealed record FlashInput(string Path, string Label, long Length, string Digest, bool CheckAncestors = false)
     {
-        internal static async Task<FlashInput> ReadAsync(string path, string label, long maximumBytes, CancellationToken cancellationToken)
+        internal static async Task<FlashInput> ReadAsync(string path, string label, long maximumBytes, CancellationToken cancellationToken, bool checkAncestors = false)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            await using var stream = Open(path, label);
+            await using var stream = Open(path, label, checkAncestors);
             var length = stream.Length;
             if (length == 0 || length > maximumBytes)
                 throw new InvalidDataException($"{label}为空或超过 {maximumBytes / (1024 * 1024)} MiB。请选择有效文件。");
             var hash = await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
-            return new(path, label, length, Convert.ToHexString(hash));
+            return new(path, label, length, Convert.ToHexString(hash), checkAncestors);
         }
 
         internal async Task<FileStream> OpenVerifiedAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var stream = Open(Path, Label);
+            var stream = Open(Path, Label, CheckAncestors);
             try
             {
                 if (stream.Length != Length || Convert.ToHexString(await SHA256.HashDataAsync(stream, cancellationToken).ConfigureAwait(false)) != Digest)
@@ -73,12 +90,16 @@ public static partial class EmbeddedProbeAndFlasher
             }
         }
 
-        private static FileStream Open(string path, string label)
+        internal static FileStream Open(string path, string label, bool checkAncestors)
         {
             try
             {
                 if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException($"{label}不能是链接文件。请选择实际文件。");
+                if (checkAncestors)
+                    for (var directory = System.IO.Path.GetDirectoryName(path); directory is not null; directory = System.IO.Path.GetDirectoryName(directory))
+                        if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
+                            throw new InvalidDataException($"{label}位于链接目录，请选择实际构建目录。");
                 return new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
             }
             catch (FileNotFoundException) { throw new FileNotFoundException($"{label}不存在，请重新选择。", path); }
