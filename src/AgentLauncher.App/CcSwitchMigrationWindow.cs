@@ -71,7 +71,7 @@ internal sealed class CcSwitchMigrationWindow : Window
         Content = root;
 
         importSection.Children.Add(Heading("导入配置 · 先看结果，再归档"));
-        importSection.Children.Add(Note("支持的配置导入当前工作区；不支持的字段仍保存在加密归档。原 CC Switch 数据不会被改写。"));
+        importSection.Children.Add(Note("可适配的静态配置导入当前工作区。托管订阅登录仅加密归档，仍需原客户端或订阅代理；原 CC Switch 数据不会被改写。"));
         importSection.Children.Add(Note("目标工作区：" + service.TargetRoot));
         importSection.Children.Add(Note("源数据库（只读）"));
         importSection.Children.Add(source);
@@ -91,8 +91,8 @@ internal sealed class CcSwitchMigrationWindow : Window
         apply = Button("归档并导入", async () =>
         {
             var selected = plan ?? throw new InvalidOperationException("请先读取迁移预览。");
-            if (MessageBox.Show(this, $"将归档 {selected.Summary.Providers.Length} 个提供商及关联配置，并导入可适配项。\n源：{selected.Summary.SourcePath}\n目标：{service.TargetRoot}\n不会修改源数据库或外部客户端文件。",
-                    "执行迁移", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+            var confirmation = $"将归档 {selected.Summary.Providers.Length} 个提供商及关联配置。请核对预览中的可导入、仅归档及旧 Hub 配置变更。\n源：{selected.Summary.SourcePath}\n目标：{service.TargetRoot}\n不会修改源数据库或外部客户端文件。";
+            if (MessageBox.Show(this, confirmation, "执行迁移", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
             if (!ReferenceEquals(plan, selected)) throw new InvalidOperationException("迁移预览已变化，请重新核对。");
             plan = null;
             using (selected)
