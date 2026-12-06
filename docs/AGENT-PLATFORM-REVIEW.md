@@ -391,3 +391,5 @@ OMP已在R0执行旧包/工作树核对，本轮按用户要求继续优化规�
 独立只读复核发现并修正了已擦除根无法退役、便携目录外部删除留下活动登记、同根多安装扩展撤权范围和卸载取消终态四处矛盾。续查补齐maintenance角色独立认证与构建顺序，以及先擦除根再卸载时消费根外撤权水位的路径。实现任务归F06 3c、S13数据擦除与S16发行卸载验证，沿用205项AP及55个任务包。当前F06实现证据继续按HANDOFF记录，新增规格须在后续对应步骤消费。此次未执行真实安装、卸载、数据删除、服务退役或重装验收。
 
 本批静态验证通过，`node scripts/check-agent-context.mjs`核对45份文档、561个链接、55个任务包、205项AP及33组映射，`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`为99/99、零失败/跳过，`git diff --check`退出0。命令与日志存于`artifacts/spec-install-uninstall-20261207/`，文件摘要与前后快照见同目录`file-hashes.json`。前态采用Git HEAD `0b3b0e4`，它是本批审查前已提交的规格版本；HANDOFF另外已有的三条本地实现记录保留于工作区，阶段补丁只包含本轮规格摘要。静态检查仅覆盖导航、无条件依赖与范围引用，真实安装生命周期仍待实现验收。
+
+提交隔离复核发现已提交基线的AGENTS/README/DESIGN缺当前交接入口，工作区首次通过使用了本地预存导航修订。`ac39b97`隔离副本的范围/依赖测试仍99/99，但文档入口检查有6项失败，详见`committed-context.log`。后续只核验并纳入AGENTS精简入口、README交接导航行和DESIGN适用范围段，旧WPF细则已在已提交的`docs/development/legacy-wpf.md`保留。修正后的提交候选隔离文档检查退出0，见`committed-context-fixed.log`；其余本地README/DESIGN实现描述继续保留在工作区。

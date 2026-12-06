@@ -1,5 +1,7 @@
 # Agent Launcher 桌面设计规范
 
+适用范围：既有 WPF 产品。新 Pi 平台设计以[平台 UI 规范](docs/superpowers/specs/2026-12-05-agent-platform-ui.md)为准，当前执行批次见[HANDOFF](docs/AGENT-PLATFORM-HANDOFF.md)。本文保留旧界面与已做适配的依据，不约束新平台必须使用 WPF。
+
 本规范为当前 WPF 产品的原创适配，设计参考用户指定的 [VoltAgent/awesome-design-md](https://github.com/VoltAgent/awesome-design-md)，阅读了其中 GitHub 与 Retool 分析。参考分析由 getdesign.md 提供，非品牌官方资料；原分析许可 https://getdesign.md/license。未复制其整份文档或品牌资产。
 
 产品：在 Windows 上管理本机 Agent、API 接入和工程工具。性格：克制、明确、可核对。内容应是项目、账号、请求与结果；装饰不压过内容。

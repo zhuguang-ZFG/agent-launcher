@@ -1,5 +1,7 @@
 # 多 Agent 启动器 · 技术预览 v0.6（规格 v0.6.1，非稳定发布）
 
+[开发交接](docs/AGENT-PLATFORM-HANDOFF.md) · [产品规格](docs/superpowers/specs/2026-12-05-embedded-agent-workbench-design.md) · [命令说明](docs/CHIPDECK-COMMANDS.md) · [文档导航](docs/README.md) · [旧预览使用说明](docs/development/legacy-readme.md)
+
 Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICENSE) 开源，署名见 [NOTICE](NOTICE)。
 
 首页按项目列出启动项，用来同时运行几个项目。点击「＋ 添加项目」（可多选），为每个项目选择当前受支持的本机 Agent（包括 Omp、Codex、Claude Code），再点底部固定的「启动所选 N 个项目」。新增项目自动勾选，各自使用自己的文件夹，配置自动保存。新配置默认在启动器内的工作台运行 Agent，也可以在设置中切换到独立的 Windows Terminal 窗口。已启动项目移到下方「运行中的项目」，可直接打开原终端，最多同时运行 16 个。同一项目运行多个 Agent 时，可在项目菜单选择各用一个 Git worktree 或共用文件夹。
