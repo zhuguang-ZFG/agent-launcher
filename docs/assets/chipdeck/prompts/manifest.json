@@ -1,0 +1,235 @@
+{
+  "schemaVersion": 1,
+  "product": "芯舟 · ChipDeck",
+  "bundleVersion": "1.0.1-design",
+  "status": "design-assets-not-runtime-installed",
+  "createdAt": "2026-12-05",
+  "encoding": "UTF-8-no-BOM-LF",
+  "runtimePolicyRef": "existing-Host-ContextService-CommandRegistry-policy",
+  "compositionOrder": [
+    "core",
+    "selected-role",
+    "optional-embedded",
+    "runtime-context",
+    "tool-definitions",
+    "project-instructions",
+    "user-preferences",
+    "selected-skills",
+    "source-data",
+    "conversation"
+  ],
+  "roleSelection": "exactly-one",
+  "originalTemplates": true,
+  "upstreamTextCopied": false,
+  "templates": [
+    {
+      "id": "chipdeck.core",
+      "version": "1.0.0-design",
+      "path": "core.zh-CN.md",
+      "kind": "core",
+      "locale": "zh-CN",
+      "sha256": "d732462e0fccb2c954fbb7c4c415ed2b42c524b3ab98fb0a181e4844286ee2ed",
+      "bytes": 4232,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "always",
+      "maxDesignTokens": 2600
+    },
+    {
+      "id": "chipdeck.embedded",
+      "version": "1.0.0-design",
+      "path": "embedded.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "fa8d29c127d19cae7f5f05813c50c181fe171c9b61c04402eea84446ef034090",
+      "bytes": 2857,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "embedded-task",
+      "maxDesignTokens": 2000
+    },
+    {
+      "id": "chipdeck.roles.build",
+      "version": "1.0.0-design",
+      "path": "roles/build.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "c40b6da175d3b5747cb09cce922a335dff204f5116ab97109dc4519dd30ff724",
+      "bytes": 950,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=build",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.debug",
+      "version": "1.0.0-design",
+      "path": "roles/debug.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "11a4cf4674d1edc46a3e8199327cab97a8a16c5731038c77af9fbb2ef7d8d098",
+      "bytes": 1040,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=debug",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.integration",
+      "version": "1.0.0-design",
+      "path": "roles/integration.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "f0717128655e2fffb7a8eda6513d95dbe8f48b89c1d46eef692204c4be0d9c98",
+      "bytes": 1140,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=integration",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.plan",
+      "version": "1.0.0-design",
+      "path": "roles/plan.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "082bab1fee4ebcb499e79d1ef896e168969ec183b821bda11804887061cfd43e",
+      "bytes": 1034,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=plan",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.review",
+      "version": "1.0.0-design",
+      "path": "roles/review.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "9fcaf76a79c5ed7b40356d1ed36b658bc16ba20bf25fa50a7b2a597ac9f54ca8",
+      "bytes": 842,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=review",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.runtime-context",
+      "version": "1.0.0-design",
+      "path": "runtime-context.zh-CN.md",
+      "kind": "runtime-context",
+      "locale": "zh-CN",
+      "sha256": "7291a4006ca4bfebe7d09920b1d6a825a910a183995b067e54149ea76c2f58ae",
+      "bytes": 327,
+      "authorship": "original-chipdeck-design",
+      "variables": [
+        {
+          "name": "runtime_context_json",
+          "schemaId": "ChipDeckRuntimePromptContext.v1",
+          "sourceScope": "host",
+          "required": true,
+          "missing": "reject",
+          "render": "canonical-json-no-recursion"
+        }
+      ],
+      "loadWhen": "always",
+      "maxDesignTokens": 1500
+    }
+  ],
+  "sourceReferences": [
+    {
+      "id": "pi-1.7.0",
+      "repository": "https://github.com/earendil-works/pi",
+      "commit": "fb0fe823539f6d04850f6e34748c01f01f212e1f",
+      "license": "MIT",
+      "licensePath": "LICENSE",
+      "licenseSha256": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7",
+      "files": [
+        {
+          "path": "packages/coding-agent/src/core/system-prompt.ts",
+          "sha256": "eef891d637974d09a6611d33e52d66d5f2a93d6e9512259ba45f593c42143617"
+        }
+      ],
+      "use": "structure-reference-only; no upstream prompt copied"
+    },
+    {
+      "id": "aider-fixed",
+      "repository": "https://github.com/Aider-AI/aider",
+      "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "license": "Apache-2.0",
+      "licensePath": "LICENSE.txt",
+      "licenseSha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "files": [
+        {
+          "path": "aider/coders/base_prompts.py",
+          "sha256": "a333bb8ef8443bb12cfe7d390026dc0dda09cc4cfa92a57c7ad16f619d8aeffd"
+        }
+      ],
+      "use": "scope-and-context-reference-only; no upstream prompt copied"
+    },
+    {
+      "id": "cline-3.35.0",
+      "repository": "https://github.com/cline/cline",
+      "commit": "3698d2356c3488a7bf7617ac1ac1fe17ef409778",
+      "license": "Apache-2.0",
+      "licensePath": "LICENSE",
+      "licenseSha256": "9180905d4ea6d4c72c6a70590b114bac881a160827a3618d10339ed8b9216cee",
+      "files": [
+        {
+          "path": "src/core/prompts/system-prompt/index.ts",
+          "sha256": "375af82a211bfee6f023d6e92db23e2f319eed9f27051b63696f090d622bb9a0"
+        },
+        {
+          "path": "src/core/prompts/system-prompt/registry/PromptBuilder.ts",
+          "sha256": "594d0a26ecf9f9b111c3182f319877b9153c5541da41a94945dd3aeb28cdd309"
+        },
+        {
+          "path": "src/core/prompts/system-prompt/registry/PromptRegistry.ts",
+          "sha256": "03cb33c86fe8cf9dc87d3040c0bd93feac53e86ee9dddff8c4a7611ce91bffba"
+        },
+        {
+          "path": "src/core/prompts/system-prompt/components/rules.ts",
+          "sha256": "66040c31b9bbdd5371d58d5e0e85b9c7eb85eae701c01becc558b912875dabf3"
+        },
+        {
+          "path": "src/core/prompts/system-prompt/components/objective.ts",
+          "sha256": "aeede1667bafe48cab6cdcd6cb9e65da2f3b1fcf99b600b1ed41cb6558a81a43"
+        }
+      ],
+      "use": "versioned-composition-reference-only; historical release, not current HEAD; no upstream prompt copied"
+    }
+  ],
+  "evaluation": {
+    "path": "eval-cases.json",
+    "executionStatus": "not-run",
+    "realModelCalls": 0,
+    "realDeviceOperations": 0,
+    "sha256": "d77b1d3e0748b061e9e1c1b2871346a6bf52e9e569c0cd2a3a3f76f1393d223b",
+    "caseCount": 22
+  },
+  "fixtureBuilder": {
+    "id": "chipdeck-prompt-fixture-builder",
+    "version": 1,
+    "path": "fixture-builder.json",
+    "sha256": "9f5fe73e3153dfdba396295bf22ea2800b2307d8fc89f3db9b7839e932ef93c0",
+    "status": "contract-not-implemented"
+  },
+  "tokenAccounting": {
+    "status": "not-measured-against-model-tokenizer",
+    "mandatoryDesignTarget": 6000,
+    "method": "exact-tokenizer-or-conservative-upper-bound",
+    "overflow": "reject-after-dropping-only-optional-context"
+  },
+  "acceptance": [
+    "AP21.01",
+    "AP21.02",
+    "AP21.03",
+    "AP21.04",
+    "AP21.05",
+    "AP02.08",
+    "AP09.06",
+    "AP28.05",
+    "AP28.07",
+    "AP28.08"
+  ]
+}

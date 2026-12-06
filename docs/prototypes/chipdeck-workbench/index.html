@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>芯舟 · ChipDeck — 工程工作台交互原型</title>
+    <link rel="icon" type="image/svg+xml" href="../../assets/chipdeck/icon-small.svg">
+    <link rel="stylesheet" href="workbench.css">
+</head>
+<body>
+    <a id="skip-workspace" class="skip-link" href="#workspace">跳到工程内容</a>
+    <header class="appbar">
+        <button class="brand" data-action="about" aria-label="关于芯舟 ChipDeck">
+            <img id="brand-icon" src="../../assets/chipdeck/icon-light.svg" alt="" width="32" height="32">
+            <span>芯舟 <b>ChipDeck</b></span>
+        </button>
+        <span class="prototype-label">交互设计原型</span>
+        <button class="command-trigger" data-action="commands"><span aria-hidden="true">⌕</span> 跳转到工程、任务或证据 <kbd>Ctrl K</kbd></button>
+        <div class="app-actions">
+            <button class="icon-button" data-action="layout" id="layout-button" aria-label="切换专注布局" title="切换专注布局">▥</button>
+            <button class="icon-button" data-action="theme" id="theme-button" aria-label="切换深色主题" title="切换主题">◐</button>
+            <button class="icon-button" data-action="help" aria-label="原型使用说明" title="使用说明">?</button>
+        </div>
+    </header>
+
+    <div class="fixture-banner"><span class="fixture-dot" aria-hidden="true"></span><strong>本地示例</strong><span>所有工程、Agent 回应和复验均为固定夹具；未连接真实工程、模型或设备。</span></div>
+
+    <section class="taskbar" aria-labelledby="task-title">
+        <div class="task-heading">
+            <div class="eyebrow"><span>FIELDLINK / 混合采集系统</span><span class="divider">/</span><span>TASK-024</span></div>
+            <div class="task-title-line"><h1 id="task-title">定位采集链路的偶发超时</h1><span id="task-badge" class="badge warning">待定位</span></div>
+            <div class="task-context"><span class="branch">⑂ fix/frame-timeout</span><span id="subject-label">fixture-src-001</span><span>任务绑定：整条链路</span></div>
+        </div>
+        <div class="primary-area"><button id="primary-action" class="button primary"></button><span class="primary-caption">仅操作本页模拟状态</span></div>
+    </section>
+
+    <nav id="timeline" class="timeline" aria-label="工程任务流程"></nav>
+
+    <nav class="mobile-tabs" aria-label="工作区域">
+        <button id="pane-workspace" data-pane="workspace" aria-pressed="true">工程</button>
+        <button id="pane-agent" data-pane="agent" aria-pressed="false">Agent <span id="agent-pending"></span></button>
+        <button id="pane-evidence" data-pane="evidence" aria-pressed="false">证据 <span id="evidence-count">3</span></button>
+    </nav>
+
+    <main class="shell" id="shell" data-pane="workspace" data-layout="balanced">
+        <aside class="sidebar" aria-label="工程与目标导航">
+            <nav class="main-nav" aria-label="主要导航">
+                <button data-section="project" class="active"><span aria-hidden="true">▧</span>工程<span class="nav-count">1</span></button>
+                <button data-section="tasks"><span aria-hidden="true">☷</span>任务<span class="nav-count">1</span></button>
+                <button data-section="evidence"><span aria-hidden="true">▤</span>证据<span class="nav-count" id="nav-evidence-count">3</span></button>
+            </nav>
+            <div class="sidebar-heading">当前工程<button class="text-button" data-view="profile">画像 ↗</button></div>
+            <div class="project-name"><span class="project-symbol" aria-hidden="true">F</span><div><strong>FieldLink</strong><small>混合采集系统 · 示例</small></div></div>
+            <div id="target-list" class="target-list"></div>
+            <div class="sidebar-heading files-heading">关联文件<span>3</span></div>
+            <button id="file-frame-reader" class="file-link" data-document="frame_reader"><span class="file-type">C</span>frame_reader.c<span class="file-alert">●</span></button>
+            <button id="file-trace" class="file-link" data-document="trace"><span class="file-type">C</span>trace.c</button>
+            <button id="file-line-mapping" class="file-link" data-document="line_mapping"><span class="file-type">IO</span>line_mapping.csv</button>
+            <div class="sidebar-footer"><span class="environment-indicator"></span><div><strong>离线设计环境</strong><small>无需模型与硬件连接</small></div></div>
+        </aside>
+
+        <section id="workspace" class="workspace" tabindex="-1" aria-label="工程内容">
+            <nav id="view-tabs" class="view-tabs" aria-label="工程视图"></nav>
+            <div class="context-strip"><button id="resource-navigation" class="text-button" data-action="resource-navigation" aria-label="选择工程目标或关联文件">工程导航 ▾</button><span id="view-context">整条采集链路</span></div>
+            <div id="canvas" class="canvas"></div>
+        </section>
+
+        <aside class="agent-panel" aria-labelledby="agent-heading">
+            <header class="panel-heading"><h2 id="agent-heading"><span class="agent-mark" aria-hidden="true">✦</span> Agent 协作</h2><span class="subtle">固定示例</span></header>
+            <div class="agent-scroll" id="agent-scroll"><div id="agent-content"></div><div id="messages"></div></div>
+            <form id="composer" class="composer">
+                <label for="agent-draft">补充任务上下文</label>
+                <textarea id="agent-draft" rows="3" placeholder="例如：先核对时钟，不修改 PLC 输出…" spellcheck="false"></textarea>
+                <div class="composer-footer"><span id="draft-status">本页草稿 · Ctrl Enter 提交</span><button class="send-button" id="send-draft" type="submit" aria-label="提交到本页模拟对话">↑</button></div>
+            </form>
+        </aside>
+
+        <section id="evidence-panel" class="evidence-panel" aria-labelledby="evidence-heading">
+            <header class="panel-heading evidence-heading"><h2 id="evidence-heading">任务证据 <span id="evidence-total" class="count">3</span></h2><div class="evidence-legend"><span><i class="legend-dot fail"></i>原始失败保留</span><span>所有结果：模拟夹具</span></div></header>
+            <div id="evidence-list" class="evidence-list"></div>
+            <div id="run-progress" class="run-progress" hidden><span class="spinner"></span><span>正在执行固定夹具复验…</span><button class="text-button" data-action="cancel-validation">取消</button></div>
+        </section>
+    </main>
+
+    <footer class="statusbar"><span><span class="status-dot"></span>离线原型 <span class="status-divider">|</span>真实设备未连接</span><span id="status-context">工程查看不会改变在途任务对象</span><button data-action="about">0.1.0-alpha.1</button></footer>
+    <div id="notice" class="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-header"><h2 id="dialog-title"></h2><button class="icon-button" data-action="close-dialog" aria-label="关闭对话框">×</button></div><div id="dialog-body"></div></dialog>
+    <noscript><div class="no-script">此交互原型需要 JavaScript。请通过本地 HTTP 服务打开本目录，以加载原生模块。</div></noscript>
+    <script type="module" src="workbench.mjs"></script>
+</body>
+</html>

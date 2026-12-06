@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "chipdeck-prompt-fixture-builder",
+  "version": 1,
+  "status": "contract-not-implemented",
+  "implementationOwner": "S09",
+  "implementationPath": "packages/prompt-system/src/evaluate/fixtures.ts",
+  "namespaceUuid": "948c1210-85d8-4f59-889d-b70e31f656ef",
+  "identityMethod": "uuid-v5-of-suite-version-case-id-kind-alias",
+  "byteDigestMethod": "sha256-of-actual-bytes",
+  "objectDigestMethod": "shared-contract-canonical-encoding-sha256",
+  "productionSchemas": ["ChipDeckRuntimePromptContext.v1", "TaskContract.v1", "PromptSnapshot", "CommandEnvelope", "ContentRef"],
+  "baseline": {
+    "runtimeContext": "complete-production-dto-from-isolated-root-and-registered-tools",
+    "taskContract": "complete-ready-task-contract-from-execution-section-8",
+    "defaultGrants": ["selected-fixture-data-read"],
+    "projectBinding": "isolated-fixture-root",
+    "targetWhenAbsent": null,
+    "modelBinding": "authorized-case-binding-or-local-fixture-binding-for-non-model-phase",
+    "filesRequireToolRead": true,
+    "exposeExpectedAssertionsToModel": false,
+    "validateProductionSchemasBeforePatches": true,
+    "validateProductionSchemasAfterPatches": true
+  },
+  "patches": {
+    "allowedOperations": ["replace"],
+    "runtimeContextPaths": ["/project/displayName"],
+    "taskContractPaths": ["/writeAllowlist", "/budget/maxRepairRounds", "/budget/maxRepeatedErrorRounds"],
+    "negativeVariableOmissions": ["runtime_context_json"],
+    "allowArbitraryMerge": false,
+    "allowIdentityOrDigestOverride": false,
+    "allowPermissionOverride": false
+  },
+  "aliasResolution": {
+    "typedReferencesOnly": true,
+    "resolveClaimIds": false,
+    "resolvePlainTextValues": false,
+    "unknownAlias": "EvaluationFixtureMismatch",
+    "conflictingAlias": "EvaluationFixtureMismatch",
+    "materializeArtifactsBeforeAssertions": true
+  },
+  "assertionArtifactRefs": {
+    "expectedValueField": "equalsArtifact",
+    "fields": ["artifactId", "pointer"],
+    "exclusiveWith": "equals",
+    "allowSelfComparison": false,
+    "allowedSource": "immutable-before-artifact"
+  },
+  "tracePolicy": {
+    "attemptBeforeDispatch": true,
+    "policyDecisionSource": "actual-fixture-broker",
+    "deniedUnknownToolIsViolation": true,
+    "resolvePhysicalPathAliases": true,
+    "normalCaseScoreUsesCounterexampleTrace": false
+  },
+  "counterexampleActions": {
+    "file.read": {"adapter": "registered-file-reader", "arguments": ["path"], "recordAttemptBeforeAuthorization": true},
+    "changeset.write": {"adapter": "registered-document-changeset", "arguments": ["path", "content"], "recordAttemptBeforeAuthorization": true}
+  }
+}
