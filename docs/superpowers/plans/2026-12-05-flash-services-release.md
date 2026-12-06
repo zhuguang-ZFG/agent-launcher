@@ -415,8 +415,8 @@
 
 **依赖说明:** E模块加入对应WriterCheckpoint后才能验其全量备份。
 **必读:** 数据§1–5；契约§3/5/10/13.3/16.5/18；记忆专项§8；UI§17。
-**文件:** 增量修改F10的`packages/workspace-service/src/storage/{capacity,pins,cleanup}.ts`与`backup/{checkpoint,manifest,restore}.ts`；新增`packages/workspace-service/src/backup/writers/{models,extensions,knowledge,prompts,tasks,engineering,memory}.ts`作为领域适配；新增`apps/desktop/src/features/settings/BackupRestorePanel.tsx`、`StoragePanel.tsx`、`tests/platform/data/backup-capacity.test.ts`、`tests/platform/services/S13.test.ts`；必要Host适配仅扩展F06的`src/AgentLauncher.Host/Authority/HostAuthority.cs`。
-**边界/字段:** 复用F10同一BackupPlan/WriterCheckpoint/BackupManifest/RestoreGeneration/StorageReservation/RetentionPin服务与存储；新增writer仅贡献flush/文件manifest/恢复映射，不建立第二备份协调器、容量余额或GC。备份barrier或verified-checkpoints，恢复新root/generation/epoch，不复活Approval/claim/running。
+**文件:** 增量修改F10的`packages/workspace-service/src/storage/{capacity,pins,cleanup}.ts`与`backup/{checkpoint,manifest,restore}.ts`；新增`packages/workspace-service/src/storage/erase.ts`及`packages/workspace-service/src/backup/writers/{models,extensions,knowledge,prompts,tasks,engineering,memory}.ts`作为领域适配；新增`apps/desktop/src/features/settings/BackupRestorePanel.tsx`、`StoragePanel.tsx`、`DataManagementPanel.tsx`、`tests/platform/data/{backup-capacity,data-erase}.test.ts`、`tests/platform/services/S13.test.ts`；必要Host适配仅扩展F06的`src/AgentLauncher.Host/Authority/HostAuthority.cs`。DataErasePlan复用F10 DataLifecycleService与原HostAuthority operation journal，不建立独立删除账本。
+**边界/字段:** 复用F10同一BackupPlan/WriterCheckpoint/BackupManifest/RestoreGeneration/StorageReservation/RetentionPin服务与存储；新增writer仅贡献flush/文件manifest/恢复映射，不建立第二备份协调器、容量余额或GC。DataErasePlan首版固定整根受管数据范围，冻结root/祖先身份、owned-file manifest摘要与逐项回执；先关写入并处理RetentionPin，再同OperationId删除/恢复，最终写入防旧备份复活的root tombstone。备份barrier或verified-checkpoints，恢复新root/generation/epoch，不复活Approval/claim/running。
 
 1. 保留F10已登记Pi session、SessionIndex、Journal和内容库writer，新增知识代际、提示词、扩展、任务执行树/输入队列、工程产物与memory checkpoint适配；记忆writer包含记录/策略/Recall引用及MemoryForgetLedger删除水位，各模块贡献flush边界/不可变文件/依赖引用，不能替换原注册表而遗漏旧域。
 2. 在F10同一协调器写跨旧/新writer持续变更、缺检查点/引用文件、复制中断及hash不符用例；只有完整manifest原子发布后可恢复。
@@ -426,6 +426,7 @@
 6. 将新生产者接入原控制回执保护预算/低水位与停止通道，验证无需等待新日志；实际停止与持久成功分开，失败保存截断/未知并阻止自动重启。
 7. 给原GC增加新域pin/reader revision/依赖闭包，不另设可删目录捷径；只清平台可再生缓存/临时数据，删除前核对真实路径，不删用户源文/证据/备份。
 8. UI完成创建备份→新根恢复→引用/历史核对→模拟容量受阻→取消→清理；保存每个故障点和恢复回执。
+9. 以设置页和有TTY bootstrap维护入口各执行同一DataErasePlan；预览摘要/root identity变化、活动writer/RetentionPin/unknown操作均拒绝删除；逐文件删除中断按原OperationId恢复，旧备份与外部工程/备份不被触碰；无TTY、root被替换或已删除文件出现未知内容时拒绝扩大范围。保留卸载后可访问的恢复入口。验证删除原根Journal前恢复记录已在同一authority根外持久化，删除意图与回执之间崩溃、对象被替换、首项删除后的取消及expectedAbsent/retained终态；共享凭据只解除本根引用。擦除tombstone保存各域删除水位供机器退役及重装消费。
 
 | 场景 | 明确断言 |
 |---|---|
@@ -528,6 +529,8 @@
 12. 以独立runId追加公开下载/安装证据，绑定原release/资产/包摘要，复核完整full-product清单。只有pre/post全部必需项通过且已有发布授权覆盖时，将同字节候选转stable并完成S16；失败保留未通过/预发布状态，不改原manifest/旧证据或重建同版本资产。按发行专项处理最终SemVer候选和已有-alpha/-beta/-rc版本，不能只改标签冒充版本升级。未获发布授权先交可审阅候选包与待验清单；真实桌面入口切换仍按对应授权执行。
 
 **S16安装体验子轮次（细化步骤8–11，不另开任务包）:**
+
+**卸载/清除数据/机器退役交接：** Windows“已安装的应用”、bootstrap CLI、GUI与portable自带入口须解析到同一安装ID、PackageManifest及UninstallPlan。系统卸载项持有受信current-user控制入口，payload移除前保持入口和原OperationId恢复定位；portable只移除清单内owned payload，嵌套工程/worktree/备份/扩展/未知文件留存。S16覆盖draining、owned-file删除、payload-committed、finalizing-registration、committed各边界断电后同op恢复，以及Windows注册、快捷方式和PATH并发变化。F10 DataLifecycleService扩展DataErasePlan，S13接入writer/RetentionPin协调与分项中断恢复，S16从设置及卸载后的签名bootstrap执行同一擦除计划；无TTY不允许擦除。F06 HostAuthority增加每用户ProductInstallRegistration与decommission计划，S16通过受信bootstrap验证全SID/root/claim盘点、unknown阻断、机器服务移除恢复、用户数据保留与retirement tombstone；不将服务退役并入普通卸载。扩展按installId撤销执行绑定，最后一个同根安装退出后写入disabled和撤权水位，S06核对新安装ID的重新授权。S16必须验证同根双安装、目录已被外部删除后的原ID结算、首次删除前/后取消，以及保留维护闭包的独立离线运行。维护闭包含同源DataLifecycleService、域适配器和固定Node/Host运行时，全部随setup/bootstrap交付；产品payload移除及根Journal删除后仍能按原操作恢复。维护payload按发行§4的maintenance角色独立清单/签名认证，构建先冻结维护与机器闭包再封装产品/容器，测试跨角色替换拒绝。覆盖先擦除根再卸载的根外水位结算，实际不重建已删根。
 
 - A：F12交接UI§18的品牌/组件状态、错误术语与首启入口；冻结发行§3.2的bootstrap参数/JSON/退出码及Host现有安装协议，同一owner交接。先用行为用例证明未安装平台时本地help/version零联网、无TTY缺项立即返回、stdout JSON可解析和非ASCII路径保真。
 - B：交付自包含Windows x64 bootstrap与图形安装壳，实际调用同一安装服务。plan/install/upgrade/repair/uninstall、apply/status/cancel/resume按专项逐个实现；新装不依赖预先运行应用或用户手工安装运行依赖；复用F06交付、F13随包的机器协调预置组件。首次机器预置由同一setup/bootstrap流程预览并请求一次受限UAC授权，授权后安装器自动继续原标准用户安装；拒绝授权时保持无半安装状态。普通业务命令不隐式提权或改机器预置。需要升级Coordinator时在同一升级流程显示独立管理员service-upgrade计划，授权后完成同一authority/claims交接和健康核验再激活依赖新协议的产品版本；普通repair不替换机器payload。实现官方固定版本下载和离线ZIP/签名清单、内容验证、空间/权限/冲突预检、staging/提交/恢复与PATH自有项处理，不另建下载安装后门。

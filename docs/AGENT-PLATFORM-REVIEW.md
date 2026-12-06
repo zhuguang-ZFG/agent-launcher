@@ -2,7 +2,7 @@
 
 2026-12-06范围更新：本页保留历次审查原文。New API/CCS替代、迁移接管及模型反代（S03、S04-B）已由用户移出，相关历史条款不再派发或阻断发行；当前责任以[交接入口](AGENT-PLATFORM-HANDOFF.md)及总spec§1.1为准。自身模型直连、预算和Agent工程执行仍按现行契约验证。
 
-截至 2026-12-07，本页累计 100 项编号规格发现，原编号与历史证据保留。各轮记录对应当时的设计、验收和静态核对。新平台实现与验证进展见[交接入口](AGENT-PLATFORM-HANDOFF.md)和[实施记录](IMPLEMENTATION.md)，验收结果见[平台验收矩阵](AGENT-PLATFORM-ACCEPTANCE.md)。用户新增的系统集成与资源接入范围登记在对应专项。
+截至 2026-12-07，本页累计 106 项编号规格发现，原编号与历史证据保留。各轮记录对应当时的设计、验收和静态核对。新平台实现与验证进展见[交接入口](AGENT-PLATFORM-HANDOFF.md)和[实施记录](IMPLEMENTATION.md)，验收结果见[平台验收矩阵](AGENT-PLATFORM-ACCEPTANCE.md)。用户新增的系统集成与资源接入范围登记在对应专项。
 
 | 问题 | 具体失败场景 | 补充契约/阶段 | 验收 |
 |---|---|---|---|
@@ -373,3 +373,21 @@ OMP已在R0执行旧包/工作树核对，本轮按用户要求继续优化规�
 | 100. 阶段push流程没有区分CI pending/failed/success，也未保护共享脏文件中的既有hunk | 执行规则要求按派单基线审阅并只stage本阶段已验收hunk；只有CI success解锁下一阶段，pending保持当前阶段，failed修复当前阶段 | 留存冻结基线、allowlist、提交范围、commit、分支与CI运行状态；失败不得推进，工作树内其他变更不得搭带。本阶段已将94个规格/品牌交付文件提交为`b8d9290`并推送`merge/replacement-20261205`，PR #30的GitHub gate run `47671120045`以success结束；未相关工作树改动未搭带 |
 
 本轮静态与资产验证证据：`node scripts/check-agent-context.mjs`退出0，覆盖45份文档、559个链接、55个任务包、205项验收及33组映射；`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`为99/99，零跳过；`node scripts/check-product-identity.mjs`以`source-and-exports`退出0。品牌两次隔离MuPDF/Pillow导出19个RGBA PNG和9帧ICO共20项字节一致，渲染联系表及wordmark浏览器截图已目视检查。选定spec文件无制表符/尾随空白，`git diff --check`与暂存补丁检查无空白错误。GitHub `gate` run `47671120045`包含完整model/integration/WPF/prototype/browser门禁、Omp兼容、production package和真实Terminal检查，全部实际运行步骤为success，发行压缩步骤因非main push按工作流条件跳过。文档检查器不验证语义覆盖、条件依赖就绪、应用/安装/OS图标、模型或硬件行为；这些AP仍未因本轮spec/静态资源修改而通过。
+
+
+## 2026-12-07 安装、卸载与机器退役补充审查
+
+安装发行规格已定义自包含依赖、单一安装会话与受限UAC授权。此次继续补齐卸载收尾、数据擦除和机器服务退役的执行条件，累计106项编号发现。
+
+| 编号与缺陷 | 修订及归属 | 应有反例与后续验收 |
+|---|---|---|
+| 101. 数据擦除仅有原则，应用卸载后缺可运行入口 | 数据生命周期§3.4明确整根受管数据DataErasePlan、域所有权清单、共享凭据引用、原authority根外恢复记录和擦除水位；发行§7、INSTALL、S13/S16要求随包维护闭包与固定运行时 | 完全移除产品payload后离线计划/擦除，删除根内Journal后崩溃恢复，删除与回执之间中断，路径替换、pin/未知操作阻塞、外部工程和备份保全。AP13.09/.10 |
+| 102. 机器Coordinator退役缺全机盘点、交接和重新安装路径 | 数据生命周期§4.1、F06 3c增加ProductInstallRegistration及decommission action，冻结全SID/根/claim，服务向受信helper同锁交接，retirement tombstone保留根claim和删除水位，显式provision与逐根rebind | 先擦除根再退役的expectedAbsent路径、多SID/unknown阻断、SCM marked-for-delete、每个停服/清理/提交点中断及同操作恢复、退役后同authority重装。AP02.07/AP13.09/.10 |
+| 103. Windows系统卸载入口未绑定共同事务 | 发行§7、INSTALL与S16将“已安装的应用”绑定安装ID、受信稳定维护入口与同一UninstallPlan | 系统实际启动卸载，入口损坏、安装ID/物理路径错配拒绝，进度与bootstrap原OperationId一致。AP13.09/.10 |
+| 104. 卸载中断与取消缺持久阶段和提交顺序 | 发行§7定义准入关闭、排空、逐批删除、payload提交、OS注册收尾和终态；原回执提交与安装登记撤销原子完成，恢复入口独立保留 | 首项删除前取消恢复准入，删除后取消保留recovery-required；删除/回执、快捷方式/PATH/注册各边界崩溃续办，并发PATH更改和未知新文件保全。AP13.09 |
+| 105. 便携版递归删除与用户工程保护冲突，外部删除后残留登记无出口 | 发行§7、INSTALL和S16采用冻结产品清单逐项移除，列明嵌套工程/备份/未知文件；bootstrap按原安装ID核对缺失文件、排空证据与登记并结算 | 便携目录嵌套工程/worktree/扩展/备份、重解析点替换、文件重现、外部删除目录后受管结算；身份未知仍保留恢复状态。AP13.09/.10 |
+| 106. 用户扩展卸载重装的停用和授权作用域缺失 | 发行§7、S16及AP19.03按installId与数据根绑定撤销执行授权，最后一个同根安装移除后停用；新安装ID重新核验来源/API/schema和授权 | 同SID安装版与portable共用根时卸载一个不撤销另一绑定，最后一次卸载后重装默认停用，取消卸载也不复活已撤销授权。AP19.03/AP13.09 |
+
+独立只读复核发现并修正了已擦除根无法退役、便携目录外部删除留下活动登记、同根多安装扩展撤权范围和卸载取消终态四处矛盾。续查补齐maintenance角色独立认证与构建顺序，以及先擦除根再卸载时消费根外撤权水位的路径。实现任务归F06 3c、S13数据擦除与S16发行卸载验证，沿用205项AP及55个任务包。当前F06实现证据继续按HANDOFF记录，新增规格须在后续对应步骤消费。此次未执行真实安装、卸载、数据删除、服务退役或重装验收。
+
+本批静态验证通过，`node scripts/check-agent-context.mjs`核对45份文档、561个链接、55个任务包、205项AP及33组映射，`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`为99/99、零失败/跳过，`git diff --check`退出0。命令与日志存于`artifacts/spec-install-uninstall-20261207/`，文件摘要与前后快照见同目录`file-hashes.json`。前态采用Git HEAD `0b3b0e4`，它是本批审查前已提交的规格版本；HANDOFF另外已有的三条本地实现记录保留于工作区，阶段补丁只包含本轮规格摘要。静态检查仅覆盖导航、无条件依赖与范围引用，真实安装生命周期仍待实现验收。

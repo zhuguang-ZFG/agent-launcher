@@ -155,6 +155,21 @@ GC执行前重新核对pin/reader revision、路径身份与文件摘要；新�
 
 坏例：日志占满磁盘，取消必须先排队写一条日志才发送，因此设备持续输出；该实现即使最终显示磁盘错误也不通过验收。
 
+### 3.4 用户数据显式擦除
+
+卸载产品与擦除用户数据是两个独立操作。由现有DataLifecycleService提供DataErasePlan，不在普通uninstall参数中加入purge开关。已安装时可从设置页发起，产品已卸载或无法启动时，可用同版签名bootstrap的维护命令发起同一计划；两个入口共用HostAuthority和原OperationId，不创建安装器私有删除账本。
+
+计划绑定当前用户SID、rootId、restoreGeneration、HostAuthority身份/epoch、数据根及全部既有祖先的物理身份、逐项清单摘要和预计删除字节。首版DataErasePlan固定为整根受管数据擦除，scope=current-user限定调用者，数据域列表用于解释清单。会话/操作/产物/知识与索引/扩展/提示词/记忆/模型配置/由ChipDeck独占的凭据项/工作区均由各域提供所有权清单。局部缓存清理继续使用§3.3既有GC。外部源码、外部worktree、外部备份、其他SID的数据根及机器Coordinator目录不在范围内。数据根、应用目录或便携目录内的用户工程、worktree、备份和未知文件必须逐项显示并排除。跨根共享凭据只解除本根引用，最后一个引用的删除另核对所有权。只凭路径相同或文件名相似不能证明所有权。计划无法证明选定内容身份或所有权时受阻。
+
+apply前冻结预览仍有效，重新核对root/祖先身份和清单摘要。用户须在设置页或有TTY维护入口中再确认显示的根名及不可逆范围；普通--accept-plan不足以授权数据擦除。无TTY数据擦除拒绝并返回InteractiveConfirmationRequired。开始后先持久登记同一数据根的erase intent，停止新写入并排空全部writer、任务和内容派生作业。活动/unknown操作、未完成事务、不可释放的RetentionPin或外部副作用未核对时保持blocked，不删除相关内容。擦除期间将该根标记为erase-pending，普通启动、恢复/导入和备份恢复均拒绝对该根写入，直至原操作完成或明确RecoveryRequired。
+
+原HostAuthority中根外的恢复记录先持久保存root身份、manifest摘要和每批删除意图，再逐项执行并记录核验结果。删除原根内Journal前须确认该操作恢复所需的最小计划、逐项身份/摘要、进度及各域删除/撤权水位已在同一authority的根外记录持久可查。根内Journal在此后只供历史读取，恢复以根外原OperationId为准。记录不保存正文或凭据值。删除后回执写入前中断时，恢复核对冻结项实际不存在后补记结果；同路径出现不同身份或新字节时返回RecoveryRequired，保留新对象。每次删除都核对祖先与对象身份并通过受控句柄约束删除，避免预览后的路径替换。部分失败保留未完成清单及恢复入口，首项删除后的取消只能停在可恢复边界，已删内容不可回滚。
+
+全部受管清单项确认不存在后，原记录原子提交完成回执及擦除tombstone并关闭擦除维护owner。tombstone保留原SID、rootId/restoreGeneration、data-root claim身份/令牌及各域删除/撤权水位，防止旧备份或旧路径自动复活。原data-root claim保留为不可执行的recovery-custody绑定。用户数据根目录只有在其内无排除项且所有受管项目已删除后才可移除；原操作记录目录移除意图及expectedAbsent，实际目录仍有排除项时记录retained。新建根计划核对retained物理身份或expectedAbsent的祖先与相对路径，显式分配新restoreGeneration并原子提升rootClaim令牌。擦除不代表外部备份/版本库/云端服务的数据已删除，也不承诺SSD或备份介质的取证级安全擦除。机器Coordinator与公共协调记录仍由单独管理员退役流程处理。
+
+卸载后维护闭包按发行§7随setup/bootstrap交付，同SID的维护进程承载原DataLifecycleService及其固定运行时，并只获得该erase操作的维护准入。erase-pending阻止普通writer，允许同OperationId的维护owner恢复；维护owner仍沿原RootOwner/Job生命周期。机器服务只持有协调与恢复元数据，用户数据删除由原SID执行。缺少匹配维护闭包或schema兼容性时保留诊断，S13/S16须验证完全移除应用payload后的离线擦除和恢复。
+
+
 ## 4. 后台服务的发现、选主与接管
 
 ### 4.1 主机公共权威与根owner
@@ -164,6 +179,7 @@ HostAuthority负责本机产品实例之间的公共运行槽位、物理DUT/探
 | 记录 | 最少字段与作用域 |
 |---|---|
 | HostAuthorityDescriptor | authorityId、machineIdentity、authorityEpoch、bootIdentity、coordinatorProcessIdentity、coordinationStoreIdentity、resourceNamespaceVersion、protocolVersion、endpoint、state |
+| ProductInstallRegistration | installId、ownerSid、installKind(managed/portable)、installRootIdentity、dataRootBindings(rootId/restoreGeneration)、productVersion、packageManifestDigest、installState、pendingOperationId；HostAuthority记录所有已登记每用户安装实例，不含用户数据。安装apply或portable首启准备时持久登记，只有原卸载操作committed后才移除；跨SID结果只暴露给受信管理员退役计划所需的最小字段 |
 | RootOwnerBinding | rootId、restoreGeneration、ownerId、ownerEpoch、userSid、hostAuthorityId、authorityEpoch、rootClaimId |
 | SharedResourceClaim | claimId、hostAuthorityId/authorityEpoch、resourceKind/resourceIdentity、rootId/restoreGeneration/operationId、ownerSid、fencingToken、claimClass、state |
 | RootRecoveryIntent | 原HostAuthority记录内的operationId/requestDigest、rootId/restoreGeneration/rootClaimId、owner与authority epoch、phase、目标旧包摘要/schema、原与接入账本摘要、execution与resource claim引用、owner文件摘要及最后持久转移；不另建恢复Journal |
@@ -177,7 +193,7 @@ authorityId与协调存储位置在本机固定并独立于用户选择的数据
 
 受保护的`provisioning-manifest.json`固定schema、machineIdentity、provisioningId、authorityId、服务名/账户/service SID、固定安装位置与实际物理身份、Host/协议兼容范围、完整机器payload文件摘要、允许的本机client用户/组SID及ACL策略摘要。目录、清单、bin和SCM配置仅SYSTEM/Administrators可修改，普通用户与服务账户不能改所有者、DACL或可执行内容；service SID对bin仅有读取/执行权限，只获原协调记录/锁所需的元数据权限，不获删除信任锚权限。客户端仅可读取必要发现清单、查询SCM状态及连接经允许的本机管道，不直接写机器记录；管道拒绝网络客户端并按实际token鉴权。允许的用户/组范围必须在管理员预览中列明，增补范围需另行预览；不因知道authorityId授予另一SID的根/操作读取权。
 
-`AgentLauncher.Host.exe authority plan|apply|status|resume|repair`是F06拥有的具名机器组件入口，setup/bootstrap内嵌相同源码/版本的最小入口与机器payload，不依赖已安装应用。`authority plan`只读输出带摘要的计划；调用者可自行保存输出，输出文件不是权威账本。计划冻结action=provision、service-upgrade或repair、机器、固定目标及祖先身份、expectedAbsent或原provisioningId/revision/digest、当前和目标payload摘要、服务与client SID策略、所需权限和变更范围。`authority apply --plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`只接受已具备OS管理员token的受限helper，重新验证精确计划；authority入口不自行请求UAC，不接受自选机器路径/服务名/命令，不将普通产品的`--accept-plan`当作预置授权。setup/bootstrap可在同一安装会话预览此计划并请求Windows UAC，再启动该helper；机器步骤完成后自动返回原用户上下文。普通业务命令与工作台首启不自行提权；误用提升会话安装应用须返回范围错误，不能把管理员账户的LocalAppData当目标用户数据根。
+`AgentLauncher.Host.exe authority plan|apply|status|resume|repair`是F06拥有的具名机器组件入口，setup/bootstrap内嵌相同源码/版本的最小入口与机器payload，不依赖已安装应用。`authority plan`只读输出带摘要的计划；调用者可自行保存输出，输出文件不是权威账本。计划冻结action=provision、service-upgrade、repair或decommission、机器、固定目标及祖先身份、expectedAbsent或原provisioningId/revision/digest、当前和目标payload摘要、服务与client SID策略、所需权限和变更范围。`authority apply --plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`只接受已具备OS管理员token的受限helper，重新验证精确计划；authority入口不自行请求UAC，不接受自选机器路径/服务名/命令，不将普通产品的`--accept-plan`当作预置授权。setup/bootstrap可在同一安装会话预览此计划并请求Windows UAC，再启动该helper；机器步骤完成后自动返回原用户上下文。普通业务命令与工作台首启不自行提权；误用提升会话安装应用须返回范围错误，不能把管理员账户的LocalAppData当目标用户数据根。
 
 首次预置在原机器协调存储和同一协调锁内持久登记provisioningId/OperationId、expectedAbsent对应的实际新目录身份、冻结计划和阶段；这是HostAuthority原记录的初始状态，不在TEMP、用户元数据或安装器私库另建OperationJournal。只接受本次排他新建的受保护固定目录；已有任意目录、用户可写目录、联接点或缺少可验证预置记录的同名目录均拒绝，不接管、不重新赋ACL。记录持久后再部署精确机器payload、登记SCM服务；服务存在但没有有效原记录时仍返回RecoveryRequired，不能补一份空权威。部分文件/已登记服务不等于完成，未发布前不得开放根/资源准入。
 
@@ -187,7 +203,19 @@ authorityId与协调存储位置在本机固定并独立于用户选择的数据
 
 **协调服务升级。** `service-upgrade`是独立管理员计划，不由普通产品升级、setup覆盖或`repair`代替。计划冻结原provisioningId、authorityId/epoch、SCM实际配置、旧payload清单摘要、目标payload及协议/资源记录兼容范围、全部受影响的根/claims与准入状态。目标payload必须来自受信发行物或管理员明确审阅的精确摘要。apply先在原HostAuthority记录写入升级OperationId、requestDigest、阶段及目标摘要并关闭新机器准入，再按HostAuthority原操作核对并排空受影响活动操作；held、unknown或无法确认的执行claim使交接保持受阻，不能靠重启服务或重置记录越过。准入关闭与handoff提交之间的崩溃仍由同ID `authority resume`恢复，恢复者依持久阶段继续排空，不能重复apply或提前放开准入。服务在原协调锁内写入交接状态并flush后才停止旧进程；目标服务只可在核对原OperationId、nonce、机器记录摘要与SCM目标后接管同一authorityId/epoch及原claims。验证健康失败时按同一操作恢复原payload和原记录；若原服务/记录/锁身份不能核验，保留恢复屏障并返回RecoveryRequired，不发布新ready、不清claim、不创建新authority。服务升级与任一RootRecoveryIntent共享同一HostAuthority准入锁，二者不能并发创建/恢复；升级不能绕过根恢复，根恢复不能在服务升级交接期间运行。服务协议不兼容时先阻止依赖它的新产品版本激活，完成管理员服务升级后再继续普通产品升级。
 
-每用户卸载保留机器服务/存储；机器级退役不属于普通卸载，必须另有全机根/claim已结清的明确管理员方案，不能从一个用户卸载推定可删除。所有入口的中文帮助/JSON/错误遵守发行专项的独立控制面要求，不注册为Agent业务命令。
+每用户卸载保留机器服务/存储；机器级退役不属于普通卸载，按下文“机器Coordinator显式退役”执行，不能从一个用户卸载推定可删除。所有入口的中文帮助/JSON/错误遵守发行专项的独立控制面要求，不注册为Agent业务命令。
+
+#### 机器Coordinator显式退役
+
+退役使用`authority plan --action decommission`，action枚举在既有provision/service-upgrade/repair之外加入decommission。apply使用`--plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`，status/resume沿同一机器入口，resume接受退役任一已持久阶段。只有OS管理员token可执行退役变更。计划输出全部ProductInstallRegistration的SID/版本/安装ID与每个根/claim的摘要；任何产品安装登记仍为active、pending或unknown都阻止退役。安装成功时登记与机器authority绑定，卸载只有在原UninstallPlan提交后才能撤销本SID安装登记。目录被外部删除的实例须先按发行§7原安装ID完成受控卸载结算。
+
+最后一名用户卸载后，管理员可从受信bootstrap维护入口对既有HostAuthority执行独立的decommission计划。计划只读枚举同一authority下已登记的全部SID、rootId/restoreGeneration及物理根身份、RootOwner、执行/资源claim、操作、备份pin、安装实例和待恢复意图，并冻结authorityId/epoch、SCM配置、机器payload摘要、协调存储摘要及根登记代次。登记损坏、盘点不完整、跨SID信息不可核验、仍有安装实例或现存受管根身份不可核验时受阻。已由DataErasePlan移除的根按原完成回执、擦除tombstone、expectedAbsent祖先/路径和删除水位核对；未经原操作证明的缺失根仍受阻。全机盘点仅读取身份和协调状态元数据。
+
+管理员必须逐项选择保留用户数据并标记未来需显式rebind，或先使用对应DataErasePlan完成本地数据擦除。普通decommission不读取或删除用户正文、外部工程、备份，也不代替各用户批准数据删除。任何活动RootOwner、运行Job、未结操作、held/unknown execution claim、除已登记data-root rootClaim外的held/unknown resource-reservation claim、未决RetentionPin、RootRecoveryIntent、service-upgrade或安装事务都会阻止apply；不能以停服务、重启、换epoch或忽略某SID清除占用。计划确认后先在原HostAuthority记录持久写入同一OperationId的decommission intent并关闭全部新准入，再核对全部受管Host退出、Job排空和非data-root claim终态。各data-root rootClaim必须按原物理身份写入retirement tombstone并标记rebind-required，不转成可执行资源，也不能从机器记录中遗失。最后按冻结SCM身份停止/移除服务并清除清单列明的机器payload。顺序中断由受信helper沿原计划和OperationId恢复。SCM、payload、协调记录或OS状态无法精确核验时保留intent并返回RecoveryRequired，不创建第二authority，不释放用户根或claim。
+
+服务停止前在同一协调锁内持久提交handoff intent，冻结原OperationId/计划摘要、退役阶段、唯一nonce及受信管理员helper身份。服务flush后退出写入，helper确认原服务进程退出后取得同一锁，按原记录续办SCM移除、机器payload逐项清理和最终tombstone提交。恢复helper从受信bootstrap启动并核验原记录及同一计划；各阶段只接受前一阶段已记录的身份变化，原计划摘要保持不变。SCM处于marked-for-delete或文件仍占用时保留未完成阶段和可见重启要求，实际核验服务消失与清单完成后才报告committed。机器恢复记录/锁及helper运行闭包位于本操作删除清单之外。
+
+完成后保留受保护retirement tombstone，包含authorityId、终止epoch、原OperationId/计划摘要和终态、各根ownerSid/rootId/restoreGeneration、retained或expectedAbsent身份、data-root rootClaim及令牌/rebind-required映射、各根擦除/撤权水位、非根claim终态摘要及payload/SCM最终摘要。正常安装发现该tombstone时进入显式重新预置分支。此分支允许provision针对已核验的退役信任锚制定计划，冻结tombstone摘要和原目录/ACL身份，沿同authorityId与更高epoch恢复协调服务，保留全部根映射及删除水位。它是首次预置expectedAbsent规则的具名恢复分支。各根随后由原ownerSid通过受控根接入预览重新绑定，并原子提升rootClaim fencing token；已擦除根按§3.4新建根规则处理。若tombstone或旧根绑定缺失/损坏，保持RecoveryRequired。用户安装注册、PATH和数据根分别由每用户卸载/擦除流程负责。
 
 F06先交同源最小入口、服务和本地离线行为验证；隔离管理员测试可使用人工审阅并明确接受精确payload摘要的`trustKind=admin-reviewed-digest`，如实标记不具官方发布者认证，不依赖S12/S16先完成。F13将该入口与受保护运行闭包纳入独立包；S12/S16正式发行再验证同一payload的发布信任、签名和完整安装体验，不另造预置权威。管理员预置的成功不关闭产品、跨SID或崩溃恢复验收。
 
