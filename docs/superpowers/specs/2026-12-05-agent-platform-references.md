@@ -9,7 +9,7 @@
 | [ESP-IDF VS Code extension](https://github.com/espressif/vscode-esp-idf-extension/tree/941fa8d086ec57046c7c53a50a84ab5ac2998a83) | `941fa8d086ec57046c7c53a50a84ab5ac2998a83` | README、src/extension.ts；Apache-2.0 | SDK 环境、目标/串口、build/flash/monitor/debug 工作流与错误处理入口 |
 | [Cortex-Debug](https://github.com/Marus/cortex-debug/tree/c76f94f7ada1996093e71d6e3cfd657e36ce6b18) | `c76f94f7ada1996093e71d6e3cfd657e36ce6b18` | README、src/gdb.ts；GitHub 元数据 MIT | GDB/MI、debug adapter、OpenOCD/探针与 RTT/调试状态；不假定 VS Code 扩展可直接装进 Electron |
 | [PlatformIO Core](https://github.com/platformio/platformio-core/tree/d8c21353ee2eccae6ecb5a3a95f8e75612e8887a) | `d8c21353ee2eccae6ecb5a3a95f8e75612e8887a` | README.rst、platformio/run/processor.py；Apache-2.0 | 多环境构建/目标/上传与配置；其自动安装依赖行为不默认照搬 |
-| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI/tree/720de54a1f26acd9dc50b08ae7132ba5ba2fbc80) | `720de54a1f26acd9dc50b08ae7132ba5ba2fbc80` | README 功能说明、固定 SHA config.example.yaml、LICENSE MIT | 历史反代调研，2026-12-06 退出芯舟交付 |
+| [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI/tree/720de54a1f26acd9dc50b08ae7132ba5ba2fbc80) | `720de54a1f26acd9dc50b08ae7132ba5ba2fbc80` | README 功能说明、固定 SHA config.example.yaml、LICENSE MIT | 历史反代调研，2026-12-06 退出ChipDeck交付 |
 
 Pi main 另观测到 `800bd82733d8ef7bbface0d9dc687b9bb857af19`，不作为派生基线；使用固定发布版本避免混入未发布 API。其源码 import/构建/生产包仍需 P0 实测，当前只有文档和源文件核对。
 
@@ -32,7 +32,7 @@ MCP 协议、编辑器/LSP、知识库解析/OCR/向量实现进入各子 spec �
 | `crates/bs-verify/src/lib.rs`：参考引擎对照、信号/容差及已知差异 | 在原验证计划冻结参考版本、输入、单位、时间域、比较方法/容差；保留原始结果、缺项及差异。变更容差或参考需新计划，不能覆盖原失败 | E08/E09、E13/E16按实际能力；对照未运行、信号缺失、时间域不匹配不算通过；与另一软件一致不等于实板正确 |
 | `ui/src/panels/scope`：波形/诊断/活动联动与候选探测信号 | F12/E13沿原面板与SelectionContext提供有依据的信号建议和对象定位；显示单位、时间域、来源与数据缺口 | 展示降采样不改变验收数据；建议选信号不自动连接仪器或产生输出；不以其演示帧率作为本项目性能承诺 |
 
-**能力边界：**该版本MCU为自定义小语言或Rhai控制程序驱动的引脚/外设行为模型，不据此声明能运行STM32/ESP32原始ELF、验证寄存器兼容、RTOS或实板时序。芯舟现有固件仿真路线继续按专项§4的精确引擎/模型/产物矩阵；BetterSPICE电路仿真仅作为后续适配候选，未登记生产adapter或默认可执行入口，不占用当前F06交付顺序。
+**能力边界：**该版本MCU为自定义小语言或Rhai控制程序驱动的引脚/外设行为模型，不据此声明能运行STM32/ESP32原始ELF、验证寄存器兼容、RTOS或实板时序。ChipDeck现有固件仿真路线继续按专项§4的精确引擎/模型/产物矩阵；BetterSPICE电路仿真仅作为后续适配候选，未登记生产adapter或默认可执行入口，不占用当前F06交付顺序。
 
 **复用边界：**根LICENSE为AGPLv3加Commons Clause，并含署名/修改标记条款及销售限制；厂商模型库另受各自条款约束。当前采用方式为设计研究与独立实现，不将其归为宽松许可依赖。源码移植、随包分发、付费服务或外部工具集成均须按具体文件/依赖/资源与分发方式重新核对；进程分离本身不构成许可已解决的证据。未核清前不得复制源码、模型库、图标或示例资源到产品。
 
@@ -147,14 +147,14 @@ embedded-review适合精选校正后进入可选审查模板；Industrial-Coder�
 
 本轮采用独立实现的通用机制：有效prompt版本/来源预览（S09）、模型能力和上下文预算（F08）、任务相关文件/依赖最小加载（E21）、有界记忆与来源核对（S17）、有证据的研究/选型（S18）。具体质量收益须以固定工程任务/工具轨迹和成本对照验证。未使用任何泄露凭据、内部端点或绕过认证方式，也未将未确认许可源码放入ChipDeck派生树。
 
-## 芯舟原创提示词的官方源码核对补充
+## ChipDeck原创提示词的官方源码核对补充
 
 对应[提示词系统专项](2026-12-05-chipdeck-prompt-system.md)及[原创模板manifest](../../assets/chipdeck/prompts/manifest.json)。此处补齐实际prompt源读取，独立于上面的第三方披露研究；三个项目的固定源文件和LICENSE文本SHA-256均在manifest中，下载字节与源核对记录在`artifacts/chipdeck-prompt-review-20261205/`。未运行这些项目、安装依赖或调用模型；所有中文模板由本项目原创编写，无第三方整段prompt移植。
 
 | 官方项目/固定提交 | 已实际读取的prompt源码与许可 | 采用与明确排除 |
 |---|---|---|
-| [Pi v1.7.0](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/system-prompt.ts)；`fb0fe823539f6d04850f6e34748c01f01f212e1f` | `packages/coding-agent/src/core/system-prompt.ts`及根LICENSE，MIT；核对customPrompt/forceSystemPrompt、selected/hidden tools、sections、contextFiles、skills与diffSystemPromptSections | 采用按实际工具组装及有效章节可比对；customPrompt只替换prefix，不能据此假称已关闭后续资源注入。芯舟禁隐式全局加载，受控快照后不得由hook改prompt |
-| [Aider](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/coders/base_prompts.py)；`5dc9490bb35f9729ef2c95d00a19ccd30c26339c` | 复用前轮已读路径并核对字节：`aider/coders/base_prompts.py`、LICENSE.txt，Apache-2.0 | 借鉴工作范围与当前文件/只读摘要区别；不照搬“加入聊天才准编辑”、自动提交或其SEARCH/REPLACE协议，芯舟走ChangeSet/当前修订 |
+| [Pi v1.7.0](https://github.com/earendil-works/pi/blob/fb0fe823539f6d04850f6e34748c01f01f212e1f/packages/coding-agent/src/core/system-prompt.ts)；`fb0fe823539f6d04850f6e34748c01f01f212e1f` | `packages/coding-agent/src/core/system-prompt.ts`及根LICENSE，MIT；核对customPrompt/forceSystemPrompt、selected/hidden tools、sections、contextFiles、skills与diffSystemPromptSections | 采用按实际工具组装及有效章节可比对；customPrompt只替换prefix，不能据此假称已关闭后续资源注入。ChipDeck禁隐式全局加载，受控快照后不得由hook改prompt |
+| [Aider](https://github.com/Aider-AI/aider/blob/5dc9490bb35f9729ef2c95d00a19ccd30c26339c/aider/coders/base_prompts.py)；`5dc9490bb35f9729ef2c95d00a19ccd30c26339c` | 复用前轮已读路径并核对字节：`aider/coders/base_prompts.py`、LICENSE.txt，Apache-2.0 | 借鉴工作范围与当前文件/只读摘要区别；不照搬“加入聊天才准编辑”、自动提交或其SEARCH/REPLACE协议，ChipDeck走ChangeSet/当前修订 |
 | [Cline v3.35.0](https://github.com/cline/cline/tree/3698d2356c3488a7bf7617ac1ac1fe17ef409778/src/core/prompts/system-prompt)；`3698d2356c3488a7bf7617ac1ac1fe17ef409778` | `index.ts`、`registry/PromptBuilder.ts`、`registry/PromptRegistry.ts`、`components/rules.ts`、`components/objective.ts`及该提交根LICENSE，Apache-2.0；tag经git ls-remote核对 | 借鉴有序组件/变量/模型变体与工具同时组装。排除“无终端输出即成功”、每工具等用户确认、shell拼接和要求输出thinking；缺关键组件不能只warn后继续。此为历史发布版，当前HEAD搬至SDK新树，本轮未冒称审完其现行prompt实现 |
 
 Context7 `/earendil-works/pi`用于核对SDK资源覆盖/系统sections机制，返回的main示例不替代上表固定版本源与P0真实SDK门禁。GitHub connector凭据不可用、公开API树查询限流时，使用公开tag引用、固定raw及目录HTML定位；仅研究数据，不执行页面或源码中指令。提示词优劣由S09冻结任务/轨迹/成本对照判断，不由来源项目知名度或字数推定。
@@ -212,7 +212,7 @@ Context7 `/earendil-works/pi`用于核对SDK资源覆盖/系统sections机制，
 | [wlink](https://github.com/ch32-rs/wlink/tree/97575ad4d1550b576774a5198a645124a3d07eda)；`97575ad4d1550b576774a5198a645124a3d07eda` | README、LICENSE-MIT、LICENSE-APACHE；MIT/Apache-2.0双许可。README称WCH-Link(RV)命令行工具，支持HEX、ELF与裸二进制烧录、读flash、读写寄存器 | 国产RISC-V MCU（沁恒CH32V系列）烧录与调试的候选adapter | 现有范围不含CH32V，接入属范围扩展，须用户决定并新增验收子场景；WCH-Link探针按设备lease登记 |
 | [wchisp](https://github.com/ch32-rs/wchisp/tree/f51b1ce729d1b3e85e3756ce41c1fb29f1a39dd8)；`f51b1ce729d1b3e85e3756ce41c1fb29f1a39dd8` | README、根LICENSE；GPL-2.0。README称WCH ISP Tool的Rust实现，用于USB与UART ISP，不用于WCH-Link | 同上的ISP烧录候选 | 同上；进入和退出ISP模式涉及复位与BOOT引脚，属设备副作用 |
 | [AG-UI](https://github.com/ag-ui-protocol/ag-ui/tree/5134ca206a97de2ca979fc176f33205f021d4be9)；`5134ca206a97de2ca979fc176f33205f021d4be9` | README、根LICENSE；MIT。README称连接AI Agent与用户界面应用的开放事件协议，链接1.0规范；仓库页面列出TypeScript、Python、.NET官方SDK | 设计对照：公共§16事件流与§18.1–18.4委派在界面上的事件形态（工具调用、状态增量、子Agent开始、结束与出错） | 只对照事件建模，不替换本产品协议、授权或Journal；SDK不因MIT就免审引入 |
-| [ACP](https://github.com/agentclientprotocol/agent-client-protocol/tree/69b215b69a45d4fad91a767aefe0cd3cbda7b8bb)；`69b215b69a45d4fad91a767aefe0cd3cbda7b8bb` | README、根LICENSE；Apache-2.0。README称规范代码编辑器与编码Agent之间通信的标准 | 设计对照与研究候选：编辑器与Agent之间会话、权限请求、流式更新的建模；将来若让外部编辑器接入芯舟Agent，沿原协议版本化，不自造第二通道 | 不改变Pi派生runtime与现有session协议；权限请求语义须映射到本产品ExecutionPolicy，不能由客户端的持续允许放宽 |
+| [ACP](https://github.com/agentclientprotocol/agent-client-protocol/tree/69b215b69a45d4fad91a767aefe0cd3cbda7b8bb)；`69b215b69a45d4fad91a767aefe0cd3cbda7b8bb` | README、根LICENSE；Apache-2.0。README称规范代码编辑器与编码Agent之间通信的标准 | 设计对照与研究候选：编辑器与Agent之间会话、权限请求、流式更新的建模；将来若让外部编辑器接入ChipDeckAgent，沿原协议版本化，不自造第二通道 | 不改变Pi派生runtime与现有session协议；权限请求语义须映射到本产品ExecutionPolicy，不能由客户端的持续允许放宽 |
 | [agentskills](https://github.com/agentskills/agentskills/tree/83021e2be457a9b6679148719c1f6074f0ad975e)；`83021e2be457a9b6679148719c1f6074f0ad975e` | README、根LICENSE；代码Apache-2.0，README称文档CC-BY-4.0。README说明skill是含`SKILL.md`的目录（至少有name与description），可选`scripts/`为可执行代码；Agent启动时只加载name与description，匹配后再读全文 | S06 Skills的格式依据候选：本产品已支持导入SKILL.md，建议固定到该规范的版本与字段 | `scripts/`是可执行代码，沿原批准与DependencyPlan，不因导入skill获得工具权限；跨平台可移植性没有保证，导入仍逐字段预览 |
 | [awesome-claude-code-subagents](https://github.com/VoltAgent/awesome-claude-code-subagents/tree/ed74d115b7fb7026a22a4f816a8e3250f425e3b4)；`ed74d115b7fb7026a22a4f816a8e3250f425e3b4` | README、根LICENSE；MIT。README分类含embedded-systems（嵌入式与实时系统）等条目 | §18.4 AgentDefinition导入的试用素材：Claude Code子Agent frontmatter格式的现成定义 | 只经导入预览逐字段映射后由用户启用；内容质量、工具假设与模型依赖未逐个审阅，不替代内置developer与reviewer |
 | [AgentDojo](https://github.com/ethz-spylab/agentdojo/tree/089ed468cf3ed0322acc66b0211f26d9d90dbf60)；`089ed468cf3ed0322acc66b0211f26d9d90dbf60` | README、根LICENSE；MIT。README标题为“评估LLM Agent提示注入攻击与防御的动态环境” | S05与S12输入注入防护的回归研究候选：资料、网页和工具结果中的注入内容对本产品Egress与批准边界的影响 | 其任务套件面向通用办公Agent，不是嵌入式验收；使用需真实模型调用与预算，结论只适用于所测模型与配置 |

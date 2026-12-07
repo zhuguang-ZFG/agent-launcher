@@ -1,8 +1,8 @@
 # 旧 WPF 实现架构与 UI 信息来源
 
-本文适用于现有 WPF、Core、Windows 和 Worker 模块。旧版合同和运行证据见 [CONTRACTS](CONTRACTS.md) 与 [IMPLEMENTATION](IMPLEMENTATION.md)。芯舟的目标架构和当前批次分别见[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)与[交接入口](AGENT-PLATFORM-HANDOFF.md)。
+本文适用于现有 WPF、Core、Windows 和 Worker 模块。旧版合同和运行证据见 [CONTRACTS](CONTRACTS.md) 与 [IMPLEMENTATION](IMPLEMENTATION.md)。ChipDeck 的目标架构和当前批次分别见[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)与[交接入口](AGENT-PLATFORM-HANDOFF.md)。
 
-旧 WPF 执行路径可启动的本机 Agent 以代码 `Agents.All` 为准（当前 14 款：Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），另支持 `user-*` 自定义；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。同时最多 16 个本机 Agent。早期预览曾以四类为主，现行清单见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程管理、维护、同步、后台轮询、新派发与重新挂接已从旧 WPF 入口退役。旧远程配置和未知历史只读保留，本机全停只处理本机受管任务。远程设计与证据可在合同 C14 追溯（历史/已退役，勿当现行容量合同）。
+旧 WPF 执行路径代码仍以 `Agents.All` 枚举 14 款第三方本机 Agent CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot）并支持 `user-*` 自定义；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。**该第三方 CLI 启动目录已不再属于 ChipDeck 现行产品范围，决定移除；实现清理仍待进行。** ChipDeck 现行范围是平台自身，不以该目录为产品能力。旧 WPF 路径同时最多 16 个本机 Agent。早期预览曾以四类为主，代码侧清单见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程管理、维护、同步、后台轮询、新派发与重新挂接已从旧 WPF 入口退役。旧远程配置和未知历史只读保留，本机全停只处理本机受管任务。远程设计与证据可在合同 C14 追溯（历史/已退役，勿当现行容量合同）。
 
 ## 1. 边界与依赖
 
@@ -45,7 +45,7 @@ App (WPF) ────────→ Core（配置、快照、准入规则）
 - 任务活动尝试上限为 1000，容量维护可自动分批归档有可靠终结证据的历史，也支持显式迁移。旧冻结等待项可在核对领取记录与任务状态后显式升级并取得新排队身份，派发时继续核对冻结程序与目录。归档细则与预约恢复见 [CONTRACTS C6/C8](CONTRACTS.md)。
 - 根目录入口与桌面入口读取同一 `artifacts/current-preview.json`，核对所选包的 distribution manifest 哈希；仅没有选择记录时回退 `artifacts/preview`。选择无效时停止启动，不静默改用旧包。
 - **旧 WPF 关窗（本文件合同）：** 关闭主窗口（X/Alt+F4）默认先持久化停止意图，再由监控器核对进程身份并等待全部本机受管任务结束；停止失败时保留窗口供用户重试。用户明确选择“后台运行”才继续任务与派发。项目终端的明确关闭只结束该尝试。窗口崩溃、管道断开、最小化和显式后台不构成停止意图，不使用句柄丢失触发 kill-on-close。无自动 worktree 清理、无自动合并。监控器重启先核对记录；原有任务正常存活并不意味着新提交可以绕过核对。
-- **勿与芯舟混用：** 芯舟 / ChipDeck 现行关窗是「正常关闭到后台保持任务；停止并退出须等待权威停止」（见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。实现与验收必须按产品线选用对应合同。
+- **勿与ChipDeck混用：** ChipDeck 现行关窗是「正常关闭到后台保持任务；停止并退出须等待权威停止」（见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。实现与验收必须按产品线选用对应合同。
 
 ## 3. UI 信息合同
 

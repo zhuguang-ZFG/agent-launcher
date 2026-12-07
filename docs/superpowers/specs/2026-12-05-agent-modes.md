@@ -1,4 +1,4 @@
-# 芯舟 · ChipDeck：工作模式、执行策略与验证环境
+# ChipDeck：工作模式、执行策略与验证环境
 
 日期：2026-12-05。状态：待实现/验收。复用[公共契约](2026-12-05-agent-platform-contracts.md)的SessionService、TaskRunTree、ToolBroker、ContextSnapshot、Journal与预算；[提示词专项](2026-12-05-chipdeck-prompt-system.md)拥有唯一组合器，[模型配置](2026-12-05-model-configuration.md)拥有模型角色/绑定，[UI](2026-12-05-agent-platform-ui.md)拥有布局。模式仅配置工作方法和能力上限，不新增执行、授权、模型或任务权威。
 

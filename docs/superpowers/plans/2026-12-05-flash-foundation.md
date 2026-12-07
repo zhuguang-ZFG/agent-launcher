@@ -444,7 +444,7 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **依赖说明:** 对应 P0设计基准/P1桌面。设计参考可在F03后提前只读准备，实现必须接当前服务。
 
-**必读:** UI spec §1–7（含输入§3.1/终端退出§6.2）/§14–19（含三触点设计交接和不可信内容）、公共契约§2.3/§16.5、总spec§8、工程生命周期§3.1、[模式专项](../specs/2026-12-05-agent-modes.md)、[芯舟品牌与命令规范](../specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](../../CHIPDECK-COMMANDS.md)、参考记录中的固定ZCode来源/许可、原M1 Task6；复杂构建/波形页面只读其场景定位，不提前做静态成功演示。
+**必读:** UI spec §1–7（含输入§3.1/终端退出§6.2）/§14–19（含三触点设计交接和不可信内容）、公共契约§2.3/§16.5、总spec§8、工程生命周期§3.1、[模式专项](../specs/2026-12-05-agent-modes.md)、[ChipDeck品牌与命令规范](../specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](../../CHIPDECK-COMMANDS.md)、参考记录中的固定ZCode来源/许可、原M1 Task6；复杂构建/波形页面只读其场景定位，不提前做静态成功演示。
 
 **文件:** 新增 `apps/desktop/src/main/{index,lifecycle,tray}.ts`、`apps/desktop/src/preload/index.ts`、`apps/desktop/src/renderer/App.tsx`、`apps/desktop/src/assets/brand.ts`、`apps/desktop/src/features/workbench/WorkbenchShell.tsx`、`features/agent/{AgentPanel,InputQueue}.tsx`、`features/commands/{CommandPalette,CommandHelp}.tsx`、`features/onboarding/StartupPage.tsx`、`features/terminal/{TerminalPanel,TerminalView}.tsx`（这些features同在`apps/desktop/src/`）；新增 `packages/workspace-service/src/bootstrap.ts`、`packages/ui/src/{tokens.ts,controls.tsx}`、`tests/platform/desktop/{workbench,workbench-journeys,input,session,terminal,lifecycle,brand-help}.test.ts`、`docs/design/pi-agent-workbench.md`。图标源只读使用`docs/assets/chipdeck/manifest.json`与`icon-light.svg`/`icon-dark.svg`/`icon-monochrome.svg`，`preview.html`用于视觉核对；ICO/托盘PNG复制转换的确切输出路径先按品牌规范登记，由唯一构建owner接入Electron资源与发行配置，不能多个worker同时改App/preload/锁文件。
 
@@ -452,14 +452,14 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **执行步骤:**
 
-- [ ] 1. 产出固定ZCode对照与芯舟 · ChipDeck的token/字体/图标来源记录，画出关键屏和独立面板。页面实现前按UI§5完成首次工程检查、混合双目标证据导航、并行待处理三条交互原型，含失败/受阻/退出返回、宽窄与键盘路径；夹具显式synthetic。在原`docs/design/pi-agent-workbench.md`记录任务脚本、对象/状态/下一步辨识、求助点/误操作/耗时与待修问题；未做参与者测试明确留空状态，不以自测代替，真实服务接入后按同任务复验。原型不关闭产品AP，也不重开F03源码底座。
+- [ ] 1. 产出固定ZCode对照与ChipDeck的token/字体/图标来源记录，画出关键屏和独立面板。页面实现前按UI§5完成首次工程检查、混合双目标证据导航、并行待处理三条交互原型，含失败/受阻/退出返回、宽窄与键盘路径；夹具显式synthetic。在原`docs/design/pi-agent-workbench.md`记录任务脚本、对象/状态/下一步辨识、求助点/误操作/耗时与待修问题；未做参与者测试明确留空状态，不以自测代替，真实服务接入后按同任务复验。原型不关闭产品AP，也不重开F03源码底座。
 - [ ] 1a. 实际接入首启/窗口/关于/诊断品牌、应用/任务栏/托盘图标及打包各尺寸资源，核对深浅主题/DPI；不能以设计稿或单独SVG存在关闭品牌交付。
 - [ ] 2. 创建Electron安全边界：sandbox/contextIsolation启用、nodeIntegration关闭、sender校验、Markdown不执行HTML/脚本。
 - [ ] 2a. 按UI§19新增`apps/desktop/src/main/content-policy.ts`、`packages/ui/src/safe-content.tsx`与`tests/platform/desktop/untrusted-content.test.ts`：正文远程图片/字体零隐式请求、协议链接/OSC52零主机动作，普通日志/设备流不作ANSI终端处理；正常本地附件/代码/终端显示仍可用。以实际网络/剪贴板/协议启动观测断言，不用字符串过滤假验收。F07交接其唯一终端应答边界，F12不复制PTY所有者。
 - [ ] 3. 实现BootstrapService实际包/数据根/Host就绪探测及启动失败时main侧最小诊断；再接项目/会话导航、中央内容、右Agent、底部结果与布局保存。记忆中心纳入导航与能力状态，详细跨项目/长期记忆服务按专项接入；未实现时显示具体状态，不用聊天历史冒充记忆或默认跨项目共享。折叠/窄窗不销毁任务，不保存批准或运行权。
 - [ ] 3a. 按UI§6.1接入可跳过/重新进入的“检查这个工程”路径与范围明确的结果，缺画像服务时解释未实现，不输出空的通过报告。本包只接已可用只读服务，以`workbench-journeys.test.ts`的显式synthetic画像验证多目标、格式未知、缺适配器与返回；断言零工程hook/厂商工具/安装/模型/设备/外发及工程文件写入。E01/E18/E19/E23/E24分别补真实领域检查，本包不因此取得这些后续整包依赖，也不先实现新的扫描器。
 - [ ] 4. 接F11命令/补全和F09真实会话，工具/批准/日志/最终结果分开；P1 busy时输入可编辑、发送有原因，不能触发第二prompt。发送冻结draftRevision/submittedContentDigest，accepted只清仍匹配的原稿；后续S10的InputQueue按能力显示未实现或真实权威状态，S10完成后才启用queue/steer/撤回，不用本地数组模拟已接收。
-- [ ] 4a. 由当前CommandRegistry生成CommandHelp/命令面板/斜杠帮助与参数/能力/不可用原因，连接芯舟命令手册说明；帮助页、命令面板、斜杠候选与CLI显示同一份中文释义及不可用原因，缺中文释义的贡献不显示可执行入口；UI点击、键盘与CLI执行同一具名服务。新增`features/agent/ModeSelector.tsx`及`tests/platform/desktop/modes.test.ts`：ask/plan/build与策略/环境/模型/布局独立显示，经同一session.mode预览执行，分别显示原在途/后续模式、revision冲突及缺E能力，不先画切换成功。其他模式待S09/S10，公益签到/机场运营/泛AI学习中心不进导航或默认命令；源内容不清理。覆盖品牌命令名、未知命令、禁用理由与帮助跳转，不复制静态执行表。
+- [ ] 4a. 由当前CommandRegistry生成CommandHelp/命令面板/斜杠帮助与参数/能力/不可用原因，连接ChipDeck命令手册说明；帮助页、命令面板、斜杠候选与CLI显示同一份中文释义及不可用原因，缺中文释义的贡献不显示可执行入口；UI点击、键盘与CLI执行同一具名服务。新增`features/agent/ModeSelector.tsx`及`tests/platform/desktop/modes.test.ts`：ask/plan/build与策略/环境/模型/布局独立显示，经同一session.mode预览执行，分别显示原在途/后续模式、revision冲突及缺E能力，不先画切换成功。其他模式待S09/S10，公益签到/机场运营/泛AI学习中心不进导航或默认命令；源内容不清理。覆盖品牌命令名、未知命令、禁用理由与帮助跳转，不复制静态执行表。
 - [ ] 4a-i. 按总spec§1.1–1.4与工作台交互原型接任务主流程；左工程/目标、中央代码/拓扑/波形/I/O、侧区Agent、底部任务证据，专业面板随当前对象展开。完整功能待E/S能力时保持可解释缺项，不将原型夹具接成产品成功回执。当前任务直接打开原始证据并返回，页面/主题/目标切换保留草稿/焦点/布局；混合工程故障→Diff审查→复验最终需真实服务/指针证据。按UI§1将格式化/环境检查/端口诊断/受控构建缓存清理分别归编辑器、画像/设置、任务/连接及构建/存储；登记旧入口→新落点→原commandId，不增加常驻工具箱或默认运营中心。`workbench-journeys.test.ts`验证宽窄/键盘/命令面板可达、迁移后草稿与目标不变、可选未选零运营调用；S11补真实维护服务联调，不将入口合并算功能通过，也不取消专业浮窗。
 - [ ] 4b. 模式配置成功、旧prompt的ModeBindingStale受阻与真实unknown分别显示；按专项§5.1保留旧工具配对/结果和新草稿，确定收尾后允许显式新提交。配置成功不把旧轮画成功，拒绝工具不留下永久busy；仍有已派发unknown时保留核对/取消入口，不用切页清除状态。
 - [ ] 5. 实现草稿500ms启动持久化及失败保留，IME组合不发送；发送等待时继续输入、删除/增加附件再收到旧accepted均保留新revision。Esc只关闭最高层，重连/切页不抢焦点和输入；busy/取消/结果未知不清草稿，恢复草稿不能自动提交。

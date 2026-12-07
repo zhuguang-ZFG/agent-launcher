@@ -1,10 +1,10 @@
 # UI 详细设计 v0.6
 
-> **旧 WPF 历史 UI 合同（冻结于 2026-11-30 主窗口路径，非芯舟现行 UI）。** 本文只描述旧 WPF 启动器界面与交互；**现行 UI** 见 [芯舟平台 UI 规范](superpowers/specs/2026-12-05-agent-platform-ui.md)，产品范围见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)。导航分类见 [文档导航](README.md)。
+> **旧 WPF 历史 UI 合同（冻结于 2026-11-30 主窗口路径，非 ChipDeck 现行 UI）。** 本文只描述旧 WPF 启动器界面与交互；**现行 UI** 见 [ChipDeck 平台 UI 规范](superpowers/specs/2026-12-05-agent-platform-ui.md)，产品范围见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)。导航分类见 [文档导航](README.md)。
 >
-> 旧 WPF 首页按项目选择本机 Agent；可启动内置目录以代码 `Agents.All` 为准（当前 14 款：Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），另支持 `user-*` 自定义；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。最多同时 16 个本机窗格。**默认内置工作台终端**（`Configuration.EmbeddedTerminal = true`；旧 JSON 缺该字段时反序列化亦为 `true`，见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)），设置可改外置 Windows Terminal。新资源默认不限 CPU/内存，可选 CPU 15–100%。旧远程配置和未知历史只读保留，不转换成本机任务或伪造结束；本机全部停止排除旧远程条目。下面的紧凑工作台说明覆盖旧版首页与内置布局；其余轨道、预览和远程章节属于更早历史设计。
+> 旧 WPF 首页按项目选择本机 Agent；代码侧内置目录曾以 `Agents.All` 为准（14 款：Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），另支持 `user-*` 自定义；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。**该第三方 CLI 启动目录已不再属于 ChipDeck 现行产品范围，决定移除；实现清理仍待进行。** 旧路径最多同时 16 个本机窗格。**默认内置工作台终端**（`Configuration.EmbeddedTerminal = true`；旧 JSON 缺该字段时反序列化亦为 `true`，见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)），设置可改外置 Windows Terminal。新资源默认不限 CPU/内存，可选 CPU 15–100%。旧远程配置和未知历史只读保留，不转换成本机任务或伪造结束；本机全部停止排除旧远程条目。下面的紧凑工作台说明覆盖旧版首页与内置布局；其余轨道、预览和远程章节属于更早历史设计。
 >
-> **关窗语义对照（勿与芯舟混用）：** 旧 WPF 关闭主窗口默认停止全部本机受管任务，明确选择「后台运行」才继续；芯舟总规格是正常关闭到后台保持任务，停止并退出须等待权威停止。详见本文启动结果节、[CONTRACTS C15](CONTRACTS.md) 与 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)。
+> **关窗语义对照（勿与ChipDeck混用）：** 旧 WPF 关闭主窗口默认停止全部本机受管任务，明确选择「后台运行」才继续；ChipDeck总规格是正常关闭到后台保持任务，停止并退出须等待权威停止。详见本文启动结果节、[CONTRACTS C15](CONTRACTS.md) 与 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)。
 
 状态：旧 WPF 完整设计合同（历史），已有 [离线可点击设计稿](prototype.html) 和 WPF 技术预览。旧主范围见 [SPEC.md](SPEC.md)，实现与截图见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，旧验收见 [ACCEPTANCE.md](ACCEPTANCE.md)；现行平台验收见 [AGENT-PLATFORM-ACCEPTANCE.md](AGENT-PLATFORM-ACCEPTANCE.md)。
 
@@ -136,7 +136,7 @@ HTML 仍用示例数据，只用于说明交互；其 3 项已知配置缺陷已
 
 选择器顺序：最近使用 → 已找到命令 → 未找到预设。搜索按名称过滤。
 
-内置可启动目录以 `Agents.All` 为准（14 款 + `user-*` 自定义）；退役项见 `Agents.Retired`（Hermes 等）只读不可启动。标签只显示真实证据：“找到命令”“未找到”“版本未验证”。不能因为存在同名文件就显示“已登录”。
+旧 WPF 代码侧可启动目录曾以 `Agents.All` 为准（14 款 + `user-*` 自定义）；退役项见 `Agents.Retired`（Hermes 等）只读不可启动。该目录已不再属于 ChipDeck 现行产品范围。标签只显示真实证据：“找到命令”“未找到”“版本未验证”。不能因为存在同名文件就显示“已登录”。
 
 自定义编辑字段：名称、程序路径（浏览按钮）、参数列表（增加/删除/上下移动）、执行类型（自动解析后的可读结果）。不提供默认的任意 shell 脚本大文本框。预设也允许指定实际安装路径。
 参数编辑以数组项为边界，不用换行文本拆分数组；空字符串、参数内换行、中文/空格和尾部反斜线在“打开→应用”后必须保持相等。程序路径始终可编辑，下拉候选合并本机发现与当前配置的手动路径；没有发现结果也能直接输入。各受支持预设都使用结构化 argv，不自动降级到任意 shell 脚本。

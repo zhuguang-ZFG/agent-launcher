@@ -1,4 +1,4 @@
-# 芯舟 · ChipDeck 命令手册
+# ChipDeck 命令手册
 
 这是待实现产品的完整命令约定，当前仓库尚未提供可用的`chipdeck`发行命令。安装后的实际清单以`chipdeck --help`和应用帮助为准。参数/权限权威见[命令专项](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)，品牌与帮助结构见[品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)。下列`<id>`等为需替换的占位值，例子未执行。
 
@@ -132,7 +132,7 @@ E10新增资源命令的完整字段/权限/失败语义以[资源专项§2–7]
 
 mode/apply输入外壳的requestType固定SessionModeChangeRequest，sessionId须与外层`--session`一致；expectedSessionRevision/expectedModeRevision、definitionRef及目标/限额均来自当前可见服务对象，不能自行填“已授权”。新会话默认ask+suggest+local；旧历史缺绑定以modeRevision=0预览首次选择，不改写旧Attempt。先派发操作保留原模式/模型/目标和回执，旧未派发工具/队列需复核；切换不等于取消原任务，停止仍用/cancel。已有授权可复用，恢复原OperationId不重复更新模式或发送模型。
 
-帮助和补全只显示当前实现且允许的候选，接受文本时保留为草稿。重复参数、查询携带写参数、同时传入 input-file 和 plan，或会话、角色、环境冲突时，保留原稿并给出字段说明。模型命令覆盖芯舟自身的直连配置、探测、角色绑定及预算。New API 和 CCS 管理迁移、其他 Agent 登录来源接管、模型监听和协议转发已移出命令范围。工作区迁移预览列出用户移出项及原值位置。项目开发所需资料、测试和工程文档按明确选择接入。
+帮助和补全只显示当前实现且允许的候选，接受文本时保留为草稿。重复参数、查询携带写参数、同时传入 input-file 和 plan，或会话、角色、环境冲突时，保留原稿并给出字段说明。模型命令覆盖 ChipDeck 自身的直连配置、探测、角色绑定及预算。New API 和 CCS 管理迁移、其他 Agent 登录来源接管、模型监听和协议转发已移出命令范围。工作区迁移预览列出用户移出项及原值位置。项目开发所需资料、测试和工程文档按明确选择接入。
 
 ## 4. 常见工作流示例
 

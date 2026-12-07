@@ -213,7 +213,7 @@ UI按钮、命令面板、CLI和Agent工具使用相同命令ID与参数Schema�
 | `knowledge.manage` / `/knowledge` | `--action status\|check\|accept\|policy\|research`；status可带`--policy/--cursor/--limit`，其他action使用第2.5节结构化输入 | 有界本地状态、来源检查、候选接收、维护策略与免费资源研究；accept/research各引用自己的领域计划 |
 | `engineering.choose` / `/choose` | `--action prepare\|evaluate\|record\|adopt`；均使用第2.5节结构化输入 | prepare/adopt仅生成预览；evaluate实际评测、record保存决定；不能把采用预览当已安装/已应用 |
 | `project.files` / `/files` | `--action list\|inspect\|dependencies\|impact\|pack\|rules\|ownership`；list可带`--category/--cursor/--limit`，其余使用第2.5节结构化输入 | 本地分类/依赖/影响查询、上下文包和归属预览；只有rules可实际修改分类配置 |
-| `model.manage` / `/models` | list/inspect/validate/effective/draft/test/publish/rollback/bind-role。typed 输入见第 2.5 节 | 芯舟模型直连配置、分阶段探测，用量和默认绑定。保存设置零网络 |
+| `model.manage` / `/models` | list/inspect/validate/effective/draft/test/publish/rollback/bind-role。typed 输入见第 2.5 节 | ChipDeck模型直连配置、分阶段探测，用量和默认绑定。保存设置零网络 |
 | `project.integrate` / `/integrate` | `--action list\|inspect\|scan\|candidates\|attach\|export\|import-manifest`；按四项目专项typed输入 | 注册现有项目引用、候选与受控元数据导出；不搬源目录，不自动执行工具或恢复旧授权 |
 | `project.task` / `/project-task` | `--action inspect\|run`；HostTaskInspectRequest或HostTaskRequest输入 | 有界主机Python/Node/C测试与出版任务，真实入口/环境/输出冻结；不伪装MCU固件构建 |
 | `command.help` / `/help` | commandId可选 → 帮助/能力/示例 | 显示本机实际注册版本 |

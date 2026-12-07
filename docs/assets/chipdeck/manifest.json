@@ -1,6 +1,6 @@
 {
     "schemaVersion":  1,
-    "productName":  "芯舟 · ChipDeck",
+    "productName":  "ChipDeck",
     "shortName":  "ChipDeck",
     "cliBinary":  "chipdeck",
     "applicationId":  "io.chipdeck.desktop",

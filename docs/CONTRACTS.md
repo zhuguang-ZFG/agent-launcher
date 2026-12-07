@@ -1,8 +1,8 @@
 # 旧 WPF 启动、资源与恢复合同
 
-本文适用于现有 WPF、Core、Windows 和 Worker 模块。运行证据与实现差异见 [IMPLEMENTATION](IMPLEMENTATION.md)，芯舟的产品范围和当前批次见[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)、[平台公共契约](superpowers/specs/2026-12-05-agent-platform-contracts.md)与[交接入口](AGENT-PLATFORM-HANDOFF.md)。
+本文适用于现有 WPF、Core、Windows 和 Worker 模块。运行证据与实现差异见 [IMPLEMENTATION](IMPLEMENTATION.md)，ChipDeck的产品范围和当前批次见[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)、[平台公共契约](superpowers/specs/2026-12-05-agent-platform-contracts.md)与[交接入口](AGENT-PLATFORM-HANDOFF.md)。
 
-旧 WPF 执行路径可启动本机 Agent 以代码 `Agents.All` 为准（当前 14 款：Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），另支持 `user-*`；`Agents.Retired`（如 Hermes）只读不可启动。现行清单与缺字段默认见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程主机管理、维护升级、同步、后台轮询、新派发和重新挂接已从旧 WPF 入口退役。旧远程配置和未知历史只读保留，本机全停只处理本机受管任务。远程设计与证据见 C14（历史/已退役），当前迁移责任见 [LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。
+旧 WPF 执行路径代码仍以 `Agents.All` 枚举 14 款第三方本机 Agent CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot）并支持 `user-*`；`Agents.Retired`（如 Hermes）只读不可启动。**该目录已不再属于 ChipDeck 现行产品范围，决定移除；实现清理仍待进行。** 代码侧清单与缺字段默认见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程主机管理、维护升级、同步、后台轮询、新派发和重新挂接已从旧 WPF 入口退役。旧远程配置和未知历史只读保留，本机全停只处理本机受管任务。远程设计与证据见 C14（历史/已退役），当前迁移责任见 [LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。
 
 合同 ID 沿用旧验收引用，保留 C7 的历史缺号。C1–C6 后的 CR-N01～N04 使用独立回归编号，后续合同从 C8 继续。
 
@@ -662,7 +662,7 @@ F15～F17、V09：原型与原生分别验证 Agent/profile 往返切换、模�
 
 ### C15 补充：明确关闭与持久化停止（2026-11-28；旧 WPF 关窗合同）
 
-> **关窗语义对照：** 本节与下文「关闭启动器默认停止」仅约束**旧 WPF**。芯舟 / ChipDeck 现行是「正常关闭到后台保持任务；停止并退出须等待权威停止」（[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。禁止把芯舟实现按 C15 默认停任务，也禁止把旧 WPF 实现按芯舟关到后台。
+> **关窗语义对照：** 本节与下文「关闭启动器默认停止」仅约束**旧 WPF**。ChipDeck 现行是「正常关闭到后台保持任务；停止并退出须等待权威停止」（[平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。禁止把ChipDeck实现按 C15 默认停任务，也禁止把旧 WPF 实现按ChipDeck关到后台。
 
 - 当前行为：关闭启动器（X、Alt+F4）默认停止全部本机受管 Agent，排除旧远程条目；明确选择“后台运行”才继续任务与派发；关闭项目终端结束该尝试。退出前，App 取消并等待准备与队列收尾，再调用 `ManagedTaskStop.StopAsync`，仅在权威终态确认后关闭。停止失败保留可操作窗口和错误；默认等待上限 30 秒，超时后停止意图仍保留。
 - `control.json` 自 schema 4 起保存 `StopRequestedAt` / `StopError`，schema 5 引入领取归档头，当前 schema 6 还保存原始预约策略。停止意图先落盘，撤销 Pending，并阻止 begin/resume。监控器重启继续核对停止状态，能力握手失败时保留窗口并显示无法确认。外置终端关闭只由领取成功的 Runner 写入绑定 attempt/digest 的停止收件记录。Ctrl+C 仍是终端输入。

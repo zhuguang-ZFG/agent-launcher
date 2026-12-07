@@ -1,6 +1,6 @@
-# 芯舟 · ChipDeck：模型配置、角色绑定与能力验证
+# ChipDeck：模型配置、角色绑定与能力验证
 
-日期：2026-12-05。按 2026-12-06 范围决定更新为芯舟自身模型直连。S01/S02/S04 共用公共契约的 ModelRouter、ModelProvider、ModelBinding、ContextSnapshot、EgressDecision、F08 预算账本和 Host 凭据服务。
+日期：2026-12-05。按 2026-12-06 范围决定更新为ChipDeck自身模型直连。S01/S02/S04 共用公共契约的 ModelRouter、ModelProvider、ModelBinding、ContextSnapshot、EgressDecision、F08 预算账本和 Host 凭据服务。
 
 关联：[提示词](2026-12-05-chipdeck-prompt-system.md)、[命令](2026-12-05-commands-build-simulation-performance.md)、[数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)、[任务执行](../plans/2026-12-05-flash-services-release.md)。验收新增AP09.07参数/继承、AP09.08真实探测、AP09.09角色/Flash/预算与冻结、AP09.10能力与来源证据、AP09.11有界重复探测、AP09.12证据过期/漂移与处置；原AP09.01–.06继续有效。
 
@@ -193,7 +193,7 @@ NetworkProfile固定代理模式/目的地、DNS/重定向规则、信任库版�
 
 principal/tenant/bindingRevision/scope进入执行subject；secretVersion及秘密正文不进入。正常同身份轮换因此不要求重新验证全部模型能力，但仍核当前密钥可用性与来源实际返回，记录实际使用版本。认证换身份或扩大scope须新subject/计划，缩减或撤权立即在当前准入拒绝不再覆盖的请求；旧报告只证明其原身份/范围，不因仍能解密某个key变成新权限。
 
-芯舟工作区的模型设置沿 S14/S15 迁移，预览展示字段、账号引用、端点、别名、网络与参数冲突，现有凭据需按目标环境安全重绑。New API 和 CCS 数据属于排除范围，预览报告不导入原因及原值位置。
+ChipDeck工作区的模型设置沿 S14/S15 迁移，预览展示字段、账号引用、端点、别名、网络与参数冲突，现有凭据需按目标环境安全重绑。New API 和 CCS 数据属于排除范围，预览报告不导入原因及原值位置。
 
 ## 7. 探测阶段、证据与实际请求
 
@@ -416,7 +416,7 @@ S04 按实际 provider、账号与模型记录健康、限流、Retry-After、�
 
 对一个无有效凭据且明确选择的HTTP远程server，S05先只读解析已登记传输的服务origin、MCP resource和符合所支持协议版本的受信授权元数据。授权端点或resource指示缺失/格式错误、origin关系不符、scope和协议要求不一致、受支持协议无法确认时返回McpAuthenticationUnsupported或McpAuthorizationMetadataInvalid；若标准允许不请求scope，预览明确记录空scope，不能静默请求更宽scope。不从任意401正文、工具描述或模型输出拼接授权URL。发现文档、服务、资源与authorization server的允许关系必须属于S05经核验的标准映射，并形成不可变AuthenticationMetadataSnapshot。
 
-previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回芯舟的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
+previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回ChipDeck的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
 
 每次交互生成单次`loginOperationId/state/nonce/PKCE verifier`并在本机受保护短期状态存储中绑定SID、server、resource、requested scope、redirect URI和expiry；verifier与state不可进入URL日志、Renderer持久存储、事件正文或诊断。回调只监听冻结计划中的精确localhost loopback地址/端口或该MCP版本已明确支持且本机可验证的回调方式。按state常量时间比较、single-use消费并核对回调来源/redirect/授权响应issuer与计划绑定。未知state、重复/过期响应、错误server/resource/issuer、跨SID调用或回调端口被其他进程占用均拒绝，credential记录与server启用状态不变。未注册为受支持回调方式的OS自定义URL scheme不得用作fallback。
 

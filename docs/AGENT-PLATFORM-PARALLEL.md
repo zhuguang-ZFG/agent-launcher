@@ -4,7 +4,7 @@
 
 当前有 **55 个任务包编号，54 个活跃**。S03 标为 `**scope:** user-removed`，编号用于追溯。派单和包级依赖只使用活跃包。按 [F 底座](superpowers/plans/2026-12-05-flash-foundation.md)、[S 服务与交付](superpowers/plans/2026-12-05-flash-services-release.md)、[E 工程与设备](superpowers/plans/2026-12-05-flash-engineering.md)推进。
 
-2026-12-06 用户决定聚焦工程 Agent，移出 New API 和 CCS 管理替代、配置迁移接管及所有模型反代。模型直连、角色选模、用量预算、必要 HTTP/SOCKS 出站连接、四领域工程、旧工作区接入与芯舟备份恢复仍在范围内。已移出能力由 S11 核对入口和迁移排除，历史源码、配置、数据和证据原位保留。按 [205 项 AP 验收](AGENT-PLATFORM-ACCEPTANCE.md)和[旧功能责任账](AGENT-PLATFORM-LEGACY-GAPS.md)逐项核对。
+2026-12-06 用户决定聚焦工程 Agent，移出 New API 和 CCS 管理替代、配置迁移接管及所有模型反代。模型直连、角色选模、用量预算、必要 HTTP/SOCKS 出站连接、四领域工程、旧工作区接入与ChipDeck备份恢复仍在范围内。已移出能力由 S11 核对入口和迁移排除，历史源码、配置、数据和证据原位保留。按 [205 项 AP 验收](AGENT-PLATFORM-ACCEPTANCE.md)和[旧功能责任账](AGENT-PLATFORM-LEGACY-GAPS.md)逐项核对。
 
 ## 1. 必须实际派发，不以角色文字代替并行
 

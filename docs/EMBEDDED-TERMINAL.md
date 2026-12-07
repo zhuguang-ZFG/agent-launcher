@@ -1,15 +1,15 @@
 # 内置终端：当前实现与边界
 
-本文描述当前本机终端实现合同（2026-12-02 范围更新）。新配置默认启用内置工作台终端（`Configuration.EmbeddedTerminal` 属性默认 `true`，见 `src/AgentLauncher.Core/Models.cs`）。旧 `config.json` **缺少** `EmbeddedTerminal` 字段时：System.Text.Json 反序列化使用该属性默认值，结果为 **内置**；`ConfigurationCompatibility.Accept` 不改写该字段。仅当文件中显式存为 `false` 时才走外置 Windows Terminal。内置支持以代码 `Agents.All` 为准的 14 款主流本机 Agent CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），并支持用户添加自定义 Agent 模板（`user-*`）；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。最多 16 个本机窗格，队列默认并发 4、可选 1–16。VPS 管理、同步、远程轮询、新派发与重新挂接退出产品范围；旧远程配置和未知历史只读保留，不转成本机任务或伪造结束。实际验证结果见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，旧 WPF 验收条件见 [ACCEPTANCE.md](ACCEPTANCE.md) §19；芯舟平台验收见 [AGENT-PLATFORM-ACCEPTANCE.md](AGENT-PLATFORM-ACCEPTANCE.md)。它不是完整 VT/xterm 兼容性或所有 CLI、输入法的保证。
+本文描述当前本机终端实现合同（2026-12-02 范围更新）。新配置默认启用内置工作台终端（`Configuration.EmbeddedTerminal` 属性默认 `true`，见 `src/AgentLauncher.Core/Models.cs`）。旧 `config.json` **缺少** `EmbeddedTerminal` 字段时：System.Text.Json 反序列化使用该属性默认值，结果为 **内置**；`ConfigurationCompatibility.Accept` 不改写该字段。仅当文件中显式存为 `false` 时才走外置 Windows Terminal。旧 WPF / 预览代码路径仍以 `Agents.All` 枚举 14 款第三方本机 Agent CLI（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot），并支持用户添加自定义 Agent 模板（`user-*`）；`Agents.Retired`（如 Hermes）只读旧配置/历史、不可新启动。**该第三方 CLI 启动目录已不再属于 ChipDeck 现行产品范围，决定移除；实现清理仍待进行。** ChipDeck 现行范围是平台自身，不以该目录为产品能力。旧路径最多 16 个本机窗格，队列默认并发 4、可选 1–16。VPS 管理、同步、远程轮询、新派发与重新挂接退出产品范围；旧远程配置和未知历史只读保留，不转成本机任务或伪造结束。实际验证结果见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，旧 WPF 验收条件见 [ACCEPTANCE.md](ACCEPTANCE.md) §19；ChipDeck 平台验收见 [AGENT-PLATFORM-ACCEPTANCE.md](AGENT-PLATFORM-ACCEPTANCE.md)。它不是完整 VT/xterm 兼容性或所有 CLI、输入法的保证。
 
 ### 工作台双计数（与代码一致）
 
 - 顶栏展示「运行中 N / 最多 16」：N = 活动态窗格数（`Starting` / `Running` / `Waiting` / `Pressure`），**不含** `Exited`（见 `CountActiveWorkbenchPanes`）。
 - 「+」菜单/扩容/再启动名额：按仍留在网格中的窗格总数 `workbenchPanes.Count` 与 `WorkbenchLayout.MaxPanes`（16）比较封顶，**包含**已退出但未移除的窗格。满员时禁用添加项目类入口；若仍可广播，按钮可保持可用并提示只能向已有窗格广播。
 
-### 关窗语义对照（旧 WPF 路径 vs 芯舟）
+### 关窗语义对照（旧 WPF 路径 vs ChipDeck）
 
-本文生命周期中的「关闭主窗口默认停止本机受管任务；明确后台才保留」属于**旧 WPF 启动器**合同（与 [UI-DESIGN](UI-DESIGN.md)、[CONTRACTS C15](CONTRACTS.md) 一致）。**芯舟 / ChipDeck** 现行合同是：正常关闭到后台保持任务；停止并退出须等待权威停止（见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。两套不可混用。
+本文生命周期中的「关闭主窗口默认停止本机受管任务；明确后台才保留」属于**旧 WPF 启动器**合同（与 [UI-DESIGN](UI-DESIGN.md)、[CONTRACTS C15](CONTRACTS.md) 一致）。**ChipDeck** 现行合同是：正常关闭到后台保持任务；停止并退出须等待权威停止（见 [平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)）。两套不可混用。
 
 ## 操作
 

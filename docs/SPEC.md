@@ -1,8 +1,8 @@
 # 多 Agent 启动器 v0.6.1 历史规格（旧 WPF）
 
-> 当前产品范围由[芯舟平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)定义，当前执行批次见[交接入口](AGENT-PLATFORM-HANDOFF.md)。本文保留旧 WPF 预览的原规格、决定和证据背景。维护旧模块查阅 [ARCHITECTURE](ARCHITECTURE.md) 与 [CONTRACTS](CONTRACTS.md)，范围内的迁移与验收责任见 [LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。
+> 当前产品范围由[ChipDeck平台总规格](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)定义，当前执行批次见[交接入口](AGENT-PLATFORM-HANDOFF.md)。本文保留旧 WPF 预览的原规格、决定和证据背景。维护旧模块查阅 [ARCHITECTURE](ARCHITECTURE.md) 与 [CONTRACTS](CONTRACTS.md)，范围内的迁移与验收责任见 [LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。
 
-> **2026-12-03 旧 WPF 范围扩展记录。** 当时增加公益站多账号、专用浏览器登录、一键签到、已有 New API/Sub2API 网关管理与本机 OpenAI 兼容聚合。该轮继续限定本机 Agent 执行，完整替代 CC Switch/CCS 或 New API 留待后续。公益站签到后来移出芯舟平台范围。见[当时的详细规格](superpowers/specs/2026-12-03-api-hub-design.md)。
+> **2026-12-03 旧 WPF 范围扩展记录。** 当时增加公益站多账号、专用浏览器登录、一键签到、已有 New API/Sub2API 网关管理与本机 OpenAI 兼容聚合。该轮继续限定本机 Agent 执行，完整替代 CC Switch/CCS 或 New API 留待后续。公益站签到后来移出ChipDeck平台范围。见[当时的详细规格](superpowers/specs/2026-12-03-api-hub-design.md)。
 
 > **2026-12-03 旧 WPF 客户端扩展记录。** 当时新增 Claude Code API 配置预览/应用/加密备份/恢复、Codex 命名 profile 文件事务（`<name>.config.toml`）、Gemini CLI / OpenCode v1 / Kimi 与通用环境变量 CLI 配置与项目级绑定、本机 Anthropic Messages/Count Tokens 与 Gemini 原生转发，以及 `Anthropic (/v1/messages) -> OpenAI` 上游跨协议转换。既有订阅代理可作为上游。当时未实现 OpenAI / Gemini -> Anthropic 跨协议转换、跨协议 `count_tokens` 与独立订阅 OAuth 登录/刷新。账号网关配置升级至 schema 2，旧 schema 1 只读时仅内存迁移，正常保存后旧版本拒写。见[当时的客户端接入规格](superpowers/specs/2026-12-03-api-hub-clients-design.md)。
 
@@ -10,7 +10,7 @@
 
 原版本 v0.6.1，技术预览。旧发布门禁结果见 [IMPLEMENTATION](IMPLEMENTATION.md)。
 
-2026-11-29 用户明确要求「VPS 的 Agent 去除，专注本机 Agent」。旧 WPF 预览当时收敛到本机 Agent（Omp、Codex、Claude Code、Antigravity），后续容量扩大到 16 个本机窗格。**本文为历史规格：** 正文中「当时四类」不得当作现行可启动目录；现行内置目录以 `Agents.All`（约 14 款）+ `user-*` 为准，退役只读见 `Agents.Retired`（Hermes 等），清单见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程主机管理、维护与升级、同步、后台轮询、新远程派发与重新挂接退出旧 WPF 功能范围。旧远程配置和未知历史只读保留，本机全部停止只作用于本机受管任务。
+2026-11-29 用户明确要求「VPS 的 Agent 去除，专注本机 Agent」。旧 WPF 预览当时收敛到本机 Agent（Omp、Codex、Claude Code、Antigravity），后续容量扩大到 16 个本机窗格。**本文为历史规格：** 正文中「当时四类」不得当作现行产品能力。旧 WPF 代码侧仍有 `Agents.All`（约 14 款）+ `user-*`，退役只读见 `Agents.Retired`（Hermes 等）；**该第三方 CLI 启动目录已不再属于 ChipDeck 现行产品范围，决定移除，实现清理仍待进行**，清单说明见 [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md)。远程主机管理、维护与升级、同步、后台轮询、新远程派发与重新挂接退出旧 WPF 功能范围。旧远程配置和未知历史只读保留，本机全部停止只作用于本机受管任务。
 
 此前「三台同权」、远程内存、重新挂接与同步规格保留为历史，已被本机范围决定取代；相关未执行活测取消，不再是当前发布阻断项。历史实测次数与证据保持原样。当前 CPU/生命周期、数据恢复、长稳及人类可用性按各自证据判断，不宣称 G4。
 
@@ -67,14 +67,14 @@
 - 拖入或选择目录、最近项目、组合保存、逐格 Agent/参数设置。
 - 最多保存 16 个配置，本次启动项明确勾选；实际布局与同时在跑的 Agent 窗格均最多 16 个，超出由准入拒绝。本机非终态 Agent 占这 16 个名额；旧远程记录只读保留。队列默认并发 4，可选 1–16；[早期工作区设计](superpowers/specs/2026-11-27-workspace-ui-redesign.md)中的 6 格已被持续运行决定取代。
 - 首次默认一个 Omp；新增本机 Agent 不经过内存门槛，仍须通过并发、目录、程序和执行授权检查。
-- 仅允许当前目录支持的本机 Agent。**现行可启动目录**以 `Agents.All` / [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md) 为准（含 Cursor CLI、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot 等及 `user-*`）；本文早期「Omp、Codex、Claude Code」列举已冻结，不作现行总清单。已移除或未知类型（含 `Agents.Retired` 如 Hermes）只读保留并停用，不能因旧配置存在而新启动。支持目录的并行修改须先核对，不能覆盖用户新增的本机类型。
+- 仅允许当时目录支持的本机 Agent。旧 WPF 代码侧目录以 `Agents.All` / [EMBEDDED-TERMINAL.md](EMBEDDED-TERMINAL.md) 为历史实现（含 Cursor CLI、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot 等及 `user-*`）；**已不再作为 ChipDeck 现行产品能力**。本文早期「Omp、Codex、Claude Code」列举已冻结。已移除或未知类型（含 `Agents.Retired` 如 Hermes）只读保留并停用，不能因旧配置存在而新启动。
 - 同一普通 Git 仓库可创建独立 worktree，保存分支和目录记录；检查跨批次的受管目录占用，保留原项目，人工审阅合并。
 - 可选共享 CPU 限额、受管进程归属、同仓库 Git 准备互斥、轻量资源观察、可撤销授权、启动回执和异常恢复。
 - 键盘完整操作、明暗/高对比度、DPI/文本缩放、可读错误与实际恢复入口。
 
 ### 3.3 旧 WPF 第一版排除项
 
-本节记录当时的第一版范围。芯舟平台适用总规格中的范围决定。
+本节记录当时的第一版范围。ChipDeck平台适用总规格中的范围决定。
 
 自动拆任务、自动合并、自动结束/恢复空闲会话、WSL、内置代码编辑器、插件市场、自动更新服务、自动 worktree 清理、自动下载安装或登录 Agent。
 

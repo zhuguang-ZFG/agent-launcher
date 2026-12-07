@@ -67,11 +67,11 @@ F04首次冻结说明：平台v1尚未发布；首版控制信封固定包含`ne
 | DeviceService（E10既有设备/串口入口） | list/inspect、previewAccess、open/capture/read/subscribe/unsubscribe/send/reconfigure/close、stopCapture、inspectNetwork/previewNetworkChange/applyNetworkChange | connection/capture/subscription身份分开，统一串口/TCP/UDP流和Wi-Fi控制；Host/lease/Journal复用，完整字段及读写/外发边界见资源专项 |
 | MigrationService | preview/apply/status/resume/restore | 冻结计划/源目标摘要/备份/冲突；不能猜映射 |
 
-Renderer 和 CLI 调用公开的芯舟服务接口。内部 Node runtime 请求工具仍经 ToolBroker。插件 API 权限及直接 OS 访问沿第 12 节的信任规则。
+Renderer 和 CLI 调用公开的ChipDeck服务接口。内部 Node runtime 请求工具仍经 ToolBroker。插件 API 权限及直接 OS 访问沿第 12 节的信任规则。
 
 ### 2.1 模型直连与用量归属
 
-ModelBinding 冻结用户配置的 provider、模型、凭据身份、网络、当前授权和预算。普通兼容 API 调用只记录能核验的实际连接和用量。F08 账本对每个模型请求保留单一结算记录。芯舟工作区服务可查询原回执、费用与取消状态。
+ModelBinding 冻结用户配置的 provider、模型、凭据身份、网络、当前授权和预算。普通兼容 API 调用只记录能核验的实际连接和用量。F08 账本对每个模型请求保留单一结算记录。ChipDeck工作区服务可查询原回执、费用与取消状态。
 
 每个活动Agent runtime占现有16-Agent额度之一；后台服务/renderer不算Agent，工具进程仍纳入所属任务Job。协作角色不能通过隐藏子runtime或另开数据根绕过上限。设备lease、模型并发/限额和运行槽位分别控制，不能用全局一个mutex阻塞所有不相关工程。跨根共用的HostAuthority身份/代际、资源仲裁存储和SID隔离按[数据生命周期第4节](2026-12-05-agent-platform-data-lifecycle.md)固定，根owner不能各自建立独立槽位/设备/卷容量真相。
 
@@ -254,7 +254,7 @@ interface HardwareCatalogEntry {
 
 构建工程脚本/插件作为代码拥有其进程权限，Windows Job仅管理进程生命周期。权限UI不得把这些机制描述为全面沙箱。扩展默认独立进程，不能导入主进程获得任意权限。
 
-模型 API 凭据仅由芯舟 Host 保护服务保存和使用。日志、普通备份、崩溃目录与导出均不含密钥或令牌。
+模型 API 凭据仅由ChipDeck Host 保护服务保存和使用。日志、普通备份、崩溃目录与导出均不含密钥或令牌。
 
 ## 5. 生命周期和崩溃恢复
 
@@ -448,11 +448,11 @@ IndexGeneration固定embedding provider/model revision、维度/归一化、OCR/
 
 ## 14. 生产切换与旧功能边界
 
-迁移范围沿[总spec§1.1](2026-12-05-embedded-agent-workbench-design.md)。工作区、工程、芯舟模型直连设置、版本升级、备份恢复和回退使用同一迁移契约。历史 New API、CCS、模型网关、反代、外部客户端接管及其他用户移出功能逐字段标 excluded-by-scope，原数据与历史证据保留。
+迁移范围沿[总spec§1.1](2026-12-05-embedded-agent-workbench-design.md)。工作区、工程、ChipDeck模型直连设置、版本升级、备份恢复和回退使用同一迁移契约。历史 New API、CCS、模型网关、反代、外部客户端接管及其他用户移出功能逐字段标 excluded-by-scope，原数据与历史证据保留。
 
 S11 在原矩阵登记源行为、来源版本、当前实现、范围状态、适用证据和剩余责任。范围状态独立于历史执行结果。导入与恢复预览展示映射、排除原因和原值位置。核心工作区能力缺口留在验收范围。
 
-CutoverPlan 冻结芯舟工作区的物理根、配置、generation、版本和回退包。阶段为 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。停止旧工作区的新写入后，以原所有者核对在途结果。新工作区使用唯一 active-generation 记录，发生部分切换时保留事实和恢复位置。
+CutoverPlan 冻结ChipDeck工作区的物理根、配置、generation、版本和回退包。阶段为 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。停止旧工作区的新写入后，以原所有者核对在途结果。新工作区使用唯一 active-generation 记录，发生部分切换时保留事实和恢复位置。
 
 每步持久保存旧值、新值、摘要和回执。需回滚时先冻结并保全新任务、配置与用量增量，再执行相容迁移或导出及回退。文件恢复与工作区运行切换分别验收。
 
@@ -482,7 +482,7 @@ MigrationPlan/CutoverPlan为每个会写的文件冻结`recoveryMaterial`判别�
 
 前像随相关迁移/回滚计划和未决操作保持原保留引用；不可因通用GC/卸载/旧备份恢复而删掉仍需的材料。确定收尾且回滚保留窗口结束后按现有凭据清理流程解除引用；可移植备份仅保留不可直接执行的恢复引用与需要同机/用户重绑定的说明，不能因此声称另一机器能逐字节恢复秘密。加密前像是受控恢复材料，区别于可供浏览/导出的普通备份正文。
 
-芯舟自身配置的必需正反例由 S02/S14/S15 按 AP09.03、AP13.03、AP13.05、AP13.06 验证。含合成密钥且格式不规则的配置修改后崩溃，同用户按原记录恢复字节完全一致；普通Diff/日志/备份/诊断扫描无原密钥。密钥保护不可用、另一用户、旧凭据撤销、同binding轮换后旧secretVersion失效、原路径被替换或目标被人工编辑分别在写入前拒绝；仅当前有效凭据路径可恢复成功。错误做法是备份脱敏JSON再填当前key并声称原样恢复；正确做法是先验证受保护的精确前像，再按当前授权与CAS恢复并核对最终字节hash。AP10.02/.03/.05 和 LEG-04/06 仅用于核对已移出的网关迁移、客户端接管和模型反代无恢复入口。
+ChipDeck自身配置的必需正反例由 S02/S14/S15 按 AP09.03、AP13.03、AP13.05、AP13.06 验证。含合成密钥且格式不规则的配置修改后崩溃，同用户按原记录恢复字节完全一致；普通Diff/日志/备份/诊断扫描无原密钥。密钥保护不可用、另一用户、旧凭据撤销、同binding轮换后旧secretVersion失效、原路径被替换或目标被人工编辑分别在写入前拒绝；仅当前有效凭据路径可恢复成功。错误做法是备份脱敏JSON再填当前key并声称原样恢复；正确做法是先验证受保护的精确前像，再按当前授权与CAS恢复并核对最终字节hash。AP10.02/.03/.05 和 LEG-04/06 仅用于核对已移出的网关迁移、客户端接管和模型反代无恢复入口。
 
 ## 15. 命令、构建、仿真、优化与图形工作台接入
 

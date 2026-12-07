@@ -6,13 +6,13 @@
 |---|---|---|
 | 当前主线入口 | [HANDOFF](AGENT-PLATFORM-HANDOFF.md) | 每轮开始；下一步和待确认输入只有此处维护 |
 | 产品范围 | [平台总 spec](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md) | 首次接手读决定/架构/阶段，后续按相关模块 |
-| 现行 UI | [芯舟 UI 规范](superpowers/specs/2026-12-05-agent-platform-ui.md) | ChipDeck/芯舟图形工作台现行合同；不要把下方旧 UI-DESIGN 当现行主窗口 |
+| 现行 UI | [ChipDeck UI 规范](superpowers/specs/2026-12-05-agent-platform-ui.md) | ChipDeck 图形工作台现行合同；不要把下方旧 UI-DESIGN 当现行主窗口 |
 | 当前验收 | [AP 验收](AGENT-PLATFORM-ACCEPTANCE.md)、[LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md) | 选择本轮 ID；范围内旧责任继续有效，用户移出项保留决定、不计通过 |
 | 平台实现计划 | [完整阶段计划](superpowers/plans/2026-12-05-pi-agent-platform-development.md)、[P0/P1](superpowers/plans/2026-12-05-embedded-agent-workbench-m1.md) | 按当前阶段执行，不加载全部后续实现细节 |
 | Flash详细执行 | [执行规则与F/S/E任务导航](AGENT-PLATFORM-EXECUTION.md)、[subagent并行编排](AGENT-PLATFORM-PARALLEL.md) | 主Agent并行派单，每子Agent一个包；文件所有权、依赖、反例和验收明确 |
 | 协议与专题 | HANDOFF 的按任务阅读表 | 只读本次涉及的接口、失败路径和验收 |
 | 已实现协议说明 | [v1报文与状态](contracts/agent-platform-v1.md)、[v1协商与扩展边界](contracts/extension-api-v1.md) | 接入F04代码或核对实际schema；完整功能仍按HANDOFF验收 |
-| 品牌与命令 | [芯舟品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](CHIPDECK-COMMANDS.md)、[图标预览](assets/chipdeck/preview.html) | F11/F12命令帮助/图标/打包；静态样张不是应用实现 |
+| 品牌与命令 | [ChipDeck 品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](CHIPDECK-COMMANDS.md)、[图标预览](assets/chipdeck/preview.html) | F11/F12命令帮助/图标/打包；静态样张不是应用实现 |
 | 长期记忆 | [跨项目与长期记忆](superpowers/specs/2026-12-05-agent-platform-memory.md) | S17，来源、共享、召回、纠错、遗忘与质量评测 |
 | 系统集成 | [MCU与Linux系统集成](superpowers/specs/2026-12-05-embedded-system-integration.md) | E18–E20，含RT-Thread/Zephyr/Yocto/Buildroot |
 | FPGA与PLC工程 | [FPGA/PLC领域适配与证据](superpowers/specs/2026-12-05-fpga-plc-engineering.md) | E23/E24、AP32/AP33，离线画像/编辑/仿真先行，真实工具/许可/设备分层验证，复用工程任务与证据链 |

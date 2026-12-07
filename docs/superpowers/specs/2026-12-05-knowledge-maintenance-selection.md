@@ -1,4 +1,4 @@
-# 芯舟 · ChipDeck：知识维护与库、语言选型
+# ChipDeck：知识维护与库、语言选型
 
 日期：2026-12-05。状态：待实现、待验证。依据[公共契约](2026-12-05-agent-platform-contracts.md)、[数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)、[工程与性能契约](2026-12-05-commands-build-simulation-performance.md)、[系统集成](2026-12-05-embedded-system-integration.md)及[记忆契约](2026-12-05-agent-platform-memory.md)。S18实施本专项；S07/S08仍负责文档、引用与索引，S12仍负责依赖来源/下载，S09仍负责评估runner。
 

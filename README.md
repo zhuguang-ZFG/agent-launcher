@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chipdeck/wordmark-dark.svg">
-    <img src="docs/assets/chipdeck/wordmark-light.svg" width="560" height="112" alt="芯舟 · ChipDeck">
+    <img src="docs/assets/chipdeck/wordmark-light.svg" width="560" height="112" alt="ChipDeck">
   </picture>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="docs/README.md">文档导航</a>
 </p>
 
-芯舟基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 开发。从理解工程、规划任务，到修改代码、构建调试、核对证据，再将经过确认的经验带入下一次任务。Windows 工作台优先，架构预留 macOS/Linux。
+ChipDeck 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 开发。从理解工程、规划任务，到修改代码、构建调试、核对证据，再将经过确认的经验带入下一次任务。Windows 工作台优先，架构预留 macOS/Linux。对外产品名仅用 ChipDeck；「芯舟」为曾用中文名。
 
 > **开发中 · `0.1.0-alpha.1`**
 >
@@ -133,6 +133,6 @@ powershell -NoProfile -File scripts/test.ps1
 
 核心参考包括 Pi、ZCode、Cortex-Debug、PlatformIO、Renode 及已核对的嵌入式 MCP 与审查项目。固定来源、许可和待验证限制见[开源参考](docs/superpowers/specs/2026-12-05-agent-platform-references.md)。Agent 工具、检索、记忆和自我审查的[公开研究与对照方法](docs/research/agent-capability-evidence.md)用于设计任务成功率、失败、费用与延迟的本地评测。
 
-本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。芯舟品牌矢量资产为本仓库原创设计。[品牌预览](docs/assets/chipdeck/preview.html)
+本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。ChipDeck 品牌矢量资产为本仓库原创设计；现行标志口径为英文字标 ChipDeck。[品牌预览](docs/assets/chipdeck/preview.html)
 
 ChipDeck is a Pi-derived embedded development agent workbench under active development. Windows comes first, with MCU, embedded Linux, FPGA/CPLD, and PLC workflows planned in stages. The runnable legacy application is a Windows WPF preview.

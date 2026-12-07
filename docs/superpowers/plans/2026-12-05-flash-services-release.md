@@ -17,7 +17,7 @@
 - `artifacts/platform/Sxx/<run-id>/`保存manifest、源码SHA/dirty摘要、依赖版本、脱敏输入、期望/实际、日志、退出码和截图/回执；状态性文件放隔离TEMP根，不能放用户配置目录。
 - 每包收尾修改`docs/IMPLEMENTATION.md`对应日期小节并回填[验收矩阵](../../AGENT-PLATFORM-ACCEPTANCE.md)实际证据。fixture、source-runtime、real-cli、real-model、system-pointer分别标识；没有真实账号/设备的分支记受阻，继续独立任务。
 - 所有`status/cancel`通过经鉴权连接定位根和OperationId；同op重发不重新计算当前epoch。新动作权限检查与旧结果读取权限分开。UI展示真实副作用状态，不能先画成功再补结果。
-- 总 spec §1.1 的 2026-12-06 决定移出 New API/CCS 内置替代、管理、配置接管与迁移，以及模型反代和外部 Agent 授权桥。保留芯舟自身模型直连、用量预算、HTTP/SOCKS 出站连接与范围内工作区迁移。所有用户移出项继续在导航、命令、后台任务、默认上下文和数据迁移中排除，源值与历史证据保留。
+- 总 spec §1.1 的 2026-12-06 决定移出 New API/CCS 内置替代、管理、配置接管与迁移，以及模型反代和外部 Agent 授权桥。保留ChipDeck自身模型直连、用量预算、HTTP/SOCKS 出站连接与范围内工作区迁移。所有用户移出项继续在导航、命令、后台任务、默认上下文和数据迁移中排除，源值与历史证据保留。
 
 | 任务包 | 阶段与可交付物 | 输出给后续包 |
 |---|---|---|
@@ -75,7 +75,7 @@
 **文件:** 新增`packages/model-router/src/credentials.ts`、`egress-adapter.ts`、`config/network-profile.ts`；增量修改F04的`packages/contracts/src/egress.ts`、F08的`packages/workspace-service/src/policies/egress.ts`及`packages/agent-runtime/src/context/{prepare,manifest}.ts`，接入同一Host凭据服务；新增`apps/desktop/src/features/models/CredentialEditor.tsx`、`EgressPolicyEditor.tsx`、`tests/platform/model-router/{egress,network-profile}.test.ts`、`tests/platform/services/S02.test.ts`。
 **边界/字段:** CredentialRef固定id/provider/principalIdentity/bindingRevision/scope/storeKind；secretVersion由凭据层管理。EgressPolicy为local-only或allowed-destinations，绑定chat/embedding/ocr/rerank/evaluation/research/model-auth/model-catalog/model-health、来源范围与permissionEpoch；旧策略不默认授新增用途。NetworkProfile固定代理/信任库/允许目标及header引用，Renderer只持有引用和脱敏状态。F08的policy服务/存储/epoch协调是唯一权威，router adapter只通过注入接口提交实际目的地/用途/manifest并消费原Decision，不保存另一份policy或自行授权。控制面仅所选adapter的认证/刷新或目录/非生成健康请求，元数据成功不授chat；Host认证材料不写普通content manifest。原egress/network-profile测试覆盖旧策略迁移、缺model-auth拒绝、允许catalog不许生成及零隐式健康请求。
 
-1. 读取 Host 凭据服务和版本化存储，明确芯舟自身凭据的命名空间、使用范围与更新机制。
+1. 读取 Host 凭据服务和版本化存储，明确ChipDeck自身凭据的命名空间、使用范围与更新机制。
 2. 写测试：同身份token刷新不改requestDigest，换账号/binding变化拒绝旧未派发请求；已执行同op返回原回执，读取权限撤销则不返回正文。
 3. 使用 Host 保存用户显式填写的模型凭据，支持更新、撤销和可重绑定导出。令牌不进入 argv、环境快照、日志、toast 或诊断包。首测核对预期凭据身份及 scope，换身份使用新绑定。模型 endpoint 禁止 userinfo 或 key query，自定义 header 不覆盖 Authorization。HTTP/SOCKS 认证和私有 CA 使用受控引用，TLS 验证失败显示错误。
 4. 扩展F08现有EgressDecision生成与dispatch校验，接入四类provider的实际目的地/用途/内容manifest/source scope；每个路由候选仍由同一服务核对当前epoch，不另建路由专用允许列表。
@@ -377,7 +377,7 @@
 **边界/字段:** 每条记录 sourceFeatureId、sourceVersion、sourceBehavior、scopeClass、currentAdapter、implementationOwner、dataAuthority、deploymentPrerequisites、equivalence、acceptance、evidence 和 remainingResponsibility。范围处置和实际测试状态分列。
 
 1. 按总 spec §1.1 将 New API、CCS、网关管理、反代、外部客户端配置接管及其他用户移出功能登记为 user-removed。记录原值位置和不导入原因，保留 R0 的历史配置、渠道、文件与证据。
-2. 对模型直连、芯舟工作区迁移/恢复、连接诊断、环境检查、开发端口诊断与受控构建缓存逐项登记 scopeClass、保留入口、权限、预览、执行、取消、恢复和适用验收。
+2. 对模型直连、ChipDeck工作区迁移/恢复、连接诊断、环境检查、开发端口诊断与受控构建缓存逐项登记 scopeClass、保留入口、权限、预览、执行、取消、恢复和适用验收。
 3. 实现范围内维护动作的 CommandRegistry 处理器和独立预览。冻结 commandId、目标物理身份、进程创建身份、配置 hash、当前权限、恢复范围和 planHash。执行前重核活跃占用与路径边界。
 4. 使用隔离配置根与临时工作区验证允许动作、取消、故障、恢复及范围排除。历史模型和客户端配置使用无秘密夹具，断言零导入、源值保留、无入口与自动启动。保留的 HTTP/SOCKS 出站配置仍可用。
 5. 用实际 UI、命令面板和 CLI 复核保留入口。记录明确诊断、恢复结果和字段投影，原历史结果继续保留。
@@ -413,7 +413,7 @@
 7. UI展示实际版本、来源证据、缺依赖与手工信任差异；离线可用旧缓存但不取同名最新版冒充。
 8. 在搬离源码的发行包运行依赖探测/更新失败/回退，保存包闭包与没有开发目录/global Pi依赖的证据。
 
-**升级兼容接口落实：** 按公共契约§23由原updates/trust、updates/activate与dependencies/verify消费同一版本兼容矩阵和配置迁移契约，新增`tests/platform/release/update-compatibility.test.ts`并登记S12入口。预检精确产品/Host/runtime/扩展/协议/各域schema组合，配置保真覆盖schema允许保留的非执行字段、可选值、省略语义和凭据引用，未知安全字段/未来schema拒绝写入；不能把反序列化成功当成兼容，或为了启动新版本丢字段重存。迁移先在隔离输入上验证可恢复性，固定源/目标版本和迁移实现摘要；原操作中断、旧包不能读新schema、扩展声明不兼容、回退保留升级后新增数据均有反例。本包使用F10已有checkpoint完成已交付数据域的隔离升级/回退，尚未交付领域不得伪造通过；S13全域备份与S15芯舟工作区切换后续消费本包接口并承担其联调，不反向成为S12前置，不另造迁移账本或把通用下载通过算全量升级通过。
+**升级兼容接口落实：** 按公共契约§23由原updates/trust、updates/activate与dependencies/verify消费同一版本兼容矩阵和配置迁移契约，新增`tests/platform/release/update-compatibility.test.ts`并登记S12入口。预检精确产品/Host/runtime/扩展/协议/各域schema组合，配置保真覆盖schema允许保留的非执行字段、可选值、省略语义和凭据引用，未知安全字段/未来schema拒绝写入；不能把反序列化成功当成兼容，或为了启动新版本丢字段重存。迁移先在隔离输入上验证可恢复性，固定源/目标版本和迁移实现摘要；原操作中断、旧包不能读新schema、扩展声明不兼容、回退保留升级后新增数据均有反例。本包使用F10已有checkpoint完成已交付数据域的隔离升级/回退，尚未交付领域不得伪造通过；S13全域备份与S15ChipDeck工作区切换后续消费本包接口并承担其联调，不反向成为S12前置，不另造迁移账本或把通用下载通过算全量升级通过。
 
 机器Coordinator payload按数据生命周期§4.1作为独立受保护组件管理。S12验证目标发行物/摘要、Host与服务协议及机器记录schema兼容，并把升级兼容结果交给F06的管理员`service-upgrade`操作；普通产品`activate`不得改服务ImagePath、服务账户或机器claims。服务升级失败须保留原authorityId/epoch及原服务payload，不能用普通产品版本回退替代。
 
@@ -456,7 +456,7 @@
 | 遗忘后恢复旧memory备份或搬到新机器 | 当前tombstone仍阻止召回；删除权威不可得时隔离，不自动激活 |
 
 **验证/证据:** S13入口使用隔离可控卷/故障注入，禁止填满系统盘；保存checkpoint/hash清单、真实恢复引用和容量/停止轨迹。
-**AP/LEG:** AP13.05、AP13.06、AP15.04、AP15.06、AP02.07、AP28.09。为 S14/S15 的芯舟工作区迁移和回退提供一致备份、恢复材料及容量保护。
+**AP/LEG:** AP13.05、AP13.06、AP15.04、AP15.06、AP02.07、AP28.09。为 S14/S15 的ChipDeck工作区迁移和回退提供一致备份、恢复材料及容量保护。
 **停/受阻:** 任一必需writer没有一致点则全量备份受阻，不能静默排除；可继续明确缩小范围的另一次预览。
 
 ## S14：真实配置的隔离导入与精确撤销
@@ -475,7 +475,7 @@
 3. Codex/Claude历史仅归档/查看并标来源，禁止写成Pi原生session；凭据按S02受控引用迁移，不塞普通JSON。
 4. 创建冻结预览，显示投影/归档/不支持/冲突、目标写入与恢复范围；未确认映射不能自动填默认值。
 5. 在新数据根apply：排他锁→源目标摘要核对→备份→原子步骤→Journal回执；每步崩溃可由原计划继续或恢复。
-6. 在隔离芯舟工作区加载工程、布局、直连模型设置和其他已映射数据，核对实际生效值与当前凭据重绑定。New API、CCS、外部客户端和反代配置按排除项记录。真实模型请求沿 S01/S02/S04 的独立授权与证据。
+6. 在隔离ChipDeck工作区加载工程、布局、直连模型设置和其他已映射数据，核对实际生效值与当前凭据重绑定。New API、CCS、外部客户端和反代配置按排除项记录。真实模型请求沿 S01/S02/S04 的独立授权与证据。
 7. 测试源在预览后改变、目标被人工改、重复apply和中断恢复；撤销只在目标仍匹配迁移结果时进行，保留冲突双方字节。
 8. 保存逐配置对照与精确恢复字节结果，将仍归档/未支持项回S11责任矩阵；生产接管交S15，不在本包顺手切换。
 
@@ -487,27 +487,27 @@
 | 含旧网关/CCS/反代配置的工作区 | 预览列为用户移出，保留源字节，零网关运行、外部凭据读取及客户端写入 |
 
 **验证/证据:** 保存 S14 隔离实际工作区导入的字段表、实际生效配置、原字节与恢复摘要。
-**AP/LEG:** 芯舟工作区隔离导入、精确撤销和当前凭据核对按 AP09.03、AP13.03、AP13.05。AP10.01、AP10.02、AP10.03、AP10.04、AP10.06 及 LEG-02 至 LEG-06 核对对应退出项。
+**AP/LEG:** ChipDeck工作区隔离导入、精确撤销和当前凭据核对按 AP09.03、AP13.03、AP13.05。AP10.01、AP10.02、AP10.03、AP10.04、AP10.06 及 LEG-02 至 LEG-06 核对对应退出项。
 **停/受阻:** 缺具体工作区源时真实迁移受阻，保留隔离夹具证据。
 
-## S15：芯舟工作区切换、在途排空与数据回滚
+## S15：ChipDeck工作区切换、在途排空与数据回滚
 
-**恢复材料消费:** CutoverPlan 沿 S14 与公共§14.1 冻结受影响的芯舟配置前像与计划后态。用实际文件字节核对第二目标失败、持久化中断和源变化后的恢复。当前撤权或 CAS 冲突时报告需重绑定或冲突。
+**恢复材料消费:** CutoverPlan 沿 S14 与公共§14.1 冻结受影响的ChipDeck配置前像与计划后态。用实际文件字节核对第二目标失败、持久化中断和源变化后的恢复。当前撤权或 CAS 冲突时报告需重绑定或冲突。
 
 **dependsOn:** S14、S13、S04、S12。
 
-**依赖说明:** 拟在目标芯舟工作区继续使用的实际工程与设备流程须通过相应 E 任务验收。
-**必读:** 契约 §14 CutoverPlan 及 §23 升级兼容、数据 §2/4、LEG-06 退出记录及 UI 的芯舟版本切换与恢复状态。
+**依赖说明:** 拟在目标ChipDeck工作区继续使用的实际工程与设备流程须通过相应 E 任务验收。
+**必读:** 契约 §14 CutoverPlan 及 §23 升级兼容、数据 §2/4、LEG-06 退出记录及 UI 的ChipDeck版本切换与恢复状态。
 **文件:** 新增 `packages/workspace-service/src/migration/{cutover,cutover-journal,rollback}.ts`、`apps/desktop/src/features/migration/CutoverWizard.tsx`、`tests/platform/migration/cutover.test.ts` 与 `tests/platform/services/S15.test.ts`。
-**边界/字段:** CutoverPlan 冻结芯舟工作区物理根、generation、运行版本、配置与回退包。阶段 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。部分切换保留明确状态。
+**边界/字段:** CutoverPlan 冻结ChipDeck工作区物理根、generation、运行版本、配置与回退包。阶段 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。部分切换保留明确状态。
 
-1. 从用户指定目标核对芯舟工作区和版本，完成预览与备份。隔离演练使用 S11/S14 的映射与排除清单。
+1. 从用户指定目标核对ChipDeck工作区和版本，完成预览与备份。隔离演练使用 S11/S14 的映射与排除清单。
 2. 验证每阶段崩溃、磁盘错误、旧运行仍活跃和持久记录中断，原操作与实际 owner 对齐。
 3. 准备并探测新工作区。关闭旧工作区新写入，原 owner 排空在途请求。
 4. 持久化旧值、新值、hash 和回执后切换 active-generation。未知步保留原计划和恢复入口。
-5. 用实际芯舟入口加载目标工程和设置，核对实际工作区及模型绑定。已授权模型流记录原请求与用量，并随工作区证据留存。
+5. 用实际ChipDeck入口加载目标工程和设置，核对实际工作区及模型绑定。已授权模型流记录原请求与用量，并随工作区证据留存。
 6. 验证新工作区已有任务、用量或配置时的回滚，先冻结、保全并按兼容规则处理新增记录。已移出的网关、客户端配置、反代和后台任务在恢复中保持排除。
-7. 真实切换仅按明确的芯舟生产目标和授权执行。保存实际结果和恢复位置。
+7. 真实切换仅按明确的ChipDeck生产目标和授权执行。保存实际结果和恢复位置。
 
 **跨版本配置与迁移落实：** 沿公共契约§23消费S12同一兼容矩阵，在原cutover/rollback及`cutover.test.ts`实现预检→备份提交→隔离迁移→激活验证→回退。输入固定各组件/扩展/协议/schema、配置原字节与迁移实现；可支持配置须保留schema允许的非执行扩展字段/省略语义/原凭据引用，未知安全字段/未来schema或无法证明安全保真时明确受阻，不生成删字段的默认配置。验证每个持久边界中断、配置并发变化、迁移后旧包不可读、回退时已有新数据与当前撤权；原OperationId恢复、旧新数据分别保全，回滚不恢复已撤销凭据或重做未知副作用。矩阵/迁移规则由原契约与服务维护，本包不另造版本数据库或把扩展更新绕过S06生命周期。
 
@@ -518,8 +518,8 @@
 | 新工作区产生 usage 后回滚 | 保全待对账用量和新增状态 |
 | 切换或恢复遇到外部网关、CCS、反代或其他用户移出项 | 显示不导入原因和原值位置，相关自动启动和外部配置写入为零 |
 
-**验证/证据:** S15 先完成隔离切换和故障恢复，真实部分绑定指定芯舟工作区、版本与实际入口回执。
-**AP/LEG:** 芯舟工作区切换、回滚和用量保全按 AP13.03、AP13.05、AP09.05。AP10.03、AP10.05 及 LEG-06 核对外部客户端、外部网关和模型反代退出。
+**验证/证据:** S15 先完成隔离切换和故障恢复，真实部分绑定指定ChipDeck工作区、版本与实际入口回执。
+**AP/LEG:** ChipDeck工作区切换、回滚和用量保全按 AP13.03、AP13.05、AP09.05。AP10.03、AP10.05 及 LEG-06 核对外部客户端、外部网关和模型反代退出。
 **停/受阻:** 缺生产目标或原在途操作无法核对时保留隔离成果及具体受阻项。
 
 ## S16：冻结发行范围、商业UI与最终发行门禁

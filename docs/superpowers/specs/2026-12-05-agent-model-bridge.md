@@ -10,7 +10,7 @@
 
 ## 1. 交付范围与责任
 
-产品提供两条独立可用流程：将一个已授权来源接入芯舟；将一组已发布模型提供给一个指定外部客户端。来源可以是直接API、受管API桥或真实Agent运行时。同一个品牌的不同接入方式分别建adapter，不能把品牌名当协议或认证类型。
+产品提供两条独立可用流程：将一个已授权来源接入ChipDeck；将一组已发布模型提供给一个指定外部客户端。来源可以是直接API、受管API桥或真实Agent运行时。同一个品牌的不同接入方式分别建adapter，不能把品牌名当协议或认证类型。
 
 S01维护四个模型协议adapter与models契约；S02维护Host凭据和现有Egress；S03维护来源发现、认证接入、受管桥和runtime适配；S04维护原路由、公开模型映射和唯一预算接口；S11/S14/S15负责外部配置迁移。所有网关请求进入同一个ModelRouter及原Journal，不新建网关产品、账号库、任务服务或余额表。
 
@@ -200,7 +200,7 @@ source-process只对受管API桥或agent-runtime的实际进程配置有效，�
 
 CLI复用1MiB typed输入外壳、外层preview-id/digest与原operation-id查询。配置与副作用动作不可混入list/inspect；命令帮助列当前action的前置、输入类型和缺失条件。浏览器登录需要交互时，headless返回原操作定位和受控登录指引，不无限等待或回退复制全局auth。
 
-正常顺序：discover或手工API输入→bind-source草稿→必要时auth-start→auth-status确认身份→取得静态/显式目录→model.manage draft（领域save-draft）→用返回的ModelConfigurationRevision引用作为ModelProbeRequest.configurationRef执行test→update-source发布来源→核对/更新引用该发布来源的模型草稿及证据→模型publish→绑定芯舟角色或publish-client。来源bindingRef、目录项ref和configurationRef是不同类型，不能互代；模型草稿的provider允许引用已认证且获探测授权的source draft，仅供明确test，普通生成仍拒绝。来源发布后必须核对实际endpoint/账号/adapter/执行配置与探测时一致；只是publication/revision变化时可由原证据owner记录可审计的适用性关联，实质内容变化则重测受影响项，不能把旧source引用当当前已发布身份。已经具备有效CredentialRef的直接API跳过浏览器认证；没有目录接口可按模型专项创建有来源的手工目录项。对外提供时另用start-bridge的gateway-ingress candidate预览取得listenerRef，publish-client冻结该配置/路由，再执行同一启动预览或已有listenerRef的新启动预览；只从实际成功回执取得baseUrls供隔离客户端配置验证。所需source进程独立使用source-process启动，不以入站监听代替它。S01/S04的draft保存接口和S03的来源动作分别交接，纯CLI测试必须实际取得两个不同实体的引用，不能预置configurationRef跳过首接步骤。
+正常顺序：discover或手工API输入→bind-source草稿→必要时auth-start→auth-status确认身份→取得静态/显式目录→model.manage draft（领域save-draft）→用返回的ModelConfigurationRevision引用作为ModelProbeRequest.configurationRef执行test→update-source发布来源→核对/更新引用该发布来源的模型草稿及证据→模型publish→绑定ChipDeck角色或publish-client。来源bindingRef、目录项ref和configurationRef是不同类型，不能互代；模型草稿的provider允许引用已认证且获探测授权的source draft，仅供明确test，普通生成仍拒绝。来源发布后必须核对实际endpoint/账号/adapter/执行配置与探测时一致；只是publication/revision变化时可由原证据owner记录可审计的适用性关联，实质内容变化则重测受影响项，不能把旧source引用当当前已发布身份。已经具备有效CredentialRef的直接API跳过浏览器认证；没有目录接口可按模型专项创建有来源的手工目录项。对外提供时另用start-bridge的gateway-ingress candidate预览取得listenerRef，publish-client冻结该配置/路由，再执行同一启动预览或已有listenerRef的新启动预览；只从实际成功回执取得baseUrls供隔离客户端配置验证。所需source进程独立使用source-process启动，不以入站监听代替它。S01/S04的draft保存接口和S03的来源动作分别交接，纯CLI测试必须实际取得两个不同实体的引用，不能预置configurationRef跳过首接步骤。
 
 ## 4. 认证、刷新与账号变化
 
@@ -214,7 +214,7 @@ S02的Host凭据服务按真实credential identity串行刷新，跨binding引�
 
 刷新以原credential版本CAS发布新secretVersion；成功只唤醒尚未派发且当前授权有效的排队请求，不补发已dispatch请求。invalid_grant/明确撤销进入auth-required并阻新准入；429/网络失败保留原凭据状态及有界冷却，不能错误注销账号。换principal/组织/scope需新binding计划，旧请求身份和费用不改写。
 
-disable-source立即阻新准入，并按既有规则取消或排空在途；本地解绑与供应商logout/revoke分开预览。注销外部全局客户端可能影响用户其他软件，未纳入范围时只解绑芯舟引用。活跃/unknown请求引用的恢复信息与凭据版本元数据保留，秘密清理依S02和RetentionPin，不删账本后声称已退出。
+disable-source立即阻新准入，并按既有规则取消或排空在途；本地解绑与供应商logout/revoke分开预览。注销外部全局客户端可能影响用户其他软件，未纳入范围时只解绑ChipDeck引用。活跃/unknown请求引用的恢复信息与凭据版本元数据保留，秘密清理依S02和RetentionPin，不删账本后声称已退出。
 
 ## 5. 公开模型目录与路由发布
 
@@ -264,7 +264,7 @@ publicModelId是本产品稳定ASCII路由标识，例如`cd_codex_work`，只�
 | POST /v1beta/models/{id}:generateContent | GenerateContent请求与非流Candidate结果 | 单candidate，公开ID来自路径；不猜另一个模型字段覆盖路径 |
 | POST /v1beta/models/{id}:streamGenerateContent?alt=sse | 相同请求的SSE流 | 只接受已登记query；不接受URL中的key，客户端须能使用受控header认证 |
 
-Chat/Responses采用Bearer client key；Messages与Gemini可分别通过其已验证客户端支持的x-api-key/x-goog-api-key或明确支持的Bearer承载同类受控client key。一个请求出现多个认证位置、不同值或未知credential scheme时拒绝；这些key是芯舟client身份，绝不作为上游密钥透传。原生客户端仅支持URL key时先标兼容受阻，不能把秘密写进日志可见URL。
+Chat/Responses采用Bearer client key；Messages与Gemini可分别通过其已验证客户端支持的x-api-key/x-goog-api-key或明确支持的Bearer承载同类受控client key。一个请求出现多个认证位置、不同值或未知credential scheme时拒绝；这些key是ChipDeckclient身份，绝不作为上游密钥透传。原生客户端仅支持URL key时先标兼容受阻，不能把秘密写进日志可见URL。
 
 | ingress→source | 可交付的正常路径 | 必须逐项验证/拒绝的差异 |
 |---|---|---|
@@ -284,9 +284,9 @@ HTTP正文上限不扩大CLI/IPC的1MiB控制外壳：先验证client/route读�
 
 ## 7. 工具执行者与runtime跨HTTP续接
 
-每条route固定toolExecutor；请求中的工具集合只限定可用Schema，不能改变执行者或取得Host权限。api-proxy面向普通外部客户端默认external-client：网关验证并返回完整工具候选，客户端执行后发其真实结果；芯舟不为它再执行一次ToolBroker。芯舟内部runtime使用platform：完整调用进入原ToolBroker，结果只回原source call，不同时输出给外部caller要求再执行。
+每条route固定toolExecutor；请求中的工具集合只限定可用Schema，不能改变执行者或取得Host权限。api-proxy面向普通外部客户端默认external-client：网关验证并返回完整工具候选，客户端执行后发其真实结果；ChipDeck不为它再执行一次ToolBroker。ChipDeck内部runtime使用platform：完整调用进入原ToolBroker，结果只回原source call，不同时输出给外部caller要求再执行。
 
-外部客户端提交的tool-result是未受信任的客户端数据，不能作为芯舟已执行文件写入/设备操作的证据。stateless-api按当前请求完整历史校验协议配对，不据此创建平台工具Operation或假历史session。该模式可支持普通客户端自行维护多轮历史；每次HTTP生成沿§8独立准入，不承诺跨HTTP保持外部Agent进程上下文。
+外部客户端提交的tool-result是未受信任的客户端数据，不能作为ChipDeck已执行文件写入/设备操作的证据。stateless-api按当前请求完整历史校验协议配对，不据此创建平台工具Operation或假历史session。该模式可支持普通客户端自行维护多轮历史；每次HTTP生成沿§8独立准入，不承诺跨HTTP保持外部Agent进程上下文。
 
 runtime的toolControl=permission-only只能回答“允许原CLI执行/拒绝”，不能将允许答复当ToolBroker已完成结果。platform模式要求delegated-call-result：禁用内建执行与隐式MCP/skills，仅注册实际调用本平台的工具handler，验证同call完整输入/实际结果。Claude工具allow规则可能绕过canUseTool，故仅装该回调不合格；Gemini ACP许可同样不能冒充结果接力。
 
@@ -445,7 +445,7 @@ client认证、Origin/Host验证、管理隔离和路由环按[模型§10.5](202
 | 添加来源 | 选择有限发现结果或手工API；预览执行语义/来源范围/将读配置 | candidate过期可重新发现，已有草稿保留 |
 | 绑定/认证 | 受控凭据输入或官方登录；明确使用外部登录引用还是隔离登录 | 原flow查询/取消/重新预览；不丢掉已核对配置 |
 | 选择模型与测试 | 静态/已授权目录→model.manage draft保存引用source草稿的模型配置→取得configurationRef→按无秘密fixture/阶段/预算test | 分阶段证据与auth/协议/额度错误，未测试项仍未验证；source binding不能冒充configurationRef |
-| 发布供芯舟使用 | update-source显式published→模型配置publish→角色/项目绑定；显示实际参数/来源 | CAS冲突保留草稿；在途旧请求保持原绑定 |
+| 发布供ChipDeck使用 | update-source显式published→模型配置publish→角色/项目绑定；显示实际参数/来源 | CAS冲突保留草稿；在途旧请求保持原绑定 |
 | 提供给一个客户端 | 预览gateway-ingress候选取得listenerRef→选择允许路由/协议/范围与client凭据→publish-client→执行start-bridge的gateway-ingress计划 | 配置已发布、监听已运行、客户端已加载分栏；实际baseUrls只取启动回执，端口冲突不自动换端口 |
 | 预览客户端接入 | 精确目标文件/profile/env覆盖来源；隔离写入与实际CLI加载验证 | 显示不兼容字段、优先级覆盖、缺恢复材料；原配置不改 |
 | 切换与回退 | 明确生产计划执行→实际短请求→恢复演练 | 原Migration/Cutover operation查询/恢复，冲突保持双方证据 |
