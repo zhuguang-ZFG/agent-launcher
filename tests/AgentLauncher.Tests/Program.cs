@@ -634,5 +634,6 @@ AgentLauncher.Tests.AgentDiscoveryChecks.Run(Test,temp);
 AgentLauncher.Tests.ReviewPolicyChecks.Run(Test,temp);
 ReviewChecks.Run(Test,temp);
 AgentLauncher.Tests.PoolPrototypeChecks.Run(Test,temp);
+AgentLauncher.Tests.WorkbenchPracticalChecks.Run(Test,temp);
 Console.WriteLine($"RESULT {passed.Count} passed, {failures.Count} failed. Artifacts: {temp}");
 Store.Save(Path.Combine(temp,"results.json"),new{passed,failures});return failures.Count==0?0:1;
