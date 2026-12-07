@@ -652,6 +652,10 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 
 **分支前置/并行说明:** 与E18并行；共同system-integration schema/service先指定owner并冻结，本包可先交付Linux executor与独立frontend。离线WSL2/Linux构建不依板卡；实际SSH凭据/发送依S02，受管下载/安装与发行依S12对应能力；真实target部署另需E10的DUT/lease（不需要E11 MCU烧录），不等待无关模型账号。
 
+**Linux单板目标子范围:** 树莓派/Raspberry Pi、香橙派/Orange Pi沿本包既有SSH connector接入，分别选择有授权的精确板型/修订与系统实例验证，不承诺两个品牌全型号可用。目标连接不要求先完成Yocto/Buildroot构建或把现装发行版伪装成其SystemGraph；复用本包身份/传输/原操作查询取消和E10实际DUT/lease子接口，最小前置为F13/E01/E02/E03及所需S02/E10接口。D分支可与B/C构建前端独立推进，不因缺构建镜像而阻止已安装Linux目标的有界检查/应用部署；整包仍需原Yocto与Buildroot实际构建证据。Linux helper只按已验证CPU/用户态ABI/运行时组合发布；Linux ARM64产品宿主适配与该helper、目标接入分开，均不冒充Windows HostAuthority的替代实现。
+
+本包现有ssh-deployment/target-identity用例增加板型/SoC、ISA位宽、用户态ABI/libc、OS镜像/内核/DTB/boot、SSH key及helper版本矩阵；至少各留一个树莓派与香橙派真实实例，具体型号由可用设备确定并冻结，不猜设备地址或凭据。先验只读身份→文件传输→受管进程/日志/status/cancel→明确批准的应用部署与失败恢复。测试64位SoC配32位用户态、错误ABI/缺helper、同IP换板/重启/换key/ACK丢失；不能用模拟器或另品牌结果代替。GPIO/UART/I²C/SPI/整盘镜像写入/调试按对应E10/E13/E20能力和实际授权另验，SSH通过不解锁这些动作。
+
 **必读:** 系统集成§2–4/§6–8/§10–12；公共Journal/权限/设备/恢复；数据HostAuthority/容量；S02凭据/Egress与S12来源/安装契约。Yocto/Buildroot固定官方文档和本机帮助是argv来源，禁止凭记忆拼BitBake/make/SSH参数。
 
 **拟改文件:** `packages/embedded-tools/src/system/frontends/{yocto,buildroot}.ts`、`system/linux/{artifacts,sbom,dependency-plan}.ts`、`system/deployment/{service,plan,recovery}.ts`；`packages/workspace-service/src/executors/{profiles,client,transfer}.ts`；`src/AgentLauncher.Host/Executors/{WslExecutor,LinuxExecutorBridge}.cs`；`packages/linux-executor/src/{main,protocol,runs,processes,storage}.ts`；`packages/embedded-tools/src/connectors/{ssh,target-identity}.ts`；`apps/desktop/src/features/system/{ExecutorPanel,LinuxBuildPanel,DeploymentPreview}.tsx`；`tests/platform/system/{executor,yocto,buildroot,ssh-deployment}.test.ts`。Linux helper仅代理父Host执行/回执，复用协议schema，不能新建业务授权/根额度权威。
@@ -682,6 +686,8 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 ## E20：系统级bring-up、运行诊断与多目标验证
 
 **网络目标联调：** 消费已交接E10的DeviceService/网络资源流，实现选定板卡固件或Linux适配器的Wi-Fi station/AP配置/状态与凭据引用；主机无线网卡、传输连接和板端当前boot/固件身份分别验证。具体支持协议/认证方式登记矩阵；同IP换板、重启/掉网、配置回执丢失和主机切网不能触发自动重发目标配置。沿AP29.12/.13与AP06.03记录真实板端实例，不把主机联网成功当目标成功。
+
+现装树莓派/香橙派Linux应用验证消费E19的application-artifact部署与SystemValidationRequest.provenance分支，冻结原部署计划、来源/兼容证据、应用清单及目标runtime快照；不要求伪造源码系统图或BuildSet。该分支只释放实际应用/连接能力证据，不关闭本包Yocto/Buildroot真实整机启动实例。source-built-system分支仍完整核对原图、BuildSet与工程来源。
 
 **dependsOn:** F13、E18、E19。
 

@@ -20,6 +20,16 @@
 
 OTA、安全启动、量产、密钥熔丝不因支持Linux/RTOS自动成为已实现能力。镜像/包部署、备份、当前启动验证和可恢复路径属于本规范；每种部署方法明确支持范围。需要签名/OTA时只调用已单独核验的产品能力，未具备则显示受阻，不静默使用危险替代命令。
 
+### 1.1 Linux单板机：目标、构建执行器与产品宿主
+
+树莓派（Raspberry Pi）和香橙派（Orange Pi）作为Linux目标板纳入E19连接/部署与E20运行验证范围；名称代表板卡系列，不是架构或整系列兼容保证。当前交付路线是Windows x64运行ChipDeck，经受管SSH connector访问明确选定的目标。单板机也可在另有实际证据时作为Linux构建执行器，执行器支持不代表可在其上运行完整ChipDeck。直接在板上运行ChipDeck桌面/后台服务属于后续独立Linux ARM64产品宿主适配，需重验运行闭包、进程/资源保护、桌面与安装；当前未实现、不作为Windows首发前置，不承诺ARM32产品宿主。
+
+支持矩阵逐组合冻结板卡型号/修订、SoC与CPU ISA、实际内核架构、用户态位宽/ABI/libc、系统镜像来源/版本/摘要、kernel/DTB与boot身份、SSH及helper/工具版本、权限和操作证据。64位SoC运行32位用户态时不能按SoC名称选择ARM64 helper；CPU架构、用户态ABI和实际可执行文件加载能力分别核验，缺兼容helper时拒绝相应托管执行，不自动安装或提权。身份未知只阻需要该身份的动作，已有授权的有界只读观察可保留明确unknown。
+
+已安装Raspberry Pi OS、Ubuntu、Debian或厂商镜像的目标可先交付SSH身份核对、受控文件传输、限时/限量进程执行及status/cancel、日志和应用部署；不要求先生成Yocto/Buildroot镜像，也不把这些发行版冒充SystemFamily=yocto/buildroot。connector绑定原DeviceService目标身份与当前OS/runtime观察快照，独立于源构建SystemGraph/BuildSet；其操作继续由原Host/Journal/权限和claim协调，未有可靠进程树收尾能力时相应执行保持受阻。Yocto/Buildroot源码构建与完整镜像验收仍按各自原责任执行。
+
+GPIO、UART、I²C、SPI、板端Wi-Fi配置、镜像写入及Debug按具体板卡/内核/驱动/adapter和操作分别声明能力；需固定实际引脚映射、电平、接线、设备节点权限、复用功能和DUT/资源claim。SSH连通不证明外设可用，Linux设备节点存在不证明电气连接或安全读写；不沿用别型号的pin号，不自动改overlay、载入驱动、开总线或写板。
+
 ## 2. 官方依据与版本基线
 
 2026-12-05先用Context7核对RT-Thread、Zephyr与Yocto官方文档，再读取固定源码/版本页；本轮仅研究，不运行上游代码。以下版本是适配器起始参考，实施时须登记实际安装/目标版本并实测，不能将文档可读当运行通过。
@@ -125,7 +135,11 @@ interface SystemDiagnosisRequest {
   targetRef: ImmutableReference; evidenceRefs: ImmutableReference[];
 }
 interface SystemValidationRequest {
-  graphRef: ImmutableReference; buildSetRef: ImmutableReference;
+  provenance:
+    | { kind: "source-built-system"; graphRef: ImmutableReference; buildSetRef: ImmutableReference }
+    | { kind: "application-artifact"; deploymentPlanRef: ImmutableReference;
+        sourceEvidenceRef: ImmutableReference; compatibilityEvidenceRef: ImmutableReference;
+        artifactManifestRef: ImmutableReference; targetRuntimeSnapshotRef: ImmutableReference };
   targetBindings: { connectorRef: ImmutableReference;
     targetIdentityRef: ImmutableReference; deploymentRef?: ImmutableReference }[];
   ruleRefs: ImmutableReference[]; stimulusRefs: ImmutableReference[];
@@ -322,7 +336,10 @@ SBOM与license结果包含生成器/版本/输入、组件来源/许可证表达
 
 ```typescript
 interface DeploymentRequest {
-  graphRef: ImmutableReference; buildSetRef: ImmutableReference;
+  provenance:
+    | { kind: "source-built-system"; graphRef: ImmutableReference; buildSetRef: ImmutableReference }
+    | { kind: "application-artifact"; sourceEvidenceRef: ImmutableReference;
+        compatibilityEvidenceRef: ImmutableReference; artifactManifestRef: ImmutableReference };
   artifactRefs: ImmutableReference[]; connectorRef: ImmutableReference;
   targetIdentityRef: ImmutableReference; methodId: string;
 }
@@ -338,19 +355,23 @@ interface SystemDeploymentPlan extends DeploymentRequest {
 }
 ```
 
+provenance为严格判别联合：source-built-system继续核对原图/BuildSet/子BuildPlan及输入来源；application-artifact仅允许已验证的应用包/文件集服务更新，冻结ArtifactStore清单、来源与目标ABI/runtime适用证据，不要求目标发行版重建成Yocto/Buildroot。该分支不授权完整镜像/分区写入，不凭相同文件名或SSH成功认定兼容；缺来源或兼容证据则部署拒绝。外部包导入、依赖安装及许可验证仍由原来源/依赖服务完成，不能用此分支绕过Egress或直接执行用户任意脚本。E19发布新精确schema，E20/命令消费者按原公共§23协商，不改旧strict schema或历史计划字节。
+
 部署方法至少区分MCU已有flash计划、Linux包/文件集服务更新、完整镜像/分区写入。真实target连接/部署复用E10的DUT身份/代际/DeviceLease；Linux分支无需依赖E11的MCU烧录，但不能自己新建SSH设备锁。每种都预览实际目标存储/路径/分区大小、被替换数据、停服务/重启、凭据/地址变化、备份与恢复前提；目标端root/块设备不是用户自由字符串，需由已验证身份与允许范围解析，拒绝指向开发主机盘或未指定挂载。
 
 传输按内容hash、分块水位和远端校验恢复；只有封存完整staging才进入切换，传输重试不能自动重做写分区/重启。派发前持久子OperationId与副作用意图，复用现有Journal。发布/重启后断线不能判定成功或失败后重发；重新连接核对目标身份、bootId、实际固件/内核/rootfs/服务版本及原操作回执。
 
 SSH host key变化默认IdentityMismatch，不用自动接受新key“修复连接”；合法重装须预先声明或由明确重新绑定流程核对。IP相同、hostname相同、SSH可登录或日志出现旧PASS均不足以证明目标/本次镜像。跨重启DUT generation与connector的boot身份建立明确映射，旧诊断/租约不能继续写新目标。
 
+单板机实例正例至少逐系列选择一块实际可用板，记录上述精确支持组合与逐操作证据；缺某系列设备则该实例未执行，不能用另一系列或fixture关闭。正例从Windows工作台核对SSH身份、传输并校验文件、执行有界任务、读取本次日志、取消并证明原进程树排空，再用application-artifact计划部署兼容应用；不运行Yocto/Buildroot也能完成这条目标连接链。反例覆盖同IP换板/host key变化、ARM64 SoC配ARM32用户态、错误ABI或helper缺失、kernel/DTB变化使外设证据过期、无systemd/root权限、断线丢回执与取消未知；拒绝错架构执行和旧租约写入，未知保留原操作查询，不重发部署。外设与整机镜像/启动验证另留实际证据，不能由本例顺带计通过。
+
 恢复按该方法实证能力执行：包/文件集有原摘要与备份时条件恢复；A/B镜像仅在目标实际支持并验证时提供rollback；原地块写未知或断电可能需外部rescue。`rescue-required/not-recoverable`必须在批准前显示，不能承诺自动回滚；受控自动部署只允许其既定恢复策略可执行，缺所需救援路径时阻止该模式但可继续构建/导出。不得擦除用户数据分区或自动操作secure boot/熔丝/OTA服务。
 
 ## 9. Bring-up、系统验证与运行诊断
 
-SystemValidationPlan冻结graph/build/deployment/目标组合、规则/工具版本、boot与service就绪门槛、时限、允许刺激、采样窗口、证据种类和cleanup策略。多目标验证使用已有lease-set，目标间协议/电源/reset域来自明确拓扑；不因“系统测试”取得所有板卡权限。
+SystemValidationPlan冻结实际适用的graph/build/deployment/目标组合、规则/工具版本、boot与service就绪门槛、时限、允许刺激、采样窗口、证据种类和cleanup策略。application-artifact分支引用原部署计划中的来源/兼容证据、应用Artifact清单及目标OS/runtime快照，不伪填SystemGraph或BuildSet；其结论仅覆盖该应用和已执行目标能力，不能关闭源构建整机镜像验收。多目标验证使用已有lease-set，目标间协议/电源/reset域来自明确拓扑；不因“系统测试”取得所有板卡权限。
 
-验证先核对图、BuildSet、子BuildPlan、部署产物和每项EngineeringEvidenceSubject的工程/worktree及实际源码来源连续，不能用另一工作树相同target/revision的产物补足缺项。已封存版本的运行结果可以留证，但判定当前工程验收仍调用原checkEngineeringEvidence；当前源码已变则旧subject为stale，不能因为当前boot刚产生就复活旧源码的通过状态。
+source-built-system验证先核对图、BuildSet、子BuildPlan、部署产物和每项EngineeringEvidenceSubject的工程/worktree及实际源码来源连续；application-artifact按其封存来源、实际产物和适用目标快照核对。两者都不能用另一工作树相同target/revision的产物补足缺项。已封存版本的运行结果可以留证，但判定当前工程验收仍调用原checkEngineeringEvidence；当前源码已变则旧subject为stale，不能因为当前boot刚产生就复活旧源码的通过状态。
 
 运行状态与公共OperationReceipt分开：领域阶段为`preflight/staging/deploying/boot-wait/runtime-validation/cleanup/completed`；失败事实包含`blocked/failed/partial/needs-recovery`并附当前公共回执。超时、cancel、断连仍按原操作/claim核对，不能新增自造“已取消所以设备已停止”的状态。
 

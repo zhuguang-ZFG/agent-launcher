@@ -4,6 +4,8 @@
 
 ## 当前批次与下一步（唯一状态入口）
 
+- Linux单板与开源归属spec（2026-12-07）：树莓派/香橙派作为E19/E20目标接入，Windows x64首发；Linux ARM64产品宿主后续另验，不承诺ARM32宿主。现装发行版应用部署/验证沿application-artifact严格来源分支，精确板型/OS/ABI/操作矩阵归AP29.11；发行专项§2.1/S16/AP20.01补第三方来源、版权/许可证/NOTICE/修改与再分发材料及离线入口要求。静态文档与99/99测试通过；不代表板卡兼容或全量许可审计通过。独立复核及原文快照见artifacts/spec-linux-sbc-20261207。前轮review三项（F06退役隐含环、Host性能BuildPlan、浏览器Egress控制边界）继续开放，需优先修订后再宣称相关阶段可执行；本轮未切配置/运行包。
+
 - 旧启动器退场提交与桌面壳改选 Tauri（2026-12-07）：启动器次要功能退场第三批（对比组、广播、快速队列及多窗格并发入口前置清理）经完整门禁 `scripts/test.ps1` 退出0（native 277、repair 37、stop-api 14、cutover 1、9套件集成0失败、UI与原型检查通过；日志 `artifacts/gate-c5.log`）提交 `51a905c`；旧任务书保留冻结的 QuickLaunch 来源可读，Worker 资源池助手非正常退出改为拒绝准备。用户同日选定桌面壳 Tauri 2 + React/TypeScript（总spec§2.3 决定段；两壳产品基准未执行，按未验证记录），旧 WPF 冻结为维护态、不再做视觉重建。下一步：并行执行旧端多 Agent 并行入口退场与单一 ChipDeck Agent 目录收敛的 Core/Windows/测试部分，再适配 App UI，随后新壳脚手架；推送/CI 按授权在阶段验证后执行，生产配置与选中包不切换。
 
 - spec续接（2026-12-07）：已修订上一轮R1–R5五项设计阻断，详见REVIEW续接记录及artifacts/spec-closure-20261207-175148。F07/E02与F13/S16分期解环、静态图/Host性能无硬件身份分支、MCP认证用途及两阶段binding已同步；独立审查指出的首次metadata字段死锁已修。文档检查退出0、范围/依赖99/99，属于设计静态验证，不关闭产品AP或OCR质量验收。当前改动尚待提交/CI；下一步先完成本阶段精确文档提交及CI，再沿现有F06交接推进，不重复已交付authority/apply/bootstrap实现。原工作树退场改动保留，生产配置与选中包未切换。
