@@ -175,10 +175,10 @@ public partial class MainWindow
         var dialog = CreateSlotNameDialog(config.Draft.Slots.Single(s => s.Id == id));
         dialog.ApplyAsync = async form =>
         {
-            var original = config.Draft.Copy(); var manuallyEdited = config.ManuallyEdited; var originalPresetEdits = presetEditedSlots.ToHashSet();
+            var original = config.Draft.Copy(); var manuallyEdited = config.ManuallyEdited;
             if (!ApplySlotName(id, form.Values["name"], revision)) throw new InvalidOperationException(ErrorText.Text.Length > 0 ? ErrorText.Text : "当前配置不可编辑。");
             revision = config.Draft.Revision;
-            await SaveFormConfigurationAsync(() => { RestoreDraftAfterFailedForm(original, manuallyEdited, originalPresetEdits); revision = config.Draft.Revision; });
+            await SaveFormConfigurationAsync(() => { RestoreDraftAfterFailedForm(original, manuallyEdited); revision = config.Draft.Revision; });
             return true;
         };
         dialog.ShowDialog();

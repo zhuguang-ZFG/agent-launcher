@@ -54,7 +54,7 @@ public partial class MainWindow
         Add("recovery", "恢复与诊断", "核对任务备份、等待项和未知尝试", () => TaskRecoveryClick(this, new()), () => !busy);
         Add("settings", "设置", "主题、文字大小、Terminal 与通知", () => SettingsClick(this, new()), () => !busy);
         Add("resources", "资源设置", "准入模式、并发资源与单项上限", () => ResourceClick(this, new()), () => !busy);
-        Add("combinations", "组合与批量设置", "恢复组合、保存模板、规模预设和 Agent 筛选", () => JumpTo(ConfigurationToolsExpander));
+        Add("combinations", "组合与批量设置", "恢复组合、保存模板和 Agent 筛选", () => JumpTo(ConfigurationToolsExpander));
         Add("add-agent", "添加 Agent", "添加后直接编辑新项；勾选后加入本次启动", AddAgentSlot, () => CanAddSlot);
         actions.Add(new("installed-agents", "补齐本机 Agent", "扫描已安装 CLI，按任务使用频率填入空白槽位；不覆盖已有配置", AddInstalledAgentsAsync, () => CanFillInstalledAgents));
         if (selectedSlotId is { } selected && config.Draft.Slots.FirstOrDefault(s => s.Id == selected) is { } current)

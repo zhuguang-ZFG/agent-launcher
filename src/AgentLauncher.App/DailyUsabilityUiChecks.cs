@@ -1,6 +1,7 @@
 #if INTEGRATION_TESTS
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
@@ -47,7 +48,9 @@ public partial class MainWindow
             config.EmbeddedTerminal=true;RenderLaunchPreview([slot]);
             check("UX17 embedded preview exposes tabs and hides split layout",PreviewHeading.Text=="标签预览"&&PaneCount.Text=="1 个标签"&&ExternalLayoutOptions.Visibility==Visibility.Collapsed);
             config.EmbeddedTerminal=false;RenderLaunchPreview([slot]);
-            check("UX17 external preview exposes actual split layout",PreviewHeading.Text=="分屏预览"&&ExternalLayoutOptions.Visibility==Visibility.Visible&&PreviewHostLabel.Text=="Windows Terminal");
+            check("UX17 external preview shows one split pane for the first active slot",PreviewHeading.Text=="分屏预览"&&ExternalLayoutOptions.Visibility==Visibility.Visible&&PreviewHostLabel.Text=="Windows Terminal"&&PaneCount.Text=="1 个实际窗格"&&Preview.Children.Count==1&&Preview.Children[0] is Border);
+            RenderLaunchPreview([]);
+            check("UX17 external preview empty state explains nothing will launch",PaneCount.Text=="0 个实际窗格"&&Preview.Children.Count==1&&Preview.Children[0] is TextBlock);
             var explicitNode=new AgentProfile{Executable="C:\\tools\\node.exe",Arguments=["C:\\tools\\agent.mjs","--old"]};
             check("F17 presets preserve the explicit Node entry and replace CLI flags",PresetArguments(explicitNode,["exec","--new"]).SequenceEqual(new[]{"C:\\tools\\agent.mjs","exec","--new"}));
             var form=new FormWindow(this,"live arguments",[("args","参数","",false)],"",argumentLists:new(){["args"]=explicitNode.Arguments});

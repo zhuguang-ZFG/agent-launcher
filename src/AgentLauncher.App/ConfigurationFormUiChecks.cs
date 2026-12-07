@@ -14,7 +14,6 @@ public partial class MainWindow
     {
         await saveTask;
         var original=config;var wasPolling=timer.IsEnabled;var wasPumping=taskTimer.IsEnabled;
-        Guid? fixtureSlotId=null;
         timer.Stop();taskTimer.Stop();
         try
         {
@@ -42,9 +41,7 @@ public partial class MainWindow
                 check("UX17 "+label+" cancelled draft is absent after global save retry",unchanged(Store.Read<Configuration>(configPath)!));
             }
             var slotId=config.Draft.Slots[0].Id;
-            fixtureSlotId=slotId;presetSlotDefaults[slotId]=config.Draft.Slots[0].Copy();
             await ExerciseForm("rename",()=>RenameSlot(slotId),form=>form.SetValue("name","取消的名称"),value=>value.Draft.Slots[0].CustomName=="原名称");
-            check("UX17 failed slot edit restores scale preset edit tracking",!presetEditedSlots.Contains(slotId));
             var originalTheme=config.Theme;
             var originalTerminalTheme=config.TerminalTheme;
             await ExerciseForm("settings",()=>SettingsClick(this,new RoutedEventArgs()),form=>{form.SetValue("theme",originalTheme=="dark"?"light":"dark");form.SetValue("terminalTheme","light");},value=>value.Theme==originalTheme&&value.TerminalTheme==originalTerminalTheme);
@@ -68,7 +65,6 @@ public partial class MainWindow
         }
         finally
         {
-            if(fixtureSlotId is {} slotId){presetSlotDefaults.Remove(slotId);presetEditedSlots.Remove(slotId);}
             config=original;await SaveFormConfigurationAsync();ApplyTheme();Render();
             if(wasPolling)timer.Start();if(wasPumping)taskTimer.Start();
         }

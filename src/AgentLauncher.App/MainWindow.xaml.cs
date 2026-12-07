@@ -200,7 +200,7 @@ public partial class MainWindow : Window
         var before=config.Draft;var changedRunning=false;
         try{config.Edit(next=>{change(next);changedRunning=RunningProjectIdentityChanged(before,next);if(changedRunning)throw new InvalidOperationException();});}
         catch(InvalidOperationException)when(changedRunning){ErrorText.Text="项目正在运行，请先结束当前任务，或另加项目；运行配置未更改。";Render();return false;}
-        TrackMultipaneSlotEdits(before,config.Draft);validationError="";ErrorText.Text="";QueueSave();
+        validationError="";ErrorText.Text="";QueueSave();
         // Keeps the rail selection on the edited slot: Render falls back to the first item only for a wholesale draft replacement (template/backup/reload).
         draftEditedByApp=true;Render();
         if(focusName is {Length:>0}&&FindLogical(SlotList).Concat(FindLogical(RailSlots)).Concat(FindLogical(AgentChipPanel)).FirstOrDefault(el=>AutomationProperties.GetName(el)==focusName) is IInputElement target)Keyboard.Focus(target);
@@ -224,9 +224,9 @@ public partial class MainWindow : Window
             throw;
         }
     }
-    private void RestoreDraftAfterFailedForm(Draft original,bool manuallyEdited,HashSet<Guid> originalPresetEdits)
+    private void RestoreDraftAfterFailedForm(Draft original,bool manuallyEdited)
     {
-        var restored=original.Copy();restored.Revision=checked(config.Draft.Revision+1);config.Draft=restored;config.ManuallyEdited=manuallyEdited;presetEditedSlots.Clear();presetEditedSlots.UnionWith(originalPresetEdits);Render();
+        var restored=original.Copy();restored.Revision=checked(config.Draft.Revision+1);config.Draft=restored;config.ManuallyEdited=manuallyEdited;Render();
     }
     private void QueueSave()
     {
@@ -314,8 +314,8 @@ public partial class MainWindow : Window
             for(var i=0;i<slots.Count;i++)AddRailSlot(slots[i],i+1);
             AddButton.IsEnabled=CanAddSlot;InstalledAgentsButton.IsEnabled=CanFillInstalledAgents;
             var active=config.Draft.Slots.Where(s=>s.Enabled).ToArray();
-            RenderMultipanePreview(active);Layout.IsEnabled=active.Length==2;
-            PaneCount.Text=$"{active.Length} 个窗格";ArrangePanels();
+            RenderLaunchPreview(active);Layout.IsEnabled=active.Length==2;
+            ArrangePanels();
             UpdateStartPageQuickBar();
             RenderAgentChips();
             UpdateLaunch();
@@ -502,8 +502,6 @@ public partial class MainWindow : Window
             AutomationProperties.SetName(button,$"第 {position} 项更多操作");
             var items=new List<(MenuItem Item,Func<bool> Enabled)>();
             Menu("上移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>0)(d.Slots[i-1],d.Slots[i])=(d.Slots[i],d.Slots[i-1]);}),()=>position>1);Menu("下移",()=>Owner.Edit(d=>{var i=d.Slots.FindIndex(s=>s.Id==slot.Id);if(i>=0&&i<d.Slots.Count-1)(d.Slots[i+1],d.Slots[i])=(d.Slots[i],d.Slots[i+1]);}),()=>position<Owner.config.Draft.Slots.Count);Menu("移除",()=>{var owner=Owner;var index=owner.config.Draft.Slots.FindIndex(s=>s.Id==slot.Id);if(index<0)return;var removed=owner.config.Draft.Slots[index];if(!owner.Edit(d=>d.Slots.RemoveAll(s=>s.Id==removed.Id)))return;owner.ProgressText.Text="已移除配置，不影响现有会话。";owner.SessionExpander.IsExpanded=true;owner.RememberRemoval(removed,index);},()=>Owner.config.Draft.Slots.Count>1);
-            Menu("将此项 Agent 应用到后续窗格",()=>Owner.ApplyAgentToSlots(slot.Id,false),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId,Owner.config.CustomAgents)&&position<Owner.config.Draft.Slots.Count);
-            Menu("将此项 Agent 应用到全部窗格",()=>Owner.ApplyAgentToSlots(slot.Id,true),()=>!IsRemoteSlot(slot)&&Agents.IsSupported(slot.AgentId,Owner.config.CustomAgents)&&Owner.config.Draft.Slots.Count>1);
             menu.Items.Add(new Separator());
             Menu("复制此项配置",()=>Owner.DuplicateSlot(slot.Id),()=>!IsRemoteSlot(slot)&&Owner.CanAddSlot&&Owner.CanEditSlot(slot.Id));
             Menu("重命名…",()=>Owner.RenameSlot(slot.Id),()=>Owner.CanEditSlot(slot.Id));
@@ -1094,8 +1092,8 @@ public partial class MainWindow : Window
             dialog.SetActionEnabled("套用预设…",false);
             dialog.Loaded+=(_,_)=>probeTask=ProbeAsync(dialog);
             dialog.Closed+=(_,_)=>probeCancellation.Cancel();
-            dialog.ApplyAsync=async form=>{if(revision!=config.Draft.Revision)throw new IOException("配置已改变，请核对新配置后重试；当前输入保留。");var original=config.Draft.Copy();var manuallyEdited=config.ManuallyEdited;var originalPresetEdits=presetEditedSlots.ToHashSet();if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==id);var updated=profile.Copy();updated.Executable=form.Values["exe"].Trim();updated.Arguments=form.ArgumentValues["args"];target.Profiles[target.AgentId]=updated;target.CustomName=string.IsNullOrWhiteSpace(form.Values["name"])?null:form.Values["name"].Trim();target.Directory=form.Values["cwd"].Trim();if(form.Values.GetValueOrDefault("inheritDirectory")=="true")target.RequiresDirectory=false;target.Note=form.Values["note"];
-            }))throw new IOException(ErrorText.Text.Length>0?ErrorText.Text:"配置当前不可保存。");revision=config.Draft.Revision;await SaveFormConfigurationAsync(()=>{RestoreDraftAfterFailedForm(original,manuallyEdited,originalPresetEdits);revision=config.Draft.Revision;});return true;};
+            dialog.ApplyAsync=async form=>{if(revision!=config.Draft.Revision)throw new IOException("配置已改变，请核对新配置后重试；当前输入保留。");var original=config.Draft.Copy();var manuallyEdited=config.ManuallyEdited;if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==id);var updated=profile.Copy();updated.Executable=form.Values["exe"].Trim();updated.Arguments=form.ArgumentValues["args"];target.Profiles[target.AgentId]=updated;target.CustomName=string.IsNullOrWhiteSpace(form.Values["name"])?null:form.Values["name"].Trim();target.Directory=form.Values["cwd"].Trim();if(form.Values.GetValueOrDefault("inheritDirectory")=="true")target.RequiresDirectory=false;target.Note=form.Values["note"];
+            }))throw new IOException(ErrorText.Text.Length>0?ErrorText.Text:"配置当前不可保存。");revision=config.Draft.Revision;await SaveFormConfigurationAsync(()=>{RestoreDraftAfterFailedForm(original,manuallyEdited);revision=config.Draft.Revision;});return true;};
             dialog.ShowDialog();
             await probeTask;
             async Task ProbeAsync(FormWindow form)
