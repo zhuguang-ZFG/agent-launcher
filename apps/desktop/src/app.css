@@ -1,0 +1,6 @@
+#root{display:contents}
+.command-list{display:flex;flex-direction:column;align-items:stretch;gap:2px;margin-top:8px;max-height:320px;overflow-y:auto}
+.command-list .text-button{text-align:left;padding:7px 10px;border-radius:var(--r-xs)}
+.command-list .text-button:hover{background:var(--hover)}
+#dialog-body input{width:100%;padding:8px 10px;border:1px solid var(--border-strong);border-radius:var(--r-sm);background:var(--bg);color:var(--ink-1);font:inherit}
+#dialog-body input:focus{outline:2px solid var(--focus);outline-offset:1px}

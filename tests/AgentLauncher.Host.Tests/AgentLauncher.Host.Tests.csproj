@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0-windows</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
+        <RollForward>Disable</RollForward>
+        <UseAppHost>false</UseAppHost>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../src/AgentLauncher.Host/AgentLauncher.Host.csproj" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(ChipDeckLegacyOutput)' != ''">
+        <Reference Include="AgentLauncher.Windows">
+            <HintPath>$(ChipDeckLegacyOutput)/AgentLauncher.Windows.dll</HintPath>
+            <Private>true</Private>
+        </Reference>
+        <Reference Include="AgentLauncher.Core">
+            <HintPath>$(ChipDeckLegacyOutput)/AgentLauncher.Core.dll</HintPath>
+            <Private>true</Private>
+        </Reference>
+    </ItemGroup>
+</Project>

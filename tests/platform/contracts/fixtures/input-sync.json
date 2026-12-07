@@ -1,0 +1,61 @@
+[
+  {
+    "id": "input-invalidated-event",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000082",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "kind": "input-invalidated",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "revision": 4,
+        "admissionEpoch": 3
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "input-invalidated-rejects-operation-id",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000082",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "kind": "input-invalidated",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "revision": 4,
+        "admissionEpoch": 3
+      },
+      "operationId": "00000000-0000-0000-0000-000000000004"
+    },
+    "valid": false
+  },
+  {
+    "id": "input-invalidated-rejects-attempt-id",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000082",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "kind": "input-invalidated",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "revision": 4,
+        "admissionEpoch": 3
+      },
+      "attemptId": "00000000-0000-0000-0000-000000000004"
+    },
+    "valid": false
+  }
+]

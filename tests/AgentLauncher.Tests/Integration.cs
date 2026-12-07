@@ -32,7 +32,7 @@ internal static class Integration
             throw new Exception("marker timeout: "+path);
         }
         async Task Test(string name,Func<Task> action){try{await action();Console.WriteLine("PASS "+name);evidence.Add(new{name,passed=true});}catch(Exception e){Console.WriteLine("FAIL "+name+": "+e.Message);evidence.Add(new{name,passed=false,error=e.ToString()});}}
-        LaunchItem Item(string name,string[] args,string kind="agent")=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),false,new(Environment.ProcessPath!,args,"exe"),kind=="git"?ResourcePolicy.GitBudget:ResourcePolicy.AgentBudget,kind,AgentId:kind=="git"?null:"codex");
+        LaunchItem Item(string name,string[] args,string kind="agent")=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),false,new(Environment.ProcessPath!,args,"exe"),kind=="git"?ResourcePolicy.GitBudget:ResourcePolicy.AgentBudget,kind,AgentId:kind=="git"?null:"chipdeck");
         async Task TerminalBatch()
         {
             var terminal=directBatch?"":Commands.Terminal("");
@@ -43,7 +43,7 @@ internal static class Integration
             try
             {
                 var batch=Guid.NewGuid();var pool=Guid.NewGuid();var release=Path.Combine(Store.Root,"terminal-6.release");
-                var items=Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(n=>Item("Terminal full-capacity fixture "+n,["--pane-ready",Path.Combine(Store.Root,$"terminal-6-{n}.json"),release]) with{BatchId=batch,Position=n,Shared=true,PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,PoolId=pool,AgentId="codex"}).ToArray();
+                var items=Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(n=>Item("Terminal full-capacity fixture "+n,["--pane-ready",Path.Combine(Store.Root,$"terminal-6-{n}.json"),release]) with{BatchId=batch,Position=n,Shared=true,PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,PoolId=pool,AgentId="chipdeck"}).ToArray();
                 using var monitor=Process.GetProcessById(Store.Read<int>(Store.FilePath("monitor-pid.json")));_ = monitor.Handle;
                 var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),items));Assert(reserve.Ok,reserve.Message);
                 int[] missing=[];var runners=new List<Process>();
@@ -240,7 +240,7 @@ time.sleep(2)
             var settings=new ResourceSettings{Mode="custom",JobMemoryLimit=1536*ResourcePolicy.MiB,PlanningBytes=ResourcePolicy.MinPlanningBytes,Pool=ResourcePolicy.PoolIndependent};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var python=(Environment.GetEnvironmentVariable("PATH")??"").Split(';').Select(dir=>Path.Combine(dir,"python.exe")).FirstOrDefault(File.Exists)??throw new Exception("python.exe not on PATH");
-            var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"alloc pressure fixture",cwd,PhysicalDirectory.Workspace(cwd),false,new CommandSpec(python,[script,ready,go,quiet,released,rehold,stats],"exe"),1536*ResourcePolicy.MiB) with{PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,AgentId="codex"};
+            var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"alloc pressure fixture",cwd,PhysicalDirectory.Workspace(cwd),false,new CommandSpec(python,[script,ready,go,quiet,released,rehold,stats],"exe"),1536*ResourcePolicy.MiB) with{PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,AgentId="chipdeck"};
             try
             {
             var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);
@@ -370,7 +370,7 @@ else:
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var python=(Environment.GetEnvironmentVariable("PATH")??"").Split(';').Select(dir=>Path.Combine(dir,"python.exe")).FirstOrDefault(File.Exists)??throw new Exception("python.exe not on PATH");
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
-            LaunchItem Make(string which,int position)=>new(Guid.NewGuid(),batch,position,"pool pressure "+which,cwd,PhysicalDirectory.Workspace(cwd),true,new CommandSpec(python,[script,which,which=="a"?readyA:readyB,go,quiet,released,rehold,stats,finish],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:settings.PlanningBytes,ResourceMode:settings.Mode,PoolId:poolId,AgentId:"codex");
+            LaunchItem Make(string which,int position)=>new(Guid.NewGuid(),batch,position,"pool pressure "+which,cwd,PhysicalDirectory.Workspace(cwd),true,new CommandSpec(python,[script,which,which=="a"?readyA:readyB,go,quiet,released,rehold,stats,finish],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:settings.PlanningBytes,ResourceMode:settings.Mode,PoolId:poolId,AgentId:"chipdeck");
             var a=Make("a",1);var b=Make("b",2);
             Receipt? ReceiptOf(LaunchItem item)=>Store.Read<Receipt>(Store.ReceiptPath(item.Id));
             string? aDetail=null,bDetail=null;
@@ -677,20 +677,6 @@ else:
             for(var i=0;i<30&&alive;i++){try{using var child=Process.GetProcessById(pid);alive=!child.HasExited;}catch(ArgumentException){alive=false;}if(alive)await Task.Delay(100);}
             Assert(!alive,"surviving git child was not reaped");
         });
-        await Test("Real Omp Codex and Claude capability probes gate presets by version",async()=>{
-            foreach(var agent in new[]{"omp","codex","claude"})
-            {
-                var found=Commands.FindExe(Agents.Get(agent).Command);evidence.Add(new{name=agent+"-found",path=found});
-                if(found==null){evidence.Add(new{name=agent+"-probe",result="not installed"});continue;}
-                var capability=await AgentProbe.ProbeCapabilityAsync(agent,new(),cwd,TimeSpan.FromSeconds(15));
-                evidence.Add(new{name=agent+"-capability",version=capability.Version,note=capability.Note,fingerprint=capability.Fingerprint[..12]});
-                Assert(capability.Fingerprint.Length==64,$"{agent} fingerprint missing");
-                if(capability.Version==null)continue;
-                var verified=agent switch {"omp"=>capability.Version is AgentPresets.OmpVerifiedVersion or AgentPresets.OmpCurrentVerifiedVersion,"codex"=>capability.Version==AgentPresets.CodexVerifiedVersion,"claude"=>capability.Version==AgentPresets.ClaudeVerifiedVersion,_=>false};
-                Assert(capability.Presets.Count>0==verified&&capability.Presets.All(p=>p.AgentId==agent),$"{agent} presets offered outside its verified version");
-                if(verified)Assert(capability.Note.Contains("版本与预设已按此安装核对"),$"{agent} verified version not reported: {capability.Note}");
-            }
-        });
         await Test("Client timeout after committed reserve auto-revokes",async()=>{
             var item=Item("cleanup",["--hold","100"]);var cleanupNotifications=0;
             Environment.SetEnvironmentVariable("AGENT_LAUNCHER_IPC_DROP_AFTER_SEND","1");
@@ -747,7 +733,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             File.WriteAllText(Path.Combine(shim,"node.exe"),"stub");
             var beforeRecords=Directory.CreateDirectory(Store.FilePath("preparations")).GetFiles("*.json").Select(f=>f.FullName).ToHashSet();
             await File.WriteAllTextAsync(Path.Combine(shim,"tool.cmd"),npmShim.Replace("{ENTRY}","old.js").Replace("\r\n","\n"));await File.WriteAllTextAsync(Path.Combine(shim,"old.js"),"// 1");
-            var d=new Draft{Project=cwd,DirectoryMode="shared"};d.Slots.ForEach(s=>s.Enabled=false);d.Slots[0].Enabled=true;d.Slots[0].Profiles["omp"]=new(){Executable=Path.Combine(shim,"tool.cmd")};
+            var d=new Draft{Project=cwd,DirectoryMode="shared"};d.Slots.ForEach(s=>s.Enabled=false);d.Slots[0].Enabled=true;d.Slots[0].Profiles["chipdeck"]=new(){Executable=Path.Combine(shim,"tool.cmd")};
             try
             {
                 var first=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
@@ -919,7 +905,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var repo=Path.Combine(Store.Root,"tiny-repo");Directory.CreateDirectory(repo);var git=Commands.FindExe("git.exe")!;
             async Task Git(params string[] args){var result=await ControlledCommand.RunAsync(new(git,args,"exe"),repo);Assert(result.Code==0,result.Error);}
             await Git("init");await File.WriteAllTextAsync(Path.Combine(repo,"hello.txt"),"baseline");await Git("add","hello.txt");await Git("-c","user.name=Launcher Test","-c","user.email=test@example.invalid","commit","-m","temporary fixture");
-            var d=new Draft{Project=repo};d.Slots[1].Enabled=true;foreach(var slot in d.Slots.Take(2))slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};
+            var d=new Draft{Project=repo,Slots=[new(){Enabled=true},new(){Enabled=true}]};foreach(var slot in d.Slots.Take(2))slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};
             var plans=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             var repeated=await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);
             Assert(repeated.Select(p=>p.Cwd).SequenceEqual(plans.Select(p=>p.Cwd)),"recovery created duplicate worktrees");Assert(!repeated.Select(p=>p.Id).Intersect(plans.Select(p=>p.Id)).Any(),"reused launch authorization IDs");
@@ -948,25 +934,18 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             try{await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"unsupported preparation record accepted");}catch(IOException e){Assert(e.Message.Contains("版本不支持"),e.Message);}
             Assert(File.ReadAllBytes(prepPath).SequenceEqual(unsupported),"unsupported preparation record was rewritten");
         });
-        await Test("F09/R23 retired remote preparation refuses before worktrees while legacy mapping remains readable",async()=>{
+        await Test("F09/R23 retired remote preparation refuses before worktrees",async()=>{
             var repo=Path.Combine(Store.Root,"tiny-repo");
-            var host=new RemoteHost(Guid.NewGuid(),"test","first.invalid",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen,MemoryLimitMib:2048);
-            var config=new Configuration{RemoteHosts=[host]};
-            var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/two"}]};
+            var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=Guid.NewGuid(),RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=Guid.NewGuid(),RemoteDirectory="/work/two"}]};
             var preparer=Preparer();
-            var before=JsonSerializer.Serialize(new{config,draft},Store.Json);
+            var before=JsonSerializer.Serialize(draft,Store.Json);
             var priorRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
-            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);throw new Exception("retired remote preparation was accepted");}
+            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default);throw new Exception("retired remote preparation was accepted");}
             catch(IOException e){Assert(e.Message==ExecutionSupport.LocalOnlyMessage,e.Message);}
-            Assert(before==JsonSerializer.Serialize(new{config,draft},Store.Json),"retirement rewrote legacy remote metadata");
+            Assert(before==JsonSerializer.Serialize(draft,Store.Json),"retirement rewrote legacy remote metadata");
             Assert(priorRecords.SetEquals(Directory.GetFiles(Store.FilePath("preparations"),"*.json")),"retired preparation created worktree authority");
-            var localMapping=Path.Combine(repo,"legacy checkout");
-            Assert(RemoteWorkspaceMappingHelper.DeriveRemoteDirectory(localMapping)=="~/work/legacy-checkout","legacy project mapping changed");
-            Assert(RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("/work/one")&&RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("~/work/two")&&!RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("relative"),"legacy directory validation changed");
-            var arguments=RemoteWorkspaceMappingHelper.BuildSyncArguments(localMapping,host,"/work/one",dryRun:true);
-            Assert(arguments.Contains("--dry-run")&&!arguments.Contains("--delete")&&arguments[^1]=="root@first.invalid:/work/one/", "read-only legacy mapping changed or gained delete authority");
         });
-        var validationDraft=new Draft{Project=cwd,DirectoryMode="shared"};
+        var validationDraft=new Draft{Project=cwd,DirectoryMode="shared",Slots=[new(),new(),new(),new()]};
         for(var i=0;i<validationDraft.Slots.Count;i++){var slot=validationDraft.Slots[i];slot.Enabled=i is 1 or 3;slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};}
         var previousRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
         var validationPlans=await Preparer().PrepareAsync(validationDraft,_=>{},_=>Task.FromResult(false),CancellationToken.None);
@@ -1053,7 +1032,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
-            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
+            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"chipdeck");
             var items=new[]{Shared("pool-a",1),Shared("pool-b",2)};
             var reserved=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),items));Assert(reserved.Ok,reserved.Message);
             var ledger=LedgerMigration.Accept(Store.Read<Ledger>(Store.FilePath("control.json"))!);Assert(ledger.Pools.Count==1&&ledger.Pools[0].MemoryLimit==4*ResourcePolicy.GiB,"shared pool record missing");
@@ -1090,7 +1069,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
-            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
+            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"chipdeck");
             var items=new[]{Shared("member-a",1),Shared("member-b",2)};
             var reserved=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),items));Assert(reserved.Ok,reserved.Message);
             using var root=new Job(Store.RootJob,openOnly:true);
@@ -1133,7 +1112,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var poolId=Guid.NewGuid();var batch=Guid.NewGuid();
-            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"codex");
+            LaunchItem Shared(string name,int position)=>new(Guid.NewGuid(),batch,position,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.GiB,"agent",PlanningBytes:ResourcePolicy.DefaultPlanningBytes,ResourceMode:"practical",PoolId:poolId,AgentId:"chipdeck");
             var items=new[]{Shared("crash-a",1),Shared("crash-b",2)};
             var reserved=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),items));Assert(reserved.Ok,reserved.Message);
             using var root=new Job(Store.RootJob,openOnly:true);
@@ -1175,8 +1154,8 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
         await Test("ACC-S3B04 the real preparation path assigns one shared pool and launches through reserve",async()=>{
             var settings=new ResourceSettings{Mode="practical",Pool=ResourcePolicy.PoolShared,JobMemoryLimit=ResourcePolicy.GiB,PoolMemoryLimit=4*ResourcePolicy.GiB,PlanningBytes=ResourcePolicy.DefaultPlanningBytes};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
-            var slotA=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-a",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
-            var slotB=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="codex",CustomName="pool-real-b",Directory=cwd,Profiles=new(){{"codex",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
+            var slotA=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="chipdeck",CustomName="pool-real-a",Directory=cwd,Profiles=new(){{"chipdeck",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
+            var slotB=new Slot{Id=Guid.NewGuid(),Enabled=true,AgentId="chipdeck",CustomName="pool-real-b",Directory=cwd,Profiles=new(){{"chipdeck",new AgentProfile{Executable=Environment.ProcessPath!,Arguments=["--hold","2000"]}}}};
             var draft=new Draft{SchemaVersion=ConfigurationCompatibility.CurrentSchemaVersion,Revision=config.Draft.Revision,Project=cwd,DirectoryMode="shared",Layout="vertical",Resource=settings.Copy(),Slots=[slotA,slotB]};
             var preparer=Preparer(config.WorktreeDirectory);
             var plans=(await Task.Run(()=>preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(true),CancellationToken.None))).ToArray();

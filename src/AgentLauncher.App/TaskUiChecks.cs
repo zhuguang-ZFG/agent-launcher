@@ -54,9 +54,9 @@ public partial class MainWindow
         var fixture = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
         check("ACC-B05 task fixture program exists", File.Exists(fixture));
         var book = new TaskBook();
-        var waiting = TaskBookOps.Create(book, "任务甲", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", ["通过"], "shared", null, 4);
+        var waiting = TaskBookOps.Create(book, "任务甲", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", ["通过"], "shared", null, 4);
         TaskBookOps.Enqueue(book, waiting.Id, new CommandSpec(fixture, ["--fixture"], "exe"), new string('A', 64));
-        var reviewed = TaskBookOps.Create(book, "任务乙", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 1);
+        var reviewed = TaskBookOps.Create(book, "任务乙", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 1);
         var reviewedRun = TaskBookOps.StartRun(book, TaskBookOps.Enqueue(book, reviewed.Id, new CommandSpec(fixture, [], "exe"), AgentProbe.Fingerprint(fixture)), Guid.NewGuid(), Guid.NewGuid(), "volume:task-check");
         reviewedRun.SessionRef = "session-check";
         TaskBookOps.FinishRun(book, reviewedRun.AttemptId, "Review", "进程已结束，等待人工验收");
@@ -214,18 +214,17 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             var otherShim = Path.Combine(root, "other.cmd");
             File.WriteAllText(otherShim, File.ReadAllText(shim).Replace("queue-agent.js", "other-agent.js", StringComparison.Ordinal));
             var identityDraft = new Draft { Project = root, DirectoryMode = "shared", Slots = [
-                new() { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new() { Executable = shim } } },
-                new() { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new() { Executable = otherShim } } }] };
-            var captured = CaptureQuickQueue(identityDraft, "").Items;
-            check("CR-N04 quick queue keeps distinct package identities on one Node runtime", captured.Count == 2
-                && captured[0].Command.Executable == captured[1].Command.Executable && captured[0].ProgramFingerprint != captured[1].ProgramFingerprint
-                && captured.All(item => item.ProgramFingerprint == AgentProbe.Fingerprint(item.Command)));
+                new() { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new() { Executable = shim } } },
+                new() { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new() { Executable = otherShim } } }] };
+            var captured = identityDraft.Slots.Select(slot => Commands.Resolve(slot.AgentId, slot.Profiles[slot.AgentId])).ToArray();
+            check("CR-N04 distinct package identities on one Node runtime keep distinct fingerprints", captured.Length == 2
+                && captured[0].Executable == captured[1].Executable && AgentProbe.Fingerprint(captured[0]) != AgentProbe.Fingerprint(captured[1]));
             foreach (var delivery in new[] { "manual", "interactive", "automatic" })
             {
                 Guid recoveryId = default;
                 await UpdateTasksAsync(book =>
                 {
-                    var card = TaskBookOps.Create(book, "恢复交付 " + delivery, root, "omp", new() { Executable = shim }, "中文恢复说明\n保留提示", ["保留验收"], "shared", null, 0);
+                    var card = TaskBookOps.Create(book, "恢复交付 " + delivery, root, "chipdeck", new() { Executable = shim }, "中文恢复说明\n保留提示", ["保留验收"], "shared", null, 0);
                     card.DeliveryMode = delivery; recoveryId = card.Id;
                 }, "恢复夹具保存失败");
                 await EnqueueTaskAsync(recoveryId);
@@ -238,14 +237,14 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                 var replaced = taskStore.Load().Queue.Single(entry => entry.TaskId == recoveryId);
                 var dispatchProfile = await TaskDelivery.PrepareAsync(taskStore.Load().Tasks.Single(card => card.Id == recoveryId));
                 check("CR05 recovery freezes dispatch-ready " + delivery + " command and preserves FIFO", replaced.Id != oldIntent.Id && replaced.Sequence == oldIntent.Sequence
-                    && SameCommand(replaced.Command, oldIntent.Command) && SameCommand(replaced.Command, Commands.Resolve("omp", dispatchProfile))
+                    && SameCommand(replaced.Command, oldIntent.Command) && SameCommand(replaced.Command, Commands.Resolve("chipdeck", dispatchProfile))
                     && replaced.ProgramFingerprint == oldIntent.ProgramFingerprint && !queueEnabled);
                 await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, recoveryId), "恢复夹具移出失败");
             }
             Guid racedTask = default;
             await UpdateTasksAsync(book =>
             {
-                var card = TaskBookOps.Create(book, "恢复期间领取", root, "omp", new() { Executable = shim }, "原提示", [], "shared", null, 0);
+                var card = TaskBookOps.Create(book, "恢复期间领取", root, "chipdeck", new() { Executable = shim }, "原提示", [], "shared", null, 0);
                 card.DeliveryMode = "interactive"; racedTask = card.Id;
             }, "恢复领取夹具保存失败");
             await EnqueueTaskAsync(racedTask);
@@ -261,7 +260,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                 for (var i = 0; i < 60 && !File.Exists(helpStarted) && !recovering.IsCompleted; i++) await Task.Delay(50);
                 check("CR05 recovery reaches real asynchronous delivery preparation", File.Exists(helpStarted) && !recovering.IsCompleted);
                 var claimedPlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "恢复领取", root, PhysicalDirectory.Workspace(root), true, racedIntent.Command, 0,
-                    SourceSlotId: racedTask, AgentId: "omp");
+                    SourceSlotId: racedTask, AgentId: "chipdeck");
                 Store.Save(ledgerPath, new Ledger { BootId = Store.BootId(), TaskClaims = [new(racedIntent.Id, claimedPlan.Id)],
                     Entries = [new() { Plan = claimedPlan, Digest = Store.Digest(claimedPlan), State = "Revoked" }] });
                 File.Delete(holdHelp);
@@ -278,7 +277,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             }
             await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, racedTask), "恢复领取夹具移出失败");
             Guid taskId = default;
-            check("ACC-B08 shim task is saved", await UpdateTasksAsync(book => taskId = TaskBookOps.Create(book, "队列 shim", root, "omp",
+            check("ACC-B08 shim task is saved", await UpdateTasksAsync(book => taskId = TaskBookOps.Create(book, "队列 shim", root, "chipdeck",
                 new AgentProfile { Executable = shim, Arguments = arguments }, "", [], "shared", null, 0).Id, "测试任务保存失败"));
             var runs = new List<TaskRun>();
             for (var index = 0; index < 2; index++)
@@ -295,8 +294,8 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                 Guid pausedWaiting = default;
                 await UpdateTasksAsync(book =>
                 {
-                    pausedWaiting = TaskBookOps.Create(book, "暂停时不得启动", root, "omp", new() { Executable = shim }, "", [], "shared", null, 0).Id;
-                    TaskBookOps.Enqueue(book, pausedWaiting, Commands.Resolve("omp", new() { Executable = shim }), AgentProbe.Fingerprint(Commands.Resolve("omp", new() { Executable = shim })));
+                    pausedWaiting = TaskBookOps.Create(book, "暂停时不得启动", root, "chipdeck", new() { Executable = shim }, "", [], "shared", null, 0).Id;
+                    TaskBookOps.Enqueue(book, pausedWaiting, Commands.Resolve("chipdeck", new() { Executable = shim }), AgentProbe.Fingerprint(Commands.Resolve("chipdeck", new() { Executable = shim })));
                 }, "暂停夹具保存失败");
                 if (index == 0) { queueEnabled = true; await ToggleQueueAsync(); }
                 else { queueEnabled = false; taskTimer.Stop(); await LoadTasksAsync(); }
@@ -315,6 +314,41 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
                     && PhysicalDirectory.Resolve(execution.GetProperty("cwd").GetString()!).Key == PhysicalDirectory.Resolve(root).Key));
             check("ACC-B08 repeat dispatch keeps the prepared workspace but renews batch and attempt identities",
                 runs[0].WorkspaceKey == runs[1].WorkspaceKey && runs[0].BatchId != runs[1].BatchId && runs[0].AttemptId != runs[1].AttemptId);
+            // This synthetic CLI normally advertises resume support. Its help must confirm that capability
+            // independently of a recognizable version, and refusal must leave the settled task untouched.
+            var helpBeforeRefusal = File.ReadAllText(script);var errorBeforeRefusal = ErrorText.Text;
+            var wasPollingTasks = taskTimer.IsEnabled;taskTimer.Stop();await queuePumpTask;
+            var bookBeforeRefusal = File.ReadAllBytes(taskStore.FilePath);
+            var runsBeforeRefusal = File.ReadAllLines(output).Length;
+            var entriesBeforeRefusal = (await Ipc.SendAsync(new("status", Guid.NewGuid()))).Entries?.Select(entry => entry.Plan.Id).ToHashSet() ?? [];
+            var dialogsBeforeRefusal = OwnedWindows.OfType<FormWindow>().ToHashSet();var unexpectedResumeDialog = false;
+            var resumeDialogGuard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(25) };
+            resumeDialogGuard.Tick += (_, _) =>
+            {
+                foreach (var dialog in OwnedWindows.OfType<FormWindow>().Where(dialog => !dialogsBeforeRefusal.Contains(dialog)).ToArray())
+                { unexpectedResumeDialog = true;dialog.Close(); }
+            };
+            try
+            {
+                File.WriteAllText(script, helpBeforeRefusal.Replace(" --resume <id>", "", StringComparison.Ordinal));
+                resumeDialogGuard.Start();
+                foreach (var action in new (string Name, Func<Task> Run)[] { ("registration", () => RegisterSessionAsync(taskId)), ("resume", () => ResumeTaskAsync(taskId)) })
+                {
+                    ErrorText.Text = "";await action.Run();
+                    await Dispatcher.InvokeAsync(() => { }, DispatcherPriority.Background);
+                    check("ACC-B10 missing resume help refuses " + action.Name + " without a dialog or task mutation",
+                        ErrorText.Text.Contains("没有已验证的续接参数", StringComparison.Ordinal) && !unexpectedResumeDialog
+                        && !OwnedWindows.OfType<FormWindow>().Any(dialog => !dialogsBeforeRefusal.Contains(dialog))
+                        && bookBeforeRefusal.SequenceEqual(File.ReadAllBytes(taskStore.FilePath))
+                        && File.ReadAllLines(output).Length == runsBeforeRefusal && !queueEnabled
+                        && ((await Ipc.SendAsync(new("status", Guid.NewGuid()))).Entries?.Select(entry => entry.Plan.Id).ToHashSet() ?? []).SetEquals(entriesBeforeRefusal));
+                }
+            }
+            finally
+            {
+                resumeDialogGuard.Stop();File.WriteAllText(script, helpBeforeRefusal);ErrorText.Text = errorBeforeRefusal;
+                if (wasPollingTasks) taskTimer.Start();
+            }
             RenderTasks();
             check("ACC-B10 a completed first run exposes explicit session registration",
                 ReviewFind<Button>(TaskList).Any(button => AutomationProperties.GetName(button) == "登记会话 队列 shim"));
@@ -391,7 +425,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             executions = File.ReadAllLines(output).Select(line => JsonSerializer.Deserialize<JsonElement>(line)).ToArray();
             check("ACC-B10 resumed shim preserves raw argv and one literal session value", executions.Length == 3
                 && executions[2].GetProperty("args").EnumerateArray().Select(value => value.GetString()).SequenceEqual([.. arguments, "--resume", session]));
-            var frozenResume = Commands.Resolve("omp", new AgentProfile { Executable = shim, Arguments = [.. arguments, "--resume", session] });
+            var frozenResume = Commands.Resolve("chipdeck", new AgentProfile { Executable = shim, Arguments = [.. arguments, "--resume", session] });
             var occupiedAttempt = Guid.NewGuid();
             check("ACC-B09 queued resume and later occupied session are saved", await UpdateTasksAsync(book =>
             {
@@ -430,7 +464,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             await UpdateTasksAsync(book => TaskBookOps.Dequeue(book, taskId), "版本变化夹具清理失败");
             await RunTaskRetryChecksAsync(check, taskId, frozenResume);
             Guid deliveryId=default;
-            await UpdateTasksAsync(book=>{var card=TaskBookOps.Create(book,"自动交付",root,"omp",new(){Executable=shim},"异常任务夹具\n中文引号 \" 保真",["验收要求"],"shared",null,0);card.DeliveryMode="automatic";deliveryId=card.Id;},"自动交付夹具失败");
+            await UpdateTasksAsync(book=>{var card=TaskBookOps.Create(book,"自动交付",root,"chipdeck",new(){Executable=shim},"异常任务夹具\n中文引号 \" 保真",["验收要求"],"shared",null,0);card.DeliveryMode="automatic";deliveryId=card.Id;},"自动交付夹具失败");
             await EnqueueTaskAsync(deliveryId);
             var deliveryEntry=taskStore.Load().Queue.Single(entry=>entry.TaskId==deliveryId);
             var prompt=TaskDelivery.Prompt(taskStore.Load().Tasks.Single(card=>card.Id==deliveryId));
@@ -457,7 +491,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
     {
         await LoadTasksAsync();
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "任务重试门禁", Store.Root, PhysicalDirectory.Workspace(Store.Root),
-            true, command, 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, SourceSlotId: Guid.NewGuid(), AgentId: "codex");
+            true, command, 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, SourceSlotId: Guid.NewGuid(), AgentId: "chipdeck");
         var reserved = await Ipc.SendAsync(new("reserve", Guid.NewGuid(), [plan]));
         if (!reserved.Ok) throw new IOException(reserved.Message);
         var revoked = await Ipc.SendAsync(new("revoke", Guid.NewGuid(), Attempt: plan.Id));

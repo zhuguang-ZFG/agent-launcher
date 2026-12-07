@@ -71,7 +71,9 @@ internal static class TestIsolationChecks
         {
             var target = Path.Combine(root, "junction-target"); Directory.CreateDirectory(target);
             var marker = Path.Combine(target, "retained.txt"); File.WriteAllText(marker, "untouched fixture");
-            var junction = Path.Combine(root, "AgentLauncher-tests-junction");
+            var scope = Path.Combine(root, "AgentLauncher-tests-junction-scope");
+            Directory.CreateDirectory(scope);
+            var junction = Path.Combine(scope, "AgentLauncher-tests-junction");
             var script = Path.Combine(root, "create-junction.ps1");
             File.WriteAllText(script, "param([string]$Link,[string]$Target)\n$ErrorActionPreference='Stop'\nNew-Item -ItemType Junction -Path $Link -Target $Target | Out-Null\n");
             var create = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -96,7 +98,7 @@ internal static class TestIsolationChecks
             // Only a test build may exercise actual dispatch modes. Its root override is verified
             // above, so even a future missing guard stays inside this test-owned directory.
             Assert(hooksConfirmed, "Refusing to probe stateful dispatch because this Windows assembly did not confirm test-root hooks");
-            foreach (var arguments in new string[][] { [], ["--sync-reliability-checks"], ["--repair-checks"], ["--integration"], ["-w", "fixture"], ["--startup-gate"], ["--misspelled-test-mode"] })
+            foreach (var arguments in new string[][] { [], ["--task-stop-checks"], ["--repair-checks"], ["--integration"], ["-w", "fixture"], ["--startup-gate"], ["--misspelled-test-mode"] })
             {
                 var requested = Path.Combine(root, "invalid-mode-root-" + Guid.NewGuid().ToString("N"));
                 var result = Probe(requested, arguments);

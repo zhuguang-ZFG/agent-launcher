@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "productName": "芯舟 · ChipDeck",
+  "shortName": "ChipDeck",
+  "description": "嵌入式开发 Agent 工作台",
+  "tagline": "懂工程、能动手、有证据、长经验",
+  "applicationId": "io.chipdeck.desktop",
+  "cliBinary": "chipdeck",
+  "version": "0.1.0-alpha.1",
+  "channel": "alpha",
+  "buildNumber": 1,
+  "windowsFileVersion": "0.1.0.1",
+  "releaseTagPrefix": "chipdeck-v",
+  "brandManifest": "docs/assets/chipdeck/manifest.json",
+  "protocolMajor": 1
+}

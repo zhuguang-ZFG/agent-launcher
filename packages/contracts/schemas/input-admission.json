@@ -1,0 +1,288 @@
+{
+  "$defs": {
+    "InputCapabilities": {
+      "type": "object",
+      "properties": {
+        "immediate": {
+          "type": "boolean"
+        },
+        "queue": {
+          "type": "boolean"
+        },
+        "steer": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "immediate",
+        "queue",
+        "steer"
+      ],
+      "additionalProperties": false
+    },
+    "P1InputCapabilities": {
+      "type": "object",
+      "properties": {
+        "immediate": {
+          "const": true
+        },
+        "queue": {
+          "const": false
+        },
+        "steer": {
+          "const": false
+        }
+      },
+      "required": [
+        "immediate",
+        "queue",
+        "steer"
+      ],
+      "additionalProperties": false
+    },
+    "DraftReference": {
+      "type": "object",
+      "properties": {
+        "draftId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "draftRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "draftId",
+        "draftRevision"
+      ],
+      "additionalProperties": false
+    },
+    "SubmissionAssociation": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "draftId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "draftRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "submittedContentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "sessionId",
+        "draftId",
+        "draftRevision",
+        "submittedContentDigest",
+        "operationId"
+      ],
+      "additionalProperties": false
+    },
+    "InputOrigin": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "enqueueOperationId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "entryId",
+        "enqueueOperationId"
+      ],
+      "additionalProperties": false
+    },
+    "InputEntryRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "admissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mode": {
+          "enum": [
+            "queue",
+            "steer"
+          ]
+        },
+        "targetAttemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "payloadRef": {
+          "$ref": "#/$defs/DigestReference"
+        },
+        "submittedContentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "draftRef": {
+          "$ref": "#/$defs/DraftReference"
+        },
+        "projectRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "targetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "modelBindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "promptSnapshotRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentRef"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "sessionId",
+        "admissionEpoch",
+        "mode",
+        "payloadRef",
+        "submittedContentDigest",
+        "projectRef",
+        "targetRef",
+        "modelBindingRef",
+        "promptSnapshotRef",
+        "sourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "SessionInputEntry": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "enqueueOperationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "admissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "acceptedSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "mode": {
+          "enum": [
+            "queue",
+            "steer"
+          ]
+        },
+        "targetAttemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "payloadRef": {
+          "$ref": "#/$defs/DigestReference"
+        },
+        "submittedContentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "draftRef": {
+          "$ref": "#/$defs/DraftReference"
+        },
+        "projectRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "targetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "modelBindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "promptSnapshotRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentRef"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "entryRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "consuming",
+            "consumed",
+            "withdrawn",
+            "cancelled",
+            "needs-review"
+          ]
+        },
+        "promptOperationId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "entryId",
+        "enqueueOperationId",
+        "sessionId",
+        "admissionEpoch",
+        "acceptedSequence",
+        "mode",
+        "payloadRef",
+        "submittedContentDigest",
+        "projectRef",
+        "targetRef",
+        "modelBindingRef",
+        "promptSnapshotRef",
+        "sourceRefs",
+        "entryRevision",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "WithdrawInputRequest": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedEntryRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "entryId",
+        "expectedEntryRevision"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

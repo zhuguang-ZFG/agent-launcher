@@ -9,3 +9,28 @@ artifacts/
 .dotnet-cli/
 .local-appdata/
 .claude/
+/node_modules/
+/vendor/pi-model-data/*
+!/vendor/pi-model-data/models.all.json
+!/vendor/pi-model-data/LICENSE
+
+# These directories contain tracked upstream source or fixtures, not build output.
+!/vendor/pi/apps/p2/plugins/artifacts/
+!/vendor/pi/apps/p2/test/fixtures/pre-files-data/data/artifacts/
+!/vendor/pi/apps/p2/test/fixtures/v1-data/data/artifacts/
+
+# ChipDeck CLI entrypoint is source, not build output.
+!/apps/cli/bin/
+
+# finesse local build log
+docs/prototypes/chipdeck-workbench/.finesse/
+
+# NuGet restore migration caches
+NuGet/
+
+# Desktop shell build output (Vite renderer and Cargo target)
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/
+/apps/desktop/src-tauri/gen/

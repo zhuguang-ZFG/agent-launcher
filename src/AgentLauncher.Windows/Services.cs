@@ -11,13 +11,15 @@ using AgentLauncher.Core;
 namespace AgentLauncher.Windows;
 public static class Store
 {
+    // Private Host bootstrap must select and verify the root before any Store initializer runs.
+    static Store() { }
     public static readonly JsonSerializerOptions Json = new() { WriteIndented=false, Converters={new JsonStringEnumConverter()} };
 #if INTEGRATION_TESTS
-    public static string Root { get; } = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
+    public static string Root { get; } = LegacyAdmissionBootstrap.SelectedRoot ?? Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
 #else
-    public static string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentLauncher");
+    public static string Root { get; } = LegacyAdmissionBootstrap.SelectedRoot ?? ApplicationDataDirectory.Resolve(Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
 #endif
-    public static string Scope { get; }=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WindowsIdentity.GetCurrent().User!.Value+Root)))[..20];
+    public static string Scope { get; }=ApplicationDataDirectory.IpcScope(WindowsIdentity.GetCurrent().User!.Value,Root);
     public static string Pipe => "AgentLauncher-"+Scope;
     public static string RootJob => @"Local\AgentLauncher-"+Scope+"-cpu";
     public static string JobName(Guid id)=>@"Local\AgentLauncher-"+Scope+"-"+id.ToString("N");
@@ -25,9 +27,6 @@ public static class Store
     public static string PoolName(Guid id)=>@"Local\AgentLauncher-"+Scope+"-pool-"+id.ToString("N");
     public static string ReceiptPath(Guid id)=>Path.Combine(Root,"attempts",id.ToString("N"),"receipt.json");
     public static string OperatorReleasePath(Guid id)=>Path.Combine(Root,"attempts",id.ToString("N"),"operator-release.json");
-    public static string OperatorReattachPath(Guid id)=>Path.Combine(Root,"attempts",id.ToString("N"),"operator-reattach.json");
-    public static string SyncSessionPath(Guid id)=>Path.Combine(Root,"attempts",id.ToString("N"),"sync-session.json");
-    public static string SyncFinalPath(Guid id)=>Path.Combine(Root,"attempts",id.ToString("N"),"sync-final.json");
     public static string WorkerPath=>Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Worker.exe");
     public static string FilePath(string name)=>Path.Combine(Root,name);
     public static void Save<T>(string path,T data) => WithFileLock(path,()=>
@@ -53,7 +52,7 @@ public static class Store
         catch(FileNotFoundException){return default(T);}
         catch(DirectoryNotFoundException){return default(T);}
     });
-    private static T WithFileLock<T>(string path,Func<T> operation)
+    internal static T WithFileLock<T>(string path,Func<T> operation)
     {
         var key=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(path).ToUpperInvariant())));
         using var mutex=new Mutex(false,@"Local\AgentLauncher-file-"+key);bool owned;
@@ -69,7 +68,7 @@ public static class Store
             catch(IOException e)when(attempt<5&&(e.HResult&0xffff) is 32 or 33){Thread.Sleep(10);}
         }
     }
-    public static string Digest(LaunchItem item)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(item,Json)));
+    public static string Digest(LaunchItem item)=>LaunchPlanDigest.Compute(item);
     [DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int kind,IntPtr buffer,int size,out int returned);
     public static string BootId()
     {
@@ -104,6 +103,7 @@ public static class Ipc
             {
                 // A busy single-instance pipe also times out here, so only start a monitor when the pid file does not name a live
                 // Worker. No request bytes have been written either way, so this can never replay an authorization.
+                LegacyAdmissionBootstrap.RefuseOrdinary(Store.Root);
                 if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid,timeout.Token);
                 if(!MonitorRunning())StartMonitor();
                 return await SendCoreAsync(request,timeout.Token,false);
@@ -119,6 +119,8 @@ public static class Ipc
     }
     public static async Task<Response> ReserveWithCleanupAsync(LaunchItem[] items,CancellationToken ct=default,Action? beforeCleanup=null,ResourcePolicySnapshot? policy=null,long? draftRevision=null,string? policyHash=null,string? planDigest=null,IReadOnlyList<Guid>? enabledSlotIds=null,Guid? taskEntryId=null)
     {
+        if(LegacyAdmissionBootstrap.IsEnrolled(Store.Root))
+            return await SendCoreAsync(new(taskEntryId is null?"reserve":"reserve-task",Guid.NewGuid(),items,DraftRevision:draftRevision,PolicyHash:policyHash,PlanDigest:planDigest,EnabledSlotIds:enabledSlotIds,Policy:policy,TaskEntryId:taskEntryId),ct,false);
         try{return await SendCoreAsync(new(taskEntryId is null?"reserve":"reserve-task",Guid.NewGuid(),items,DraftRevision:draftRevision,PolicyHash:policyHash,PlanDigest:planDigest,EnabledSlotIds:enabledSlotIds,Policy:policy,TaskEntryId:taskEntryId),ct,true);}
         catch(Exception e)when(e is IOException or TimeoutException or OperationCanceledException)
         {
@@ -139,12 +141,14 @@ public static class Ipc
     public static async Task<Response> ReadResponseAsync(Stream stream,CancellationToken ct)
     {
         var firstFrame=await ReadFrameAsync<Response>(stream,ct);var first=firstFrame.Message;if(!first.More)return first;
+        if(first.HostAttempt is not null)throw new IOException("Host 准入回执不支持分页。");
         if(first.Entries is not {Length:>0})throw new IOException("协议分页帧缺少记录。");
         var entries=new List<ControlEntry>(first.Entries!);var frames=1;long bytes=firstFrame.Size;var current=first;
         while(current.More)
         {
             if(++frames>MaxResponseFrames)throw new IOException("协议分页帧数量超出边界。");
             var nextFrame=await ReadFrameAsync<Response>(stream,ct);var next=nextFrame.Message;
+            if(next.HostAttempt is not null)throw new IOException("Host 准入回执不支持分页。");
             if(next.Ok!=first.Ok||next.Message!=first.Message||next.Memory!=first.Memory||next.Epoch!=first.Epoch||next.AdmissionBlockedReason!=first.AdmissionBlockedReason||next.StatusSignature!=first.StatusSignature||next.Unchanged!=first.Unchanged||next.RootCpuRate!=first.RootCpuRate||next.ReconcileOffered!=first.ReconcileOffered||next.AdmissionHardBlockedReason!=first.AdmissionHardBlockedReason||next.AdmissionPressure!=first.AdmissionPressure)throw new IOException("协议分页帧不一致，已拒绝混合响应。");
             if((first.Budgets is null)!=(next.Budgets is null)||(first.Budgets is not null&&!first.Budgets.SequenceEqual(next.Budgets!)))throw new IOException("协议资源读数不一致，已拒绝混合响应。");
             if(next.Entries is not {Length:>0})throw new IOException("协议分页帧缺少记录。");
@@ -171,6 +175,7 @@ public static class Ipc
         // rather than inventing zero usage or terminating the monitor while writing a reply.
         if(response.Memory is {} memory&&!double.IsFinite(memory.CpuPercent))response=response with{Memory=null};
         var single=JsonSerializer.SerializeToUtf8Bytes(response with{More=false},Store.Json);if(single.Length<=FrameLimit)return [single];
+        if(response.HostAttempt is not null)throw new IOException("Host 准入回执超出单帧边界。");
         if(response.Entries is not {Length:>0})
         {
             if(response.Budgets is not null)return SplitResponse(response with{Budgets=null});
@@ -213,7 +218,7 @@ public static class Ipc
     public static async Task<Response> EnsureMonitorAsync(string? statusEpoch=null,string? statusSignature=null)
     {
         var request=new Request("status",Guid.NewGuid(),StatusEpoch:statusEpoch,StatusSignature:statusSignature);
-        if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid);
+        if(!LegacyAdmissionBootstrap.IsEnrolled(Store.Root)&&MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid);
         using var probe=new CancellationTokenSource(MonitorRunning()?400:40);
         try{return await SendAsync(request,probe.Token);}catch(TimeoutException){}catch(OperationCanceledException){}catch(IOException){}
         if(!MonitorRunning())StartMonitor();
@@ -265,6 +270,7 @@ public static class Ipc
     }
     private static void StartMonitor()
     {
+        LegacyAdmissionBootstrap.RefuseOrdinary(Store.Root);
         if(!File.Exists(Store.WorkerPath))throw new FileNotFoundException("缺少 Worker，请从完整发布目录启动。");
         // Test-only evidence counts spawn attempts, including a child that immediately loses the single-instance mutex.
 #if INTEGRATION_TESTS
@@ -407,21 +413,18 @@ public static partial class Commands
     }
     public static CommandSpec Resolve(string agentId,AgentProfile profile,IReadOnlyList<CustomAgentTemplate>? customAgents=null)
     {
-        LaunchEnvironment.Validate(profile.EncryptedEnvironment);
-        LaunchEnvironment.ValidateCodexBinding(profile.CodexBinding, profile.Arguments);
-        CommandSpec Bind(CommandSpec command) => command with { EncryptedEnvironment = LaunchEnvironment.Copy(profile.EncryptedEnvironment), CodexBinding = profile.CodexBinding };
         if(!Agents.IsSupported(agentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
         var agent=Agents.Get(agentId,customAgents);
         var customTemplate=ConfiguredAgent(agentId,customAgents);
         var effectiveArguments=profile.Arguments.Length>0||customTemplate is null?profile.Arguments:customTemplate.DefaultArguments;
         FileNotFoundException NotFound() => new($"未找到 {agent.Name} 命令，请选择程序位置。");
         if(!string.IsNullOrWhiteSpace(profile.Executable))
-            return Bind(ResolveCandidate(agentId,FindExe(profile.Executable)??throw NotFound(),effectiveArguments));
+            return ResolveCandidate(agentId,FindExe(profile.Executable)??throw NotFound(),effectiveArguments);
 
         Exception? firstFailure=null;
         foreach(var path in EnumerateAgentInstalls(agentId,null,customAgents))
         {
-            try{return Bind(ResolveCandidate(agentId,path,effectiveArguments));}
+            try{return ResolveCandidate(agentId,path,effectiveArguments);}
             catch(Exception error) when(IsUnusableCandidate(error)){firstFailure??=error;}
         }
         if(firstFailure is not null)System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(firstFailure);
@@ -439,30 +442,13 @@ public static partial class Commands
                 command=new(path,[Path.GetFullPath(entryScript),..effectiveArguments.Skip(1)],"node-shim");
             }
             // Node-backed agents still need an explicit entry script; an arbitrary Node REPL is not the selected CLI.
-            if(agentId=="omp"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
+            if(agentId=="chipdeck"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
                 throw new IOException("Node.exe 手动配置必须以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
             return command;
         }
         if(!Path.GetExtension(path).Equals(".cmd",StringComparison.OrdinalIgnoreCase))throw new IOException("首版只支持 exe 和已识别的 Node 启动脚本。");
         if(new FileInfo(path).Length>8192)throw new IOException("启动脚本超出适配范围。");
         var text=File.ReadAllText(path).Replace("\r\n","\n").Trim();var folder=Path.GetDirectoryName(path)!;
-        const string claudeNativeShim="""
-@ECHO off
-GOTO start
-:find_dp0
-SET dp0=%~dp0
-EXIT /b
-:start
-SETLOCAL
-CALL :find_dp0
-"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe"   %*
-""";
-        if(text==claudeNativeShim.Replace("\r\n","\n"))
-        {
-            var native=Path.Combine(folder,"node_modules","@anthropic-ai","claude-code","bin","claude.exe");
-            if(!File.Exists(native))throw new FileNotFoundException("Claude 原生入口不存在，请修复该 CLI 安装。");
-            return new(native,[..effectiveArguments],"exe");
-        }
         string? script=null;
 
         const string npmShim="""
@@ -492,8 +478,6 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var siblingNode=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
             return new(siblingNode,[script,..effectiveArguments],"node-shim");
         }
-        if(ResolveInstallerShim(agentId,text,folder,effectiveArguments) is {} installerResolved)
-            return installerResolved;
         if(TryResolveSafeCmdWrapper(text,folder,effectiveArguments,out var genericResolved))
             return genericResolved;
         throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");

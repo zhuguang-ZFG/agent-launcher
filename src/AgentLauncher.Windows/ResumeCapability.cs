@@ -13,13 +13,11 @@ public static class ResumeCapability
         var command=Commands.ProbeCommand(agentId,profile);
         if(AgentProbe.Fingerprint(command)!=capability.Fingerprint)throw new IOException("Agent 程序已变化，请重新检查。");
         var bare=OmpMemoryGuard.Detach(command);
-        var result=await AgentProbe.RunAsync(bare with{Arguments=[..bare.Arguments,..(agentId=="codex"?new[]{"resume","--help"}:new[]{"--help"})]},cwd,TimeSpan.FromSeconds(8));
+        var result=await AgentProbe.RunAsync(bare with{Arguments=[..bare.Arguments,"--help"]},cwd,TimeSpan.FromSeconds(8));
         if(result.ExitCode!=0||result.TimedOut||result.Truncated)return null;
         var help=result.Output+"\n"+result.Error;
-        var valid=agentId=="codex"?Regex.IsMatch(help,@"\[SESSION_ID\]|<SESSION_ID>"):
-            Regex.IsMatch(help,@"--resume(?:\s+|=)[<\[]",RegexOptions.CultureInvariant);
-        if(!valid)return null;
+        if(!Regex.IsMatch(help,@"--resume(?:\s+|=)[<\[]",RegexOptions.CultureInvariant))return null;
         if(AgentProbe.Fingerprint(command)!=capability.Fingerprint)throw new IOException("检查期间 Agent 程序已变化，请重新重试。");
-        return new(agentId,agentId+"-resume-local","恢复指定会话（本机已核对）","resume-session",[agentId=="codex"?"resume":"--resume",ArgumentPreset.ValueToken],agentId=="omp"?"会话文件路径":"会话 ID",capability.Version);
+        return new(agentId,agentId+"-resume-local","恢复指定会话（本机已核对）","resume-session",["--resume",ArgumentPreset.ValueToken],"会话标识或路径",capability.Version);
     }
 }

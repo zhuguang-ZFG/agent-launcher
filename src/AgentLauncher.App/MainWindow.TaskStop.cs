@@ -31,14 +31,13 @@ public partial class MainWindow
             launchCancellation?.Cancel();
             // Keep the Dispatcher alive until both launch compensation and the explicit stop have settled.
             await GuardAsync(()=>launchTask);await GuardAsync(()=>cancelTask);
-            await GuardAsync(()=>quickQueueTask);await GuardAsync(()=>queuePumpTask);
+            await GuardAsync(()=>queuePumpTask);
             await commandCheckTask;await saveTask;
             if(saveError!=null&&MessageBox.Show(this,"配置尚未保存："+saveError+"\n仍要退出？","保存失败",MessageBoxButton.YesNo)!=MessageBoxResult.Yes)return;
             ProgressText.Text="正在结束全部本机项目及其工具进程，完成后退出…";
             await StopManagedTasksAsync();
             unverifiedExitError=null;
             await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
-            await DisposeApiHubAsync();
             closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
         }
         catch(Exception error)when(error is not OutOfMemoryException)
@@ -54,7 +53,6 @@ public partial class MainWindow
 #endif
             if(exitAnyway==MessageBoxResult.Yes)
             {
-                await DisposeApiHubAsync();
                 closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
                 return;
             }

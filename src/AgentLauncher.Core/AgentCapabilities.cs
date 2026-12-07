@@ -39,41 +39,15 @@ public sealed class AgentCapability
 
 public static class AgentPresets
 {
-    // Versions below are the ones actually probed on this machine; a different installed version keeps manual editing and hides these buttons.
+    // Historic verified-version constants are kept so the unmodified App still compiles; the retired CLI presets
+    // themselves are gone. ChipDeck has no verified CLI version yet, so no preset is offered until one is probed.
     public const string OmpVerifiedVersion = "18.18.8";
     public const string OmpCurrentVerifiedVersion = "18.20.0";
     public const string CodexVerifiedVersion = "0.167.1";
     public const string ClaudeVerifiedVersion = "2.1.322";
     public const string AgyVerifiedVersion = "1.5.18";
 
-
-    private static readonly ArgumentPreset[] all =
-    [
-        new("omp", "omp-new", "新会话（无参数）", "new-session", [], null, OmpVerifiedVersion),
-        new("omp", "omp-continue", "续接上次会话", "resume-last", ["--continue"], null, OmpVerifiedVersion),
-        new("omp", "omp-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID 前缀或路径", OmpVerifiedVersion),
-        new("omp", "omp-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型（如 openai/gpt-5.2）", OmpVerifiedVersion),
-        new("omp", "omp-thinking", "高思考强度", "thinking", ["--thinking", "high"], null, OmpVerifiedVersion),
-        new("omp", "omp-new-current", "新会话（当前版本）", "new-session", [], null, OmpCurrentVerifiedVersion),
-        new("omp", "omp-continue-current", "续接上次会话（当前版本）", "resume-last", ["--continue"], null, OmpCurrentVerifiedVersion),
-        new("omp", "omp-resume-current", "恢复指定会话（当前版本）", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID 前缀或路径", OmpCurrentVerifiedVersion),
-        new("omp", "omp-model-current", "指定模型（当前版本）", "model", ["--model", ArgumentPreset.ValueToken], "模型（如 openai/gpt-5.2）", OmpCurrentVerifiedVersion),
-        new("omp", "omp-thinking-current", "高思考强度（当前版本）", "thinking", ["--thinking", "high"], null, OmpCurrentVerifiedVersion),
-        new("codex", "codex-new", "新会话（无参数）", "new-session", [], null, CodexVerifiedVersion),
-        new("codex", "codex-continue", "续接最近的会话", "resume-last", ["resume", "--last"], null, CodexVerifiedVersion),
-        new("codex", "codex-resume", "恢复指定会话", "resume-session", ["resume", ArgumentPreset.ValueToken], "会话 ID", CodexVerifiedVersion),
-        new("codex", "codex-model", "指定模型", "model", ["-m", ArgumentPreset.ValueToken], "模型名称", CodexVerifiedVersion),
-        // claude 2.1.322 (--help/--version probed 2026-11-14): --continue latest, --resume <id>, --model <model>.
-        new("claude", "claude-new", "新会话（无参数）", "new-session", [], null, ClaudeVerifiedVersion),
-        new("claude", "claude-continue", "续接最近的会话", "resume-last", ["--continue"], null, ClaudeVerifiedVersion),
-        new("claude", "claude-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", ClaudeVerifiedVersion),
-        new("claude", "claude-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称或别名", ClaudeVerifiedVersion),
-        // agy 1.5.18 (--version, --help and value-bearing help probes checked 2026-11-29).
-        new("agy", "agy-new", "新会话（无参数）", "new-session", [], null, AgyVerifiedVersion),
-        new("agy", "agy-continue", "续接上次会话", "resume-last", ["--continue"], null, AgyVerifiedVersion),
-        new("agy", "agy-resume", "恢复指定会话", "resume-session", ["--resume", ArgumentPreset.ValueToken], "会话 ID", AgyVerifiedVersion),
-        new("agy", "agy-model", "指定模型", "model", ["--model", ArgumentPreset.ValueToken], "模型名称", AgyVerifiedVersion),
-    ];
+    private static readonly ArgumentPreset[] all = [];
 
     public static IReadOnlyList<ArgumentPreset> All => [.. all.Where(preset => Agents.IsSupported(preset.AgentId))];
 

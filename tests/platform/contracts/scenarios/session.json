@@ -1,0 +1,436 @@
+[
+  {
+    "id": "old-attempt-cannot-block-current-stream",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000020",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000006",
+          "sequence": 7,
+          "kind": "state",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "revision": 4,
+            "phase": "running"
+          }
+        },
+        "result": "applied",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000006",
+        "sequence": 7,
+        "received": 7
+      },
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000021",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 8,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "result": "ignored",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000006",
+        "sequence": 7,
+        "received": 8
+      },
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000022",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 9,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000006",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "result": "applied",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000006",
+        "sequence": 9,
+        "received": 9
+      }
+    ]
+  },
+  {
+    "id": "event-gap-requires-resync",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000007",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 8,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "error": "EventGap",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 6,
+        "received": 6
+      }
+    ]
+  },
+  {
+    "id": "epoch-reset-requires-resync",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000007",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000023",
+          "sequence": 7,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "error": "StreamReset",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 6,
+        "received": 6
+      }
+    ]
+  },
+  {
+    "id": "duplicate-event-id-does-not-apply-twice",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000007",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 7,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "result": "applied",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 7,
+        "received": 7
+      },
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000007",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 8,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "settled",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "result": "ignored",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 7,
+        "received": 8
+      },
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000022",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "sequence": 9,
+          "kind": "state",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "revision": 4,
+            "phase": "idle"
+          }
+        },
+        "result": "applied",
+        "phase": "idle",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 9,
+        "received": 9
+      }
+    ]
+  },
+  {
+    "id": "unknown-event-does-not-advance",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000007",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 7,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "kind": "future",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000009",
+              "state": "succeeded"
+            }
+          }
+        },
+        "error": "UnknownEvent",
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 6,
+        "received": 6
+      }
+    ]
+  }
+]

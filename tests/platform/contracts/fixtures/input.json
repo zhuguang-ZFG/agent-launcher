@@ -1,0 +1,127 @@
+[
+  {
+    "id": "steer-target-attempt",
+    "contract": "SessionInputEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000011",
+      "enqueueOperationId": "00000000-0000-0000-0000-000000000012",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "admissionEpoch": 2,
+      "acceptedSequence": 1,
+      "mode": "steer",
+      "targetAttemptId": "00000000-0000-0000-0000-000000000004",
+      "payloadRef": {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "projectRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "targetRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "promptSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sourceRefs": [],
+      "entryRevision": 0,
+      "state": "queued"
+    },
+    "valid": true
+  },
+  {
+    "id": "steer-requires-target",
+    "contract": "SessionInputEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000011",
+      "enqueueOperationId": "00000000-0000-0000-0000-000000000012",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "admissionEpoch": 2,
+      "acceptedSequence": 1,
+      "mode": "steer",
+      "payloadRef": {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "projectRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "targetRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "promptSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sourceRefs": [],
+      "entryRevision": 0,
+      "state": "queued"
+    },
+    "valid": false
+  },
+  {
+    "id": "consumed-requires-operation",
+    "contract": "SessionInputEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000011",
+      "enqueueOperationId": "00000000-0000-0000-0000-000000000012",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "admissionEpoch": 2,
+      "acceptedSequence": 1,
+      "mode": "steer",
+      "targetAttemptId": "00000000-0000-0000-0000-000000000004",
+      "payloadRef": {
+        "id": "00000000-0000-0000-0000-000000000013",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "projectRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "targetRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "promptSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sourceRefs": [],
+      "entryRevision": 0,
+      "state": "consumed"
+    },
+    "valid": false
+  }
+]

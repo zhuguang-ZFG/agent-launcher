@@ -155,13 +155,13 @@ internal static class TaskClaimArchiveChecks
         {
             var root = Path.Combine(temp, "claims-worker-task-capacity"); Directory.CreateDirectory(root);
             var command = new CommandSpec(Environment.ProcessPath!, [], "exe"); var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "capacity", root, "codex", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "capacity", root, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var queued = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
             queued.Resource.Mode = "practical"; // Retained capped queue fixture, independent of new-launch defaults.
             for (var i = 0; i < TaskSchema.MaxAttempts; i++) book.Attempts.Add(new() { TaskId = task.Id, TaskRevision = task.Revision, AttemptId = Guid.NewGuid(), BatchId = Guid.NewGuid(), State = "Failed", At = DateTimeOffset.UtcNow, WorkspaceKey = "capacity", ProgramFingerprint = queued.ProgramFingerprint });
             Store.Save(Store.FilePath("tasks.json"), book); var before = File.ReadAllBytes(Store.FilePath("tasks.json"));
             var ledger = new Ledger(); using var monitor = Monitor(ledger, root);
-            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, root, PhysicalDirectory.Workspace(root), true, command, ResourcePolicy.AgentBudget, SourceSlotId: task.Id, AgentId: "codex");
+            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, root, PhysicalDirectory.Workspace(root), true, command, ResourcePolicy.AgentBudget, SourceSlotId: task.Id, AgentId: "chipdeck");
             var policy = ResourcePolicy.SnapshotFor(queued.Resource, 16 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB);
             var request = new Request("reserve-task", Guid.NewGuid(), [plan], TaskEntryId: queued.Id, Policy: policy, PolicyHash: ResourcePolicy.PolicyHash(policy), PlanDigest: ResourcePolicy.PlanDigest([plan]));
             var message = "";
@@ -176,7 +176,7 @@ internal static class TaskClaimArchiveChecks
             var root = Path.Combine(temp, "claims-worker-publication"); var cwd = Path.Combine(root, "new"); var activePath = Path.Combine(root, "active");
             Directory.CreateDirectory(cwd); Directory.CreateDirectory(activePath);
             var command = new CommandSpec(Environment.ProcessPath!, [], "exe"); var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "claim publication", cwd, "codex", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "claim publication", cwd, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var queued = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
             queued.Resource.Mode = "practical"; // Match the retained capped plan used to exercise publication/replay.
             Store.Save(Store.FilePath("tasks.json"), book);
@@ -186,7 +186,7 @@ internal static class TaskClaimArchiveChecks
             using var monitor = Monitor(ledger, root);
             Set(monitor, "configurationPath", Path.Combine(root, "configuration.json"));
             Set(monitor, "sampleOverride", (Func<MemorySnapshot>)(() => new(16 * ResourcePolicy.GiB, 12 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB, 24 * ResourcePolicy.GiB, 5, DateTimeOffset.UtcNow)));
-            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, cwd, PhysicalDirectory.Workspace(cwd), true, command, ResourcePolicy.AgentBudget, SourceSlotId: task.Id, AgentId: "codex");
+            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, cwd, PhysicalDirectory.Workspace(cwd), true, command, ResourcePolicy.AgentBudget, SourceSlotId: task.Id, AgentId: "chipdeck");
             var policy = ResourcePolicy.SnapshotFor(queued.Resource, 16 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB);
             var request = new Request("reserve-task", Guid.NewGuid(), [plan], TaskEntryId: queued.Id, Policy: policy, PolicyHash: ResourcePolicy.PolicyHash(policy), PlanDigest: ResourcePolicy.PlanDigest([plan]));
             var bytes = File.ReadAllBytes(path); var before = JsonSerializer.Serialize(ledger, Store.Json);
@@ -219,7 +219,7 @@ internal static class TaskClaimArchiveChecks
             Commit(Archive(Store.Root), recoveryLedger, new(Guid.NewGuid(), Guid.NewGuid()), () => Store.Save(Store.FilePath("control.json"), recoveryLedger));
             var recovery = TaskRecoveryReader.Inspect(Guid.NewGuid(), old.EntryId);
             Assert(recovery.Claim == old && !recovery.CanReplaceIntent, "archived unknown claim became replaceable queue intent");
-            var taskBook = new TaskBook(); var task = TaskBookOps.Create(taskBook, "archived intent", root, "codex", new AgentProfile(), "", [], "shared", null, 0);
+            var taskBook = new TaskBook(); var task = TaskBookOps.Create(taskBook, "archived intent", root, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var queued = TaskBookOps.Enqueue(taskBook, task.Id, new CommandSpec(Environment.ProcessPath!, [], "exe"), new string('A', 64)); queued.Id = old.EntryId;
             Store.Save(Store.FilePath("tasks.json"), taskBook);
             var history = TaskHistoryReader.Load(new TaskStore(Store.FilePath("tasks.json")), null);

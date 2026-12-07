@@ -1,0 +1,47 @@
+// 注册表约定：32 条业务命令（30 条手册表格 + 2 条 E10 资源命令）+ 便捷入口，中文释义唯一。
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { COMMANDS, CONVENIENCES, findCommand, validateRegistry, InvalidCommandDefinition } from "../src/registry.mjs";
+
+test("registry contains the documented business commands", () => {
+    assert.equal(COMMANDS.length, 32);
+    const ids = COMMANDS.map((command) => command.id);
+    for (const required of [
+        "project.open", "project.select-target", "session.select-model", "session.mode", "session.resume",
+        "environment.inspect", "embedded.configure", "embedded.build", "embedded.clean", "embedded.test",
+        "embedded.flash", "embedded.monitor", "debug.start", "simulation.start", "measurement.capture",
+        "performance.plan", "task.status", "task.cancel", "extension.mcp", "extension.skill",
+        "extension.plugin", "memory.manage", "system.manage", "knowledge.manage", "engineering.choose",
+        "project.files", "model.manage", "project.integrate", "project.task", "command.help",
+        "device.resource", "host.network",
+    ]) {
+        assert.ok(ids.includes(required), `missing ${required}`);
+    }
+    assert.equal(CONVENIENCES.length, 3);
+});
+
+test("every command has a Chinese summary, unique aliases, and declared availability", () => {
+    assert.equal(validateRegistry(), true);
+    const aliases = COMMANDS.flatMap((command) => command.aliases);
+    assert.equal(new Set(aliases).size, aliases.length);
+    for (const command of COMMANDS) {
+        assert.match(command.summary, /[\u4e00-\u9fff]/);
+        assert.ok(["available", "unavailable"].includes(command.availability.state));
+    }
+});
+
+test("invalid definitions are rejected before entering the executable registry", () => {
+    assert.throws(() => validateRegistry([{ id: "x.y", aliases: ["x"], summary: "no chinese", params: [], availability: { state: "available" } }]), InvalidCommandDefinition);
+    assert.throws(() => validateRegistry([
+        { id: "a.b", aliases: ["a"], summary: "中文", availability: { state: "available" } },
+        { id: "a.b", aliases: ["c"], summary: "中文", availability: { state: "available" } },
+    ]), InvalidCommandDefinition);
+});
+
+test("aliases resolve to the canonical command", () => {
+    assert.equal(findCommand("simulate").id, "simulation.start");
+    assert.equal(findCommand("project-task").id, "project.task");
+    assert.equal(findCommand("models").id, "model.manage");
+    assert.equal(findCommand("no-such-command"), undefined);
+});

@@ -125,6 +125,13 @@ public sealed class Job : IDisposable
 {
     public SafeFileHandle Handle { get; }
     public bool CreatedNew { get; }
+    // Takes ownership of an actual Job handle duplicated from an authenticated original owner.
+    public Job(SafeFileHandle originalHandle)
+    {
+        Handle=originalHandle;CreatedNew=false;
+        try{if(Handle.IsClosed||Handle.IsInvalid)throw new IOException("原 Job 句柄不可用。");_ = Members();}
+        catch{Handle.Dispose();throw;}
+    }
     public Job(string name, ulong memory=0, bool root=false, bool openOnly=false, int cpuRate=ResourcePolicy.UnlimitedCpuRate)
     {
         if(openOnly)
@@ -249,23 +256,33 @@ public sealed class ProtectedProcess : IDisposable
     // 伪控制台构造：子进程的标准句柄由 ConPTY 接上，不再继承父进程句柄，也不写 0x00020002。
     // 空 Job 链只允许这种调用，并且只给 ssh.exe 用：本地 Agent 仍必须有 Job 列表。
     public ProtectedProcess(CommandSpec command,string cwd,IReadOnlyList<Job> chain,IntPtr pseudoConsole,IReadOnlyDictionary<string,string>? environment=null):this(command,cwd,chain,false,false,environment,pseudoConsole){}
-    private ProtectedProcess(CommandSpec command,string cwd,IReadOnlyList<Job> chain,bool redirected,bool createNoWindow,IReadOnlyDictionary<string,string>? environment,IntPtr pseudoConsole)
+    // Child endpoints already marked inheritable by their owner; do not mutate the parent's standard handles.
+    public ProtectedProcess(CommandSpec command,string cwd,IReadOnlyList<Job> chain,SafePipeHandle input,SafePipeHandle output,SafePipeHandle error,IReadOnlyDictionary<string,string> environment)
+        :this(command,cwd,chain,false,true,environment,IntPtr.Zero,[input,output,error]){}
+    private ProtectedProcess(CommandSpec command,string cwd,IReadOnlyList<Job> chain,bool redirected,bool createNoWindow,IReadOnlyDictionary<string,string>? environment,IntPtr pseudoConsole,SafePipeHandle[]? childPipes=null)
     {
         if(pseudoConsole==IntPtr.Zero&&chain.Count<1)throw new ArgumentException("启动链至少需要一个任务组。",nameof(chain));
         if(pseudoConsole!=IntPtr.Zero&&redirected)throw new ArgumentException("伪控制台不能与父进程标准句柄重定向同时使用。",nameof(redirected));
-        var attributeCount=(chain.Count>0?1:0)+(redirected?1:0)+(pseudoConsole!=IntPtr.Zero?1:0);
+        if(childPipes is not null&&childPipes.Any(pipe=>pipe.IsClosed||pipe.IsInvalid))throw new ArgumentException("子进程管道句柄不可用。",nameof(childPipes));
+        var inherit=redirected||childPipes is not null;
+        var attributeCount=(chain.Count>0?1:0)+(inherit?1:0)+(pseudoConsole!=IntPtr.Zero?1:0);
         UIntPtr size=UIntPtr.Zero;Native.InitializeProcThreadAttributeList(IntPtr.Zero,attributeCount,0,ref size);
-        var attrs=Marshal.AllocHGlobal(checked((int)size));var jobs=Marshal.AllocHGlobal(Math.Max(1,chain.Count*IntPtr.Size));var handles=Marshal.AllocHGlobal(3*IntPtr.Size);var initialized=false;var environmentBlock=IntPtr.Zero;
+        var attrs=Marshal.AllocHGlobal(checked((int)size));var jobs=Marshal.AllocHGlobal(Math.Max(1,chain.Count*IntPtr.Size));var handles=inherit?Marshal.AllocHGlobal(3*IntPtr.Size):IntPtr.Zero;var initialized=false;var environmentBlock=IntPtr.Zero;var retainedPipes=0;
         try
         {
             Native.Check(Native.InitializeProcThreadAttributeList(attrs,attributeCount,0,ref size));initialized=true;
             for(var i=0;i<chain.Count;i++)Marshal.WriteIntPtr(jobs,i*IntPtr.Size,chain[i].Handle.DangerousGetHandle());
             if(chain.Count>0)Native.Check(Native.UpdateProcThreadAttribute(attrs,0,(UIntPtr)0x0002000D,jobs,(UIntPtr)(chain.Count*IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
             var startup=new Native.StartupInfoEx{Info=new(){Size=Marshal.SizeOf<Native.StartupInfoEx>()},Attributes=attrs};
-            if(redirected)
+            if(inherit)
             {
-                var std=new[]{Native.GetStdHandle(-10),Native.GetStdHandle(-11),Native.GetStdHandle(-12)};
-                for(var i=0;i<3;i++){Native.Check(Native.SetHandleInformation(std[i],1,1));Marshal.WriteIntPtr(handles,i*IntPtr.Size,std[i]);}
+                var std=new IntPtr[3];
+                for(var i=0;i<3;i++)
+                {
+                    if(childPipes is null){std[i]=Native.GetStdHandle(-10-i);Native.Check(Native.SetHandleInformation(std[i],1,1));}
+                    else{var retained=false;childPipes[i].DangerousAddRef(ref retained);if(retained)retainedPipes++;std[i]=childPipes[i].DangerousGetHandle();}
+                    Marshal.WriteIntPtr(handles,i*IntPtr.Size,std[i]);
+                }
                 Native.Check(Native.UpdateProcThreadAttribute(attrs,0,(UIntPtr)0x00020002,handles,(UIntPtr)(3*IntPtr.Size),IntPtr.Zero,IntPtr.Zero));
                 startup.Info.Flags=0x100;startup.Info.StdInput=std[0];startup.Info.StdOutput=std[1];startup.Info.StdError=std[2];
             }
@@ -279,7 +296,7 @@ public sealed class ProtectedProcess : IDisposable
             if(environment is not null)
             {
                 var values=new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-                foreach(System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())values[(string)pair.Key]=(string)pair.Value!;
+                if(childPipes is null)foreach(System.Collections.DictionaryEntry pair in Environment.GetEnvironmentVariables())values[(string)pair.Key]=(string)pair.Value!;
                 foreach(var pair in environment)
                 {
                     if(string.IsNullOrEmpty(pair.Key)||pair.Key.IndexOfAny(['=','\0'])>=0||pair.Value.Contains('\0'))throw new ArgumentException("环境变量含非法字符。",nameof(environment));
@@ -287,12 +304,12 @@ public sealed class ProtectedProcess : IDisposable
                 }
                 environmentBlock=Marshal.StringToHGlobalUni(string.Join('\0',values.Select(pair=>pair.Key+"="+pair.Value))+"\0\0");
             }
-            Native.Check(Native.CreateProcess(command.Executable,line,IntPtr.Zero,IntPtr.Zero,redirected,0x00080000|0x4|(createNoWindow?0x08000000u:0)|(environmentBlock!=IntPtr.Zero?0x400u:0),environmentBlock,cwd,ref startup,out info));
+            Native.Check(Native.CreateProcess(command.Executable,line,IntPtr.Zero,IntPtr.Zero,inherit,0x00080000|0x4|(createNoWindow?0x08000000u:0)|(environmentBlock!=IntPtr.Zero?0x400u:0),environmentBlock,cwd,ref startup,out info));
             foreach(var level in chain){Native.Check(Native.IsProcessInJob(info.Process,level.Handle,out var joined));if(!joined)throw new IOException("进程未进入要求的资源组。");}
             Process=Process.GetProcessById((int)info.Pid);_ = Process.Handle;CreationTime=Process.StartTime.ToUniversalTime().ToFileTimeUtc();
         }
         catch { if(info.Process!=IntPtr.Zero){Native.TerminateProcess(info.Process,1);DisposeHandles();}throw; }
-        finally{if(initialized)Native.DeleteProcThreadAttributeList(attrs);Marshal.FreeHGlobal(attrs);Marshal.FreeHGlobal(jobs);Marshal.FreeHGlobal(handles);if(environmentBlock!=IntPtr.Zero)Marshal.FreeHGlobal(environmentBlock);}
+        finally{for(var i=retainedPipes-1;i>=0;i--)childPipes![i].DangerousRelease();if(initialized)Native.DeleteProcThreadAttributeList(attrs);Marshal.FreeHGlobal(attrs);Marshal.FreeHGlobal(jobs);Marshal.FreeHGlobal(handles);if(environmentBlock!=IntPtr.Zero)Marshal.FreeHGlobal(environmentBlock);}
     }
     public void Resume(){if(Native.ResumeThread(info.Thread)==uint.MaxValue)throw new Win32Exception(Marshal.GetLastWin32Error());}
     public void AbortBeforeResume(){Native.Check(Native.TerminateProcess(info.Process,1));Process.WaitForExit(2000);}

@@ -1,0 +1,109 @@
+[
+  {
+    "id": "first-window-prompt-admits",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": true
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "immediate"
+    },
+    "result": "new"
+  },
+  {
+    "id": "second-window-sees-prompt-in-flight",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": true,
+      "activePromptOperationId": "00000000-0000-0000-0000-000000000009"
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "immediate"
+    },
+    "error": "ResourceBusy"
+  },
+  {
+    "id": "old-admission-epoch",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": true
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 1,
+      "mode": "immediate"
+    },
+    "error": "InputAdmissionStale"
+  },
+  {
+    "id": "no-new-prompt-after-close",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": false
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "immediate"
+    },
+    "error": "ResourceBusy"
+  },
+  {
+    "id": "queued-mode-unavailable-in-p1",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": true
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "queue"
+    },
+    "error": "CapabilityUnsupported"
+  },
+  {
+    "id": "original-operation-lookup-precedes-epoch",
+    "state": {
+      "admissionEpoch": 7,
+      "inputAccepting": false
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "immediate"
+    },
+    "previous": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "result": "existing"
+  },
+  {
+    "id": "old-id-with-different-digest-fails",
+    "state": {
+      "admissionEpoch": 2,
+      "inputAccepting": true
+    },
+    "request": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "admissionEpoch": 2,
+      "mode": "immediate"
+    },
+    "previous": {
+      "operationId": "00000000-0000-0000-0000-000000000026",
+      "requestDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "error": "OperationConflict"
+  }
+]

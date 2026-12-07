@@ -55,10 +55,7 @@
          <MenuItem Header="目录方式" Click="DirectoryModeClick"/>
         </MenuItem>
         <MenuItem Header="高级功能">
-         <MenuItem Header="账号与网关" Click="ApiHubClick"/>
-         <MenuItem Header="工程工具箱" Click="WorkbenchCenterClick"/>
          <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
-         <MenuItem Header="加入并执行" Click="QueueQuickClick"/>
          <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
          <MenuItem Header="运行历史与导出" Click="TaskHistoryClick"/>
         </MenuItem>
@@ -91,8 +88,6 @@
       <TextBlock x:Name="StartPageNavigationLabel" Text="工作空间" FontSize="11" Foreground="{DynamicResource Muted}" Margin="10,0,0,10"/>
       <WrapPanel x:Name="StartPageNavigationItems" Orientation="Vertical">
        <ToggleButton x:Name="ProjectHomeButton" Content="项目启动" IsChecked="True" Style="{StaticResource WorkspaceNavButton}" HorizontalContentAlignment="Left" MinWidth="162" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="ProjectHomeClick" KeyboardNavigation.TabIndex="97" AutomationProperties.Name="项目启动" ToolTip="选择项目与 Agent，查看本机运行状态"/>
-       <Button x:Name="ApiHubButton" Content="账号与网关" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinWidth="150" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="ApiHubClick" KeyboardNavigation.TabIndex="98" AutomationProperties.AutomationId="ApiHub" AutomationProperties.Name="账号与网关" ToolTip="管理账号、本地网关、客户端配置与 MCP 工具"/>
-       <Button x:Name="WorkbenchCenterButton" Content="工程工具箱" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinWidth="150" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="WorkbenchCenterClick" KeyboardNavigation.TabIndex="99" AutomationProperties.AutomationId="WorkbenchCenter" AutomationProperties.Name="工程工具箱" ToolTip="开发协作、网络与系统、硬件和学习工具"/>
       </WrapPanel>
       <Border x:Name="StartPageNavigationFootnote" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="0,1,0,0" Margin="8,16,8,0" Padding="0,12,0,0"><TextBlock Text="本机项目与 Agent" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/></Border>
      </StackPanel>
@@ -167,6 +162,7 @@
      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <WrapPanel x:Name="WorkbenchActions" Grid.Column="1" VerticalAlignment="Center">
       <Button x:Name="WorkbenchNavigationToggle" Content="隐藏会话" Click="WorkbenchNavigationToggleClick" Style="{StaticResource ToolbarButton}" Margin="0,0,8,0" AutomationProperties.Name="显示或隐藏会话导航" ToolTip="仅切换会话列表，不关闭终端"/>
+      <Button x:Name="WorkbenchResultsToggle" Content="查看输出" Click="WorkbenchResultsToggleClick" Style="{StaticResource ToolbarButton}" Margin="0,0,8,0" AutomationProperties.Name="显示或隐藏会话结果" ToolTip="查看当前会话信息与输出，不改变运行任务"/>
       <Button Content="返回项目" Click="ReturnToProjectsFromWorkbenchClick" Style="{StaticResource ToolbarButton}" ToolTip="回到项目列表，当前任务继续运行" Margin="0,0,8,0"/>
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="11" Padding="10,3" Margin="0,0,8,0" VerticalAlignment="Center">
        <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextWrapping="NoWrap"/>
@@ -183,18 +179,39 @@
       </DockPanel>
       <TextBlock x:Name="WorkbenchResource" FontSize="12" Foreground="{DynamicResource Muted}" Margin="16,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="WorkbenchNotice" Style="{StaticResource Caption}" Margin="16,3,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="WorkbenchLayoutNotice" Style="{StaticResource Caption}" Margin="16,3,0,0" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.Name="会话布局保存状态"/>
      </StackPanel>
     </Grid>
    </Border>
-   <Grid x:Name="WorkbenchWorkspace" SizeChanged="WorkbenchNavigationSizeChanged">
-    <Grid.ColumnDefinitions><ColumnDefinition x:Name="WorkbenchNavigationColumn" Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-   <ScrollViewer x:Name="WorkbenchScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" Margin="12" SizeChanged="WorkbenchHostSizeChanged" ScrollChanged="WorkbenchViewportChanged">
+   <Grid x:Name="WorkbenchWorkspace" Margin="6" SizeChanged="WorkbenchNavigationSizeChanged">
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="WorkbenchNavigationColumn" Width="200"/><ColumnDefinition x:Name="WorkbenchDividerColumn" Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="WorkbenchResultsDividerColumn" Width="0"/><ColumnDefinition x:Name="WorkbenchResultsColumn" Width="0"/></Grid.ColumnDefinitions>
+   <Border x:Name="WorkbenchContentFrame" Grid.Column="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="6">
+   <ScrollViewer x:Name="WorkbenchScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" SizeChanged="WorkbenchHostSizeChanged" ScrollChanged="WorkbenchViewportChanged">
     <Canvas x:Name="WorkbenchHost" VerticalAlignment="Top"/>
    </ScrollViewer>
-    <Border x:Name="WorkbenchNavigation" Background="{DynamicResource RailSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="8,12" Panel.ZIndex="1">
+   </Border>
+    <GridSplitter x:Name="WorkbenchNavigationDivider" Grid.Column="1" Width="4" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False" Focusable="True" KeyboardIncrement="16" DragCompleted="WorkbenchNavigationDragCompleted" KeyUp="WorkbenchNavigationDividerKeyUp" MouseDoubleClick="WorkbenchNavigationDividerDoubleClick" AutomationProperties.Name="调整会话导航宽度" ToolTip="拖动调整会话宽度；方向键微调；双击恢复默认宽度">
+     <GridSplitter.Style><Style TargetType="GridSplitter"><Setter Property="Background" Value="Transparent"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger></Style.Triggers></Style></GridSplitter.Style>
+    </GridSplitter>
+    <GridSplitter x:Name="WorkbenchResultsDivider" Grid.Column="3" Width="3" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False" Focusable="True" KeyboardIncrement="16" Visibility="Collapsed" DragCompleted="WorkbenchResultsDragCompleted" KeyUp="WorkbenchResultsDividerKeyUp" MouseDoubleClick="WorkbenchResultsDividerDoubleClick" AutomationProperties.Name="调整结果面板宽度" ToolTip="拖动或方向键调整；双击恢复默认宽度">
+     <GridSplitter.Style><Style TargetType="GridSplitter"><Setter Property="Background" Value="Transparent"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger></Style.Triggers></Style></GridSplitter.Style>
+    </GridSplitter>
+    <Border x:Name="WorkbenchResultsPanel" Grid.Column="4" Visibility="Collapsed" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="10" Panel.ZIndex="2">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Top">
+       <DockPanel Margin="0,0,0,8"><Button DockPanel.Dock="Right" Content="收起" Click="WorkbenchResultsToggleClick" Style="{StaticResource QuietButton}" Padding="5,2" MinHeight="24" AutomationProperties.Name="收起会话结果"/><TextBlock Text="会话输出" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+       <TextBlock x:Name="WorkbenchResultsTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="WorkbenchResultsContext" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,6"/></ScrollViewer>
+       <WrapPanel><Button x:Name="WorkbenchResultsRefresh" Content="刷新输出" Click="WorkbenchResultsRefreshClick" Style="{StaticResource ToolbarButton}" Margin="0,0,6,4"/><Button x:Name="WorkbenchResultsExport" Content="导出输出…" Click="WorkbenchResultsExportClick" Style="{StaticResource ToolbarButton}" Margin="0,0,0,4"/></WrapPanel>
+       <TextBlock x:Name="WorkbenchResultsStatus" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,6"/>
+       <TextBlock x:Name="WorkbenchResultsLayoutNotice" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6"/>
+      </StackPanel>
+      <TextBox x:Name="WorkbenchResultsText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="当前会话终端输出"/>
+     </DockPanel>
+    </Border>
+    <Border x:Name="WorkbenchNavigation" Background="{DynamicResource RailSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="8,12" Panel.ZIndex="1">
      <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="8,0,4,10"><Button x:Name="WorkbenchNavigationClose" DockPanel.Dock="Right" Content="收起" Click="WorkbenchNavigationToggleClick" Style="{StaticResource QuietButton}" FontSize="11" Padding="5,2" MinHeight="24" AutomationProperties.Name="收起会话导航"/><TextBlock x:Name="WorkbenchNavigationCount" Text="会话" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,8,0,0"><StackPanel><Button Content="账号与网关" Click="ApiHubClick" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinHeight="32" AutomationProperties.Name="工作台账号与网关"/><Button Content="工程工具箱" Click="WorkbenchCenterClick" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinHeight="32" AutomationProperties.Name="工作台工程工具箱"/></StackPanel></Border>
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="WorkbenchNavigationList"/></ScrollViewer>
      </DockPanel>
     </Border>
@@ -319,15 +336,6 @@
        </Expander>
        <Expander x:Name="ConfigurationToolsExpander" Header="组合与批量设置" Margin="0,12,0,0" HorizontalContentAlignment="Stretch" Foreground="{DynamicResource Ink}">
         <StackPanel Margin="0,12,0,0">
-         <WrapPanel x:Name="ScalePresets" Margin="0,0,0,8" AutomationProperties.Name="可配置规模预设">
-          <TextBlock Text="规模预设" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-          <Button Content="1" Tag="1" Click="ScalePresetClick" MinWidth="36" Margin="0,0,4,4" AutomationProperties.Name="规模预设 1"/>
-          <Button Content="2" Tag="2" Click="ScalePresetClick" MinWidth="36" Margin="0,0,4,4" AutomationProperties.Name="规模预设 2"/>
-          <Button Content="4" Tag="4" Click="ScalePresetClick" MinWidth="36" Margin="0,0,4,4" AutomationProperties.Name="规模预设 4"/>
-          <Button Content="8" Tag="8" Click="ScalePresetClick" MinWidth="36" Margin="0,0,4,4" AutomationProperties.Name="规模预设 8"/>
-          <Button Content="16" Tag="16" Click="ScalePresetClick" MinWidth="40" Margin="0,0,4,4" AutomationProperties.Name="规模预设 16"/>
-         </WrapPanel>
-         <TextBlock Text="只勾选的项会启动；预设用于补齐配置。缩小不会删除已编辑项。" Style="{StaticResource Caption}" Margin="0,0,0,12"/>
          <Border Style="{StaticResource FlatCard}" Padding="0">
           <StackPanel>
            <Grid Margin="16,12"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -336,7 +344,7 @@
            </Grid>
            <DockPanel Margin="16,0,16,12">
             <Label Content="筛选下拉选项" Target="{Binding ElementName=AgentSearch}" VerticalAlignment="Center" Padding="0,0,8,0" ToolTip="只筛选各项的 Agent 下拉选项，不隐藏配置行，也不改变勾选"/>
-            <TextBox x:Name="AgentSearch" AutomationProperties.Name="搜索 Agent 名称" AutomationProperties.HelpText="按名称筛选 Agent 下拉选项，不改变已勾选项" local:Hint.Text="输入 Agent 名称，如 codex" ToolTip="按名称筛选下拉选项；不会改变已选择的 Agent" TextChanged="AgentSearchChanged"/>
+            <TextBox x:Name="AgentSearch" AutomationProperties.Name="搜索 Agent 名称" AutomationProperties.HelpText="按名称筛选 Agent 下拉选项，不改变已勾选项" local:Hint.Text="输入 Agent 名称，如 chipdeck" ToolTip="按名称筛选下拉选项；不会改变已选择的 Agent" TextChanged="AgentSearchChanged"/>
            </DockPanel>
            <Button x:Name="DiscoverButton" Content="重新查找本机 CLI" Style="{StaticResource QuietButton}" Click="DiscoverClick" HorizontalAlignment="Left" Margin="16,0,16,12"/>
            <TextBlock x:Name="DiscoveryStatus" Text="正在查找本机 CLI…" Style="{StaticResource Caption}" Margin="16,0,16,12" AutomationProperties.LiveSetting="Polite"/>
@@ -390,10 +398,8 @@
    <Border Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="24,12">
     <StackPanel>
      <Grid x:Name="FooterGrid"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-      <StackPanel x:Name="FooterMessage" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="260"><DockPanel Margin="0,4,0,0"><TextBlock x:Name="SaveStatus" DockPanel.Dock="Left" Text="配置自动保存" Style="{StaticResource Caption}" VerticalAlignment="Center" MinWidth="80" MaxWidth="200" Margin="0,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><Button x:Name="RefreshLaunchButton" DockPanel.Dock="Right" Content="重新检查" Style="{StaticResource QuietButton}" Padding="8,2" Click="RefreshLaunchClick"/><Button x:Name="ReconcileButton" DockPanel.Dock="Right" Content="核对并释放占用" Style="{StaticResource QuietButton}" Padding="8,2" Margin="4,0,0,0" Visibility="Collapsed" Click="ReconcileClick" AutomationProperties.Name="核对并释放占用" ToolTip="核对无存活进程的陈旧占用并释放其预约预算；仍在运行或无法证明的记录保持阻塞。这是本机预约核对，不是远程名额释放，也不会结束远端进程。"/><TextBlock x:Name="MemoryBoardText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="320" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="内存：读取中…" AutomationProperties.Name="内存看板" AutomationProperties.AutomationId="MemoryBoard" ToolTip="本机内存与系统可用内存"/></DockPanel></StackPanel>
-      <WrapPanel x:Name="FooterActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-       <Button x:Name="QueueQuickButton" Content="加入并执行" Click="QueueQuickClick" AutomationProperties.AutomationId="QueueQuick" Margin="0,0,8,0" ToolTip="将勾选项保存为任务，按已设置的队列并发执行" Visibility="Collapsed"/>
-      </WrapPanel>
+      <StackPanel x:Name="FooterMessage" VerticalAlignment="Center" Margin="0,0,16,0" MinWidth="260"><DockPanel Margin="0,4,0,0"><TextBlock x:Name="SaveStatus" DockPanel.Dock="Left" Text="配置自动保存" Style="{StaticResource Caption}" VerticalAlignment="Center" MinWidth="80" MaxWidth="200" Margin="0,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/><Button x:Name="RefreshLaunchButton" DockPanel.Dock="Right" Content="重新检查" Style="{StaticResource QuietButton}" Padding="8,2" Click="RefreshLaunchClick"/><Button x:Name="ReconcileButton" DockPanel.Dock="Right" Content="核对并释放占用" Style="{StaticResource QuietButton}" Padding="8,2" Margin="4,0,0,0" Visibility="Collapsed" Click="ReconcileClick" AutomationProperties.Name="核对并释放占用" ToolTip="核对无存活进程的陈旧占用并释放其预约预算；仍在运行或无法证明的记录保持阻塞。这是本机预约核对，不会结束任何进程。"/><TextBlock x:Name="MemoryBoardText" Style="{StaticResource Caption}" VerticalAlignment="Center" Margin="8,0,0,0" MaxWidth="320" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="内存：读取中…" AutomationProperties.Name="内存看板" AutomationProperties.AutomationId="MemoryBoard" ToolTip="本机内存与系统可用内存"/></DockPanel></StackPanel>
+      <WrapPanel x:Name="FooterActions" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right"/>
      </Grid>
     </StackPanel>
    </Border>

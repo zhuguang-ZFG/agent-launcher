@@ -1,83 +1,138 @@
-# 多 Agent 启动器 · 技术预览 v0.6（规格 v0.6.1，非稳定发布）
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chipdeck/wordmark-dark.svg">
+    <img src="docs/assets/chipdeck/wordmark-light.svg" width="560" height="112" alt="ChipDeck">
+  </picture>
+</p>
 
-Copyright 2026 Agent Launcher contributors。项目按 [Apache License 2.0](LICENSE) 开源，署名见 [NOTICE](NOTICE)。
+<h1 align="center">嵌入式开发 Agent 工作台</h1>
 
-首页按项目列出启动项，用来同时运行几个项目。点击「＋ 添加项目」（可多选），为每个项目选择当前受支持的本机 Agent（包括 Omp、Codex、Claude Code），再点底部固定的「启动所选 N 个项目」。新增项目自动勾选，各自使用自己的文件夹，配置自动保存。新配置默认在启动器内的工作台运行 Agent，也可以在设置中切换到独立的 Windows Terminal 窗口。已启动项目移到下方「运行中的项目」，可直接打开原终端，最多同时运行 16 个。同一项目运行多个 Agent 时，可在项目菜单选择各用一个 Git worktree 或共用文件夹。
+<p align="center">
+  懂工程、能动手、有证据、长经验
+</p>
 
-内置终端可用滚轮、滚动条或 `Shift+PageUp/PageDown` 回看保留输出，最多 2000 行或 2 MiB。拖动选中文本后按 `Ctrl+C` 复制，无选择时 `Ctrl+C` 仍发送中断。`Ctrl+F` 搜索，`Ctrl+Tab / Ctrl+Shift+Tab` 切换标签，`Esc` 回到最新输出。`Ctrl+V` 支持多行。CLI 已启用括号粘贴时会包裹发送，否则先提示确认可能立即执行的换行。连接失败可点「重新连接」。进程结束后，当前标签仍可回看和搜索。关闭视图会释放这份内存输出，需要留存时可先选择「导出终端输出」。详见[内置终端](docs/EMBEDDED-TERMINAL.md)。
+<p align="center">
+  <a href="docs/INSTALL.md">安装指南</a> ·
+  <a href="docs/superpowers/specs/2026-12-05-embedded-agent-workbench-design.md">产品规格</a> ·
+  <a href="docs/AGENT-PLATFORM-HANDOFF.md">开发进度</a> ·
+  <a href="docs/CHIPDECK-COMMANDS.md">命令说明</a> ·
+  <a href="docs/README.md">文档导航</a>
+</p>
 
-「账号与网关」提供公益站多账号与本机 API 聚合：
+ChipDeck 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 开发。从理解工程、规划任务，到修改代码、构建调试、核对证据，再将经过确认的经验带入下一次任务。Windows 工作台优先，架构预留 macOS/Linux。对外产品名仅用 ChipDeck；「芯舟」为曾用中文名。
 
-- 添加站点与账号备注，点击「浏览器登录」，在专用 Edge/Chrome 中完成登录，再点「确认登录身份」。同站的不同账号分别添加，使用不同浏览器资料；之后可以逐个签到或「一键签到全部」。开启「自动签到设置」后，下次启动启动器即在后台按设置自动检查并签到，最小化到通知区域期间继续运行；不保存站点密码，遇到 Cloudflare/Turnstile 或登录失效时提示用户前往浏览器完成验证。
-- 「已有网关」读取所选账号的余额/用量、模型、令牌及有权限的渠道摘要，提供创建令牌和启停操作；完整设置使用「打开原站管理」。此功能需要原网关继续运行。
-- 「本机聚合」添加 OpenAI、Anthropic 或 Gemini 上游、认证方式、路由权重（1–100）、API Key 和每行 `客户端别名=上游模型` 的映射。OpenAI 默认地址为 `http://127.0.0.1:18473/v1`（支持 Chat Completions / Responses）；Anthropic 默认根地址为 `http://127.0.0.1:18473`（支持 `/v1/messages`、`/v1/messages/count_tokens` 与原生流式输出）；Gemini 原生接口支持 `/v1beta/models/*:generateContent` 与 `:streamGenerateContent`。对于共享模型别名，网关支持将 `Anthropic (/v1/messages)` 请求自动跨协议转换为 `OpenAI` 上游调用，并提供 `Sequential`（按序）、`LeastLatency`（健康与最低延迟优先）和 `Weighted`（按上游权重平滑加权轮询）路由策略、逐上游健康/冷却状态以及有界持久化的每日 Token / USD 预算守护；关闭管理窗口继续运行，退出启动器停止。
-- 「客户端接入」保存多套配置，可连接本机聚合或已有订阅代理：覆盖 Claude Code、Codex 命名 profile（`<name>.config.toml`）、Gemini CLI、OpenCode v1、Kimi/通用环境变量 CLI、OMP / Pi 专项管理、MCP 工具同步、Prompts 与 Skills 管理、加密配置元数据包导入导出，以及项目级 API 绑定（密钥以 DPAPI 密文随项目配置保存并在受管启动时注入）。配置目录预览并确认后应用，原始文件加密备份；连续切换后可恢复第一次应用前的内容，其他工具修改过的文件拒绝覆盖。客户端目标文件必须保存明文访问密钥，启动器配置及备份保持加密。应用后重启对应 CLI 并核对状态；项目或组织配置仍可能覆盖用户设置。
+> **开发中 · `0.1.0-alpha.1`**
+>
+> Pi 源码底座、公共协议与操作账本已有隔离验证。Host 协调服务继续实现，新 Electron 工作台、模型与硬件实例、公开安装包仍待交付。当前可运行版本为既有 .NET/WPF 技术预览。
 
-首批支持已核实的 New API、Veloera 与部分 Sub2API 签到分支；未知接口不会尝试提交。尚未实现 OpenAI / Gemini -> Anthropic 跨协议转换、跨协议 `count_tokens`、独立订阅 OAuth 登录/刷新，以及完整 New API 计费/用户服务端替代。已有订阅代理接入仍需原服务运行，不能直接据此卸载 CCS 或 New API。范围见[账号网关规格](docs/superpowers/specs/2026-12-03-api-hub-design.md)与[客户端接入规格](docs/superpowers/specs/2026-12-03-api-hub-clients-design.md)，实测见[实现记录](docs/IMPLEMENTATION.md)。
+版本取自 [product.json](runtime/product.json)，各阶段的实际证据与剩余问题持续更新在[开发交接](docs/AGENT-PLATFORM-HANDOFF.md)。
 
-本机入口为仓库根目录的 `Start-AgentLauncher.cmd`。它与桌面快捷方式统一读取 `artifacts/current-preview.json`，并核对所选包的 manifest 指纹、配套文件和运行时；只有尚未选择包时才回退到 `artifacts/preview`。选择记录损坏或指纹不符时明确拒绝，不静默换包。请保留整个包。其他电脑需要 .NET 8 Desktop Runtime x64、所选本机 CLI（外置分屏另需 Windows Terminal）；自动 worktree 需要 Git。此包仍为技术预览，完整发布门禁结果见 `docs/IMPLEMENTATION.md`。
-双击 `Activate-AgentLauncher.cmd` 可为当前选定的版本创建或修复桌面 **多 Agent 启动器** 快捷方式，随后打开应用。仅修复快捷方式可运行 `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/use-validated-preview.ps1`。要切换版本，可给脚本传入 `-PackageDirectory "完整发布包目录"`。加上 `-CheckOnly` 可先检查将使用的包。实际受测构建与当前入口状态见 `docs/IMPLEMENTATION.md`。
+**本页导航** · [下载与安装](#下载与安装) · [工程流程](#面向工程的工作流程) · [目标架构](#目标架构) · [开发与预览](#开发与当前预览) · [实施与协作](#实施与协作) · [参考与许可](#参考与许可)
 
-2026-11-29 当前运行策略：新本机 Agent 与 Git 准备均不设内存硬上限，CPU 默认不封顶，可在资源设置中选择 0（不限制）或 15–100%，保存后由监控器应用到全部本机任务。原默认 35% 配置升级为不限，自定义值保留。最多同时 16 个 Agent；队列默认并发 4，可设置 1–16。进程归属、目录互斥和明确停止保留；已有任务的内存策略和冻结命令不改写。详见[持续运行改进计划](docs/superpowers/plans/2026-11-29-runtime-continuity.md)。
+## 下载与安装
 
-1. 点击「＋ 添加项目」选择一个或多个文件夹，也可以把文件夹拖到首页任意位置（包括已有项目行）。拖入统一追加项目，已有项目不被覆盖；混入文件或不可访问目录时整批拒绝。
-2. 每行直接选择 Agent；「⋯」项目设置中可更换文件夹、编辑程序与参数、移除项目。切换 Agent 保留每种 Agent 自己的参数。启动器从 PATH 和常见安装目录查找可用命令，包括 Pi、Qoder 和独立安装的 Cursor CLI。首页「检测详情」区分「未找到命令」和「找到但不可用」并显示原因；修复安装后可重新查找，或在项目的「程序与参数」中选择实际入口。发现命令不代表已登录。
+**ChipDeck 安装包尚未公开发行。** 后续版本通过 GitHub Releases 提供，同版安装指南覆盖首启、模型配置、升级、卸载与故障恢复。[发行入口](https://github.com/zhuguang-ZFG/agent-launcher/releases) · [安装与配置指南](docs/INSTALL.md)
 
-   「检测详情」里的「补齐本机 Agent」会复用空白项或新增配置，结果显示在项目首页底部，不会覆盖已有配置或自动启动。
-3. 点底部「启动所选 N 个项目」并行运行勾选项目，启动统一使用这一个按钮。暂时不运行的项目点击名称取消勾选；「移除项目」只移除启动配置，不删除项目文件，并提供可见的「撤销移除」。运行后可继续添加项目并使用同一启动按钮。运行中的项目直接点「打开终端」；更换目录或 Agent 前须结束当前任务，或另加项目。
-4. 所选 CLI 在各自终端自动加载，无需再输入启动命令；未安装或未登录时仍须先完成安装或登录。进程启动不代表 Agent 已就绪或任务完成。启动器保留用户配置的参数，工具并发由 CLI 自身配置决定。
+| 交付形式 | 设计目标 | 当前状态 |
+|---|---|---|
+| Windows x64 图形安装器 | 单一安装流程，内置产品运行依赖，必要时由安装器请求一次受限 UAC 授权并继续安装 | 待实现与干净机验收 |
+| 独立命令行安装器 | 自包含 bootstrap，支持交互与无人值守、在线与离线安装、进度和中断恢复 | 待实现与干净机验收 |
+| 免安装 ZIP | 应用在解压目录运行，随包入口完成机器组件准备，按清单安全移除 | 待实现与干净机验收 |
 
-   旧会话若仍显示内存检查或保护信息，先在原终端核对实际执行情况。已有步骤不要因更新启动器而重复提交；旧会话的诊断与历史记录继续保留。
-5. “工作目录”可查看分支/基线、打开目录；完成后人工审阅、提交、合并和测试。需要释放磁盘时可点“清理目录”：仅清理没有会话占用且内容干净的 worktree，保留分支。忽略文件、游离 HEAD，以及可能隐藏修改的索引标记都会阻止清理，并提示先核对处理。
-6. 保存组合时可选“绑定当前项目”或“通用组合”；通用组合继承新项目，但原本单独指定的目录需要重新选择，不会自动降为共享模式。
-7. 设置提供终端模式、Windows Terminal 路径（留空自动查找）、主题、100/125/150% 文字与控件大小、最近项目/组合管理及诊断预览。诊断默认隐藏完整路径，始终不导出参数、环境变量或对话。
-8. 保存失败时使用「重试保存」；成功落盘前不会启动。启动中「停止后续步骤」会撤销尚未领取的请求，已运行任务保留。运行记录始终显示活动项；「全部历史与导出」可搜索保留的尝试，查看、复制和导出单条诊断。
+产品运行所需 Electron、Node、Pi 与自包含 Host 将随包交付，普通用户无需自行安装这些依赖。Git、编译器、厂商 SDK、驱动和设备按具体工程能力准备。普通卸载保留工程与用户资料，显式数据清除、机器服务退役和恢复入口均有独立设计。[发行规范](docs/superpowers/specs/2026-12-05-github-distribution.md)
 
-起步页逐行显示待启动项目的文件夹与 Agent，下方列出所有尚未结束的运行项目。关闭主窗口会停止全部本机受管任务，核对结束后退出；停止失败时窗口保留并显示原因。需要关窗后继续运行时，先在 Ctrl+K 或任务队列中选择「后台运行」，双击托盘图标可恢复窗口；托盘无法注册时窗口保持可操作。关闭某个项目终端会结束对应任务及其工具进程。内嵌工作台可随时返回项目列表，点击「中断」只发送 Ctrl+C，退出以后台确认为准。`Ctrl+O` 添加项目，`Ctrl+Enter` 启动已勾选项，`F5` 重新检查启动条件。`Ctrl+K` 可搜索其他操作、配置、最近项目、活动会话和等待项。程序与目录检查、原子保存和进程归属核对均自动完成。
+现有 Actions 构建附件保留 30 天，仅供开发验证。GitHub 的 Source code 归档用于源码开发。当前 WPF 预览的运行方式与依赖见[旧预览使用说明](docs/development/legacy-readme.md)。
 
-点击项目行的名称区域可勾选或取消本次启动。Tab 按每行的勾选、Agent、项目设置顺序移动，检查完成后保留当前操作位置。长路径显示为一行，空间不足时保留盘符和末级文件夹、省略中间目录，悬停可看完整路径。检查失败的项目显示「需要处理」，完整原因和修复按钮在该行下方。行内「⋯」打开项目设置；复制配置和重命名也可从 `Ctrl+K` 搜索。复制保留程序、逐项参数、目录与备注，副本默认未勾选；请确认工作目录后使用。名称和备注不会自动作为指令发送。移除项目后，列表上方会显示被移除的项目名和「撤销」。
+## 面向工程的工作流程
 
-「加入并执行」按已保存的并发设置执行勾选批次（新队列默认 4），不再为新项增加内存等待条件。只有明确选择「整个队列」才会同时执行已有等待项；默认批次范围会保存，重开后点「继续执行」仍只继续上次批次。「执行队列」明确执行全部未暂缓的等待项。同仓库的独立目录项仍各自使用 worktree。队列按优先级与入队先后显示实际次序；未领取的阻塞项可暂缓，其他独立任务继续，恢复后保留原顺序。关闭主窗口和「结束任务并退出」都会暂停派发，重新启动后不自动派发；只有选择「后台运行」才在窗口隐藏后继续派发。队列为空且无运行项时停止轮询。
+**理解工程 → 规划任务 → 受控修改 → 构建与验证 → 定位修复 → 经验确认**
 
-活动任务上限仍为 200 张，已结束或尚未执行的卡片可「归档」释放名额；排队、执行中或结果未知的任务须先核对。归档保留身份与历史，可在「已归档」筛选中恢复；工作集合保留上限为 1200 张卡、1000 条尝试；接近边界时自动将有完整终结证据且无依赖的已完成/已归档内容写入不可变历史，再释放工作集合名额。无法核对的内容继续保留。新建/编辑任务可选择手动交付、发送后交互、自动执行完退出；默认手动，自动方式检查当前 CLI 帮助并冻结任务说明和验收要求，续接不重发。任务内容会保存在本地记录和进程参数中，请勿填写密钥。「后台运行」收起到托盘并继续已有队列；再次打开恢复窗口。登记会话提供同工作目录的本地候选，程序升级后可重新检查并确认续接。详见[八项实用性修复](docs/USABILITY-FIXES-20261117.md)。
+工程画像、文件依赖、资料来源和实际工具能力共同约束 Agent 的工作范围。界面参考 ZCode 的独立面板布局，代码、Diff、终端与工程结果围绕当前任务组织。每次构建、仿真和设备操作保留目标、输入、版本与结果，便于复查和继续处理失败。
 
-普通任务选择「独立工作目录」后，即使每次只派发一项，也创建真实 Git worktree，并记录任务尝试与实际目录的绑定；非 Git 项目不会静默降为共享。新任务继承当前已配置的 CLI 路径和参数，编辑器可修改程序位置。任务表单在原窗口完成校验、保存，失败保留已填内容；配置保存失败后取消，再重试保存也不会写入已取消的修改。槽位「查看改动」按实际尝试选择目录，显示尝试与路径，支持快速队列与已归档结果；历史 worktree 不随当前项目切换而改变。
+| 方向 | 规划能力 | 交付进展 |
+|---|---|---|
+| Agent 工作台 | 流式对话、工具审批、取消恢复、子 Agent 并行、独立审查 | 源码、协议及操作账本已有验证，Host 与应用继续实现 |
+| 图形开发 | 编辑与 Diff、终端、构建、调试、波形、仿真和性能面板 | UI 规范与品牌资产已准备，待实际应用验证 |
+| MCU 与嵌入式 Linux | 裸机、FreeRTOS/ESP-IDF、RT-Thread、Zephyr、Yocto、Buildroot | 分栈规格已定义，待工程构建与设备实例 |
+| FPGA/CPLD 与 PLC | RTL、测试平台、综合、布局布线、时序与 CDC；PLC 逻辑、I/O、仿真、扫描周期与受控部署 | 按离线分析、仿真、厂商工具、指定设备分阶段验证 |
+| 模型与扩展 | 直连模型 API、参数与角色选模、用量预算、MCP、skills 和插件 | 模型与扩展契约已定义，待实际服务接入 |
+| 知识、记忆与提示词 | 芯片资料与勘误、资料更新、跨项目记忆、库与语言选型、最小上下文及原创分层提示词 | 来源、纠错、遗忘和评测设计已定义，效果待实测 |
+| 既有项目与工作区 | BMS/Agent、KiCad 资料、STM32 示例接入，主机任务、模块复用、旧 Host 接入和备份恢复 | 工程只读盘点与部分 Host 接入已有证据，完整迁移待验证 |
 
-`tasks.json` schema 6 支持独立归档任务卡和验收版本记录，保留交付方式、归档、暂缓和执行范围。schema 1–5 仅在内存迁移，正常保存才写入 6；旧版会拒绝新文件，不能用旧 Worker 接管。每次覆盖前，原任务文件按内容指纹保存到 `tasks.json.snapshots`，不自动清理；恢复前核对快照，恢复后队列暂停。缺少主文件但有备份或快照时，不创建空任务文件。
+优先推进跨域联合诊断、需求到验收、时序与资源检查、协议工程和可复用工程适配包。固件安全生命周期与产测校准纳入后续路线。支持范围按具体型号、板卡、工具链、仪器和 OS 版本登记，静态分析、仿真与实机证据分别记录。详见[验收矩阵](docs/AGENT-PLATFORM-ACCEPTANCE.md)、[项目接入规格](docs/superpowers/specs/2026-12-05-local-project-integration.md)与[旧功能责任账](docs/AGENT-PLATFORM-LEGACY-GAPS.md)。
 
-接近容量时自动整理每批最多 32 张卡、200 条尝试，先写入并核验 `tasks.json.history` 再移出活动文件；依赖、验收中、续接引用、完成后修改和未知结果保留。仍可在「历史与诊断 → 迁移已结束历史」明确整理。单份归档最多 8 MiB、引用最多 10000，历史可搜索、查看证据、复制为新任务；控制账本和领取记录不删除。归档损坏、缺失或指纹变化会停止派发。常规校验逐份读取以限制瞬时内存，但总校验时间和身份集合仍随历史增长；完整历史窗口会载入所选历史，当前不承诺无限历史容量。旧资源排队项可在「原因与恢复」选择按当前资源重新排队，经无领取证据核对后生成新身份，队列暂停供确认。
-队列预约领取自 `control.json` schema 3 起持久化，当前 schema 6 保留停止意图、不可变领取归档引用以及每次预约的原始策略快照。热账本最多保留 1200 条领取；达到边界时先写入并核验每份最多 200 条、128 KiB 的归档，再与新预约一起原子发布新的引用和热列表。累计领取不再受 1200 条限制，活动占用不裁剪。完整链的哈希、累计数量或身份核对失败时停止预约；历史裁剪、重启或恢复旧任务快照都不能让旧 EntryId / AttemptId 再次执行。缺少账本但仍有备份或领取归档时拒绝建立空账本。旧 Worker 必须拒绝不支持的版本；不要删除账本、领取归档或 `.bak` 放行。
-若提示某队列项已有领取但尚未记入任务尝试，队列会在准备目录前暂停。点等待项的「原因与恢复」核对原尝试、身份档案与回执；只有可验证的终态才允许明确重新入队，并保留原次序、领取与历史。单独的 Finished 回执或记录缺失不证明已结束。未知尝试继续占用，不能删除领取记录放行。
-任务来源的失败记录须从任务卡重新入队，继续遵守队列并发和尝试记录；普通快启的已确认未启动项仍可单项重试。任务主文件缺失或损坏时队列停用，可在顶部「恢复与诊断」核对备份数量并明确恢复；原文件和备份保留，恢复后仍暂停。
-识别为 Node shim 的 CLI 现在同时核对运行时、入口脚本及最近包信息。升级后旧排队项可从「原因与恢复」核对后重新入队；续接项需重新核对原会话。旧版仅绑定 node.exe 的会话指纹不会自动升级，也不能据此续接旧会话。请使用同一目录内配套 App、Worker 和 DLL，并在旧 Worker 及未知尝试核对完成后再切换入口。
+<details>
+<summary>产品范围调整记录</summary>
 
-手工配置 `Node.exe + CLI 脚本` 时，第一个参数须为已存在的 `.js/.cjs/.mjs` 绝对路径。版本、交付和续接探针保留该入口，仅去掉用户参数；脚本升级会改变程序指纹。
+New API 和 CCS 的管理替代与迁移接管、模型反代、公益站签到、机场订阅运营、泛 AI 教程、杀毒、通用清理及 Clash 替代已移出交付范围。模型服务通过显式配置的 API 直连，角色选模、用量预算及开发所需的 HTTP/SOCKS 出站连接继续保留。历史源码、配置、数据和证据原位保留。[范围与当前批次](docs/AGENT-PLATFORM-HANDOFF.md)
 
-没有任意 shell 命令拼接入口，没有自动合并、清理 worktree 或结束用户其他程序。停止仅针对已核对身份的本机受管任务，项目文件、worktree、配置与历史记录保留；本机「全部停止」不处理旧远程记录。
+</details>
 
-实际 Terminal 窗格使用统一深色配色、稳定的「序号 / Agent / 项目」标题和一次性加载提示；双项支持左右或上下等分，多窗格打开时最大化并将焦点放在第一项。高对比度保留系统/用户配色，不改 Terminal 全局设置。美化不增加 WebView、额外 shell、常驻渲染进程或刷新动画；后台运行时轻量 Monitor/Runner 继续保护已启动会话。
+## 目标架构
 
-物理内存不足时，Monitor 会尝试缩减连续 30 秒未观察到 CPU 活动的已启动会话工作集，让活跃任务获得更多物理余量。运行记录显示实测减少量；原数据保留，再次使用时按需载入，可能稍有延迟。每个会话至少间隔两分钟、全局至少间隔五秒并等待新采样；仅 CPU 忙或提交余量不足不会触发。此功能不降低提交占用或 Job 硬上限，不等于扩大内存容量，也不保证所有 CLI 长任务都能避免 OOM。
+```mermaid
+flowchart LR
+    UI[Electron / React 桌面] --> Service[工作区服务与命令注册]
+    CLI[ChipDeck CLI] --> Service
+    Service --> Pi[固定 Pi 源码派生运行时]
+    Pi --> Model[模型 API 直连与预算]
+    Service --> Context[文件依赖 / 知识 / 记忆 / 提示词]
+    Service --> Broker[工具与操作协调]
+    Broker --> Host[Windows .NET Host]
+    Host --> Tools[构建 / 仿真 / Debug / 仪器]
+    Host --> Linux[受管 Linux 构建与目标连接]
+```
 
-2026-11-29 按用户要求移除 VPS Agent，当前仅支持本机 Agent（Omp、Codex、Claude Code、Antigravity），最多同时 16 个本机窗格。远程主机管理、维护与升级、同步、后台远程轮询、新远程派发和重新挂接均退出当前产品入口。旧远程配置及未知历史只读保留，不转成本机任务、不伪造结束，也不自动连接远端；过往规格与活测证据保留为历史，不再是当前发布待办。
+桌面与 CLI 共用协议、权限、操作回执和数据身份。Pi 承载 Agent 循环，平台服务协调工程与硬件操作。上图展示分阶段建设的目标架构，实际完成状态见开发交接。
 
-- [实现状态、实测与未完成门禁](docs/IMPLEMENTATION.md)
-- [模块架构和 UI 信息来源](docs/ARCHITECTURE.md)
-- [UI 详细设计](docs/UI-DESIGN.md)
-- [完整验收要求](docs/ACCEPTANCE.md)
-- [HTML 交互示例](docs/prototype.html)（示例数据，与原生程序分开）
+主平台采用 TypeScript，Windows Host 采用 C#。Rust 保留为有实测需求的解码、计算、硬件 SDK 或后续平台 Host 模块选项，用户 Rust 固件工程按对应工具链接入。[语言边界](docs/superpowers/specs/2026-12-05-embedded-agent-workbench-design.md#23-rust的使用边界与重新选型条件)
 
-构建：`powershell -NoProfile -File scripts/build.ps1`。发布先在新目录完成，再核对生产程序集无测试标记、文件哈希与运行时；已有包使用中会拒绝替换，成功替换时保留旧目录。
+## 开发与当前预览
 
-完整解压发布包后双击 `Start-AgentLauncher.cmd`；配套 `Launch.ps1 -CheckOnly` 可单独检查文件版本与 .NET 8 Desktop Runtime x64。缺失文件、混用 App/Worker、运行时缺失均给出明确原因；不会自动安装依赖。直接启动 App.exe 仍可用，前置检查由上述入口提供。
+下列步骤用于源码开发。既有 WPF 项目使用 Windows x64 与 .NET 8 SDK。实际启动 Agent 需配置相应 CLI，外置终端场景需 Windows Terminal，worktree 需 Git。文档及原型检查需要 Node.js。新 Host 与协议测试使用单独固定的 .NET 10 LTS SDK，按开发交接加载对应步骤。
 
-开发验证：`powershell -NoProfile -File scripts/test.ps1`。测试构建使用隔离临时目录、短生命周期进程，包含故障注入和模拟准入采样；会短暂打开双窗格及多窗格测试。Omp 版本检查使用临时配置目录，不写入用户配置。完整门禁的报告默认写入 `artifacts`；需要保留既有证据时，可用 `-ArtifactDirectory artifacts/gate-<唯一名称>` 将报告和默认测试运行时写入新目录，也可单独用 `-RuntimeDirectory` 指定运行时目录。该测试模式不编入 preview 生产配置。不要用测试目录的 exe 日常运行。
+在仓库根目录运行当前 WPF 预览的构建命令。
 
-Tests 可执行程序现在拒绝普通构建运行；不要直接用默认 `dotnet run` 执行原生/集成套件。首选上述 `scripts/test.ps1`。手动运行完整 `--ui-check` 前，须以 `INTEGRATION_TESTS` 将 App、Worker 和 Tests 发布到同一目录，并使用新的 `AgentLauncher-tests-` 隔离根；缺少测试文件会在 `ui-exception.json` 中列出。不能把测试根设为真实 `%LOCALAPPDATA%\AgentLauncher`。
+```powershell
+powershell -NoProfile -File scripts/build.ps1
+.\artifacts\preview\AgentLauncher.App.exe
+```
 
-历史 CR01～CR12 修复见[实现记录](docs/IMPLEMENTATION.md)第 10～12 节；这些章节的数量与发布路径是当时结果。后续审查、修复和验收见第 32 节起的记录，旧 `artifacts/preview` 与第 8 节自包含包不包含本轮修复。新增回归仍待独立审查；operator `task_verify` 未有可用基线，手动检查结果不等于完整 spec 验收。
+App、Worker 与配套文件需保持在一起。日常已有入口由 `artifacts/current-preview.json` 选择运行包，源码构建输出位于 `artifacts/preview/`。生产配置默认存于本机 AgentLauncher 数据根，测试使用隔离目录。[旧预览说明](docs/development/legacy-readme.md)
 
+<details>
+<summary>开发检查与验证范围</summary>
 
-源码使用 .NET BCL/WPF，没有引用第三方 NuGet UI 库。Git、Terminal 和各 CLI 是用户已有的外部程序，不随包复制。工具默认在 `%LOCALAPPDATA%\AgentLauncher` 保存配置、备份、授权记录及准备目录；不会自动删除工作目录或计划，控制账本的已结束历史按大小上限裁剪。配置中参数按本地执行需要保存，请勿在参数中填写长期密钥。
+在仓库根目录运行。
 
-S0.6 长稳验收使用 `scripts/run-soak.ps1 -OmpPath <omp.exe绝对路径> -OmpVersion <精确版本>`，要求源码已提交、已有 .NET 8 SDK / Node / Git / Omp。脚本在全新证据目录顺序发布验收器和 Worker，最多等待 120 分钟；连续三次内存采样达到原定 3.5 GiB 准入线后，先执行短校准，再执行真实双任务 30 分钟 × 3 轮。每个任务使用独立目录与配置，通过 Omp RPC 执行读写、哈希、搜索和 Git 工具；不发送模型 prompt。短校准、资源受阻、活动停滞或清理未核实都不能计作长稳通过。使用方法与证据边界见 [验收说明](docs/ACCEPTANCE.md#11-s06-长稳工具与结果判定)。
+```powershell
+node scripts/check-agent-context.mjs
+node --test tests/prototype.test.cjs
+powershell -NoProfile -File scripts/test.ps1
+```
+
+第一条检查文档导航、任务图与验收引用，第二条检查旧原型，第三条运行既有产品门禁并短暂打开测试终端。实际结果、限制与证据见[实现记录](docs/IMPLEMENTATION.md)。
+
+新平台的 source 构建、协议、操作账本、Host 专项和工作台交互原型正在分批交付。脚本、依赖及已登记套件以对应提交和[开发交接](docs/AGENT-PLATFORM-HANDOFF.md)为准。工作台原型使用合成工程与固定回应，真实模型、工具和设备验证归各自任务包。
+
+</details>
+
+## 实施与协作
+
+| 阶段 | 当前状态 |
+|---|---|
+| Pi 源码底座、公共协议、操作账本 | F03–F05 已完成各自隔离子范围验证 |
+| Host、机器协调与进程所有权 | F06 继续实现，公开门禁仍开放 |
+| 桌面工作台、模型直连、扩展与工程工具 | 按前置依赖逐包推进 |
+| 仿真、实板调试、仪器与系统集成 | 按具体工具、目标和设备取得验证证据 |
+| 工作区迁移、安装与 GitHub 发行 | 等待范围内功能、恢复与干净机安装验收 |
+
+55 个任务包编号中，54 个处于交付范围，S03 已移出。主 Agent 分配文件所有权和冻结接口，子 Agent 按任务并行推进，集成后核对验证证据。当前批次统一维护在[HANDOFF](docs/AGENT-PLATFORM-HANDOFF.md)，实施细节见[F 底座](docs/superpowers/plans/2026-12-05-flash-foundation.md)、[S 服务](docs/superpowers/plans/2026-12-05-flash-services-release.md)、[E 工程](docs/superpowers/plans/2026-12-05-flash-engineering.md)、[并行编排](docs/AGENT-PLATFORM-PARALLEL.md)与[贡献指南](CONTRIBUTING.md)。
+
+## 参考与许可
+
+核心参考包括 Pi、ZCode、Cortex-Debug、PlatformIO、Renode 及已核对的嵌入式 MCP 与审查项目。固定来源、许可和待验证限制见[开源参考](docs/superpowers/specs/2026-12-05-agent-platform-references.md)。Agent 工具、检索、记忆和自我审查的[公开研究与对照方法](docs/research/agent-capability-evidence.md)用于设计任务成功率、失败、费用与延迟的本地评测。
+
+本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。ChipDeck 品牌矢量资产为本仓库原创设计；现行标志口径为英文字标 ChipDeck。[品牌预览](docs/assets/chipdeck/preview.html)
+
+ChipDeck is a Pi-derived embedded development agent workbench under active development. Windows comes first, with MCU, embedded Linux, FPGA/CPLD, and PLC workflows planned in stages. The runnable legacy application is a Windows WPF preview.

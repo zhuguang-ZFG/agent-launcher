@@ -109,6 +109,7 @@ public partial class MainWindow
                 RestoreBackground();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
                 Check("UX16 restoring a minimized maximized window keeps its max state",WindowState==WindowState.Maximized);
                 EnterBackground();
+                if (IsVisible) RecordBackgroundIconFailureForChecks(folder);
                 Check("UX16 backgrounding a maximized window keeps it maximized",!IsVisible&&WindowState==WindowState.Maximized);
                 RestoreBackground();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);SaveWindowPlacement();
                 Check("UX16 background restore and tray exit preserve maximized placement",IsVisible&&WindowState==WindowState.Maximized&&Store.Read<WindowPlacement>(path) is {Maximized:true});
@@ -208,7 +209,7 @@ public partial class MainWindow
         config=new Configuration();Render();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
         Check("empty state shows guidance not error",!ErrorBanner.IsVisible&&LaunchHint.Text.Contains("项目")&&!LaunchButton.IsEnabled);
         ErrorText.Text="模拟错误";UpdateLaunch();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);Check("error state shows banner",StartPagePanel.IsVisible&&ErrorBanner.IsVisible&&ErrorText.IsVisible&&LaunchHint.Text.Contains("模拟错误"));ErrorText.Text="";UpdateLaunch();
-        config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        config=new Configuration();config.Draft.Project=Store.Root;config.Edit(d=>{while(d.Slots.Count<4)d.Slots.Add(new Slot{Enabled=false,Directory=Store.Root});});Render();await CheckCommandsAsync();
         var exe=System.IO.Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
         foreach(var slot in config.Draft.Slots)slot.Profiles[slot.AgentId]=new(){Executable=exe};
         Render();await CheckCommandsAsync();
@@ -223,7 +224,7 @@ public partial class MainWindow
         // Regression: UIA TogglePattern (Narrator/assistive tech) raises Checked/Unchecked without Click; both must drive Edit.
         var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
-        Check("automation toggle updates Draft and summary",config.Draft.Slots[0].Enabled&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(1)));
+        Check("automation toggle updates Draft and summary",config.Draft.Slots[0].Enabled&&LaunchHint.Text.Contains(LocalSurface.SelectionLine(1)));
         toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
         Check("automation toggle reverts cleanly",!config.Draft.Slots[0].Enabled&&config.Draft.Slots.All(slot=>!slot.Enabled));
@@ -233,9 +234,11 @@ public partial class MainWindow
         await SelectRailSlot(1);
         config.SaveTemplate("fourth");config.Edit(d=>d.DirectoryMode="shared");config.Restore(config.Templates["fourth"]);Render();
         Check("native mode restore renders isolated",DirectoryMode.SelectedIndex==0&&config.Draft.DirectoryMode=="isolated");
-        var firstId=config.Draft.Slots[0].Id;config.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="C:\\Example\\omp.exe",Arguments=["--only-omp"]});Render();
-        var select=AgentCombo();select.SelectedValue="local:codex";Check("native Agent selector separates profile",config.Draft.Slots.Single(s=>s.Id==firstId).Current.Executable=="");
-        select=AgentCombo();select.SelectedValue="local:omp";Check("native Agent selector restores profile",config.Draft.Slots.Single(s=>s.Id==firstId).Current.Arguments.SequenceEqual(new[]{"--only-omp"}));
+        var firstId=config.Draft.Slots[0].Id;config.Edit(d=>{var target=d.Slots[0];target.Enabled=false;target.Profiles["omp"]=new(){Executable="C:\\Example\\omp.exe",Arguments=["--only-omp"]};target.Profiles["chipdeck"]=new(){Executable="C:\\Example\\chipdeck.exe",Arguments=["--only-chipdeck"]};});Render();
+        config.Edit(d=>d.Slots[0].AgentId="omp");Render();
+        var select=AgentCombo();Check("native Agent selector keeps retired history readable",select.SelectedValue as string=="local:omp"&&select.Items.OfType<AgentChoice>().Select(choice=>choice.Id).SequenceEqual(new[]{"omp","chipdeck"})&&config.Draft.Slots.Single(s=>s.Id==firstId).Current.Arguments.SequenceEqual(new[]{"--only-omp"}));
+        select.SelectedValue="local:chipdeck";Check("native Agent selector restores ChipDeck and preserves the retired profile",config.Draft.Slots.Single(s=>s.Id==firstId).AgentId=="chipdeck"&&config.Draft.Slots.Single(s=>s.Id==firstId).Current.Arguments.SequenceEqual(new[]{"--only-chipdeck"})&&config.Draft.Slots.Single(s=>s.Id==firstId).Profiles["omp"].Arguments.SequenceEqual(new[]{"--only-omp"})&&AgentCombo().Items.OfType<AgentChoice>().All(choice=>choice.Id=="chipdeck"));
+        config.Edit(d=>d.Slots[0].Enabled=true);Render();
         Check("UX15 shared directory risk stays outside the collapsed options",!SharedDirectoryRisk.IsVisible&&!LaunchOptionsExpander.IsVisible);
         Edit(d=>d.DirectoryMode="shared");
         Window? directoryDialog=null;var sharedRiskVisible=false;
@@ -297,18 +300,31 @@ public partial class MainWindow
         using(var process=Process.GetCurrentProcess()){process.Refresh();Store.Save(System.IO.Path.Combine(folder,"ui-idle-memory.json"),new{PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64});}
         if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check("return from management restores the project page",StartPagePanel.IsVisible&&!LegacyWorkspace.IsVisible);
+        var settledSize=(Width:double.NaN,Height:double.NaN);var settledRequest=(Width:double.NaN,Height:double.NaN);
         async Task ResizeForCheckAsync(double width,double height)
         {
+            var entryWidth=ActualWidth;var entryHeight=ActualHeight;
+            // A repeated identical request cannot move the window again; the previous settle already proved it.
+            var repeated=Math.Abs(settledRequest.Width-width)<0.5&&Math.Abs(settledRequest.Height-height)<0.5&&Math.Abs(settledSize.Width-entryWidth)<0.5&&Math.Abs(settledSize.Height-entryHeight)<0.5;
             Width=width;Height=height;
             var deadline=Stopwatch.StartNew();var settled=0;
-            while(deadline.Elapsed<TimeSpan.FromSeconds(2))
+            double lastWidth=double.NaN,lastHeight=double.NaN;
+            // CI runners can take >2s to deliver WM_SIZE after heavy suites, and constrained desktops clamp the
+            // outer window to their maximum tracking size; the coerced Height/ActualHeight then never equal the
+            // request (observed 1040x788 for 1040x800). Require a real resize (or exact match) plus a stable,
+            // valid layout instead of the requested number.
+            while(deadline.Elapsed<TimeSpan.FromSeconds(5))
             {
                 // A Render callback can run before the native WM_SIZE message. Drain input and layout before measuring.
                 await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
                 var surface=StartPagePanel.IsVisible?(FrameworkElement)StartPagePanel:WorkbenchPanel.IsVisible?WorkbenchPanel:LegacyWorkspace;
-                var ready=Math.Abs(ActualWidth-Width)<1&&Math.Abs(ActualHeight-Height)<1&&surface.IsMeasureValid&&surface.IsArrangeValid;
+                var stable=Math.Abs(ActualWidth-lastWidth)<0.5&&Math.Abs(ActualHeight-lastHeight)<0.5;
+                var exact=Math.Abs(ActualWidth-width)<1&&Math.Abs(ActualHeight-height)<1;
+                var changed=repeated||exact||Math.Abs(ActualWidth-entryWidth)>=0.5||Math.Abs(ActualHeight-entryHeight)>=0.5;
+                var ready=stable&&changed&&ActualWidth>320&&ActualHeight>240&&surface.IsMeasureValid&&surface.IsArrangeValid;
                 settled=ready?settled+1:0;
-                if(settled>=2)return;
+                if(settled>=2){settledSize=(ActualWidth,ActualHeight);settledRequest=(width,height);return;}
+                lastWidth=ActualWidth;lastHeight=ActualHeight;
                 await Task.Delay(25);
             }
             Store.Save(System.IO.Path.Combine(folder,"layout-timeout.json"),new{RequestedWidth=width,RequestedHeight=height,Window=WindowDiagnosticsForChecks(),WorkGrid.IsMeasureValid,WorkGrid.IsArrangeValid});
@@ -337,7 +353,7 @@ public partial class MainWindow
         var realMonitor=Store.Read<int>(Store.FilePath("monitor-pid.json"));if(realMonitor>0){try{using var m=Process.GetProcessById(realMonitor);m.Kill();m.WaitForExit(5000);}catch(ArgumentException){}}
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");
         await RefreshAsync();Check("fake-sample monitor healthy",status is{Ok:true});
-        var gateItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"ui-gate",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new(Commands.FindExe("node.exe")!,["-e","setTimeout(()=>{},1500)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"codex");
+        var gateItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"ui-gate",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new(Commands.FindExe("node.exe")!,["-e","setTimeout(()=>{},1500)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"chipdeck");
         var gateReserve=await Ipc.ReserveWithCleanupAsync([gateItem]);Check("gate reserve admitted ("+gateReserve.Message+")",gateReserve.Ok);
         submittedAttempts=[gateItem.Id];submittedRevision=config.Draft.Revision;
         await RefreshAsync();
@@ -372,12 +388,15 @@ public partial class MainWindow
         }));
         Check("F05 argument reorder and removal preserve remaining values",reorderDialog.ShowDialog()==true&&reorderDialog.ArgumentValues["args"].SequenceEqual(new[]{"second",""}));
         var presetDialog=new FormWindow(this,"预设套用",[("args","启动参数","",false)],"",argumentLists:new(){["args"]=["--stale"]});
-        var presetArgs=AgentPresets.For("omp",AgentPresets.OmpVerifiedVersion).Single(p=>p.Id=="omp-resume").Fill("session-中文").Arguments;
+        // The built-in preset catalog is empty after the third-party CLIs were retired; the argument editor still has to
+        // preview and save an applied preset exactly, so exercise it through a synthesized ChipDeck resume preset.
+        var chipdeckPreset=new ArgumentPreset("chipdeck","chipdeck-resume","继续会话","resume-session",["--resume","{value}"],"会话 ID","0.1.0");
+        var presetArgs=chipdeckPreset.Fill("session-中文").Arguments;
         presetDialog.SetArguments("args",presetArgs);
         var presetRows=FindLogical<TextBox>(presetDialog).Select(t=>t.Text).ToArray();
         presetDialog.Loaded+=(_,_)=>Dispatcher.BeginInvoke(new Action(()=>FindLogical<Button>(presetDialog).Single(b=>b.Content as string=="应用").RaiseEvent(new RoutedEventArgs(Button.ClickEvent))));
         Check("ACC-A01 applied preset previews and saves every argument exactly",presetDialog.ShowDialog()==true&&presetDialog.ArgumentValues["args"].SequenceEqual(presetArgs)&&presetRows.SequenceEqual(presetArgs));
-        Check("ACC-A02 presets stay unavailable without the exact verified version",AgentPresets.For("omp","19.0.0").Count==0&&AgentPresets.For("omp",AgentPresets.OmpVerifiedVersion).Count>0);
+        Check("ACC-A02 retired Agent presets stay unavailable",AgentPresets.All.Count==0&&AgentPresets.For("omp",AgentPresets.OmpVerifiedVersion).Count==0&&AgentPresets.For("chipdeck",AgentPresets.OmpVerifiedVersion).Count==0);
         var priorProject=config.Draft.Project;config.Draft.Project="C:\\PrivateProject\\DoNotExport";config.Draft.Slots[0].Profiles[config.Draft.Slots[0].AgentId]=new(){Arguments=["SECRET_ARGUMENT_SENTINEL"]};
         var redacted=DiagnosticText(false);var explicitPaths=DiagnosticText(true);
         Check("diagnostics excludes arguments and redacts paths by default",!redacted.Contains("DoNotExport")&&!redacted.Contains("SECRET_ARGUMENT_SENTINEL")&&!explicitPaths.Contains("SECRET_ARGUMENT_SENTINEL"));
@@ -411,7 +430,7 @@ public partial class MainWindow
         var lockProbe=await Task.Run(()=>ReadStoreSettled<Receipt>(lockProbePath));
         await lockHolder;
         Check("transient store write lock is retried instead of aborting checks",lockProbe is {Phase:"Finished"});
-        config=new Configuration();config.Draft.Slots.ForEach(s=>s.Enabled=false);Render();var projectBefore=config.Draft.Project;var targetSlot=config.Draft.Slots[2].Id;
+        config=new Configuration();config.Edit(d=>{while(d.Slots.Count<3)d.Slots.Add(new Slot{Enabled=false});d.Slots.ForEach(s=>s.Enabled=false);});Render();var projectBefore=config.Draft.Project;var targetSlot=config.Draft.Slots[2].Id;
         var dropDirectory=System.IO.Path.Combine(Store.Root,"drop-directory");System.IO.Directory.CreateDirectory(dropDirectory);
         await ApplyDroppedDirectoriesAsync([dropDirectory],targetSlot,config.Draft.Revision);
         Check("F04 per-slot drop preserves project other slots and enablement",config.Draft.Project==projectBefore&&config.Draft.Slots[2].Directory==PhysicalDirectory.Resolve(dropDirectory).Path&&config.Draft.Slots.Where(s=>s.Id!=targetSlot).All(s=>s.Directory=="")&&config.Draft.Slots.All(s=>!s.Enabled));
@@ -425,7 +444,7 @@ public partial class MainWindow
         Check("F04 directory checks preserve newer uncommitted path input",rejectedDrop&&ProjectPath.Text=="new-uncommitted-path"&&System.Text.Json.JsonSerializer.Serialize(config.Draft,Store.Json)==dropBefore);Render();
         foreach(var name in new[]{"none","last"})
         {
-            config=new Configuration();config.Edit(d=>{d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.DirectoryMode="prepared";});config.SaveTemplate(name);config.Edit(d=>{d.Slots[0].Enabled=true;d.Slots[3].Enabled=false;d.DirectoryMode="shared";});Render();
+            config=new Configuration();config.Edit(d=>{while(d.Slots.Count<4)d.Slots.Add(new Slot{Enabled=false});d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.DirectoryMode="prepared";});config.SaveTemplate(name);config.Edit(d=>{d.Slots[0].Enabled=true;d.Slots[3].Enabled=false;d.DirectoryMode="shared";});Render();
             Templates.SelectedItem=Templates.Items.OfType<ComboBoxItem>().Single(item=>item.Content as string==name);
             Check($"F12 named template {name} restores its own snapshot",config.Draft.DirectoryMode=="prepared"&&config.Draft.Slots[3].Enabled&&!config.Draft.Slots[0].Enabled);
         }
@@ -437,7 +456,6 @@ public partial class MainWindow
         await RunChangeWorkspaceArchiveChecksAsync(Check);
         await RunConfigurationFormFailureChecksAsync(Check);
         await RunTaskChecksAsync(Check);
-        await RunQuickQueueChecksAsync(Check);
         ResetWorkbenchForChecks();
         ReviewUiChecks.Run(Check);
         await RunReviewUiChecksAsync(Check);
@@ -451,11 +469,10 @@ public partial class MainWindow
         await RunMixedTerminalUiChecksAsync(Check);
         await RunWorkbenchLifecycleUiChecksAsync(Check);
         await RunTaskStopUiChecksAsync(Check);
-        await RunQueuedProjectIdentityChecksAsync(Check);
         await RunProjectInteractionUiChecksAsync(Check);
         await RunProjectFeedbackUiChecksAsync(Check);
         await RunLaunchSubsetUiChecksAsync(Check);
-        config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        config=new Configuration();config.Draft.Project=Store.Root;config.Edit(d=>{while(d.Slots.Count<4)d.Slots.Add(new Slot{Enabled=false,Directory=Store.Root});});Render();await CheckCommandsAsync();
         Check("rail index lists every slot with continuous names",Find<Button>(RailSlots).Count()==config.Draft.Slots.Count&&Find<Button>(RailSlots).Select(b=>AutomationProperties.GetName(b)).SequenceEqual(config.Draft.Slots.Select((_,i)=>$"第 {i+1} 项 Agent 行")));
         await SelectRailSlot(3);
         Check("rail row selection drives the detail row",AutomationProperties.GetName(AgentCombo())=="第 3 项 Agent"&&SlotList.Children.Count==1);
@@ -472,10 +489,7 @@ public partial class MainWindow
             taskBook=new(){Revision=1,Tasks=[new(){Id=railTaskId,Revision=1,Name="rail-queue-probe",Project=Store.Root}],Queue=[new(){Id=Guid.NewGuid(),TaskId=railTaskId,TaskRevision=1,Priority=1,Sequence=1,EnqueuedAt=DateTimeOffset.UtcNow,Project=Store.Root}]};
             RenderTasks();
             Check("rail queue follows task render",FindLogical<TextBlock>(RailQueue).Any(t=>t.Text.Contains("rail-queue-probe")));
-            // P4 compare-group wiring: queued tasks are refused before any dialog or write.
-            var compareButton=Find<Button>(TaskList).FirstOrDefault(b=>AutomationProperties.GetName(b)=="复制为对比组 rail-queue-probe");
-            if(compareButton!=null){ErrorText.Text="";compareButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check("queued task is refused from compare grouping",ErrorText.Text.Contains("正在队列中"));}
-            status=new(true,"rail probe",[new(){Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"rail-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"omp"),State="Started"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
+            status=new(true,"rail probe",[new(){Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"rail-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck"),State="Started"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
             RenderMonitorStatus();
             Check("rail sessions follow monitor refresh",FindLogical<TextBlock>(RailSessions).Any(t=>t.Text.Contains("rail-session-probe")));
             var focusButton=Find<Button>(ActiveSessions).FirstOrDefault(b=>AutomationProperties.GetName(b)=="聚焦终端 rail-session-probe");
@@ -483,7 +497,7 @@ public partial class MainWindow
             if(focusButton!=null){ProgressText.Text="";focusButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));for(var i=0;i<50&&ProgressText.Text.Length==0;i++)await Task.Delay(100);Check("missing terminal window reports instead of failing",ProgressText.Text.Contains("未找到该批次"));}
             // Retired remote records remain read-only and unknown; no action launches or mutates a remote task.
             var releaseAttempt=Guid.NewGuid();
-            status=new(true,"legacy remote history",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp",RemoteExecution:new RemoteExecutionSpec("release.example.com",22,"root","agent","omp","/home/agent/work",[],null,null)),State="Disconnected",Detail="旧远程状态待人工核对"}]);
+            status=new(true,"legacy remote history",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp"),State="Disconnected",Detail="旧远程状态待人工核对"}]);
             RenderMonitorStatus();
             Check("R42 legacy remote history exposes no remote mutation",Find<Button>(ActiveSessions).All(button=>!AutomationProperties.GetName(button).Contains("释放")&&!AutomationProperties.GetName(button).Contains("重新挂接"))&&status.Entries![0].State=="Disconnected");
             var narrowWidth=Width;Width=650;
@@ -495,7 +509,7 @@ public partial class MainWindow
             Width=narrowWidth;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             // P2 session-card wiring: settled agent entries expose read-only change summary; review routing follows the linked run's terminal transition without any monitor-entry change.
             var settledAttempt=Guid.NewGuid();var settledTask=Guid.NewGuid();
-            status=new(true,"settled probe",[new(){Plan=new LaunchItem(settledAttempt,Guid.NewGuid(),1,"settled-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"omp"),State="Settled"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
+            status=new(true,"settled probe",[new(){Plan=new LaunchItem(settledAttempt,Guid.NewGuid(),1,"settled-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck"),State="Settled"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
             taskBook=new(){Revision=1,Tasks=[new(){Id=settledTask,Revision=1,Name="settled-task-probe",Project=Store.Root}],Attempts=[new(){TaskId=settledTask,TaskRevision=1,AttemptId=settledAttempt,BatchId=Guid.NewGuid(),State="Running",At=DateTimeOffset.UtcNow}]};
             RenderMonitorStatus();
             var viewChanges=Find<Button>(Sessions).FirstOrDefault(b=>AutomationProperties.GetName(b)=="查看变更 settled-session-probe");
@@ -523,7 +537,7 @@ public partial class MainWindow
             dotSlot.Enabled=dotWasEnabled;Render();
             Check("rail status dot maps to state brushes",dotMappedOk&&dotMappedOff);
             var railNow=DateTimeOffset.UtcNow;
-            status=new(true,"rail summary probe",Enumerable.Range(0,5).Select(i=>new ControlEntry{Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),i+1,$"rail-summary-{i}",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,Kind:"agent",AgentId:"omp"),State="Started",Created=railNow.AddMinutes(-i)}).ToArray(),new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,railNow));
+            status=new(true,"rail summary probe",Enumerable.Range(0,5).Select(i=>new ControlEntry{Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),i+1,$"rail-summary-{i}",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,Kind:"agent",AgentId:"chipdeck"),State="Started",Created=railNow.AddMinutes(-i)}).ToArray(),new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,railNow));
             RenderMonitorStatus();
             var sessionsTruncated=RailSessions.Children.Count==4&&RailSessions.Children[3] is Button sessionsMore&&sessionsMore.Content is string sessionsLabel&&sessionsLabel.Contains("全部");
             var summaryTasks=Enumerable.Range(0,5).Select(i=>new TaskCard{Id=Guid.NewGuid(),Revision=1,Name=$"rail-summary-task-{i}",Project=Store.Root}).ToArray();
@@ -554,7 +568,7 @@ public partial class MainWindow
         notifier.Now = () => notifyAt;
         ControlEntry N(Guid id, string state, string detail) => new()
         {
-            Plan = new LaunchItem(id, Guid.NewGuid(), 1, "会话A", Store.Root, PhysicalDirectory.Workspace(Store.Root), false, new("cmd.exe", ["--secret-arg"], "exe"), ResourcePolicy.AgentBudget, AgentId: "omp"),
+            Plan = new LaunchItem(id, Guid.NewGuid(), 1, "会话A", Store.Root, PhysicalDirectory.Workspace(Store.Root), false, new("cmd.exe", ["--secret-arg"], "exe"), ResourcePolicy.AgentBudget, AgentId: "chipdeck"),
             State = state, Detail = detail, Created = notifyAt
         };
         var nId = Guid.NewGuid(); const string finishedDetail = "全部受管进程已退出。退出码 3；目录 C:\\Users\\me\\proj；参数 --secret-arg";

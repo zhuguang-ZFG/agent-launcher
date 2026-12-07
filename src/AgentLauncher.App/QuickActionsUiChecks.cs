@@ -35,7 +35,7 @@ public partial class MainWindow
         try
         {
             var initialWindowState = WindowState; var initiallyActive = IsActive; var initiallyVisible = IsVisible;
-            var pendingAtEntry = new { Launch = !launchTask.IsCompleted, Queue = !queuePumpTask.IsCompleted, QuickQueue = !quickQueueTask.IsCompleted, Cancel = !cancelTask.IsCompleted, queuePumping, config.MinimizeAfterLaunch };
+            var pendingAtEntry = new { Launch = !launchTask.IsCompleted, Queue = !queuePumpTask.IsCompleted, Cancel = !cancelTask.IsCompleted, queuePumping, config.MinimizeAfterLaunch };
             // RaiseEvent bypasses the native visibility/activation prerequisites of a real rail click.
             // Establish them before exercising navigation; never repair focus after the click under test.
             Show(); WindowState = WindowState.Normal; Activate();
@@ -51,8 +51,8 @@ public partial class MainWindow
             Store.Save(Path.Combine(folder, "quick-actions-entry.json"), new { InitialWindowState = initialWindowState, InitiallyActive = initiallyActive, InitiallyVisible = initiallyVisible, Pending = pendingAtEntry, ReadyForClick = readyForClick, WindowState, IsActive, IsVisible, WaitMs = activation.ElapsedMilliseconds });
             check("UX10 navigation fixture establishes a visible active window before clicks", readyForClick);
             config = new Configuration(); config.Draft.Project = Store.Root;
-            config.Draft.Slots = [new() { AgentId = "omp", Enabled = true }, new() { AgentId = "codex", Enabled = false }];
-            config.Draft.Slots[0].Profiles["omp"] = new() { Arguments = ["SECRET-QUICK-ACTION-ARG"] };
+            config.Draft.Slots = [new() { AgentId = "chipdeck", Enabled = true }, new() { AgentId = "chipdeck", Enabled = false }];
+            config.Draft.Slots[0].Profiles["chipdeck"] = new() { Arguments = ["SECRET-QUICK-ACTION-ARG"] };
             config.RecentProjects = [Store.Root]; config.Theme = "dark";
             var attemptId = Guid.NewGuid(); var queueId = Guid.NewGuid(); var taskId = Guid.NewGuid();
             status = new(true, "navigation fixture", [new() { Plan = new(attemptId, Guid.NewGuid(), 1, "接口服务", Store.Root, PhysicalDirectory.Workspace(Store.Root), false, new("cmd.exe", ["SECRET-COMMAND-ARG"], "exe"), ResourcePolicy.AgentBudget), State = "Started" }]);

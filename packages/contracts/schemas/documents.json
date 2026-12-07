@@ -1,0 +1,605 @@
+{
+  "$defs": {
+    "DocumentByteFormat": {
+      "type": "object",
+      "properties": {
+        "encoding": {
+          "enum": [
+            "utf-8",
+            "utf-16le",
+            "utf-16be",
+            "gbk"
+          ]
+        },
+        "bom": {
+          "enum": [
+            "none",
+            "utf8",
+            "utf16le",
+            "utf16be"
+          ]
+        },
+        "newline": {
+          "enum": [
+            "lf",
+            "crlf",
+            "cr",
+            "mixed",
+            "none"
+          ]
+        },
+        "finalNewline": {
+          "type": "boolean"
+        },
+        "encodingSource": {
+          "enum": [
+            "bom",
+            "strict-utf8",
+            "project-config",
+            "user"
+          ]
+        },
+        "rawByteHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "codecVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "encoding",
+        "bom",
+        "newline",
+        "finalNewline",
+        "encodingSource",
+        "rawByteHash",
+        "codecVersion"
+      ],
+      "additionalProperties": false
+    },
+    "ActiveDocumentExpectation": {
+      "type": "object",
+      "properties": {
+        "bufferId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "bufferRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "bufferId",
+        "bufferRevision",
+        "bindingRevision"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentBindingTransition": {
+      "type": "object",
+      "properties": {
+        "bufferId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedBindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextBindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fromPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "to": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "bound"
+                },
+                "path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "state",
+                "path"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "state": {
+                  "const": "deleted"
+                },
+                "previousPath": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "state",
+                "previousPath"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "bufferId",
+        "expectedBindingRevision",
+        "nextBindingRevision",
+        "fromPath",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentSnapshot": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "worktreeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "diskHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bufferId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "bufferRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "bindingState": {
+          "enum": [
+            "bound",
+            "deleted"
+          ]
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "contentHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "byteFormat": {
+          "$ref": "#/$defs/DocumentByteFormat"
+        }
+      },
+      "required": [
+        "projectId",
+        "worktreeId",
+        "rootRevision",
+        "path",
+        "diskHash",
+        "bufferId",
+        "bufferRevision",
+        "bindingRevision",
+        "bindingState",
+        "dirty",
+        "contentHash",
+        "byteFormat"
+      ],
+      "additionalProperties": false
+    },
+    "ActiveDocuments": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActiveDocumentExpectation"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "destination": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ActiveDocumentExpectation"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "ChangeSetEntry": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "kind": {
+          "enum": [
+            "create",
+            "write",
+            "delete",
+            "rename"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "renameMode": {
+          "enum": [
+            "move",
+            "case-only"
+          ]
+        },
+        "expectedByteHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedDestinationHash": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedDocuments": {
+          "$ref": "#/$defs/ActiveDocuments"
+        },
+        "bindingTransitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DocumentBindingTransition"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "afterArtifactRef": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "byteFormat": {
+          "$ref": "#/$defs/DocumentByteFormat"
+        }
+      },
+      "required": [
+        "entryId",
+        "kind",
+        "path",
+        "expectedByteHash",
+        "expectedDocuments"
+      ],
+      "additionalProperties": false
+    },
+    "ChangeSet": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "worktreeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sourceRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previewHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "selectedEntryIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangeSetEntry"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "state": {
+          "enum": [
+            "preview",
+            "staged",
+            "applying",
+            "applied",
+            "partial",
+            "interrupted",
+            "conflict",
+            "recovering",
+            "rolledBack",
+            "cancelled"
+          ]
+        },
+        "resolution": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "continued",
+                "rolledBack",
+                "keptPartial"
+              ]
+            },
+            "recoveryOperationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "verifiedSourceRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "verifiedManifestRef": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "verifiedManifestDigest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "kind",
+            "recoveryOperationId",
+            "verifiedSourceRevision",
+            "verifiedManifestRef",
+            "verifiedManifestDigest"
+          ],
+          "additionalProperties": false
+        },
+        "bindingCommit": {
+          "type": "object",
+          "properties": {
+            "transitionsRef": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "transitionsDigest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "sourceRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "committedAt": {
+              "$ref": "#/$defs/UtcTimestamp"
+            }
+          },
+          "required": [
+            "transitionsRef",
+            "transitionsDigest",
+            "sourceRevision",
+            "committedAt"
+          ],
+          "additionalProperties": false
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "entryId": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "beforeHash": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Sha256"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "intendedAfterHash": {
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/Sha256"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "unknown",
+                  "applied",
+                  "restored",
+                  "conflict",
+                  "retained"
+                ]
+              },
+              "verification": {
+                "type": "object",
+                "properties": {
+                  "manifestRef": {
+                    "$ref": "#/$defs/Uuid"
+                  },
+                  "manifestDigest": {
+                    "$ref": "#/$defs/Sha256"
+                  },
+                  "sourceHash": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/Sha256"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "destinationHash": {
+                    "oneOf": [
+                      {
+                        "$ref": "#/$defs/Sha256"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "documents": {
+                    "$ref": "#/$defs/ActiveDocuments"
+                  },
+                  "verifiedAt": {
+                    "$ref": "#/$defs/UtcTimestamp"
+                  }
+                },
+                "required": [
+                  "manifestRef",
+                  "manifestDigest",
+                  "sourceHash",
+                  "documents",
+                  "verifiedAt"
+                ],
+                "additionalProperties": false
+              },
+              "recoveryOperationId": {
+                "$ref": "#/$defs/Uuid"
+              }
+            },
+            "required": [
+              "entryId",
+              "beforeHash",
+              "intendedAfterHash",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "worktreeId",
+        "rootRevision",
+        "sourceRevision",
+        "previewHash",
+        "selectedEntryIds",
+        "entries",
+        "state",
+        "receipts"
+      ],
+      "additionalProperties": false
+    },
+    "ProjectRootBinding": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "worktreeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "root": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "realPathIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "rootRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "enum": [
+            "available",
+            "missing",
+            "identityMismatch",
+            "rebindPending"
+          ]
+        }
+      },
+      "required": [
+        "projectId",
+        "worktreeId",
+        "root",
+        "realPathIdentity",
+        "rootRevision",
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

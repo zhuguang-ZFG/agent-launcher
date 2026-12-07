@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -14,7 +14,7 @@ public partial class MainWindow
     private static ControlEntry ReviewEntry(string name,string state="Pending")
     {
         var path=Path.Combine(Store.Root,name);
-        return new ControlEntry{Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,name,path,new WorkspaceIdentity(path,"review"),false,new CommandSpec(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex"),State=state,Detail=name};
+        return new ControlEntry{Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,name,path,new WorkspaceIdentity(path,"review"),false,new CommandSpec(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck"),State=state,Detail=name};
     }
     private static IEnumerable<T> ReviewFind<T>(DependencyObject root)where T:DependencyObject
     {
@@ -54,7 +54,7 @@ public partial class MainWindow
 
         // CR08: a failed save keeps the latest draft and an explicit retry must persist it after the lock is gone.
         config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots.ForEach(s=>s.Enabled=false);
-        config.Draft.Slots[0].Enabled=true;config.Draft.Slots[0].Profiles["omp"]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe")};
+        config.Draft.Slots[0].Enabled=true;config.Draft.Slots[0].Profiles["chipdeck"]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe")};
         Render();await CheckCommandsAsync();await saveTask;
         using(var hold=new FileStream(configPath,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
         {
@@ -69,7 +69,7 @@ public partial class MainWindow
 
         // CR07: effective directories are checked before launch; stale results and uncommitted text cannot turn the gate green.
         config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots.ForEach(s=>s.Enabled=false);
-        config.Draft.Slots[0].Enabled=true;config.Draft.Slots[0].Profiles["omp"]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe")};
+        config.Draft.Slots[0].Enabled=true;config.Draft.Slots[0].Profiles["chipdeck"]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe")};
         Render();await CheckCommandsAsync();
         Check("CR07 valid directory passes preflight",validationError.Length==0);
         var missingDirectory=Path.Combine(Store.Root,"review-missing-"+Guid.NewGuid().ToString("N"));
@@ -135,7 +135,8 @@ public partial class MainWindow
         await RefreshAsync();
 
         // CR09: undo is model state, not a child of the session tree; multiple removals and capacity refusal stay retryable.
-        undoRemovals.Clear();config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        Configuration ReviewConfig(){var padded=new Configuration();while(padded.Draft.Slots.Count<4)padded.Draft.Slots.Add(new Slot());padded.Draft.Project=Store.Root;return padded;}
+        undoRemovals.Clear();config=ReviewConfig();Render();await CheckCommandsAsync();
         var removedFirst=config.Draft.Slots[0].Id;ReviewRemoveFirstSlot(this);
         Check("CR09 removal offers undo",ReviewFind<Button>(Sessions).Any(button=>button.Content as string=="撤销移除"));
         var changed=ReviewEntry("cr09-unrelated","Settled");status=new Response(true,"healthy",[changed],healthy);RenderSessions();
@@ -144,7 +145,7 @@ public partial class MainWindow
         undo!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check("CR09 undo restores the removed slot",config.Draft.Slots.Any(slot=>slot.Id==removedFirst));
         await RefreshAsync();
-        undoRemovals.Clear();config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        undoRemovals.Clear();config=ReviewConfig();Render();await CheckCommandsAsync();
         var oldest=config.Draft.Slots[0].Id;ReviewRemoveFirstSlot(this);
         var newest=config.Draft.Slots[0].Id;ReviewRemoveFirstSlot(this);
         var undos=ReviewFind<Button>(Sessions).Where(button=>button.Content as string=="撤销移除").ToArray();
@@ -159,7 +160,7 @@ public partial class MainWindow
         olderUndo!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check("CR09 older undo restores after session render",config.Draft.Slots.Any(slot=>slot.Id==oldest));
         await RefreshAsync();
-        undoRemovals.Clear();config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        undoRemovals.Clear();config=ReviewConfig();Render();await CheckCommandsAsync();
         var refusedSlot=config.Draft.Slots[0].Id;ReviewRemoveFirstSlot(this);while(config.Draft.Slots.Count<ResourcePolicy.MaxSlots)AddClick(this,new RoutedEventArgs());
         var refusedUndo=ReviewFind<Button>(Sessions).FirstOrDefault(button=>button.Content as string=="撤销移除");
         refusedUndo!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -171,7 +172,7 @@ public partial class MainWindow
         await RefreshAsync();
 
         // Removal undo belongs to the current project/template, including recent-project selection and LastEdited restore.
-        undoRemovals.Clear();config=new Configuration();config.Draft.Project=Store.Root;Render();await CheckCommandsAsync();
+        undoRemovals.Clear();config=ReviewConfig();Render();await CheckCommandsAsync();
         ReviewRemoveFirstSlot(this);SelectProject(Store.Root);
         Check("CR09 selecting the same project preserves removal undo",undoRemovals.Count==1);
         SelectProject(Path.Combine(Store.Root,"cr09-other-project"));
@@ -190,7 +191,7 @@ public partial class MainWindow
         // CR03: stop revokes the frozen batch through the monitor and late begin is denied; session revoke stays usable while busy.
         ReviewKillMonitor();Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");await RefreshAsync();
         var node=Commands.FindExe("node.exe")!;
-        var cancelItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"cr03-cancel",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new CommandSpec(node,["-e","setTimeout(()=>{},4000)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"codex");
+        var cancelItem=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"cr03-cancel",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new CommandSpec(node,["-e","setTimeout(()=>{},4000)"],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,AgentId:"chipdeck");
         var cancelReserve=await Ipc.ReserveWithCleanupAsync([cancelItem]);
         Check("CR03 cancel reservation admitted ("+cancelReserve.Message+")",cancelReserve.Ok);
         submittedAttempts=[cancelItem.Id];submittedRevision=config.Draft.Revision;launchCancellation=new();

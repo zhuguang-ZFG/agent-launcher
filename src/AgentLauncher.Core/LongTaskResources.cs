@@ -6,7 +6,7 @@ public static class LongTaskResources
     public const ulong Planning = 1536 * ResourcePolicy.MiB;
 
     public static bool Suggested(Draft draft) => draft.Resource.Mode != ResourcePolicy.UnlimitedMode && draft.Resource.JobMemoryLimit < MemoryLimit
-        && draft.Slots.Any(slot => slot.Enabled && slot.AgentId == "omp");
+        && draft.Slots.Any(slot => slot.Enabled && slot.AgentId == "chipdeck");
 
     public static ResourceSettings Create(ResourceSettings current)
     {

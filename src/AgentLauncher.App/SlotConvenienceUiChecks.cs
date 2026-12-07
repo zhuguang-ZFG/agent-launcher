@@ -34,7 +34,7 @@ public partial class MainWindow
         {
             config = new Configuration { Theme = "dark" };
             config.Draft.Project = Store.Root;
-            config.Draft.Slots = [new() { AgentId = "codex", CustomName = "接口实现", Enabled = true, Directory = Store.Root, Note = "核对请求格式", Profiles = new() { ["codex"] = new() { Arguments = ["--model", "model with spaces"] }, ["pi"] = new() { Arguments = ["--continue"] } } }, new() { AgentId = "codex" }];
+            config.Draft.Slots = [new() { AgentId = "chipdeck", CustomName = "接口实现", Enabled = true, Directory = Store.Root, Note = "核对请求格式", Profiles = new() { ["chipdeck"] = new() { Arguments = ["--model", "model with spaces"] }, ["pi"] = new() { Arguments = ["--continue"] } } }, new() { AgentId = "chipdeck" }];
             readOnly = false; busy = false; closeRequested = false;windowMode = MainWindowMode.StartPage; ApplyTheme(); Render();await ShowProjectsAsync();
             await resize(1120, 800);
             var sourceId = config.Draft.Slots[0].Id; var nextId = config.Draft.Slots[1].Id;
@@ -71,7 +71,7 @@ public partial class MainWindow
             ToggleButton Chip(Guid id) => FindLogical(AgentChipPanel).OfType<ToggleButton>().Single(c => Equals(c.Tag, id));
             var toggle = Chip(nextId); toggle.Focus();
             ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();
-            check("UX11 sidebar UIA toggle updates selection without navigating or launching", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && selectedSlotId == sourceId && config.Draft.Revision == revision + 1 && LaunchHint.Text.Contains(StartPageSurface.SelectionLine(2)) && ReferenceEquals(status, originalStatus) && ReferenceEquals(taskBook, originalBook));
+            check("UX11 sidebar UIA toggle updates selection without navigating or launching", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && selectedSlotId == sourceId && config.Draft.Revision == revision + 1 && LaunchHint.Text.Contains(LocalSurface.SelectionLine(2)) && ReferenceEquals(status, originalStatus) && ReferenceEquals(taskBook, originalBook));
             check("UX11 sidebar toggle retains keyboard focus after render", Keyboard.FocusedElement is ToggleButton focused && Equals(focused.Tag, nextId));
             NavigateToSlot(nextId);
             check("UX11 sidebar navigation does not toggle checkbox", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && config.Draft.Revision == revision + 1 && selectedSlotId == nextId);
@@ -98,9 +98,9 @@ public partial class MainWindow
                 input.Text = "  代码审查  ";
                 FindLogical(dialog).OfType<Button>().Single(b => b.Content as string == "保存名称").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             });
-            check("UX11 rename applies to built-in Agent while preserving program and arguments", config.Draft.Slots[0].DisplayName == "代码审查" && config.Draft.Slots[0].AgentId == "codex" && config.Draft.Slots[0].Current.Arguments.SequenceEqual(new[] { "--model", "model with spaces" }));
+            check("UX11 rename applies to built-in Agent while preserving program and arguments", config.Draft.Slots[0].DisplayName == "代码审查" && config.Draft.Slots[0].AgentId == "chipdeck" && config.Draft.Slots[0].Current.Arguments.SequenceEqual(new[] { "--model", "model with spaces" }));
             var actions = BuildQuickActions();
-            check("UX11 quick search can find role and underlying Agent type", actions.Single(a => a.Id == "slot:" + sourceId) is { Title: var title, Detail: var detail } && title.Contains("代码审查") && detail.Contains("Codex") && actions.Any(a => a.Id == "duplicate-agent") && actions.Any(a => a.Id == "rename-agent"));
+            check("UX11 quick search can find role and underlying Agent type", actions.Single(a => a.Id == "slot:" + sourceId) is { Title: var title, Detail: var detail } && title.Contains("代码审查") && detail.Contains("ChipDeck") && actions.Any(a => a.Id == "duplicate-agent") && actions.Any(a => a.Id == "rename-agent"));
             revision = config.Draft.Revision;
             ExerciseRename(dialog => FindLogical(dialog).OfType<TextBox>().Single().Text = "取消的修改");
             check("UX11 cancelling rename leaves draft untouched", config.Draft.Revision == revision && config.Draft.Slots[0].DisplayName == "代码审查");
@@ -112,7 +112,7 @@ public partial class MainWindow
             });
             check("UX11 stale rename refuses to overwrite newer edits", config.Draft.Slots[0].DisplayName == "代码审查" && config.Draft.Slots[0].Note == "newer edit" && ErrorText.Text.Contains("配置已改变"));
             ApplySlotName(sourceId, " ", config.Draft.Revision);
-            check("UX11 clearing role restores the catalog name", config.Draft.Slots[0].CustomName is null && config.Draft.Slots[0].DisplayName == "Codex");
+            check("UX11 clearing role restores the catalog name", config.Draft.Slots[0].CustomName is null && config.Draft.Slots[0].DisplayName == "ChipDeck");
             ApplySlotName(sourceId, "代码审查", config.Draft.Revision);
 
             foreach (var state in new[] { "read-only", "busy", "closing" })

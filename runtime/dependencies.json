@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "target": { "platform": "win32", "arch": "x64" },
+  "node": {
+    "version": "24.14.0",
+    "license": "MIT",
+    "archive": "https://nodejs.org/dist/v24.14.0/node-v24.14.0-win-x64.zip",
+    "checksums": "https://nodejs.org/dist/v24.14.0/SHASUMS256.txt",
+    "sha256": "313fa40c0d7b18575821de8cb17483031fe07d95de5994f6f435f3b345f85c66",
+    "executableSha256": "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088"
+  },
+  "npm": {
+    "version": "11.9.0",
+    "license": "Artistic-2.0",
+    "tarball": "https://registry.npmjs.org/npm/-/npm-11.9.0.tgz",
+    "integrity": "sha512-BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA=="
+  },
+  "electron": {
+    "version": "45.6.1",
+    "license": "MIT",
+    "archive": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip",
+    "checksums": "https://github.com/electron/electron/releases/download/v45.6.1/SHASUMS256.txt",
+    "sha256": "e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d",
+    "executableSha256": "31ad458e4d8d04164652574f4cbf9cf05e3e661975110e58585bbdcd1b035f32",
+    "embeddedNodeCandidate": "24.23.0",
+    "embeddedNodeEvidence": "https://raw.githubusercontent.com/electron/electron/v45.6.1/DEPS"
+  },
+  "packages": {
+    "electron": { "version": "45.6.1", "license": "MIT", "tarball": "https://registry.npmjs.org/electron/-/electron-45.6.1.tgz", "integrity": "sha512-HgOQLBBGC7adDbgrU/d75XczdR/MFledQootE+nLeXieizOCKaY32LmSb5yzz8MD7R4ILv8FF4ygkl8YmXk8Lw==" },
+    "react": { "version": "19.3.1", "license": "MIT", "tarball": "https://registry.npmjs.org/react/-/react-19.3.1.tgz", "integrity": "sha512-QNhWdt7nrgVWWQG58QuGsAR3jv3Hbe4mb4vz7w2csnHavciZJgda1CPNaldF6eVxv90ud3jUXpKlHL69gO38yw==" },
+    "react-dom": { "version": "19.3.1", "license": "MIT", "tarball": "https://registry.npmjs.org/react-dom/-/react-dom-19.3.1.tgz", "integrity": "sha512-Y0bARz53lhEC1NMCASs0/j+faB/zqt3R8hpvg1e8+61ZVJ4UL0UdC4cBbXfZMcIuhrfgeILTLe+ZeBCavQPtKQ==" },
+    "vite": { "version": "8.4.1", "license": "MIT", "tarball": "https://registry.npmjs.org/vite/-/vite-8.4.1.tgz", "integrity": "sha512-2bl8n3+GkKBKQQR8CZC+t+3NvjWCBNh9S0Dbfu7hr7+Jjeg71jcZk7uKF6mo8GZXjIws+Nl6jhvAfHUO320VuQ==" },
+    "typescript": { "version": "7.0.2", "license": "Apache-2.0", "tarball": "https://registry.npmjs.org/typescript/-/typescript-7.0.2.tgz", "integrity": "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA==" },
+    "@types/node": { "version": "24.10.9", "license": "MIT", "tarball": "https://registry.npmjs.org/@types/node/-/node-24.10.9.tgz", "integrity": "sha512-ne4A0IpG3+2ETuREInjPNhUGis1SFjv1d5asp8MzEAGtOZeTeHVDOYqOgqfhvseqg/iXty2hjBf1zAOb7RNiNw==" }
+  },
+  "probeResources": {
+    "tuiWin32X64Sha256": "51bee02bcb73b165ab92af75ae15b88aba3f5d99f072e63ef60af92ffdc4d565",
+    "quickjsWasmSha256": "d4c9375f2b1ca4dc95f72c8aa2982a7a9951ac8011490d79c6582df732b4bbd9"
+  },
+  "testRunner": { "command": "node --test", "nodeVersion": "24.14.0" },
+  "pi": {
+    "binding": "vendored-sdk",
+    "entry": "packages/coding-agent/dist/index.js",
+    "candidateRuntime": "electron-embedded-node",
+    "compatibility": "not-verified"
+  }
+}

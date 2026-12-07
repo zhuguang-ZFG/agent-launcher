@@ -1,0 +1,408 @@
+{
+  "$defs": {
+    "TerminalTarget": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "terminalId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "terminalGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "processClaimId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "rootId",
+        "restoreGeneration",
+        "terminalId",
+        "terminalGeneration",
+        "processClaimId"
+      ],
+      "additionalProperties": false
+    },
+    "WriterLease": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "clientId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "id",
+        "epoch",
+        "clientId"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalSnapshot": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "phase": {
+          "enum": [
+            "starting",
+            "running",
+            "closing",
+            "exited",
+            "recovery-required"
+          ]
+        },
+        "screenStateRef": {
+          "$ref": "#/$defs/DigestReference"
+        },
+        "screenFormatVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outputCursor": {
+          "$ref": "#/$defs/EventCursor"
+        },
+        "lastInputSequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "resizeRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "inputFrozen": {
+          "type": "boolean"
+        },
+        "writerLease": {
+          "$ref": "#/$defs/WriterLease"
+        }
+      },
+      "required": [
+        "target",
+        "cols",
+        "rows",
+        "phase",
+        "screenStateRef",
+        "screenFormatVersion",
+        "outputCursor",
+        "lastInputSequence",
+        "resizeRevision",
+        "inputFrozen"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalWriteRequest": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        "writerLeaseId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "writerLeaseEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "inputSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "bytesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "bytesBase64": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 349528
+        }
+      },
+      "required": [
+        "target",
+        "writerLeaseId",
+        "writerLeaseEpoch",
+        "inputSequence",
+        "bytesDigest",
+        "bytesBase64"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalResizeRequest": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        "writerLeaseId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "writerLeaseEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "resizeRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "required": [
+        "target",
+        "writerLeaseId",
+        "writerLeaseEpoch",
+        "resizeRevision",
+        "cols",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalWriterTransferRequest": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        "expectedWriterLeaseId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedWriterLeaseEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextWriterLease": {
+          "$ref": "#/$defs/WriterLease"
+        }
+      },
+      "required": [
+        "target",
+        "expectedWriterLeaseId",
+        "expectedWriterLeaseEpoch",
+        "nextWriterLease"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalWriteSettlement": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/TerminalTarget"
+        },
+        "writerLeaseId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "writerLeaseEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "inputSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "bytesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "result": {
+          "$ref": "#/$defs/TerminalWriteResult"
+        }
+      },
+      "required": [
+        "target",
+        "writerLeaseId",
+        "writerLeaseEpoch",
+        "operationId",
+        "inputSequence",
+        "bytesDigest",
+        "result"
+      ],
+      "additionalProperties": false
+    },
+    "TerminalWriteResult": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "writeResult": {
+              "const": "written"
+            },
+            "writtenBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "writeResult",
+            "writtenBytes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "writeResult": {
+              "const": "partial"
+            },
+            "writtenBytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "writeResult",
+            "writtenBytes"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "writeResult": {
+              "const": "rejected"
+            },
+            "writtenBytes": {
+              "const": 0
+            }
+          },
+          "required": [
+            "writeResult"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "writeResult": {
+              "const": "unknown"
+            },
+            "writtenBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "writeResult"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "StopRootAndExitRequest": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "rootId",
+        "restoreGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "RootDrainSnapshot": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "draining",
+            "recovery-required"
+          ]
+        },
+        "inputAccepting": {
+          "type": "boolean"
+        },
+        "cursor": {
+          "$ref": "#/$defs/EventCursor"
+        },
+        "currentOperations": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OperationReceipt"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "rootId",
+        "restoreGeneration",
+        "state",
+        "inputAccepting",
+        "cursor",
+        "currentOperations"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

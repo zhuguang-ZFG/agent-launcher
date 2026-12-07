@@ -17,22 +17,22 @@ public partial class MainWindow
         timer.Stop();memoryTimer.Stop();await commandCheckTask;await saveTask;
         try
         {
-            var host=new RemoteHost(Guid.NewGuid(),"保留的旧主机","legacy.invalid",22,"user","agent",["codex"],null);
-            var slot=new Slot{Enabled=true,AgentId="codex",RemoteHostId=host.Id,RemoteDirectory="/old/project",Directory=Store.Root};
+            var hostId=Guid.NewGuid();
+            var slot=new Slot{Enabled=true,AgentId="codex",RemoteHostId=hostId,RemoteDirectory="/old/project",Directory=Store.Root};
             slot.Profiles["codex"]=new(){Executable="legacy-remote-command",Arguments=["old-remote-argument"]};
-            config=new(){RemoteHosts=[host],Draft=new(){Project=Store.Root,Slots=[slot]}};loading=false;
+            config=new(){Draft=new(){Project=Store.Root,Slots=[slot]}};loading=false;
             var before=JsonSerializer.Serialize(config,Store.Json);
             Render();await CheckCommandsAsync();
             check("R42 legacy remote slot is unavailable without changing configuration",!IsSlotReady(slot)&&SlotChipReason(slot).Contains("本机")&&JsonSerializer.Serialize(config,Store.Json)==before);
             var disabledCopy=slot.Copy();disabledCopy.Enabled=false;
-            check("R42 legacy remote slot cannot be selected or queued as a local task",!CreateSlotToggle(disabledCopy,1,true).IsEnabled&&!CanQueueQuickLaunch());
+            check("R42 legacy remote slot cannot be selected for a local task",!CreateSlotToggle(disabledCopy,1,true).IsEnabled);
             check("R42 local Agent choices never offer a remote location",ChoicesForSlot(slot).All(choice=>choice.HostId is null)&&!FindLogical(SlotList).OfType<ComboBox>().Any(control=>AutomationProperties.GetName(control).Contains("运行位置")));
             var menu=FindLogical(SlotList).OfType<MenuButton>().Single();
             check("R42 slot menu removes remote maintenance resume and synchronization",!menu.MenuLabels.Any(label=>label.Contains("远程")||label.Contains("同步")));
             check("R42 source badge marks a retained remote configuration unavailable",CreateSourceBadge(slot).Text.Contains("已停用"));
             check("R42 new task profile never inherits remote executable or arguments",ConfiguredTaskProfile("codex") is {Executable:"",Arguments.Length:0});
             var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"旧远程记录",Store.Root,new(Store.Root,"legacy"),true,new("codex",[],"remote"),0,
-                SourceSlotId:slot.Id,AgentId:"codex",RemoteExecution:new(host.Address,22,"user","agent","codex","/old/project",[],null,null));
+                SourceSlotId:slot.Id,AgentId:"codex");
             var refused=false;
             try{await AuthorizePlansAsync([plan]);}catch(Exception error)when(error is IOException or InvalidDataException){refused=error.Message.Contains("本机");}
             check("R42 central App authorization rejects legacy remote plans",refused);
@@ -63,7 +63,7 @@ public partial class MainWindow
         {
             taskBook=new();
             var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"归档重试门禁",Store.Root,PhysicalDirectory.Workspace(Store.Root),true,
-                new("fixture.exe",[],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:Guid.NewGuid(),AgentId:"codex");
+                new("fixture.exe",[],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:Guid.NewGuid(),AgentId:"chipdeck");
             var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Revoked"};
             var ledger=new Ledger{BootId=Store.BootId(),Entries=[entry]};
             status=new(true,"retry fixture",[entry]);Store.Save(path,ledger);

@@ -10,6 +10,8 @@ New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
 if($LASTEXITCODE -ne 0){throw 'Launcher entry checks failed'}
 & node --test (Join-Path $root 'tests/test-runner-artifacts.test.mjs')
 if($LASTEXITCODE -ne 0){throw 'Test artifact routing checks failed'}
+& node --test @(Get-ChildItem (Join-Path $root 'apps/cli/test') -Filter '*.test.mjs' | ForEach-Object FullName)
+if($LASTEXITCODE -ne 0){throw 'ChipDeck CLI tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.TerminalModel.Tests/AgentLauncher.TerminalModel.Tests.csproj') -c Release
 if($LASTEXITCODE -ne 0){throw 'Embedded terminal model tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.ManualRelay.Tests/AgentLauncher.ManualRelay.Tests.csproj') -c Release
@@ -30,10 +32,8 @@ try {
   Remove-Item Env:AGENT_LAUNCHER_FAKE_SAMPLE -ErrorAction SilentlyContinue
   & (Join-Path $runtime 'AgentLauncher.Tests.exe')
   if($LASTEXITCODE -ne 0){throw 'Native/model tests failed'}
-  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --sync-review-checks
-  if($LASTEXITCODE -ne 0){throw 'Sync review checks failed'}
-  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --api-hub-checks
-  if($LASTEXITCODE -ne 0){throw 'Account, browser and gateway checks failed'}
+  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --agent-workbench-checks
+  if($LASTEXITCODE -ne 0){throw 'Agent workbench and retired-entry checks failed'}
   $env:AGENT_LAUNCHER_FAKE_SAMPLE='1'
   $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-repairs-'+[guid]::NewGuid().ToString('N'))
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --repair-checks
@@ -43,14 +43,20 @@ try {
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --managed-stop-api-checks
   if($LASTEXITCODE -ne 0){throw 'Managed stop API checks failed'}
   Copy-Item (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'managed-stop-api-results.json') (Join-Path $artifactDirectory 'managed-stop-api-results.json')
+  $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-legacy-cutover-'+[guid]::NewGuid().ToString('N'))
+  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --task-stop-checks --cutover
+  $cutoverExit=$LASTEXITCODE
+  $cutoverReport=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'legacy-cutover-results.json'
+  if(Test-Path -LiteralPath $cutoverReport){Copy-Item -LiteralPath $cutoverReport -Destination $artifactDirectory}
+  if($cutoverExit -ne 0){throw 'Legacy cutover checks failed'}
   foreach($suite in @('unlimited-memory','local-execution','task-claim-archive','task-stop','admission-integration','startup-queue','parallel-batch','terminal-batch','integration')){
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-'+$suite+'-'+[guid]::NewGuid().ToString('N'))
-    $testArgument=if($suite -in @('integration','admission-integration','remote-execution-integration','remote-startup-e2e','sync-reliability-integration')){'--'+$suite}else{'--'+$suite+'-checks'}
+    $testArgument=if($suite -in @('integration','admission-integration')){'--'+$suite}else{'--'+$suite+'-checks'}
     try { & (Join-Path $runtime 'AgentLauncher.Tests.exe') $testArgument }
     finally {
     $diagnostics=Join-Path $artifactDirectory ('ci-diagnostics/'+$suite)
     New-Item -ItemType Directory -Path $diagnostics -Force | Out-Null
-    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','unlimited-memory-results.json','task-stop-results.json','admission-integration-results.json','remote-execution-integration-results.json','remote-e2e-results.json','attempts')){
+    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','unlimited-memory-results.json','task-stop-results.json','admission-integration-results.json','attempts')){
       $source=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT $name
       if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $diagnostics -Recurse -Force}
     }
@@ -60,11 +66,6 @@ try {
   }
   Remove-Item Env:AGENT_LAUNCHER_FAKE_SAMPLE
   if(-not $SkipUi){
-    $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-api-hub-'+[guid]::NewGuid().ToString('N'))
-    $hubReport=Join-Path $artifactDirectory 'api-hub-ui'
-    $p=Start-Process (Join-Path $runtime 'AgentLauncher.App.exe') -WindowStyle Hidden -ArgumentList '--api-hub-check',('"'+$hubReport+'"') -PassThru
-    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Account and gateway UI check timed out'}
-    if($p.ExitCode -ne 0 -or -not(Test-Path (Join-Path $hubReport 'api-hub-ui.json')) -or -not(Get-Content (Join-Path $hubReport 'api-hub-ui.json') -Raw | ConvertFrom-Json).Passed){throw 'Account and gateway UI check failed'}
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-ui-'+[guid]::NewGuid().ToString('N'))
     $report=Join-Path $artifactDirectory 'ui'
     $progressPath=Join-Path $report 'ui-progress.json'

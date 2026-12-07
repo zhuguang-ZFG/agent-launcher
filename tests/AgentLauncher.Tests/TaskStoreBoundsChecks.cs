@@ -9,7 +9,7 @@ internal static class TaskStoreBoundsChecks
 {
     public static void Run(Action<string, Action> test, string temp)
     {
-        TaskCard Add(TaskBook book) => TaskBookOps.Create(book, "多语言任务 multilingual", temp, "codex", new AgentProfile(), new string('中', 20000), [], "isolated", null, 0);
+        TaskCard Add(TaskBook book) => TaskBookOps.Create(book, "多语言任务 multilingual", temp, "chipdeck", new AgentProfile(), new string('中', 20000), [], "isolated", null, 0);
         test("UX12 task writes reject multilingual serialized overflow without changing primary backup or snapshots", () =>
         {
             var path = Path.Combine(temp, "task-byte-overflow", "tasks.json"); var store = new TaskStore(path);

@@ -41,9 +41,9 @@ public partial class MainWindow
             setTimeout(() => process.exit(9), 120000);
             """);
         config = new Configuration { EmbeddedTerminal = true, Draft = new() { Project = project, DirectoryMode = "shared",
-            Slots = Enumerable.Range(1, 4).Select(index => new Slot { Enabled = true, AgentId = "codex",
+            Slots = Enumerable.Range(1, 4).Select(index => new Slot { Enabled = true, AgentId = "chipdeck",
                 Directory = Directory.CreateDirectory(Path.Combine(project, "pane-" + index)).FullName,
-                Profiles = new() { ["codex"] = new() { Executable = node, Arguments = [script] } } }).ToList() } };
+                Profiles = new() { ["chipdeck"] = new() { Executable = node, Arguments = [script] } } }).ToList() } };
         Store.Save(configPath, config);
         Render();
         var slots = config.Draft.Slots.Select(slot => slot.Id).ToHashSet();

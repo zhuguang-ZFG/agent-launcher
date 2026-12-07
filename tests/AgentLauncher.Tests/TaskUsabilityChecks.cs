@@ -8,7 +8,7 @@ internal static class TaskUsabilityChecks
 {
     public static void Run(Action<string, Action> test, string temp)
     {
-        TaskCard Create(TaskBook book, string name = "任务") => TaskBookOps.Create(book, name, temp, "codex", new AgentProfile { Executable = "C:\\agent.exe" }, "请修复中文问题", ["测试通过", "保留历史"], "shared", null, 0);
+        TaskCard Create(TaskBook book, string name = "任务") => TaskBookOps.Create(book, name, temp, "chipdeck", new AgentProfile { Executable = "C:\\agent.exe" }, "请修复中文问题", ["测试通过", "保留历史"], "shared", null, 0);
         var command = new CommandSpec("C:\\agent.exe", ["--raw", ""], "exe");
         var fingerprint = new string('A', 64);
         test("UX04 null task queue and attempt elements report damaged structure", () =>
@@ -51,7 +51,7 @@ internal static class TaskUsabilityChecks
             var brief = TaskUsability.Brief(task);
             Assert(brief.Contains("修复登录") && brief.Contains("请修复中文问题") && brief.Contains("测试通过") && brief.Contains(temp), "handoff omitted user requirements");
             Assert(!brief.Contains("secret-test-argument"), "handoff copied hidden launch arguments");
-            Assert(TaskUsability.SessionGuide("codex").Contains("codex resume") && TaskUsability.SessionGuide("omp").Contains("完整会话文件路径"), "agent-specific session instructions missing");
+            Assert(TaskUsability.SessionGuide("chipdeck").Contains("ChipDeck") && TaskUsability.SessionGuide("chipdeck").Contains("任务编号不是会话 ID") && TaskUsability.SessionGuide("hermes")==TaskUsability.SessionGuide("unknown"), "session instructions lost their ChipDeck path or invented a retired one");
         });
         test("UX03 close warning states pending count pause and explicit resume", () =>
         {
@@ -75,15 +75,15 @@ internal static class TaskUsabilityChecks
             TaskBookOps.SetDeferred(book, high.Id, false);
             Assert(TaskUsability.OrderedQueue(book)[0].Id == high.Id && high.Sequence == frozen.Sequence, "resume changed identity or ordering");
         });
-        test("UX05 batch import preserves global concurrency and old queue intent", () =>
+        test("UX05 new queue intent preserves global concurrency and unrelated queue entries", () =>
         {
             var book = new TaskBook { MaxRunning = 4 };
             var existing = Create(book, "已有任务"); var old = TaskBookOps.Enqueue(book, existing.Id, command, fingerprint);
-            var slot = new Slot { Enabled = true, AgentId = "codex" };
-            var draft = new Draft { Project = temp, DirectoryMode = "shared", Slots = [slot] };
-            var ids = TaskBookOps.EnqueueQuickLaunch(book, draft, [new(slot.Id, temp, new(temp, "workspace"), command, fingerprint)], "", resetConcurrency: false);
+            var added = Create(book, "新增任务");
+            TaskBookOps.Enqueue(book, added.Id, command, fingerprint);
+            var ids = new[] { added.Id };
             book.LastDispatchTaskIds = ids.ToList();
-            Assert(book.MaxRunning == 4 && book.Queue.Any(entry => entry.Id == old.Id) && !ids.Contains(existing.Id), "batch import modified the unrelated queue");
+            Assert(book.MaxRunning == 4 && book.Queue.Any(entry => entry.Id == old.Id) && !ids.Contains(existing.Id), "new queue intent modified the unrelated queue");
             var copy = book.Copy(); copy.Validate();
             Assert(copy.LastDispatchTaskIds!.SequenceEqual(ids), "batch scope was not retained across persistence copies");
         });

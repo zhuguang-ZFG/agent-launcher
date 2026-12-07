@@ -45,8 +45,6 @@ public partial class MainWindow
         Add("sessions", "查看运行记录", "查看活动会话、退出信息与恢复入口", () => JumpTo(SessionExpander));
         Add("tasks", "查找任务", "任务名称、Agent、备注或项目路径", () => { JumpTo(TaskExpander); TaskSearch.Focus(); TaskSearch.SelectAll(); });
         Add("background", "后台运行", "明确选择后隐藏到通知区域，继续队列、会话通知和 Agent；双击托盘图标返回", EnterBackground, () => !closeRequested);
-        if (windowMode == MainWindowMode.Workbench && !showingManagement)
-            actions.Add(new("broadcast", BroadcastActionTitle, "选择接收提示词的工作台窗格，可选同时按回车", OpenWorkbenchBroadcastAsync, CanBroadcastWorkbenchInput));
         actions.Add(new("stop-and-exit", "结束任务并退出", "暂停队列，结束全部本机 Agent 和工具进程后退出；项目文件与历史保留", StopAndExitAsync, () => !closeRequested));
         if (unverifiedExitError is not null)
             Add("close-window-keep-ledger", "仅关闭窗口（保留占用记录）", "不宣称任务已退出；保留停止请求与账本占用并立即关闭窗口", CloseWindowKeepingOccupancy, () => !closing && !closeRequested);
@@ -56,7 +54,7 @@ public partial class MainWindow
         Add("recovery", "恢复与诊断", "核对任务备份、等待项和未知尝试", () => TaskRecoveryClick(this, new()), () => !busy);
         Add("settings", "设置", "主题、文字大小、Terminal 与通知", () => SettingsClick(this, new()), () => !busy);
         Add("resources", "资源设置", "准入模式、并发资源与单项上限", () => ResourceClick(this, new()), () => !busy);
-        Add("combinations", "组合与批量设置", "恢复组合、保存模板、规模预设和 Agent 筛选", () => JumpTo(ConfigurationToolsExpander));
+        Add("combinations", "组合与批量设置", "恢复组合、保存模板和 Agent 筛选", () => JumpTo(ConfigurationToolsExpander));
         Add("add-agent", "添加 Agent", "添加后直接编辑新项；勾选后加入本次启动", AddAgentSlot, () => CanAddSlot);
         actions.Add(new("installed-agents", "补齐本机 Agent", "扫描已安装 CLI，按任务使用频率填入空白槽位；不覆盖已有配置", AddInstalledAgentsAsync, () => CanFillInstalledAgents));
         if (selectedSlotId is { } selected && config.Draft.Slots.FirstOrDefault(s => s.Id == selected) is { } current)

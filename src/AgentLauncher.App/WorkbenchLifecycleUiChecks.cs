@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -12,7 +12,7 @@ public partial class MainWindow
 {
     private async Task RunWorkbenchLifecycleUiChecksAsync(Action<string,bool> check)
     {
-        var slot=new Slot{Enabled=true,AgentId="codex",Directory=Store.Root};
+        var slot=new Slot{Enabled=true,AgentId="chipdeck",Directory=Store.Root};
         var fixture=new MainWindow([])
         {
             loading=false,

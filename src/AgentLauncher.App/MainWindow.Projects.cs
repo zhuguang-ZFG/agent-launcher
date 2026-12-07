@@ -77,7 +77,7 @@ public partial class MainWindow
         return configured?.AgentId
             ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id, customs) && HasDiscoveredCommand(id))
             ?? Agents.Catalog(customs).FirstOrDefault(agent => HasDiscoveredCommand(agent.Id))?.Id
-            ?? "omp";
+            ?? "chipdeck";
     }
 
     private static string NormalizeProjectDir(string path) =>
@@ -188,7 +188,7 @@ public partial class MainWindow
         await AddProjectFoldersAsync(picker.FolderNames);
         if (!launchAfterAdding) return;
         var folders = await Task.Run(() => picker.FolderNames.Select(path => PhysicalDirectory.Resolve(path).Path).ToArray());
-        var selected = ProjectLaunchList.LocalSlotsForFolders(config.Draft, folders).Where(slot => !SlotIsRunning(slot.Id)).ToArray();
+        var selected = LocalProjectList.LocalSlotsForFolders(config.Draft, folders).Where(slot => !SlotIsRunning(slot.Id)).ToArray();
         if (selected.Length > 0) await LaunchSlotsOnWorkbenchAsync(selected);
         else ProgressText.Text = "所选项目已在运行，可直接打开已有终端。";
     }
@@ -208,12 +208,12 @@ public partial class MainWindow
             if (!CanEditSlots || revision != config.Draft.Revision || inputRevision != projectInputRevision)
                 throw new IOException("检查文件夹期间配置已改变，请重新添加；原有项目没有被覆盖。");
             var source = ProjectAdditionDraft();
-            var next = ProjectLaunchList.AddFolders(source, folders, PreferredProjectAgent());
+            var next = LocalProjectList.AddFolders(source, folders, PreferredProjectAgent());
             if (windowMode == MainWindowMode.Workbench)
             {
                 var existing = config.Draft.Slots.Where(slot => slot.Enabled && !string.IsNullOrWhiteSpace(ProjectDirectory(config.Draft, slot))).Select(slot => slot.Id).ToHashSet();
                 var additions = next.Slots.Count(slot => slot.Enabled && !existing.Contains(slot.Id));
-                if (workbenchPanes.Count + additions > WorkbenchLayout.MaxPanes) throw new IOException(StartPageSurface.CapDenied);
+                if (workbenchPanes.Count + additions > WorkbenchLayout.MaxPanes) throw new IOException(LocalSurface.CapDenied);
             }
             if (!Edit(draft => draft.Slots = next.Slots)) return;
             foreach (var folder in folders.Reverse())
@@ -305,7 +305,7 @@ public partial class MainWindow
     private void RenderProjectRows()
     {
         if (AgentChipPanel is null) return;
-        var visible = ProjectLaunchList.VisibleSlots(config.Draft).Select(slot => slot.Id).ToHashSet();
+        var visible = LocalProjectList.VisibleSlots(config.Draft).Select(slot => slot.Id).ToHashSet();
         var rows = config.Draft.Slots.Where(slot => (visible.Contains(slot.Id) || slot.Id == selectedSlotId) && !SlotIsRunning(slot.Id)).ToArray();
         var controls = FindLogical(AgentChipPanel).OfType<Control>().ToArray();
         var dropdowns = controls.OfType<ComboBox>().Where(combo => combo.IsDropDownOpen).ToArray();
@@ -474,7 +474,7 @@ public partial class MainWindow
                 // column only names the state so long CLI or folder messages cannot squeeze the Agent selector.
                 var repairReason = !remote && !ready && directory.Length > 0 && chipStatus.TryGetValue(id, out var checkedStatus) && !checkedStatus.Ready
                     ? checkedStatus.Reason : null;
-                var stateText = remote ? LocalOnlyMessage : ready ? "可以启动" : directory.Length == 0 ? "先选择项目文件夹" : repairReason is not null ? StartPageSurface.NeedsRepair : SlotChipReason(slot);
+                var stateText = remote ? LocalOnlyMessage : ready ? "可以启动" : directory.Length == 0 ? "先选择项目文件夹" : repairReason is not null ? LocalSurface.NeedsRepair : SlotChipReason(slot);
                 var statusBadge = new Border { Padding = new Thickness(4), Margin = new Thickness(0, 2, 0, 2), VerticalAlignment = VerticalAlignment.Center, ToolTip = repairReason ?? stateText };
                 var statusInner = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
                 var dot = new Ellipse { Width = 6, Height = 6, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -512,7 +512,7 @@ public partial class MainWindow
                     var repairLine = new DockPanel { Margin = new Thickness(12, 0, 12, 12) };
                     if (Agents.IsSupported(slot.AgentId, config.CustomAgents))
                     {
-                        var directoryProblem = StartPageSurface.IsDirectoryProblem(repairReason);
+                        var directoryProblem = LocalSurface.IsDirectoryProblem(repairReason);
                         var fix = new Button
                         {
                             Content = directoryProblem ? "更换文件夹…" : "程序与参数…", Style = (Style)FindResource("ToolbarButton"),

@@ -62,7 +62,7 @@ internal static class RuntimeReviewChecks
         var project=Path.Combine(root,"shared-project");Directory.CreateDirectory(project);
         var command=new CommandSpec(Environment.ProcessPath!,["--hold","1"],"exe");
         var book=new TaskBook { MaxRunning=2 };
-        var task=TaskBookOps.Create(book,"claim race",project,"codex",new AgentProfile{Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new ResourceSettings{Mode="practical"},0);
+        var task=TaskBookOps.Create(book,"claim race",project,"chipdeck",new AgentProfile{Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new ResourceSettings{Mode="practical"},0);
         var entry=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
         entry.Resource.Mode="practical"; // Model an already-frozen legacy queue entry.
         Store.Save(Path.Combine(root,"tasks.json"),book);
@@ -300,6 +300,7 @@ internal static class RuntimeReviewChecks
     {
         using var monitor=await OwnedMonitor.StartAsync(cwd);
         var config=LegacyConfiguration(cwd);
+        config.Draft.Slots.Add(new());
         foreach(var slot in config.Draft.Slots)slot.Enabled=false;config.Draft.Slots[0].Enabled=true;
         Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
         LaunchItem Plan(int slot,ulong budget,string[] arguments)=>new(Guid.NewGuid(),Guid.NewGuid(),slot+1,"memory-fixture",cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,arguments,"exe"),budget,SourceSlotId:config.Draft.Slots[slot].Id,AgentId:config.Draft.Slots[slot].AgentId);
@@ -356,7 +357,7 @@ internal static class RuntimeReviewChecks
     private static LaunchItem Item(string name,string[] arguments,string cwd)
     {
         Directory.CreateDirectory(cwd);
-        return new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),false,new(Environment.ProcessPath!,arguments,"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+        return new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),false,new(Environment.ProcessPath!,arguments,"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
     }
 
     private static async Task RevokeRollbackAsync(string cwd)
@@ -674,11 +675,11 @@ internal static class RuntimeReviewChecks
         var config=new Configuration();config.Draft.Project=project;
         Store.Save(Path.Combine(monitor.Root,"configuration.json"),config);
         var book=new TaskBook();var command=new CommandSpec(Environment.ProcessPath!,["--hold","1"],"exe");
-        var task=TaskBookOps.Create(book,"policy replay",project,"codex",new(){Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new(){CpuRate=3500},0);
+        var task=TaskBookOps.Create(book,"policy replay",project,"chipdeck",new(){Executable=command.Executable,Arguments=command.Arguments},"",[],"shared",new(){CpuRate=3500},0);
         var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
         Store.Save(Path.Combine(monitor.Root,"tasks.json"),book);
         var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,task.Name,project,PhysicalDirectory.Workspace(project),true,command,0,
-            PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:task.Id,AgentId:"codex");
+            PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:task.Id,AgentId:"chipdeck");
         var policy=ResourcePolicy.SnapshotFor(queued.Resource,0,0);var request=TaskReservation(queued,plan,policy);
         var first=await monitor.SendAsync(request);Assert(first.Ok,first.Message);
         Assert(first.Entries?.Single().PolicySnapshot==policy&&first.RootCpuRate is null or 0,"frozen binding was not persisted");

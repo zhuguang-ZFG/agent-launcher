@@ -1,0 +1,240 @@
+// 端到端边界：退出码、stdout 单一 JSON、预览/提交与不可用回执（隔离状态目录）。
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { main } from "../src/main.mjs";
+
+function collector() {
+    const chunks = [];
+    return { chunks, write(text) { chunks.push(String(text)); return true; }, get text() { return chunks.join(""); } };
+}
+
+function fixture(t) {
+    const root = mkdtempSync(join(tmpdir(), "AgentLauncher-tests-cli-main-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const baseEnv = {
+        ...process.env,
+        CHIPDECK_CLI_STATE_DIR: join(root, "state"),
+        CHIPDECK_CODING_AGENT_DIR: join(root, "agent"),
+        CHIPDECK_SESSION_DIR: join(root, "sessions"),
+        CHIPDECK_PI_BUNDLE: join(root, "missing", "cli.js"),
+    };
+    const run = async (argv, envOverrides = {}) => {
+        const ctx = {
+            env: { ...baseEnv, ...envOverrides },
+            cwd: root,
+            stdout: collector(),
+            stderr: collector(),
+            stdinIsTTY: false,
+        };
+        const exitCode = await main(argv, ctx);
+        return { exitCode, stdout: ctx.stdout.text, stderr: ctx.stderr.text };
+    };
+    return { root, run };
+}
+
+function json(text) {
+    return JSON.parse(text);
+}
+
+test("CLI26 help catalog and per-command help are Chinese and offline", async (t) => {
+    const { run } = fixture(t);
+    const catalog = await run(["--help"]);
+    assert.equal(catalog.exitCode, 0);
+    assert.match(catalog.stdout, /project\.open/);
+    assert.match(catalog.stdout, /未实现/);
+    const detail = await run(["help", "--command", "embedded.build"]);
+    assert.equal(detail.exitCode, 0);
+    assert.match(detail.stdout, /E18/);
+    assert.match(detail.stdout, /--intent/);
+    const missing = await run(["help", "--command", "nope"]);
+    assert.equal(missing.exitCode, 2);
+    assert.match(missing.stderr, /UnknownCommand/);
+});
+
+test("CLI26 version and structured catalog", async (t) => {
+    const { run } = fixture(t);
+    const version = await run(["--version"]);
+    assert.equal(version.exitCode, 0);
+    assert.match(version.stdout, /^chipdeck 0\.1\.0/);
+    const help = await run(["command", "command.help", "--json"]);
+    assert.equal(help.exitCode, 0);
+    assert.equal(json(help.stdout).data.commands.length, 32);
+});
+
+test("CLI26 unknown and invalid commands fail with field guidance", async (t) => {
+    const { run } = fixture(t);
+    const unknown = await run(["command", "nope", "--json"]);
+    assert.equal(unknown.exitCode, 2);
+    assert.equal(json(unknown.stdout).error.code, "UnknownCommand");
+    const badAction = await run(["command", "memory.manage", "--action", "bogus", "--json"]);
+    assert.equal(badAction.exitCode, 2);
+    assert.match(json(badAction.stdout).error.message, /未知动作/);
+    const badFlag = await run(["command", "project.open", "--path", "x", "--unknown", "y", "--json"]);
+    assert.equal(badFlag.exitCode, 2);
+    assert.match(json(badFlag.stdout).error.message, /未知参数/);
+});
+
+test("CLI26 unavailable commands return typed CapabilityUnavailable with exit 4", async (t) => {
+    const { run } = fixture(t);
+    const result = await run(["command", "memory.manage", "--action", "search", "--query", "DMA", "--json"]);
+    assert.equal(result.exitCode, 4);
+    const receipt = json(result.stdout);
+    assert.equal(receipt.state, "unavailable");
+    assert.equal(receipt.error.code, "CapabilityUnavailable");
+    assert.match(receipt.error.message, /记忆服务/);
+    assert.match(result.stderr, /CapabilityUnavailable/);
+});
+
+test("CLI26 rule validation rejects conflicting flags before availability", async (t) => {
+    const { run } = fixture(t);
+    const exactlyOne = await run(["command", "task.status", "--json"]);
+    assert.equal(exactlyOne.exitCode, 2);
+    assert.match(json(exactlyOne.stdout).error.message, /二选一/);
+    const partialGroup = await run(["command", "embedded.build", "--profile", "p", "--json"]);
+    assert.equal(partialGroup.exitCode, 2);
+    assert.match(json(partialGroup.stdout).error.message, /不完整/);
+    const bothBranches = await run(["command", "embedded.build", "--profile", "p", "--configuration", "Debug", "--intent", "rebuild", "--input-file", "x.json", "--preview", "--json"]);
+    assert.equal(bothBranches.exitCode, 2);
+    assert.match(json(bothBranches.stdout).error.message, /互斥分支/);
+    const planWithoutDigest = await run(["command", "memory.manage", "--action", "confirm", "--plan", "p1", "--preview", "--json"]);
+    assert.equal(planWithoutDigest.exitCode, 2);
+    assert.match(json(planWithoutDigest.stdout).error.message, /--digest/);
+});
+
+test("CLI27 project.open preview, execution, replay and stale digest", async (t) => {
+    const { root, run } = fixture(t);
+    const marker = join(root, "project");
+    mkdirSync(marker);
+    writeFileSync(join(marker, "package.json"), "{}", "utf-8");
+
+    const withoutApproval = await run(["command", "project.open", "--path", marker, "--json"]);
+    assert.equal(withoutApproval.exitCode, 3);
+    assert.equal(json(withoutApproval.stdout).state, "approval-required");
+
+    const previewed = await run(["command", "project.open", "--path", marker, "--preview", "--json"]);
+    assert.equal(previewed.exitCode, 0);
+    const preview = json(previewed.stdout);
+    assert.equal(preview.kind, "CommandPreview");
+    assert.match(preview.previewId, /^pv_/);
+    assert.ok(preview.dto.candidates.some((candidate) => candidate.kind === "package.json"));
+
+    const operationId = "123e4567-e89b-42d3-a456-426614174000";
+    const executed = await run(["command", "project.open", "--preview-id", preview.previewId, "--preview-digest", preview.previewDigest, "--operation-id", operationId, "--json"]);
+    assert.equal(executed.exitCode, 0);
+    assert.equal(json(executed.stdout).state, "completed");
+    assert.equal(json(executed.stdout).data.resumed, false);
+    assert.match(executed.stderr, /提交恢复ID/);
+
+    const replay = await run(["command", "project.open", "--preview-id", preview.previewId, "--preview-digest", preview.previewDigest, "--operation-id", operationId, "--json"]);
+    assert.equal(replay.exitCode, 0);
+    assert.equal(json(replay.stdout).data.resumed, true);
+
+    const stale = await run(["command", "project.open", "--preview-id", preview.previewId, "--preview-digest", "sha256:bad", "--json"]);
+    assert.equal(stale.exitCode, 2);
+    assert.equal(json(stale.stdout).error.code, "PreviewStale");
+
+    const withBusinessParam = await run(["command", "project.open", "--preview-id", preview.previewId, "--preview-digest", preview.previewDigest, "--path", marker, "--json"]);
+    assert.equal(withBusinessParam.exitCode, 2);
+    assert.match(json(withBusinessParam.stdout).error.message, /冻结/);
+
+    const badPath = await run(["command", "project.open", "--path", join(root, "missing"), "--json"]);
+    assert.equal(badPath.exitCode, 2);
+});
+
+test("CLI27 skills list/inspect/load use fixed versions from the isolated agent dir", async (t) => {
+    const { root, run } = fixture(t);
+    const skillsRoot = join(root, "agent", "skills", "embedded-review");
+    mkdirSync(skillsRoot, { recursive: true });
+    writeFileSync(join(skillsRoot, "SKILL.md"), "---\nname: embedded-review\ndescription: 嵌入式评审\ndescription2: x\n---\n正文\n", "utf-8");
+
+    const list = await run(["command", "extension.skill", "--action", "list", "--json"]);
+    assert.equal(list.exitCode, 0);
+    const [skill] = json(list.stdout).data.skills;
+    assert.equal(skill.id, "embedded-review");
+    assert.match(skill.version, /^content-[0-9a-f]{12}$/);
+
+    const missingVersion = await run(["command", "extension.skill", "--action", "inspect", "--id", "embedded-review", "--json"]);
+    assert.equal(missingVersion.exitCode, 2);
+    assert.match(json(missingVersion.stdout).error.message, /需要 --version/);
+
+    const inspect = await run(["command", "extension.skill", "--action", "inspect", "--id", "embedded-review", "--version", skill.version, "--json"]);
+    assert.equal(inspect.exitCode, 0);
+    assert.equal(json(inspect.stdout).data.version, skill.version);
+
+    const load = await run(["command", "extension.skill", "--action", "load", "--id", "embedded-review", "--version", skill.version, "--json"]);
+    assert.equal(load.exitCode, 0);
+    assert.match(json(load.stdout).data.content, /正文/);
+    assert.match(json(load.stdout).data.note, /不授予脚本权限/);
+
+    const mismatched = await run(["command", "extension.skill", "--action", "load", "--id", "embedded-review", "--version", "9.9.9", "--json"]);
+    assert.equal(mismatched.exitCode, 2);
+});
+
+test("CLI27 plugins list/inspect read Pi settings without executing toggles", async (t) => {
+    const { root, run } = fixture(t);
+    mkdirSync(join(root, "agent"), { recursive: true });
+    writeFileSync(join(root, "agent", "settings.json"), JSON.stringify({ packages: ["pkg-a", { source: "pkg-b", extensions: [] }] }), "utf-8");
+
+    const list = await run(["command", "extension.plugin", "--action", "list", "--json"]);
+    assert.equal(list.exitCode, 0);
+    assert.deepEqual(json(list.stdout).data.packages.map((entry) => [entry.source, entry.scope, entry.filtered]),
+        [["pkg-a", "user", false], ["pkg-b", "user", true]]);
+
+    const inspect = await run(["command", "extension.plugin", "--action", "inspect", "--id", "pkg-a", "--json"]);
+    assert.equal(inspect.exitCode, 0);
+    assert.equal(json(inspect.stdout).data.entries[0].manifest, null);
+
+    const toggle = await run(["command", "extension.plugin", "--action", "disable", "--id", "pkg-a", "--scope", "project", "--json"]);
+    assert.equal(toggle.exitCode, 4);
+    assert.equal(json(toggle.stdout).error.code, "CapabilityUnavailable");
+});
+
+test("CLI27 session.resume checks the exact session and never guesses", async (t) => {
+    const { root, run } = fixture(t);
+    const sessionDir = join(root, "sessions", "--path--");
+    mkdirSync(sessionDir, { recursive: true });
+    const header = { type: "session", version: 3, id: "abc", cwd: root };
+    writeFileSync(join(sessionDir, "2026-01-01T00-00-00-000Z_abc.jsonl"), `${JSON.stringify(header)}\n`, "utf-8");
+
+    const found = await run(["command", "session.resume", "--session", "abc", "--json"]);
+    assert.equal(found.exitCode, 0);
+    assert.equal(json(found.stdout).data.cwdExists, true);
+    assert.match(json(found.stdout).data.note, /不重放/);
+
+    const missing = await run(["command", "session.resume", "--session", "other", "--json"]);
+    assert.equal(missing.exitCode, 2);
+    assert.match(json(missing.stdout).error.message, /不存在/);
+});
+
+test("CLI27 pi-backed commands fail closed when the runtime is missing", async (t) => {
+    const { run } = fixture(t);
+    const mcp = await run(["command", "extension.mcp", "--action", "list", "--json"]);
+    assert.equal(mcp.exitCode, 4);
+    assert.match(json(mcp.stdout).error.message, /Pi 运行时未构建/);
+    const status = await run(["command", "extension.mcp", "--action", "status", "--server", "x", "--json"]);
+    assert.equal(status.exitCode, 4);
+    assert.match(json(status.stdout).error.message, /受管连接/);
+    const passthrough = await run(["--print", "hi"]);
+    assert.equal(passthrough.exitCode, 4);
+    const agentStatus = await run(["agent", "status", "--operation", "x"]);
+    assert.equal(agentStatus.exitCode, 4);
+});
+
+test("CLI27 doctor reports missing runtime and passes with an assembled bundle", async (t) => {
+    const { root, run } = fixture(t);
+    const missing = await run(["doctor", "--json"]);
+    assert.equal(missing.exitCode, 4);
+    const checks = json(missing.stdout).data.checks;
+    assert.equal(checks.find((check) => check.name === "pi-runtime").ok, false);
+
+    const bundleDir = join(root, "dist", "bundle");
+    mkdirSync(bundleDir, { recursive: true });
+    const bundle = join(bundleDir, "cli.js");
+    writeFileSync(bundle, "", "utf-8");
+    const ready = await run(["doctor", "--json"], { CHIPDECK_PI_BUNDLE: bundle });
+    assert.equal(ready.exitCode, 0, ready.stderr);
+});

@@ -25,7 +25,7 @@ internal static class RepairChecks
         var failures=0;var results=new List<object>();
         void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
         void Test(string name,Action action){try{action();Console.WriteLine("PASS "+name);results.Add(new{name,passed=true});}catch(Exception e){failures++;Console.WriteLine("FAIL "+name+": "+e.Message);results.Add(new{name,passed=false,error=e.ToString()});}}
-        LaunchItem Item(string name="repair")=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:Guid.NewGuid(),AgentId:"codex");
+        LaunchItem Item(string name="repair")=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),true,new(Environment.ProcessPath!,["--hold","1"],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:Guid.NewGuid(),AgentId:"chipdeck");
         IDisposable Monitor(Ledger? book=null)
         {
             var monitor=(IDisposable)Activator.CreateInstance(type,true)!;
@@ -347,7 +347,7 @@ internal static class RepairChecks
             var original=Item();var book=new TaskBook();
             if(evidence=="missing-ancestor")original=original with{RetryOf=Guid.NewGuid()};
             if(evidence=="cycle")original=original with{RetryOf=original.Id};
-            if(evidence=="task")original=original with{SourceSlotId=TaskBookOps.Create(book,"queued",cwd,"codex",new AgentProfile(),"",[],"shared",null,0).Id};
+            if(evidence=="task")original=original with{SourceSlotId=TaskBookOps.Create(book,"queued",cwd,"chipdeck",new AgentProfile(),"",[],"shared",null,0).Id};
             if(evidence=="run")book.Attempts.Add(new(){TaskId=Guid.NewGuid(),TaskRevision=1,AttemptId=original.Id,BatchId=original.BatchId,State="Failed",WorkspaceKey=original.Workspace.Key,ProgramFingerprint=new string('A',64)});
             var ledger=new Ledger{BootId=Store.BootId(),Entries=[new(){Plan=original,Digest=Store.Digest(original),State="Revoked"}]};
             if(evidence is "claim" or "ancestor")ledger.TaskClaims.Add(new(Guid.NewGuid(),original.Id));
@@ -373,13 +373,13 @@ internal static class RepairChecks
         {
             var script=Path.Combine(cwd,"legacy-agent.js");File.WriteAllText(script,"legacy identity");
             var command=new CommandSpec(Environment.ProcessPath!,[script],"node-shim");
-            var book=new TaskBook();var task=TaskBookOps.Create(book,"legacy Node",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
+            var book=new TaskBook();var task=TaskBookOps.Create(book,"legacy Node",cwd,"chipdeck",new AgentProfile(),"",[],"shared",null,0);
             var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command.Executable));
             queued.Resource.Mode="practical"; // Arrange a queue frozen before unlimited defaults.
             var taskPath=Store.FilePath("tasks.json");Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);
             try
             {
-                using var monitor=Monitor();var plan=Item() with{SourceSlotId=task.Id,AgentId="codex",Command=command};var sample=Get<MemorySnapshot>(monitor,"sample");
+                using var monitor=Monitor();var plan=Item() with{SourceSlotId=task.Id,AgentId="chipdeck",Command=command};var sample=Get<MemorySnapshot>(monitor,"sample");
                 var policy=ResourcePolicy.SnapshotFor(queued.Resource,sample.Total,sample.CommitLimit);var refused=false;
                 try{Call(monitor,"Handle",new Request("reserve-task",Guid.NewGuid(),[plan],Policy:policy,PolicyHash:ResourcePolicy.PolicyHash(policy),PlanDigest:ResourcePolicy.PlanDigest([plan]),TaskEntryId:queued.Id));}catch(IOException){refused=true;}
                 Assert(refused,"legacy runtime-only identity still authorized Node task");
@@ -392,7 +392,7 @@ internal static class RepairChecks
         {
             var script=Path.Combine(cwd,"upgrade-"+phase+".js");File.WriteAllText(script,"before");
             var command=new CommandSpec(Environment.ProcessPath!,[script],"node-shim");var book=new TaskBook();
-            var task=TaskBookOps.Create(book,"Node activation",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
+            var task=TaskBookOps.Create(book,"Node activation",cwd,"chipdeck",new AgentProfile(),"",[],"shared",null,0);
             var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command));
             queued.Resource.Mode="practical"; // The retained grant below still has its original cap.
             var plan=Item() with{Command=command,SourceSlotId=task.Id};
@@ -412,45 +412,13 @@ internal static class RepairChecks
             }
             finally{Store.Save(taskPath,new TaskBook());}
         });
-        Test("F15 Worker refuses changed API binding after reservation without consuming queue authority",()=>
-        {
-            var protector=new ApiHubStore(Path.Combine(Store.Root,"api-environment-repair"));
-            var originalEnvironment=new Dictionary<string,string>{{"OPENAI_API_KEY",protector.Protect(JsonSerializer.Serialize("original-fixture-token"))}};
-            var binding=new CodexProfileBinding("fixture",Path.Combine(cwd,"fixture.config.toml"),new string('A',64));
-            var command=new CommandSpec(Environment.ProcessPath!,["--profile","fixture","--hold","1"],"exe"){EncryptedEnvironment=originalEnvironment,CodexBinding=binding};
-            var book=new TaskBook();var task=TaskBookOps.Create(book,"API activation",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
-            var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command));
-            var plan=Item() with{Command=command,SourceSlotId=task.Id};
-            var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Pending"};
-            var ledger=new Ledger{BootId=Store.BootId(),Entries=[entry],TaskClaims=[new(queued.Id,plan.Id)]};
-            var taskPath=Store.FilePath("tasks.json");
-            try
-            {
-                using var monitor=Monitor(ledger);
-                Store.Save(taskPath,book);Call(monitor,"ValidateTaskProgram",entry);
-                foreach(var changed in new[]
-                {
-                    command with{EncryptedEnvironment=new(){{"OPENAI_API_KEY",protector.Protect(JsonSerializer.Serialize("replacement-fixture-token"))}}},
-                    command with{CodexBinding=binding with{Sha256=new string('B',64)}}
-                })
-                {
-                    queued.Command=changed;
-                    Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);var before=JsonSerializer.Serialize(ledger,Store.Json);var refused=false;
-                    try{Call(monitor,"ValidateTaskProgram",entry);}catch(IOException error){refused=error.Message.Contains("冻结");}
-                    Assert(refused,"activation accepted an API environment or profile changed after reservation");
-                    Assert(before==JsonSerializer.Serialize(ledger,Store.Json)&&taskBytes.SequenceEqual(File.ReadAllBytes(taskPath)),"API drift rejection changed retained authority");
-                    Assert(Get<Dictionary<Guid,Job>>(monitor,"jobs").Count==0,"API drift rejection created a job");
-                }
-            }
-            finally{Store.Save(taskPath,new TaskBook());}
-        });
         Test("UX06 Worker rejects deferred reservation and frozen begin before creating authority",()=>
         {
             var taskPath=Store.FilePath("tasks.json");
             foreach(var phase in new[]{"reserve-task","begin"})
             {
-                var book=new TaskBook();var task=TaskBookOps.Create(book,"deferred",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
-                var plan=Item() with{SourceSlotId=task.Id,AgentId="codex"};
+                var book=new TaskBook();var task=TaskBookOps.Create(book,"deferred",cwd,"chipdeck",new AgentProfile(),"",[],"shared",null,0);
+                var plan=Item() with{SourceSlotId=task.Id,AgentId="chipdeck"};
                 var queued=TaskBookOps.Enqueue(book,task.Id,plan.Command,AgentProbe.Fingerprint(plan.Command));
                 queued.Resource.Mode="practical";
                 TaskBookOps.SetDeferred(book,queued.Id,true);Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);

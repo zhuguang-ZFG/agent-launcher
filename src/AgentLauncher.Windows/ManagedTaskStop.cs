@@ -58,7 +58,7 @@ public static class ManagedTaskStop
         var reply=await Ipc.SendAsync(new("stop-local",Guid.NewGuid(),Attempt:attemptId,Digest:digest),cancellation);
         if(!reply.Ok||reply.Entries is null)throw new IOException("停止请求未确认："+reply.Message);
         if(attemptId is {} expected&&(reply.Entries.Length!=1||reply.Entries[0].Plan.Id!=expected||reply.Entries[0].Digest!=digest))throw new IOException("停止响应的尝试身份不符。");
-        if(reply.Entries.Any(e=>e.Plan.Kind!="agent"||e.Plan.RemoteExecution is not null||e.Plan.Command.Adapter=="remote"||e.Digest!=Store.Digest(e.Plan)||!Store.IsTerminal(e)&&e.StopRequestedAt is null))throw new IOException("停止响应缺少本机任务的持久化意图或有效身份。");
+        if(reply.Entries.Any(e=>e.Plan.Kind!="agent"||e.Plan.Command.Adapter=="remote"||e.Digest!=Store.Digest(e.Plan)||!Store.IsTerminal(e)&&e.StopRequestedAt is null))throw new IOException("停止响应缺少本机任务的持久化意图或有效身份。");
         return reply.Entries;
     }
 }

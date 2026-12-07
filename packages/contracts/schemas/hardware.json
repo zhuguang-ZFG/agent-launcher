@@ -1,0 +1,1196 @@
+{
+  "$defs": {
+    "CatalogSourceRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "sourceVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sourceDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "location": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "public-uri"
+                },
+                "uri": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              },
+              "required": [
+                "kind",
+                "uri"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "content"
+                },
+                "contentRef": {
+                  "$ref": "#/$defs/ContentRef"
+                }
+              },
+              "required": [
+                "kind",
+                "contentRef"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "editionOrRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "retrievedAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "licenseRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "scope": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "public"
+                }
+              },
+              "required": [
+                "kind"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "root-local"
+                },
+                "rootId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "principalIdentity": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "kind",
+                "rootId",
+                "principalIdentity"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "digest",
+        "sourceId",
+        "sourceVersion",
+        "sourceDigest",
+        "location",
+        "retrievedAt",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareAlias": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "kind": {
+          "enum": [
+            "marketing-name",
+            "legacy-name",
+            "order-code",
+            "vendor-alias"
+          ]
+        },
+        "sourceRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "value",
+        "kind",
+        "sourceRef"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareCatalogSnapshot": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "domain": {
+          "enum": [
+            "mcu",
+            "fpga",
+            "cpld",
+            "plc",
+            "custom",
+            "board",
+            "mixed"
+          ]
+        },
+        "origin": {
+          "enum": [
+            "vendor",
+            "community",
+            "user-local",
+            "mixed"
+          ]
+        },
+        "localOwner": {
+          "type": "object",
+          "properties": {
+            "rootId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "principalIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "rootId",
+            "principalIdentity"
+          ],
+          "additionalProperties": false
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogSourceRef"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "entriesManifestRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "scopeDescription": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "includedProducts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "excludedProducts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "unresolvedProducts": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "minItems": 0,
+              "maxItems": 4096
+            },
+            "sourceCoverage": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sourceId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "scope": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  "sourceRecordCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "importedEntryCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "rejectedRecordCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "ambiguousRecordCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "unresolvedRecordCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "aliasConflictCount": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "sourceId",
+                  "scope",
+                  "sourceRecordCount",
+                  "importedEntryCount",
+                  "rejectedRecordCount",
+                  "ambiguousRecordCount",
+                  "unresolvedRecordCount",
+                  "aliasConflictCount"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 512
+            },
+            "lastReviewedAt": {
+              "$ref": "#/$defs/UtcTimestamp"
+            }
+          },
+          "required": [
+            "scopeDescription",
+            "includedProducts",
+            "excludedProducts",
+            "unresolvedProducts",
+            "sourceCoverage",
+            "lastReviewedAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "version",
+        "digest",
+        "domain",
+        "origin",
+        "sources",
+        "entriesManifestRef",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareTargetIdentity": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "domain": {
+          "enum": [
+            "mcu",
+            "fpga",
+            "cpld",
+            "plc",
+            "custom"
+          ]
+        },
+        "identityState": {
+          "enum": [
+            "exact",
+            "ambiguous",
+            "unresolved",
+            "custom-unverified"
+          ]
+        },
+        "catalogSnapshotRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "catalogEntryRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "candidateEntryRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "rawManufacturer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "rawModelOrOrderCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "normalizedManufacturer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "normalizedFamily": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalPartNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalOrderCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HardwareAlias"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "silicon": {
+          "type": "object",
+          "properties": {
+            "deviceOrDie": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "stepping": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "revision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "temperatureGrade": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "speedGrade": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "package": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "pinoutRef": {
+              "$ref": "#/$defs/ImmutableReference"
+            },
+            "errataRefs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ImmutableReference"
+              },
+              "minItems": 0,
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "errataRefs"
+          ],
+          "additionalProperties": false
+        },
+        "mcu": {
+          "type": "object",
+          "properties": {
+            "architecture": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "core": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "memoryVariant": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "fpga": {
+          "type": "object",
+          "properties": {
+            "programmableLogicKind": {
+              "enum": [
+                "fpga",
+                "cpld"
+              ]
+            },
+            "configurationKind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "deviceSupportPackageRef": {
+              "$ref": "#/$defs/ImmutableReference"
+            }
+          },
+          "required": [
+            "programmableLogicKind"
+          ],
+          "additionalProperties": false
+        },
+        "plc": {
+          "type": "object",
+          "properties": {
+            "cpuModel": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "hardwareRevision": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "firmware": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "runtime": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "runtimeHostOs": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "runtimeHostArchitecture": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "deviceDescriptionRefs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ImmutableReference"
+              },
+              "minItems": 0,
+              "maxItems": 128
+            },
+            "modules": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "slotOrPosition": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "manufacturer": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "modelOrOrderCode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "hardwareRevision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "firmware": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "deviceDescriptionRef": {
+                    "$ref": "#/$defs/ImmutableReference"
+                  },
+                  "sourceRef": {
+                    "$ref": "#/$defs/ImmutableReference"
+                  }
+                },
+                "required": [
+                  "slotOrPosition",
+                  "modelOrOrderCode",
+                  "sourceRef"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 256
+            }
+          },
+          "required": [
+            "deviceDescriptionRefs",
+            "modules"
+          ],
+          "additionalProperties": false
+        },
+        "unknownFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "fieldSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fieldPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "sourceRef": {
+                "$ref": "#/$defs/ImmutableReference"
+              }
+            },
+            "required": [
+              "fieldPath",
+              "sourceRef"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "revision",
+        "domain",
+        "identityState",
+        "catalogSnapshotRef",
+        "candidateEntryRefs",
+        "aliases",
+        "unknownFields",
+        "fieldSources",
+        "sourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareBoardIdentity": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "catalogSnapshotRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "catalogEntryRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "candidateEntryRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "manufacturer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "modelOrOrderCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revisionLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "bomRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "schematicRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "componentTargetIdentityRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "rawLabels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "fieldSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fieldPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "sourceRef": {
+                "$ref": "#/$defs/ImmutableReference"
+              }
+            },
+            "required": [
+              "fieldPath",
+              "sourceRef"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "identityState": {
+          "enum": [
+            "exact",
+            "ambiguous",
+            "unresolved",
+            "custom-unverified"
+          ]
+        },
+        "unknownFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 0,
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "revision",
+        "catalogSnapshotRef",
+        "candidateEntryRefs",
+        "componentTargetIdentityRefs",
+        "rawLabels",
+        "sourceRefs",
+        "fieldSources",
+        "identityState",
+        "unknownFields"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareCatalogEntry": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "domain": {
+          "enum": [
+            "mcu",
+            "fpga",
+            "cpld",
+            "plc",
+            "custom",
+            "board"
+          ]
+        },
+        "rawManufacturer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "rawModelOrOrderCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "normalizedManufacturer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalPartNumber": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "canonicalOrderCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "kind": {
+                "enum": [
+                  "marketing-name",
+                  "legacy-name",
+                  "order-code",
+                  "vendor-alias"
+                ]
+              },
+              "sourceRef": {
+                "$ref": "#/$defs/ImmutableReference"
+              }
+            },
+            "required": [
+              "value",
+              "kind",
+              "sourceRef"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "fields": {
+          "type": "object",
+          "properties": {
+            "silicon": {
+              "type": "object",
+              "properties": {
+                "deviceOrDie": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "stepping": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "revision": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "temperatureGrade": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "speedGrade": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "package": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "pinoutRef": {
+                  "$ref": "#/$defs/ImmutableReference"
+                },
+                "errataRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ImmutableReference"
+                  },
+                  "minItems": 0,
+                  "maxItems": 128
+                }
+              },
+              "required": [
+                "errataRefs"
+              ],
+              "additionalProperties": false
+            },
+            "mcu": {
+              "type": "object",
+              "properties": {
+                "architecture": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "core": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "memoryVariant": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "fpga": {
+              "type": "object",
+              "properties": {
+                "programmableLogicKind": {
+                  "enum": [
+                    "fpga",
+                    "cpld"
+                  ]
+                },
+                "configurationKind": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "deviceSupportPackageRef": {
+                  "$ref": "#/$defs/ImmutableReference"
+                }
+              },
+              "required": [
+                "programmableLogicKind"
+              ],
+              "additionalProperties": false
+            },
+            "plc": {
+              "type": "object",
+              "properties": {
+                "cpuModel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "hardwareRevision": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "firmware": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "runtime": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "runtimeHostOs": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "runtimeHostArchitecture": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "deviceDescriptionRefs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ImmutableReference"
+                  },
+                  "minItems": 0,
+                  "maxItems": 128
+                },
+                "modules": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "slotOrPosition": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "manufacturer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "modelOrOrderCode": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "hardwareRevision": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "firmware": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "deviceDescriptionRef": {
+                        "$ref": "#/$defs/ImmutableReference"
+                      },
+                      "sourceRef": {
+                        "$ref": "#/$defs/ImmutableReference"
+                      }
+                    },
+                    "required": [
+                      "slotOrPosition",
+                      "modelOrOrderCode",
+                      "sourceRef"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 0,
+                  "maxItems": 256
+                }
+              },
+              "required": [
+                "deviceDescriptionRefs",
+                "modules"
+              ],
+              "additionalProperties": false
+            },
+            "board": {
+              "type": "object",
+              "properties": {
+                "revisionLabel": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "boardType": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "componentOrderCodes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  },
+                  "minItems": 0,
+                  "maxItems": 512
+                }
+              },
+              "required": [
+                "componentOrderCodes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "not-recommended",
+            "obsolete",
+            "unknown"
+          ]
+        },
+        "lifecycleSourceRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "fieldSources": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fieldPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "sourceRef": {
+                "$ref": "#/$defs/ImmutableReference"
+              }
+            },
+            "required": [
+              "fieldPath",
+              "sourceRef"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 512
+        },
+        "unknownFields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "minItems": 0,
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "digest",
+        "domain",
+        "rawModelOrOrderCode",
+        "aliases",
+        "fields",
+        "lifecycle",
+        "fieldSources",
+        "sourceRefs",
+        "unknownFields"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

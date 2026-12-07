@@ -38,9 +38,9 @@ public partial class MainWindow
             var command = new CommandSpec(fixture, [], "exe");
             var compareGroupId = "a1b2c3d4";
             var compareBook = new TaskBook { MaxRunning = 3 };
-            var compareFirst = TaskBookOps.Create(compareBook, "UX18 候选 A", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
-            var compareOrdinary = TaskBookOps.Create(compareBook, "UX18 普通任务", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
-            var compareSecond = TaskBookOps.Create(compareBook, "UX18 候选 B", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareFirst = TaskBookOps.Create(compareBook, "UX18 候选 A", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareOrdinary = TaskBookOps.Create(compareBook, "UX18 普通任务", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareSecond = TaskBookOps.Create(compareBook, "UX18 候选 B", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
             compareFirst.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-3);
             compareOrdinary.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-2);
             compareSecond.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -56,26 +56,30 @@ public partial class MainWindow
             TaskSearch.Text = "";
             var compareQueueBefore = taskBook.Queue.Select(entry => entry.Sequence).ToArray();
             RenderTasks();
-            var compareHeader = TaskList.Children.OfType<TextBlock>().SingleOrDefault(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}");
             var compareCards = TaskList.Children.OfType<Border>().ToArray();
-            check("UX18 interleaved comparison candidates render together under one visible-state summary", compareHeader is not null && compareHeader.Text.Contains("2 个候选") && compareHeader.Text.Contains("已完成 1") && compareHeader.Text.Contains("失败 1")
-                && compareCards.Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A", "任务卡片 UX18 候选 B", "任务卡片 UX18 普通任务"]));
-            check("UX18 group notes hide only the valid marker and malformed prefixes remain ordinary notes", compareCards.Length == 3
-                && ReviewFind<TextBlock>(compareCards[0]).Any(text => text.Text == "备注：A 原备注")
-                && ReviewFind<TextBlock>(compareCards[1]).Any(text => text.Text == "备注：B 原备注")
-                && ReviewFind<TextBlock>(compareCards[2]).Any(text => text.Text == "备注：[对比组 12345] 普通备注")
+            Border CompareCard(string name) => compareCards.Single(card => AutomationProperties.GetName(card) == "任务卡片 " + name);
+            // Compare groups are retired; notes saved by the old feature keep their marker out of the card text.
+            check("retired comparison notes hide only the valid marker and malformed prefixes remain ordinary notes", compareCards.Length == 3
+                && !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text)?.StartsWith("TaskCompareGroup-", StringComparison.Ordinal) == true)
+                && ReviewFind<TextBlock>(CompareCard("UX18 候选 A")).Any(text => text.Text == "备注：A 原备注")
+                && ReviewFind<TextBlock>(CompareCard("UX18 候选 B")).Any(text => text.Text == "备注：B 原备注")
+                && ReviewFind<TextBlock>(CompareCard("UX18 普通任务")).Any(text => text.Text == "备注：[对比组 12345] 普通备注")
                 && taskStore.Load().Tasks.Single(task => task.Id == compareFirst.Id).Note == $"[对比组 {compareGroupId}] A 原备注"
                 && taskStore.Load().Tasks.Single(task => task.Id == compareSecond.Id).Note == $"[对比组 {compareGroupId}] B 原备注");
-            check("UX18 existing task actions and queue sequence stay unchanged", ReviewFind<Button>(compareCards[0]).Any(button => AutomationProperties.GetName(button) == "加入队列 UX18 候选 A")
+            check("existing task actions and queue sequence stay unchanged", ReviewFind<Button>(CompareCard("UX18 候选 A")).Any(button => AutomationProperties.GetName(button) == "加入队列 UX18 候选 A")
                 && taskStore.Load().Queue.Select(entry => entry.Sequence).SequenceEqual(compareQueueBefore));
             var agentColorCases = new (string AgentId, string ResourceKey)[]
             {
-                ("pi", "AgentPi"), ("kimi", "AgentKimi"), ("qoder", "AgentQoder"), ("codex", "AgentCodex"), ("omp", "AgentOmp"),
+                ("chipdeck", "AgentOmp"), ("pi", "AgentPi"), ("kimi", "AgentKimi"), ("qoder", "AgentQoder"), ("codex", "AgentCodex"), ("omp", "AgentOmp"),
                 ("qodercli", "AgentQoder"), ("claude", "Muted"), ("user-test-agent", "Muted")
             };
             var agentColorBook = new TaskBook();
             foreach (var (agentId, _) in agentColorCases)
-                TaskBookOps.Create(agentColorBook, $"UX19 {agentId}", Store.Root, agentId, new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            {
+                var colorCard = TaskBookOps.Create(agentColorBook, $"UX19 {agentId}", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+                // Stored books may still carry retired ids; their cards must stay readable after the single-agent cutover.
+                colorCard.AgentId = agentId;
+            }
             taskBook = agentColorBook;
             RenderTasks();
             await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.Render);
@@ -90,13 +94,13 @@ public partial class MainWindow
             taskBook = compareBook;
             RenderTasks();
             TaskSearch.Text = "UX18 候选 A";
-            check("UX18 one visible comparison candidate renders without a group header", !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}")
+            check("one visible task search result renders without a group header", !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text)?.StartsWith("TaskCompareGroup-", StringComparison.Ordinal) == true)
                 && TaskList.Children.OfType<Border>().Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A"]));
             TaskSearch.Text = "";
 
             var book = new TaskBook { MaxRunning = 3 };
-            var first = TaskBookOps.Create(book, "UX 前项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "修复中文输入", ["验证中文", "保留记录"], "shared", null, 100);
-            var second = TaskBookOps.Create(book, "UX 后项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared",
+            var first = TaskBookOps.Create(book, "UX 前项", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "修复中文输入", ["验证中文", "保留记录"], "shared", null, 100);
+            var second = TaskBookOps.Create(book, "UX 后项", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared",
                 new ResourceSettings { Mode = "conservative", JobMemoryLimit = 8 * ResourcePolicy.GiB, PlanningBytes = 8 * ResourcePolicy.GiB, PhysicalFloorOverride = 8 * ResourcePolicy.GiB }, 0);
             var head = TaskBookOps.Enqueue(book, first.Id, command, new string('A', 64));
             var tail = TaskBookOps.Enqueue(book, second.Id, command, AgentProbe.Fingerprint(command));
@@ -222,7 +226,7 @@ public partial class MainWindow
             historyWindow.Close();
             await SetTaskArchivedAsync(first.Id, false);
             check("UX01 restored card remains unqueued and keeps history", !taskStore.Load().Tasks.Single(task => task.Id == first.Id).Archived && taskStore.Load().Queue.Count == 0 && taskStore.Load().Attempts.Count == 20);
-            check("UX09 per CLI session guidance distinguishes task identity and session identity", TaskUsability.SessionGuide("codex").Contains("任务编号不是会话 ID") && TaskUsability.SessionGuide("omp").Contains("完整路径"));
+            check("UX09 per CLI session guidance distinguishes task identity and session identity", TaskUsability.SessionGuide("chipdeck").Contains("任务编号不是会话 ID") && TaskUsability.SessionGuide("codex").Contains("不要填写任务编号"));
         }
         finally
         {
@@ -249,7 +253,6 @@ public partial class MainWindow
             checks.Add(name);
         }
         await RunTaskUsabilityChecksAsync(Check, folder);
-        await RunQuickQueueChecksAsync(Check);
         Store.Save(Path.Combine(folder, "usability-checks.json"), new { passed = checks, Dpi = VisualTreeHelper.GetDpi(this).PixelsPerInchX });
         closing=true;Close();
     }

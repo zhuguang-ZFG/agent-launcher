@@ -18,8 +18,8 @@ public partial class MainWindow
         var validDirectory=Directory.CreateDirectory(Path.Combine(root,"valid-project")).FullName;
         var unrelatedDirectory=Directory.CreateDirectory(Path.Combine(root,"unrelated-project")).FullName;
         var output=Path.Combine(root,"child.json");
-        var invalid=new Slot{Enabled=true,AgentId="codex",Directory=unrelatedDirectory,Profiles=new(){["codex"]=new(){Executable=Path.Combine(root,"missing-agent.exe")}}};
-        var valid=new Slot{Enabled=true,AgentId="codex",Directory=validDirectory,Profiles=new(){["codex"]=new(){Executable=Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe"),Arguments=["--echo",output,"subset 中文 argument"]}}};
+        var invalid=new Slot{Enabled=true,AgentId="chipdeck",Directory=unrelatedDirectory,Profiles=new(){["chipdeck"]=new(){Executable=Path.Combine(root,"missing-agent.exe")}}};
+        var valid=new Slot{Enabled=true,AgentId="chipdeck",Directory=validDirectory,Profiles=new(){["chipdeck"]=new(){Executable=Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe"),Arguments=["--echo",output,"subset 中文 argument"]}}};
         timer.Stop();taskTimer.Stop();ResetWorkbenchForChecks();ReviewKillMonitor();
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE","1");
         try

@@ -29,20 +29,20 @@ public partial class MainWindow
             WindowState = WindowState.Normal;
             var project = Directory.CreateDirectory(Path.Combine(Store.Root, "项目", "前端工作台")).FullName;
             var longProject = Path.Combine(Store.Root, "项目", "客户管理与数据分析平台的多语言界面和自动化工作流项目");
-            var ready = new Slot { Enabled = true, AgentId = "codex", Directory = project };
-            var repair = new Slot { Enabled = false, AgentId = "claude", Directory = longProject };
-            var running = new Slot { Enabled = true, AgentId = "omp", Directory = project };
-            var uncertain = new Slot { Enabled = true, AgentId = "codex", Directory = longProject };
+            var ready = new Slot { Enabled = true, AgentId = "chipdeck", Directory = project };
+            var repair = new Slot { Enabled = false, AgentId = "chipdeck", Directory = longProject };
+            var running = new Slot { Enabled = true, AgentId = "chipdeck", Directory = project };
+            var uncertain = new Slot { Enabled = true, AgentId = "chipdeck", Directory = longProject };
             ready.Current.Executable = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.Tests.exe");
-            var activePlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "Omp", project,
+            var activePlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "ChipDeck", project,
                 new(project, "design-running"), false, new("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget,
                 SourceSlotId: running.Id, AgentId: running.AgentId);
-            var unknownPlan = activePlan with { Id = Guid.NewGuid(), Name = "Codex", Cwd = longProject, SourceSlotId = uncertain.Id, AgentId = uncertain.AgentId };
+            var unknownPlan = activePlan with { Id = Guid.NewGuid(), Name = "ChipDeck", Cwd = longProject, SourceSlotId = uncertain.Id, AgentId = uncertain.AgentId };
             config = new() { Draft = new() { Project = "", Slots = [ready, repair, running, uncertain] } };
             taskBook = new();readOnly = false;showingManagement = false;windowMode = MainWindowMode.StartPage;
             status = new(true, "design-fixture", [new() { Plan = activePlan, State = "Running" }, new() { Plan = unknownPlan, State = "Unknown" }], ReviewSample());
             Render();await commandCheckTask;
-            const string repairReason = "未找到 Claude Code，请打开项目设置检查程序路径，或选择已安装的 Agent。";
+            const string repairReason = "未找到 ChipDeck，请打开项目设置检查程序路径，或选择已安装的 Agent。";
             chipStatus[ready.Id] = (true, "程序与目录就绪");chipStatus[repair.Id] = (false, repairReason);
             ErrorText.Text = "";ProgressText.Text = "";
             bool Fits(FrameworkElement child, FrameworkElement parent)
@@ -90,7 +90,7 @@ public partial class MainWindow
                 var contentAt = StartPageScroll.TranslatePoint(new Point(), StartPageWorkspace);
                 var sidebar = StartPagePanel.ActualWidth >= 1040;
                 check("ACC-U07 " + variant + " workspace navigation stays visible beside or above the project list",
-                    Fits(ProjectHomeButton, StartPageNavigation) && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation)
+                    Fits(ProjectHomeButton, StartPageNavigation)
                     && (sidebar ? contentAt.X >= navigationAt.X + StartPageNavigation.ActualWidth - 1
                         : contentAt.Y >= navigationAt.Y + StartPageNavigation.ActualHeight - 1));
                 if (sidebar)
@@ -102,8 +102,7 @@ public partial class MainWindow
                         && StartPageScroll.ActualWidth >= viewportBeforeCollapse + 179 && AgentChipPanel.Children.Count == 2);
                     StartPageNavigationToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-                    check("WS04 expanding project navigation restores reachable account and tools actions", Fits(ApiHubButton, StartPageNavigation)
-                        && Fits(WorkbenchCenterButton, StartPageNavigation) && Math.Abs(StartPageScroll.ActualWidth - viewportBeforeCollapse) < 1);
+                    check("WS04 expanding project navigation restores reachable project actions", Fits(ProjectHomeButton, StartPageNavigation) && Math.Abs(StartPageScroll.ActualWidth - viewportBeforeCollapse) < 1);
                 }
                 foreach (var row in AgentChipPanel.Children.OfType<Border>())
                 {
@@ -125,7 +124,7 @@ public partial class MainWindow
                 check("ACC-U10 " + variant + " complete repair reason wraps inside its project", Fits(reason, repairRow));
                 var repairFix = FindLogical(repairRow).OfType<Button>().SingleOrDefault(button => AutomationProperties.GetName(button) == "修复项目 " + repair.Id);
                 check("ACC-U16 " + variant + " a checked failure names its state and offers the matching repair",
-                    FindLogical(repairRow).OfType<TextBlock>().Any(text => text.Text == StartPageSurface.NeedsRepair)
+                    FindLogical(repairRow).OfType<TextBlock>().Any(text => text.Text == LocalSurface.NeedsRepair)
                     && repairFix is { IsVisible: true } && Equals(repairFix.Content, "程序与参数…") && Fits(repairFix, repairRow));
                 var repairPath = FindLogical(repairRow).OfType<TextBlock>().Single(text => PathLabelFor(text, longProject));
                 check("ACC-U16 " + variant + " long project paths keep the drive and final folder inside the row",
@@ -147,12 +146,10 @@ public partial class MainWindow
                     ((SolidColorBrush)FindLogical(unknownRow).OfType<Ellipse>().Single().Fill).Color == ((SolidColorBrush)FindResource("StatusWait")).Color
                     && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.Text.Contains("状态待确认")));
                 var launchAt = LaunchButton.TranslatePoint(new Point(), this);
-                var apiAt = ApiHubButton.TranslatePoint(new Point(), this);
                 StartPageScroll.ScrollToBottom();await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
                 CaptureQuickActions(this, Path.Combine(folder, "running-" + variant + ".png"));
                 check("ACC-U07 " + variant + " scrolling preserves the launch action position", (LaunchButton.TranslatePoint(new Point(), this) - launchAt).Length < 1);
-                check("ACC-U07 " + variant + " scrolling keeps account and tools navigation reachable", (ApiHubButton.TranslatePoint(new Point(), this) - apiAt).Length < 1
-                    && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation));
+                check("ACC-U07 " + variant + " scrolling keeps project navigation reachable", Fits(ProjectHomeButton, StartPageNavigation));
                 var draftBeforeHome = System.Text.Json.JsonSerializer.Serialize(config.Draft, Store.Json);
                 var previousSuppressLaunch = suppressLaunchForChecks;
                 var previousLaunchClicks = startPageLaunchClicksForChecks;
@@ -207,6 +204,7 @@ public partial class MainWindow
         await RunExternalProjectsUiChecksAsync(Check);
         await RunProjectInteractionUiChecksAsync(Check);
         await RunProjectFeedbackUiChecksAsync(Check);
+        await RunStandaloneWorkbenchNavigationChecksAsync(Check, folder);
         Store.Save(Path.Combine(folder, "design-checks.json"), new { passed });
         closing = true;Close();
     }

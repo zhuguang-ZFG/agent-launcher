@@ -46,7 +46,7 @@ public partial class MainWindow
             check("F04 removing the last project exposes an enabled undo action", UndoProjectRemovalButton.IsVisible && UndoProjectRemovalButton.IsEnabled
                 && undoRemovals.Count == removalCountBefore + 1);
             check("F04 the removal notice beside the list names the removed project", ProjectRemovalNotice.IsVisible
-                && ProjectRemovalText.Text == StartPageSurface.RemovalLine(ProjectName(directories[0]), undoRemovals.Count));
+                && ProjectRemovalText.Text == LocalSurface.RemovalLine(ProjectName(directories[0]), undoRemovals.Count));
             UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await saveTask;await commandCheckTask;
             check("F04 visible undo restores the removed project identity configuration and inherited folder", config.Draft.Slots.SingleOrDefault(slot => slot.Id == legacyId) is { } restored
                 && JsonSerializer.Serialize(restored, Store.Json) == JsonSerializer.Serialize(legacyBefore, Store.Json)
@@ -70,21 +70,22 @@ public partial class MainWindow
             Edit(draft =>
             {
                 foreach (var slot in draft.Slots.Where(slot => slot.Enabled))
-                {
-                    slot.AgentId = "codex";
-                    slot.Profiles["codex"] = new() { Executable = fixture, Arguments = ["--preserved", "中文 argument"] };
-                }
+                    slot.Profiles["chipdeck"] = new() { Executable = fixture, Arguments = ["--preserved", "中文 argument"] };
                 draft.Slots.Single(slot => slot.Id == firstId).Profiles["claude"] = new() { Executable = fixture, Arguments = ["--claude-preserved"] };
+                var legacy = draft.Slots.Single(slot => slot.Id == firstId);
+                // Stored books may keep a retired Agent only while the row is disabled.
+                legacy.Enabled = false; legacy.AgentId = "codex";
             });
             await saveTask;await commandCheckTask;
             var firstBefore = config.Draft.Slots.Single(slot => slot.Id == firstId).Copy();
             var secondBefore = JsonSerializer.Serialize(config.Draft.Slots.Single(slot => slot.Id == secondId), Store.Json);
-            SetProjectAgent(firstId, "claude");
+            SetProjectAgent(firstId, "chipdeck");
+            Edit(draft => draft.Slots.Single(slot => slot.Id == firstId).Enabled = true);
+            await saveTask;await commandCheckTask;
             var changed = config.Draft.Slots.Single(slot => slot.Id == firstId);
-            check("F15 changing a project Agent preserves both profiles and the other project", changed.AgentId == "claude" && changed.Directory == firstBefore.Directory
+            check("F15 reseating a retired project onto ChipDeck preserves both profiles and the other project", changed.AgentId == "chipdeck" && changed.Enabled && changed.Directory == firstBefore.Directory
                 && JsonSerializer.Serialize(changed.Profiles, Store.Json) == JsonSerializer.Serialize(firstBefore.Profiles, Store.Json)
                 && JsonSerializer.Serialize(config.Draft.Slots.Single(slot => slot.Id == secondId), Store.Json) == secondBefore);
-            SetProjectAgent(firstId, "codex");
             var keptBefore = JsonSerializer.Serialize(config.Draft.Slots.Single(slot => slot.Id == firstId), Store.Json);
             RemoveProjectRow(secondId);
             check("F04 removing one project preserves the other configuration and both folders", !config.Draft.Slots.Any(slot => slot.Id == secondId)
@@ -98,8 +99,8 @@ public partial class MainWindow
                 foreach (var slot in draft.Slots.Where(slot => slot.Enabled))
                 {
                     var index = Array.IndexOf(directories, slot.Directory);
-                    slot.AgentId = "codex";
-                    slot.Profiles["codex"] = new() { Executable = fixture, Arguments = ["--pane-ready", outputs[index], release, "项目参数 " + index] };
+                    slot.AgentId = "chipdeck";
+                    slot.Profiles["chipdeck"] = new() { Executable = fixture, Arguments = ["--pane-ready", outputs[index], release, "项目参数 " + index] };
                 }
             });
             await saveTask;await commandCheckTask;await RefreshAsync();UpdateLaunch();

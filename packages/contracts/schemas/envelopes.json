@@ -1,0 +1,321 @@
+{
+  "$defs": {
+    "Uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "Sha256": {
+      "type": "string",
+      "format": "sha256"
+    },
+    "UtcTimestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "ImmutableReference": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "DigestReference": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "EventCursor": {
+      "type": "object",
+      "properties": {
+        "streamId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "streamEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "streamId",
+        "streamEpoch",
+        "sequence"
+      ],
+      "additionalProperties": false
+    },
+    "OperationErrorCode": {
+      "enum": [
+        "AmbiguousCommand",
+        "AttachmentInvalid",
+        "BackupCheckpointUnavailable",
+        "BackupDependencyMissing",
+        "BackupIntegrityFailed",
+        "CapabilityNegotiationFailed",
+        "CapabilityUnavailable",
+        "CapabilityUnsupported",
+        "CaptureCorrelationMismatch",
+        "CaptureNotArmed",
+        "CaptureOverflow",
+        "ChangeSetDependency",
+        "ChangeSetInterrupted",
+        "ChangeSetPartial",
+        "CleanupPlanStale",
+        "ContextTooLarge",
+        "CredentialExpired",
+        "CredentialRebindRequired",
+        "CursorExpired",
+        "DataRootUnavailable",
+        "DestinationConflict",
+        "DeviceDisconnected",
+        "DocumentBindingStale",
+        "DocumentDeleted",
+        "EgressDenied",
+        "EncodingAmbiguous",
+        "EncodingUnrepresentable",
+        "EventGap",
+        "EvidenceIncomplete",
+        "EvidenceStale",
+        "FirmwareIdentityUnverified",
+        "FrozenDependencyChanged",
+        "HostAuthorityConflict",
+        "HostAuthorityUnavailable",
+        "InputAdmissionStale",
+        "InputSequenceMismatch",
+        "InputUnproven",
+        "InvalidCommandDefinition",
+        "InvalidEncoding",
+        "InvalidInput",
+        "LfsPayloadMismatch",
+        "LfsPayloadUnavailable",
+        "LfsPointerInvalid",
+        "MigrationConflict",
+        "ModeBindingStale",
+        "ModeUnavailable",
+        "ModelSourceBindingMismatch",
+        "OperationConflict",
+        "OwnerEpochStale",
+        "OwnerIdentityMismatch",
+        "OwnerRecoveryRequired",
+        "OwnerVersionConflict",
+        "PermissionDenied",
+        "PreviewStale",
+        "ProjectBusy",
+        "ProjectIdentityMismatch",
+        "ProjectRootMissing",
+        "ProtocolUnsupported",
+        "ProviderInterrupted",
+        "ProviderRateLimited",
+        "RecoveryConflict",
+        "RepositoryBusy",
+        "ResizeRevisionStale",
+        "ResourceBusy",
+        "RestoreSchemaUnsupported",
+        "RestoreTargetChanged",
+        "RetentionPinned",
+        "RuntimeIncompatible",
+        "RuntimeUnavailable",
+        "SnapshotInconsistent",
+        "SourceChanged",
+        "StateCorrupt",
+        "StorageCapacityExceeded",
+        "StorageReservationConflict",
+        "StorageUnavailable",
+        "StorageWriteFailed",
+        "StreamReset",
+        "SymbolMismatch",
+        "TerminalInputFrozen",
+        "TerminalTargetStale",
+        "ToolFailed",
+        "UnknownCommand",
+        "VirtualGenerationMismatch",
+        "WorktreeBaselineConflict",
+        "WorktreeIncomplete",
+        "WriterLeaseStale"
+      ]
+    },
+    "OperationError": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/OperationErrorCode"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "diagnosticId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "retryable",
+        "diagnosticId"
+      ],
+      "additionalProperties": false
+    },
+    "OperationReceipt": {
+      "type": "object",
+      "properties": {
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "state": {
+          "enum": [
+            "accepted",
+            "running",
+            "succeeded",
+            "failed",
+            "cancelled",
+            "interrupted"
+          ]
+        },
+        "result": {},
+        "error": {
+          "$ref": "#/$defs/OperationError"
+        }
+      },
+      "required": [
+        "operationId",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "CommandEnvelope": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "negotiationDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "payload": {}
+      },
+      "required": [
+        "protocolVersion",
+        "negotiationDigest",
+        "operationId",
+        "workspaceId",
+        "name",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "EventEnvelope": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": 1
+        },
+        "eventId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "streamId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "streamEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "timestampUtc": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "payload": {}
+      },
+      "required": [
+        "protocolVersion",
+        "eventId",
+        "streamId",
+        "streamEpoch",
+        "sequence",
+        "kind",
+        "timestampUtc",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "ConnectionState": {
+      "enum": [
+        "connecting",
+        "connected",
+        "disconnected",
+        "resyncing"
+      ]
+    }
+  }
+}

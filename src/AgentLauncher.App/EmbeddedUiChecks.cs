@@ -240,7 +240,9 @@ public partial class MainWindow
         var project=Directory.CreateDirectory(Path.Combine(Store.Root,"project")).FullName;
         var node=Commands.FindExe("node.exe")??throw new IOException("Node fixture missing.");
         const string fixture="process.stdin.setEncoding('utf8');for(let i=0;i<90;i++)console.log('history-'+i);console.log('READY');process.stdin.on('data',s=>{console.log('ACK '+s.trim());if(s.includes('quit'))process.exit(0)});setTimeout(()=>process.exit(2),60000)";
-        var slot=new Slot{Enabled=true,AgentId="codex",CustomName="本机 Agent",Profiles=new(){["codex"]=new(){Executable=node,Arguments=["-e",fixture]}}};
+        // ChipDeck requires a Node entry script; a bare REPL is rejected by command resolution.
+        var fixturePath=Path.Combine(project,"embedded-flow.js");File.WriteAllText(fixturePath,fixture);
+        var slot=new Slot{Enabled=true,AgentId="chipdeck",CustomName="本机 Agent",Profiles=new(){["chipdeck"]=new(){Executable=node,Arguments=[fixturePath]}}};
         config=new Configuration{EmbeddedTerminal=true,Draft=new(){Project=project,Slots=[slot]}};
         Store.Save(configPath,config);Render();
         await LaunchAsync();
@@ -403,7 +405,8 @@ public partial class MainWindow
             "close-window" or "crash-wait" or "worker-exit"=>"console.log('READY');process.stdin.setEncoding('utf8');process.stdin.on('data',s=>{if(s.includes('quit'))process.exit(0)});setTimeout(()=>process.exit(9),600000)",
             _=>throw new IOException("未知 lifecycle 阶段: "+stage)
         };
-        var slot=new Slot{Enabled=true,AgentId="codex",CustomName="本机 Agent",Profiles=new(){["codex"]=new(){Executable=node,Arguments=["-e",fixture]}}};
+        var fixturePath=Path.Combine(project,"lifecycle-"+stage+".js");File.WriteAllText(fixturePath,fixture);
+        var slot=new Slot{Enabled=true,AgentId="chipdeck",CustomName="本机 Agent",Profiles=new(){["chipdeck"]=new(){Executable=node,Arguments=[fixturePath]}}};
         config=new Configuration{EmbeddedTerminal=true,Draft=new(){Project=project,Slots=[slot]}};
         Store.Save(configPath,config);Render();
         await LaunchAsync();

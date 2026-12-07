@@ -33,7 +33,7 @@ public sealed class TaskCard
     [JsonRequired] public long Revision { get; set; }
     [JsonRequired] public string Name { get; set; } = "";
     [JsonRequired] public string Project { get; set; } = "";
-    [JsonRequired] public string AgentId { get; set; } = "omp";
+    [JsonRequired] public string AgentId { get; set; } = "chipdeck";
     [JsonRequired] public AgentProfile Profile { get; set; } = new();
     public string Description { get; set; } = "";
     public string DeliveryMode { get; set; } = "manual";
@@ -69,8 +69,6 @@ public sealed class TaskCard
         if (!Agents.IsKnown(AgentId)) throw new InvalidDataException("未知 Agent。");
         if (DirectoryMode is not ("shared" or "isolated" or "prepared")) throw new InvalidDataException("未知目录策略。");
         if (Profile.Executable.Contains('\0') || Profile.Arguments.Any(argument => argument.Contains('\0'))) throw new InvalidDataException("任务参数含 NUL。");
-        LaunchEnvironment.Validate(Profile.EncryptedEnvironment);
-        LaunchEnvironment.ValidateCodexBinding(Profile.CodexBinding, Profile.Arguments);
         if (Acceptance.Count > TaskSchema.MaxAcceptanceItems) throw new InvalidDataException("验收项过多。");
         if (Acceptance.Any(item => string.IsNullOrWhiteSpace(item.Id) || item.Text.Length > TaskSchema.MaxAcceptanceTextLength || item.Text.Contains('\0'))) throw new InvalidDataException("验收项无效或过长。");
         if (DependsOn.Count > TaskSchema.MaxDependencies || DependsOn.Contains(Id) || DependsOn.Distinct().Count() != DependsOn.Count) throw new InvalidDataException("任务依赖无效。");
@@ -109,7 +107,7 @@ public sealed class QueueEntry
     public QueueEntry Copy() => new()
     {
         Id = Id, TaskId = TaskId, TaskRevision = TaskRevision, Priority = Priority, Sequence = Sequence, EnqueuedAt = EnqueuedAt,
-        Project = Project, AgentId = AgentId, Command = Command with { Arguments = [.. Command.Arguments], EncryptedEnvironment = LaunchEnvironment.Copy(Command.EncryptedEnvironment) }, ProgramFingerprint = ProgramFingerprint,
+        Project = Project, AgentId = AgentId, Command = Command with { Arguments = [.. Command.Arguments] }, ProgramFingerprint = ProgramFingerprint,
         DirectoryMode = DirectoryMode, Resource = Resource.Copy(), DependsOn = [.. DependsOn],
         Detail = Detail, Deferred = Deferred, ResumeOf = ResumeOf, SessionRef = SessionRef, QuickLaunch = QuickLaunch
     };
@@ -184,8 +182,6 @@ public sealed class TaskBook
             if (entry.Id == Guid.Empty || entry.Sequence <= 0 || !Tasks.Any(task => task.Id == entry.TaskId && task.Revision == entry.TaskRevision && !task.Archived)) throw new InvalidDataException("队列项与任务修订不一致或任务已归档。");
             if (Queue.Count(existing => existing.TaskId == entry.TaskId) > 1) throw new InvalidDataException("同一任务重复入队。");
             if (entry.Command.Executable.Length == 0 || entry.Command.Arguments.Any(argument => argument.Contains('\0'))) throw new InvalidDataException("队列项命令无效。");
-            LaunchEnvironment.Validate(entry.Command.EncryptedEnvironment);
-            LaunchEnvironment.ValidateCodexBinding(entry.Command.CodexBinding, entry.Command.Arguments);
         }
         if (Attempts.Any(run => run is null) || Attempts.Select(run => run.AttemptId).Distinct().Count() != Attempts.Count) throw new InvalidDataException("尝试身份重复。");
         if (Tasks.Any(task => task.Archived && Attempts.Any(run => run.TaskId == task.Id && !run.Terminal))) throw new InvalidDataException("结果未确认的任务不能归档。");
@@ -277,13 +273,6 @@ public static class TaskBookOps
         return task;
     }
 
-    /// <summary>
-    /// Creates one queued task per enabled draft slot from frozen resolved inputs. The whole import is validated and staged
-    /// before the book changes, so a bad later item, capacity limit, or duplicate active import leaves the book untouched.
-    /// </summary>
-    public static IReadOnlyList<Guid> EnqueueQuickLaunch(TaskBook book, Draft draft, IReadOnlyList<QuickLaunchItem> items, string worktreeRoot, bool resetConcurrency = false) =>
-        QuickLaunchQueue.Enqueue(book, draft, items, worktreeRoot, resetConcurrency);
-
     public static void EnsureTaskCapacity(TaskBook book, int additional)
     {
         if (book.Tasks.Count + additional > TaskSchema.MaxStoredTasks) throw new InvalidDataException("活动文件的任务记录已满；请打开历史与诊断维护归档。排队、未验收或缺少退出证明的任务会保留。");
@@ -367,7 +356,7 @@ public static class TaskBookOps
         {
             Id = Guid.NewGuid(), TaskId = taskId, TaskRevision = task.Revision, Priority = task.Priority, Sequence = checked(book.NextSequence + 1),
             EnqueuedAt = DateTimeOffset.UtcNow, Project = task.Project, AgentId = task.AgentId,
-            Command = command with { Arguments = [.. command.Arguments], EncryptedEnvironment = LaunchEnvironment.Copy(command.EncryptedEnvironment) }, ProgramFingerprint = programFingerprint,
+            Command = command with { Arguments = [.. command.Arguments] }, ProgramFingerprint = programFingerprint,
             DirectoryMode = task.DirectoryMode, Resource = resource, DependsOn = [.. task.DependsOn],
             ResumeOf = resumeOf, SessionRef = session, QuickLaunch = task.QuickLaunch
         };
@@ -509,9 +498,7 @@ public static class TaskBookOps
         && left.QuickLaunch == right.QuickLaunch
         && string.Equals(left.Command.Executable, right.Command.Executable, StringComparison.Ordinal)
         && string.Equals(left.Command.Adapter, right.Command.Adapter, StringComparison.Ordinal)
-        && left.Command.Arguments.SequenceEqual(right.Command.Arguments)
-        && left.Command.CodexBinding == right.Command.CodexBinding
-        && LaunchEnvironment.Equal(left.Command.EncryptedEnvironment, right.Command.EncryptedEnvironment);
+        && left.Command.Arguments.SequenceEqual(right.Command.Arguments);
 
     private static DateTimeOffset NextUpdate(DateTimeOffset previous)
     {

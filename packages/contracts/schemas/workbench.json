@@ -1,0 +1,580 @@
+{
+  "$defs": {
+    "StartupReport": {
+      "type": "object",
+      "properties": {
+        "productManifestHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "state": {
+          "enum": [
+            "checking",
+            "ready",
+            "limited",
+            "repairRequired"
+          ]
+        },
+        "dataRoot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "dataRootWritable": {
+          "type": "boolean"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "version": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "state": {
+                "enum": [
+                  "available",
+                  "missing",
+                  "incompatible",
+                  "failed"
+                ]
+              },
+              "diagnosticId": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "repairAction": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "id",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "reasonCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              }
+            },
+            "required": [
+              "id",
+              "available"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "productManifestHash",
+        "state",
+        "dataRoot",
+        "dataRootWritable",
+        "components",
+        "capabilities"
+      ],
+      "additionalProperties": false
+    },
+    "KnowledgeCitation": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "chunkId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "pageOrLine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "range": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "end": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ],
+          "additionalProperties": false
+        },
+        "hash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "sourceId",
+        "version",
+        "chunkId",
+        "pageOrLine",
+        "range",
+        "hash",
+        "confidence"
+      ],
+      "additionalProperties": false
+    },
+    "PromptSnapshot": {
+      "type": "object",
+      "properties": {
+        "templateIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "hashes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sha256"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "variablesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "effectiveHash": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "templateIds",
+        "versions",
+        "hashes",
+        "variablesDigest",
+        "sourceRefs",
+        "effectiveHash"
+      ],
+      "additionalProperties": false
+    },
+    "DeviceLease": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "deviceIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "dutId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "fixtureId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "hostEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "deviceGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "dutGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "fencingToken": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "ownerAttempt": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "acquiredAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "state": {
+          "enum": [
+            "held",
+            "unknown",
+            "released"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "deviceIdentity",
+        "dutId",
+        "fixtureId",
+        "hostEpoch",
+        "deviceGeneration",
+        "dutGeneration",
+        "fencingToken",
+        "ownerAttempt",
+        "purpose",
+        "acquiredAt",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "MeasurementSession": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "deviceLease": {
+          "$ref": "#/$defs/DeviceLease"
+        },
+        "captureConfig": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "firmwareArtifact": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "clockDomain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "state": {
+          "enum": [
+            "arming",
+            "running",
+            "stopping",
+            "stopped",
+            "failed",
+            "interrupted"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "deviceLease",
+        "captureConfig",
+        "firmwareArtifact",
+        "clockDomain",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "IndexGeneration": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "embeddingIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "dimension": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "normalization": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "extractorVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "chunkerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "sourceSnapshot": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "manifestHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "state": {
+          "enum": [
+            "building",
+            "ready",
+            "failed",
+            "retired"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "embeddingIdentity",
+        "dimension",
+        "normalization",
+        "extractorVersion",
+        "chunkerVersion",
+        "sourceSnapshot",
+        "manifestHash",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ScopeRevocation": {
+      "type": "object",
+      "properties": {
+        "scopeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "revokedSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "revokedCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "scopeId",
+        "epoch",
+        "revokedSources",
+        "revokedCapabilities"
+      ],
+      "additionalProperties": false
+    },
+    "TaskRunNode": {
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "runId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "parentRunId": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "spawnOperationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "runtimeClaimId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "childRunIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "operationIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "checkpointRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "permissionScopeRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "budgetScopeRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "admissionState": {
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "cancelEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "taskId",
+        "runId",
+        "parentRunId",
+        "spawnOperationId",
+        "childRunIds",
+        "operationIds",
+        "checkpointRefs",
+        "permissionScopeRefs",
+        "budgetScopeRefs",
+        "admissionState",
+        "cancelEpoch"
+      ],
+      "additionalProperties": false
+    },
+    "TaskRunTree": {
+      "type": "object",
+      "properties": {
+        "treeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootTaskId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootRunId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootOperationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "cursor": {
+          "$ref": "#/$defs/EventCursor"
+        },
+        "nodes": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TaskRunNode"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "treeId",
+        "rootTaskId",
+        "rootRunId",
+        "rootOperationId",
+        "revision",
+        "cursor",
+        "nodes"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

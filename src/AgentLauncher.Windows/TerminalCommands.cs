@@ -45,34 +45,6 @@ public static partial class Commands
         return checked(length+slashes);
     }
 
-    // 重新挂接只打开一个窗格，命令是已有尝试的 pane reattach，不新预约、不新分屏。
-    public static void SubmitReattachPane(string terminal,LaunchItem item)
-    {
-        if(item.RemoteExecution is null)throw new IOException("只有远程条目可以重新挂接。");
-        var arguments=new List<string>{"-w","agent-"+item.BatchId.ToString("N"),"new-tab"};
-        TerminalAppearance.AddPaneArguments(arguments,item,TerminalAppearance.UseSystemColors);
-        arguments.Add(Store.WorkerPath.Replace(";","\\;"));
-        arguments.Add("pane");
-        arguments.Add(item.Id.ToString("D"));
-        arguments.Add("reattach");
-        var claim=Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"claim");
-        if(File.Exists(claim))throw new IOException("该重新挂接已有窗格领取记录，请核对已有窗口，不要重复提交。");
-        using var process=Process.Start(CreateTerminalStartInfo(terminal,arguments))??throw new IOException("无法提交重新挂接窗格给 Windows Terminal。");
-        var deadline=Stopwatch.StartNew();
-        // The monitor removes the previous claim when granting reattach. Only a new
-        // Worker claim proves this pane arrived; wt.exe can exit before its GUI parses it.
-        while(!File.Exists(claim))
-        {
-            if(process.HasExited&&process.ExitCode!=0)throw new IOException($"Windows Terminal 拒绝重新挂接窗格（退出码 {process.ExitCode}），原终端记录保留。");
-            if(deadline.Elapsed>TimeSpan.FromSeconds(8))throw new IOException("Windows Terminal 可能已经收到提交，但新窗格尚未确认领取；原终端记录保留，请核对已有窗口，不要重复提交。");
-            Thread.Sleep(20);
-        }
-        // A new tab has no verified stable tab/pane index. Supersede the original
-        // attachment only after the new Worker claim, without reusing its tab-zero address.
-        Store.Save(Path.Combine(Store.Root,"attempts",item.Id.ToString("N"),"terminal.json"),
-            new TerminalPaneReference(item.Id,item.BatchId,-1,FocusWindowOnly:true,PlanDigest:Store.Digest(item)));
-    }
-
     public static void SubmitTerminal(string terminal,IReadOnlyList<LaunchItem> items,string layout,CancellationToken cancellationToken=default,string? profile=null)
     {
         var arguments=ComposeTerminalArguments(items,layout,TerminalAppearance.UseSystemColors,profile);

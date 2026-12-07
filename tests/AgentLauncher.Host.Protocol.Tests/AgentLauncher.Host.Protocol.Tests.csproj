@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/AgentLauncher.Host/Protocol/*.cs" Link="Protocol/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

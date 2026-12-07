@@ -11,17 +11,42 @@ internal static class TestIsolation
 #else
         var requested=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT");
         if(string.IsNullOrWhiteSpace(requested)||!Path.IsPathFullyQualified(requested))throw new InvalidOperationException("Stateful tests require an explicit absolute test root.");
-        if(requested.StartsWith(@"\\?\",StringComparison.Ordinal)||requested.StartsWith(@"\\.\",StringComparison.Ordinal))throw new InvalidOperationException("Test roots must use a regular absolute path, not a device path.");
         var expected=Path.TrimEndingDirectorySeparator(Path.GetFullPath(requested));
         if(!Path.GetFileName(expected).StartsWith("AgentLauncher-tests-",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Test root directory must start with AgentLauncher-tests-.");
         if(!string.Equals(expected,Path.TrimEndingDirectorySeparator(Store.Root),StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Referenced Windows assembly ignored the test root; stateful tests refused.");
         var production=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AgentLauncher");
         if(expected.StartsWith(production+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||string.Equals(expected,production,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Tests may not run inside production state.");
-        for(var directory=new DirectoryInfo(expected);directory is not null;directory=directory.Parent)
-            if(directory.Exists&&(directory.Attributes&FileAttributes.ReparsePoint)!=0)throw new InvalidOperationException("Test roots cannot traverse directory links.");
+        RequirePlainLocalPath(expected);
         var physicalExpected=CanonicalPath(expected);var physicalProduction=CanonicalPath(production);
         if(physicalExpected.StartsWith(physicalProduction+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)||string.Equals(physicalExpected,physicalProduction,StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Tests may not reach production state through a path alias.");
 #endif
+    }
+
+    public static void RequireWritablePath(string path)
+    {
+        if (!Path.IsPathFullyQualified(path)) throw new InvalidOperationException("Diagnostic destinations must be absolute paths.");
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var root = Path.TrimEndingDirectorySeparator(Store.Root);
+        if (!string.Equals(full, root, StringComparison.OrdinalIgnoreCase)
+            && !full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Diagnostic destinations must be inside the isolated test root.");
+        RequirePlainLocalPath(full);
+    }
+
+    private static void RequirePlainLocalPath(string full)
+    {
+        if (full.StartsWith(@"\\", StringComparison.Ordinal) || full.IndexOf(':', 2) >= 0)
+            throw new InvalidOperationException("Test paths must be regular local paths, not device paths or streams.");
+        for (var current = new DirectoryInfo(full); current is not null; current = current.Parent)
+        {
+            try
+            {
+                if ((File.GetAttributes(current.FullName) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException("Test paths cannot traverse reparse points.");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
     }
 
     private static string CanonicalPath(string path)

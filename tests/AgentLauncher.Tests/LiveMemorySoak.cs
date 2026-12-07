@@ -78,7 +78,7 @@ internal static class LiveMemorySoak
 
     public static async Task<int> Run(string agent, string cli, string worker, string node, string repository, string root)
     {
-        if (agent != "omp" || !Path.IsPathFullyQualified(root) || !root.Contains("AgentLauncher-tests-", StringComparison.Ordinal) || Directory.Exists(root))
+        if (agent != "chipdeck" || !Path.IsPathFullyQualified(root) || !root.Contains("AgentLauncher-tests-", StringComparison.Ordinal) || Directory.Exists(root))
             throw new IOException("Use a fresh isolated AgentLauncher-tests- directory and a known agent.");
         Directory.CreateDirectory(root);
         var sample = new Sampler().Sample();

@@ -1,0 +1,281 @@
+[
+  {
+    "id": "writer-transfer-preserves-target-input-state",
+    "snapshot": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "expected": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "request": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    }
+  },
+  {
+    "id": "writer-transfer-requires-next-epoch",
+    "snapshot": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "error": "WriterLeaseStale",
+    "request": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    }
+  },
+  {
+    "id": "writer-transfer-rejects-old-target",
+    "snapshot": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "request": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 1,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    },
+    "error": "TerminalTargetStale"
+  },
+  {
+    "id": "writer-transfer-rejects-old-lease",
+    "snapshot": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "request": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000050",
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    },
+    "error": "WriterLeaseStale"
+  },
+  {
+    "id": "writer-transfer-rejects-old-lease-epoch",
+    "snapshot": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "cols": 80,
+      "rows": 25,
+      "phase": "running",
+      "screenStateRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "screenFormatVersion": 1,
+      "outputCursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": true,
+      "lastInputSequence": 7,
+      "resizeRevision": 3
+    },
+    "request": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+      "expectedWriterLeaseEpoch": 1,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    },
+    "error": "WriterLeaseStale"
+  }
+]

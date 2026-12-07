@@ -40,7 +40,7 @@ public partial class MainWindow
         return Task.Run(()=>Commands.Terminal(terminalPath),ct);
     }
 
-    private async Task SubmitPanesAsync(string terminal,IReadOnlyList<LaunchItem> plans,string layout,CancellationToken ct=default,bool reattach=false,WorkbenchPaneView? replace=null,ICollection<LaunchItem>? submitted=null)
+    private async Task SubmitPanesAsync(string terminal,IReadOnlyList<LaunchItem> plans,string layout,CancellationToken ct=default,WorkbenchPaneView? replace=null,ICollection<LaunchItem>? submitted=null)
     {
         foreach(var plan in plans)ExecutionSupport.RequireLocal(plan);
         var opened=new List<LaunchItem>();
@@ -50,20 +50,13 @@ public partial class MainWindow
             {
                 try
                 {
-                    await Task.Run(()=>
-                    {
-                        ct.ThrowIfCancellationRequested();
-                        if(reattach)Commands.SubmitReattachPane(terminal,plans.Single());
-                        else Commands.SubmitTerminal(terminal,plans,layout,ct);
-                    },ct);
-                    if(reattach)foreach(var plan in plans)RemoveEmbedded(plan.Id);
+                    await Task.Run(()=>Commands.SubmitTerminal(terminal,plans,layout,ct),ct);
                     opened.AddRange(plans);
                 }
                 catch
                 {
-                    // terminal.json is written before submission. Only a Worker's one-shot claim
-                    // proves a new pane arrived; old reattach claims cannot prove a new shell opened.
-                    if(!reattach)opened.AddRange(await Task.Run(()=>plans.Where(plan=>File.Exists(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"claim")))).ToArray()));
+                    // terminal.json is written before submission. Only a Worker's one-shot claim proves a new pane arrived.
+                    opened.AddRange(await Task.Run(()=>plans.Where(plan=>File.Exists(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"claim")))).ToArray()));
                     throw;
                 }
                 return;
@@ -72,11 +65,8 @@ public partial class MainWindow
             {
                 ct.ThrowIfCancellationRequested();
                 var start=new ProcessStartInfo(Store.WorkerPath){UseShellExecute=false,CreateNoWindow=true};
-                start.ArgumentList.Add("terminal-host");start.ArgumentList.Add(plan.Id.ToString());start.ArgumentList.Add(reattach?"reattach":"start");
+                start.ArgumentList.Add("terminal-host");start.ArgumentList.Add(plan.Id.ToString());start.ArgumentList.Add("start");
                 using var host=Process.Start(start)??throw new IOException("无法打开应用内终端。");
-                if(reattach&&File.Exists(Store.FilePath(Path.Combine("attempts",plan.Id.ToString("N"),"terminal.json"))))
-                    await ConfirmEmbeddedHostAndClearExternalReferenceAsync(plan,host,ct);
-                if(reattach&&embeddedViews.ContainsKey(plan.Id))RemoveEmbedded(plan.Id);
                 OpenEmbeddedForSubmit(plan,replace);
                 opened.Add(plan);
             }
@@ -160,9 +150,7 @@ public partial class MainWindow
         var card=new TerminalCard{HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Stretch};
         card.SetTheme(config.TerminalTheme);
         AutomationProperties.SetName(card,plan.Name+" 终端");
-        var workingDirectory = plan.RemoteExecution is { } remote
-            ? $"{remote.Host} · {remote.RemoteWorkingDirectory}" : plan.Cwd;
-        var statusText=new TextBlock{Text=workingDirectory,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
+        var statusText=new TextBlock{Text=plan.Cwd,FontSize=11.5,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
         statusText.SetBinding(ToolTipProperty,new System.Windows.Data.Binding(nameof(TextBlock.Text)){Source=statusText});
         statusText.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
         var footer = new DockPanel();
@@ -188,7 +176,7 @@ public partial class MainWindow
         statusBar.SetResourceReference(Border.BackgroundProperty,"HeaderSurface");
         statusBar.SetResourceReference(Border.BorderBrushProperty,"SubtleLine");
         var dock=new DockPanel();dock.SetResourceReference(DockPanel.BackgroundProperty,"Surface");DockPanel.SetDock(statusBar,Dock.Bottom);dock.Children.Add(statusBar);
-        var tab=new TabItem{Header=plan.Name,ToolTip=plan.RemoteExecution?.Host??plan.Cwd,Content=dock,Tag=plan.Id};
+        var tab=new TabItem{Header=plan.Name,ToolTip=plan.Cwd,Content=dock,Tag=plan.Id};
         tab.SetResourceReference(TabItem.ForegroundProperty,"Ink");
         tab.SetResourceReference(TabItem.BackgroundProperty,"RailSurface");
         var toolbar = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
@@ -386,12 +374,9 @@ public partial class MainWindow
         }
         view.AddTerminalCommands = AddTerminalCommands;
         AddTerminalCommands(menu);
-        if (plan.RemoteExecution is null)
-        {
-            var openFolder = new MenuItem { Header = "打开工作目录" };
-            openFolder.Click += (_, _) => OpenFolder();
-            menu.Items.Add(openFolder);
-        }
+        var openFolder = new MenuItem { Header = "打开工作目录" };
+        openFolder.Click += (_, _) => OpenFolder();
+        menu.Items.Add(openFolder);
         var exportItem = TranscriptMenuItem(plan.Id);
         menu.Items.Add(exportItem);
         menu.Opened+=(_,_)=>
@@ -544,7 +529,7 @@ public partial class MainWindow
         {
             using var client=await TerminalPipeClient.ConnectAsync(plan.Id,TimeSpan.FromSeconds(5),view.Stop.Token);
             view.Client=client;
-            view.Status.Text=plan.RemoteExecution is {} remote?$"{remote.Host} · {remote.RemoteWorkingDirectory}":plan.Cwd;
+            view.Status.Text=plan.Cwd;
             SetConnectingHint(view,false);
             if(EmbeddedTabs.SelectedItem==view.Tab)view.Card.Focus();
             await ResizeEmbeddedAsync(view);

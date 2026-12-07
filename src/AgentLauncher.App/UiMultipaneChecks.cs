@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -16,23 +16,20 @@ public partial class MainWindow
         var originalConfig=config;var originalStatus=status;var originalConfirm=TestConfirm;
         var originalBusy=busy;var originalReadOnly=readOnly;var originalLoading=loading;var originalTimer=timer.IsEnabled;
         var originalAttempts=submittedAttempts;var originalRevision=submittedRevision;var originalError=ErrorText.Text;var originalProgress=ProgressText.Text;
-        var originalDefaults=presetSlotDefaults.ToDictionary(p=>p.Key,p=>p.Value.Copy());var originalEdited=presetEditedSlots.ToArray();
-        timer.Stop();busy=false;readOnly=false;loading=false;submittedAttempts=[];submittedRevision=-1;presetSlotDefaults.Clear();presetEditedSlots.Clear();
+        timer.Stop();busy=false;readOnly=false;loading=false;submittedAttempts=[];submittedRevision=-1;
         MemorySnapshot Sample()=>new(32*ResourcePolicy.GiB,28*ResourcePolicy.GiB,64*ResourcePolicy.GiB,60*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);
         Configuration Fixture()=>new(){EmbeddedTerminal=false,Draft=new(){Project=Store.Root,DirectoryMode="shared"}};
-        ControlEntry Entry(string state,int position,string kind="agent")=>new(){Plan=new(Guid.NewGuid(),Guid.NewGuid(),position,"multipane-check",Store.Root,new(Store.Root,"multipane-check"),false,new(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),kind=="git"?ResourcePolicy.GitJobMemoryLimit:ResourcePolicy.DefaultJobMemoryLimit,Kind:kind,AgentId:kind=="git"?null:"codex",PlanningBytes:kind=="git"?ResourcePolicy.DefaultGitPlanningBytes:ResourcePolicy.DefaultPlanningBytes),State=state,Detail=state};
+        ControlEntry Entry(string state,int position,string kind="agent")=>new(){Plan=new(Guid.NewGuid(),Guid.NewGuid(),position,"multipane-check",Store.Root,new(Store.Root,"multipane-check"),false,new(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),kind=="git"?ResourcePolicy.GitJobMemoryLimit:ResourcePolicy.DefaultJobMemoryLimit,Kind:kind,AgentId:kind=="git"?null:"chipdeck",PlanningBytes:kind=="git"?ResourcePolicy.DefaultGitPlanningBytes:ResourcePolicy.DefaultPlanningBytes),State=state,Detail=state};
         void Healthy(ControlEntry[]? entries=null)=>status=new(true,"multipane-check",entries??[],Sample(),Epoch:"multipane-check");
         try
         {
             config=Fixture();Healthy();Render();
-            var firstFour=config.Draft.Slots.Select(s=>s.Copy()).ToArray();
-            ApplyScalePreset(16);
-            check("ACC-L01 preset appends enabled slots without changing original slots",config.Draft.Slots.Count==16&&config.Draft.Slots.Select(s=>s.Id).Distinct().Count()==16&&config.Draft.Slots.Skip(4).All(s=>s.Enabled)&&firstFour.Select(s=>JsonSerializer.Serialize(s,Store.Json)).SequenceEqual(config.Draft.Slots.Take(4).Select(s=>JsonSerializer.Serialize(s,Store.Json))));
+            config.Edit(d=>{while(d.Slots.Count<ResourcePolicy.MaxSlots)d.Slots.Add(new Slot{Enabled=true});});
             config.Edit(d=>{for(var i=0;i<d.Slots.Count;i++){d.Slots[i].Enabled=i is 0 or 7 or 15;d.Slots[i].Profiles[d.Slots[i].AgentId]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe"),Arguments=[]};}});
             Healthy([Entry("Pending",1),Entry("Started",2),Entry("Creating",3),Entry("Unknown",4),Entry("Started",0,"git"),Entry("Settled",5)]);Render();
             await commandCheckTask;await saveTask;
             UpdateMultipaneSummary();UpdateLaunch();
-            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(3))&&LaunchButton.Content as string==StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
+            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(LocalSurface.SelectionLine(3))&&LaunchButton.Content as string==LocalSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
             status=new(false,"offline",Memory:Sample());UpdateLaunch();
             check("ACC-S01 unavailable status never reports a launchable configuration",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("正在等待后台检查就绪"));
             Healthy([..Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(i=>Entry("Started",i))]);UpdateLaunch();
@@ -40,28 +37,6 @@ public partial class MainWindow
             Healthy();UpdateLaunch();
 
             check("ACC-L03 preview stays off the start page",windowMode==MainWindowMode.StartPage&&!PreviewCard.IsVisible&&!Preview.IsVisible);
-            foreach(var (n,layout,grid) in new (int,string,(int Columns,int Rows))[]{(2,"horizontal",(2,1)),(3,"vertical",(2,2)),(6,"vertical",(2,3))})
-                check($"ACC-L03 preview {n} {layout} renders packed equal columns and rows",WorkbenchLayout.GridFor(n)==grid);
-            RenderMultipanePreview([]);check("ACC-L03 zero enabled preview has no pane placeholders",WorkbenchLayout.GridFor(0)==(0,0)&&!FindLogical(Preview).OfType<Border>().Any(pane=>pane.Tag is PaneCell));
-
-            config=Fixture();presetSlotDefaults.Clear();presetEditedSlots.Clear();Healthy();Render();ApplyScalePreset(16);
-            Edit(d=>d.Slots[9].Directory=Path.Combine(Store.Root,"keep-edited-directory"));
-            Edit(d=>d.Slots[10].Note="keep-edited-note");
-            Edit(d=>d.Slots[11].Profiles[d.Slots[11].AgentId]=new(){Executable=Path.Combine(Environment.SystemDirectory,"cmd.exe"),Arguments=["--kept"]});
-            Edit(d=>d.Slots[12].Enabled=false);Edit(d=>d.Slots[12].Enabled=true);
-            Edit(d=>d.Slots[13].Note="temporary edit");Edit(d=>d.Slots[13].Note="");
-            var beforeShrink=config.Draft.Copy();ApplyScalePreset(8);
-            check("ACC-L04 shrink preset keeps edited slot",config.Draft.Slots.Count==16&&config.Draft.Slots.Select(s=>s.Id).SequenceEqual(beforeShrink.Slots.Select(s=>s.Id))&&config.Draft.Slots[9].Directory==beforeShrink.Slots[9].Directory&&config.Draft.Slots[9].Enabled&&config.Draft.Slots[10].Note=="keep-edited-note"&&config.Draft.Slots[11].Current.Arguments.SequenceEqual(new[]{"--kept"})&&config.Draft.Slots[12].Enabled&&config.Draft.Slots[13].Enabled&&!config.Draft.Slots[8].Enabled&&!config.Draft.Slots[14].Enabled&&!config.Draft.Slots[15].Enabled&&ProgressText.Text.Contains("第 10 项"));
-            var enabledAfterShrink=config.Draft.Slots.Select(s=>s.Enabled).ToArray();ApplyScalePreset(16);
-            check("ACC-L04 enlarging existing capacity never silently reenables old slots",config.Draft.Slots.Select(s=>s.Enabled).SequenceEqual(enabledAfterShrink));
-
-            config=Fixture();ApplyScalePreset(8);config.Edit(d=>{for(var i=0;i<d.Slots.Count;i++){var slot=d.Slots[i];slot.AgentId="codex";slot.Directory=Path.Combine(Store.Root,$"slot-{i}");slot.RequiresDirectory=i%2==0;slot.Note=$"note-{i}";slot.CustomName=$"name-{i}";slot.Enabled=i%3==0;slot.Profiles["codex"]=new(){Executable="keep-codex",Arguments=[$"keep-{i}"]};}d.Slots[2].AgentId="claude";d.Slots[2].Profiles["claude"]=new(){Executable="source-cli",Arguments=["--source","argument with spaces"]};});Render();
-            var sourceId=config.Draft.Slots[2].Id;var beforeBatch=config.Draft.Copy();ApplyAgentToSlots(sourceId,false);
-            bool UnrelatedFieldsKept()=>config.Draft.Slots.Select((slot,index)=>slot.Id==beforeBatch.Slots[index].Id&&slot.Directory==beforeBatch.Slots[index].Directory&&slot.RequiresDirectory==beforeBatch.Slots[index].RequiresDirectory&&slot.Note==beforeBatch.Slots[index].Note&&slot.CustomName==beforeBatch.Slots[index].CustomName&&slot.Enabled==beforeBatch.Slots[index].Enabled&&slot.Profiles["codex"].Arguments.SequenceEqual(beforeBatch.Slots[index].Profiles["codex"].Arguments)).All(value=>value);
-            check("ACC-L05 batch apply does not copy directory or note",UnrelatedFieldsKept()&&config.Draft.Slots.Take(2).All(s=>s.AgentId=="codex")&&config.Draft.Slots.Skip(3).All(s=>s.AgentId=="claude"&&s.Current.Executable=="source-cli"&&s.Current.Arguments.SequenceEqual(new[]{"--source","argument with spaces"})));
-            var batchSource=config.Draft.Slots[2].Current;var batchTarget=config.Draft.Slots[3].Current;var batchSibling=config.Draft.Slots[4].Current;batchTarget.Arguments[0]="target-only";
-            check("ACC-L05 batch profiles and argument arrays are independent",!ReferenceEquals(batchSource,batchTarget)&&!ReferenceEquals(batchTarget.Arguments,batchSibling.Arguments)&&batchSource.Arguments[0]=="--source"&&batchSibling.Arguments[0]=="--source");
-            ApplyAgentToSlots(sourceId,true);check("ACC-L05 applying to all includes preceding slots and preserves identity",UnrelatedFieldsKept()&&config.Draft.Slots.All(s=>s.AgentId=="claude"&&s.Current.Arguments.SequenceEqual(new[]{"--source","argument with spaces"})));
 
             var resourceDialog=new ResourceSettingsWindow(this,new ResourceSettings(),Sample(),false,false);
             check("ACC-U03 resource dialog shows memory observation with only a CPU input",resourceDialog.MemoryStatus.Text=="内存不限额"&&!resourceDialog.CpuPercent.IsReadOnly&&FindLogical(resourceDialog).OfType<TextBox>().Count()==1&&!FindLogical(resourceDialog).OfType<ComboBox>().Any());
@@ -114,7 +89,6 @@ public partial class MainWindow
         {
             await commandCheckTask;await saveTask;
             config=originalConfig;status=originalStatus;TestConfirm=originalConfirm;busy=originalBusy;readOnly=originalReadOnly;loading=originalLoading;submittedAttempts=originalAttempts;submittedRevision=originalRevision;
-            presetSlotDefaults.Clear();foreach(var pair in originalDefaults)presetSlotDefaults[pair.Key]=pair.Value;presetEditedSlots.Clear();presetEditedSlots.UnionWith(originalEdited);
             Render();RenderSessionsNow();await commandCheckTask;QueueSave();await saveTask;ErrorText.Text=originalError;ProgressText.Text=originalProgress;if(originalTimer)timer.Start();
         }
     }

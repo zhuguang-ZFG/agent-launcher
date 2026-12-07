@@ -74,7 +74,7 @@ public partial class MainWindow
     {
         UpdateTaskPolling();
         renderingTasks = true;
-        try { RenderTaskCards(); } finally { renderingTasks = false; UpdateQuickQueueButton(); RenderSessions(); RenderRail(); UpdateLaunch(); }
+        try { RenderTaskCards(); } finally { renderingTasks = false; RenderSessions(); RenderRail(); UpdateLaunch(); }
     }
 
     private void UpdateTaskPolling()
@@ -111,9 +111,9 @@ public partial class MainWindow
         var hold = TaskUsability.OrderedQueue(book).FirstOrDefault(entry => InQueueScope(entry.TaskId) && !entry.Deferred && entry.Detail.Length > 0);
         QueueStatusText.Text = queueEnabled ? hold is null ? $"队列运行中 · 每 {TaskPollSeconds} 秒检查一次" : $"队列等待：{hold.Detail}" : "队列已暂停";
         QueueToggleButton.Content = queueEnabled ? "暂停队列" : "执行队列";
-        QueueToggleButton.IsEnabled = !closeRequested && !quickQueueImporting && !queueEditing;
+        QueueToggleButton.IsEnabled = !closeRequested && !queueEditing;
         TaskConcurrency.SelectedIndex = Math.Clamp(book.MaxRunning - 1, 0, ResourcePolicy.MaxSlots - 1);
-        TaskConcurrency.IsEnabled = !closeRequested && !quickQueueImporting;
+        TaskConcurrency.IsEnabled = !closeRequested;
         RenderQueueEntries(book);
         if (!queueEnabled && book.Queue.Count > 0)
         {
@@ -129,23 +129,7 @@ public partial class MainWindow
         && (search.Length == 0 || task.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Project.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Note.Contains(search, StringComparison.OrdinalIgnoreCase) || Agents.Get(task.AgentId).Name.Contains(search, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(task => task.Priority).ThenBy(task => task.UpdatedAt).ToArray();
         if (visible.Length == 0 && book.Tasks.Count > 0) { TaskEmptyText.Text = "当前范围没有匹配任务，可更换范围或清空搜索。"; TaskEmptyText.Visibility = Visibility.Visible; }
-        foreach (var block in TaskListGrouping.Build(visible))
-        {
-            if (block.CompareGroupId is { } groupId)
-            {
-                var states = block.Tasks.Select(task => TaskCardState(task, book.Queue.FirstOrDefault(entry => entry.TaskId == task.Id), TaskBookOps.LastRun(book, task.Id))).GroupBy(state => state, StringComparer.Ordinal)
-                    .Select(group => $"{group.Key} {group.Count()}");
-                var header = new TextBlock
-                {
-                    Text = $"对比组 {groupId} · {block.Tasks.Length} 个候选 · {string.Join(" · ", states)}",
-                    FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(2, 4, 2, 6), Foreground = (System.Windows.Media.Brush)FindResource("Muted")
-                };
-                AutomationProperties.SetAutomationId(header, $"TaskCompareGroup-{groupId}");
-                TaskList.Children.Add(header);
-            }
-            foreach (var task in block.Tasks) TaskList.Children.Add(TaskCardView(book, task));
-        }
+        foreach (var task in visible) TaskList.Children.Add(TaskCardView(book, task));
     }
 
     private static string TaskCardState(TaskCard task, QueueEntry? queued, TaskRun? last)
@@ -217,9 +201,6 @@ public partial class MainWindow
             dequeue.Click += async (_, _) => await GuardAsync(async () => { if (await UpdateTasksAsync(editor => TaskBookOps.Dequeue(editor, task.Id), "移出队列失败")) QueueStatusText.Text = "已移出队列。"; });
             actions.Children.Add(dequeue);
         }
-        var compare = TaskButton("复制为对比组 " + task.Name, "复制为对比组");
-        compare.Click += async (_, _) => await GuardAsync(() => CopyAsCompareGroupAsync(task.Id));
-        actions.Children.Add(compare);
         if (last is { State: "Review" })
         {
             var complete = TaskButton("完成验收 " + task.Name, "标记完成");
@@ -282,7 +263,7 @@ public partial class MainWindow
 
     private async Task ToggleQueueAsync()
     {
-        if (closeRequested || quickQueueImporting || queueEditing || readOnly || taskBook is null) return;
+        if (closeRequested || queueEditing || readOnly || taskBook is null) return;
         if (!queueEnabled)
         {
             queueEditing = true;
@@ -302,14 +283,14 @@ public partial class MainWindow
 
     private AgentProfile ConfiguredTaskProfile(string agentId) =>
         config.Draft.Slots.Where(slot => !IsRemoteSlot(slot)).OrderByDescending(slot => slot.Enabled && slot.AgentId == agentId)
-            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0 || profile.EncryptedEnvironment is not null))?.Copy() ?? new();
+            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0))?.Copy() ?? new();
 
     private async Task NewTaskAsync()
     {
         if (taskBook is null) { ErrorText.Text = taskLoadError; return; }
         await MaintainTaskCapacityAsync(1);
         if (taskBook!.Tasks.Count(task => !task.Archived) >= TaskSchema.MaxTasks) { ErrorText.Text = "活动任务已达 200 张，请用任务卡片的「归档」释放名额；历史会保留。"; return; }
-        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "omp";
+        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "chipdeck";
         await EditTaskFormAsync(null, agent, ConfiguredTaskProfile(agent));
     }
 
@@ -347,7 +328,7 @@ public partial class MainWindow
                 var form = (FormWindow)owner; var profile = ConfiguredTaskProfile(form.ReadValue("agent"));
                 selectedProfile = profile.Copy(); selectedProfileAgent = form.ReadValue("agent");
                 form.SetValue("exe", profile.Executable); form.SetArguments("args", profile.Arguments);
-                form.SetNote("已继承当前槽位的所选 Agent 程序、参数和 API 绑定。保存前可继续修改；留空程序会自动查找。");
+                form.SetNote("已继承当前槽位的所选 Agent 程序与参数。保存前可继续修改；留空程序会自动查找。");
             } });
         dialog.ApplyAsync = async form =>
         {
@@ -357,8 +338,6 @@ public partial class MainWindow
             var executable = form.Values["exe"].Trim();
             if (executable.Length > 0 && (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))) throw new InvalidDataException("Agent 程序必须是存在的绝对文件路径，或留空自动查找。");
             var agent = form.Values["agent"];
-            if (agent != selectedProfileAgent && selectedProfile.EncryptedEnvironment is not null)
-                throw new InvalidDataException("所选 Agent 已改变，请先点击「继承所选 Agent 配置」，避免将原 API 绑定用于其他客户端。");
             var profile = agent == selectedProfileAgent ? selectedProfile.Copy() : new AgentProfile();
             profile.Executable = executable; profile.Arguments = [.. form.ArgumentValues["args"]];
             var acceptance = form.Values["acceptance"].Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
@@ -503,7 +482,7 @@ public partial class MainWindow
                 if(!result.Ok||result.Entries is not [var retained])continue;
                 entry=retained;
             }
-            if (entry is null || entry.Plan.RemoteExecution is not null) continue;
+            if (entry is null || IsRemotePlan(entry.Plan)) continue;
             if(!AttemptIdentity.Matches(run,entry))throw new InvalidDataException("任务尝试身份与监控结果不一致，已保留运行状态，请人工核对。");
             if (TaskOutcome.From(entry!) is { } outcome)
             {
@@ -930,7 +909,6 @@ public partial class MainWindow
         if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId, customs).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
         var sessions=await Task.Run(()=>SessionDiscovery.Find(task.AgentId,task.Project));
         var actions=new Dictionary<string,Action<Window>>();
-            if(task.AgentId=="omp")actions["选择会话文件…"]=owner=>{var pick=new Microsoft.Win32.OpenFileDialog{Title="选择原会话文件",Filter="会话文件 (*.jsonl)|*.jsonl",CheckFileExists=true};if(pick.ShowDialog(owner)==true)((FormWindow)owner).SetValue("session",pick.FileName);};
         var ask = new FormWindow(this, changedProgram?"重新核对程序并登记会话":"登记会话", [("session", preset.ValueLabel ?? "会话标识", run.SessionRef ?? "", false)],
             (changedProgram?"Agent 程序已经升级或更换。当前版本的续接参数已重新检查；点击登记表示确认使用当前程序打开原会话。原始启动指纹仍保留。\n\n":"")+sessions.Note+"\n"+string.Join("\n",sessions.Sessions.Take(8).Select(s=>$"{s.Modified.LocalDateTime:g} · {s.Reference}"))+"\n\n"+TaskUsability.SessionGuide(task.AgentId) + $"\n\n对应尝试：{run.AttemptId.ToString("N")[..8]}；已验证版本 {capability.Version}。登记前请确认原会话已经结束。",
             suggestions:new(){["session"]=sessions.Sessions.Select(s=>s.Reference).ToArray()},actions:actions,applyLabel: changedProgram?"确认当前程序并登记":"核对并登记");

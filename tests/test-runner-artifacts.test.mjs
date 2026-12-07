@@ -22,4 +22,7 @@ test('all gate report producers receive the selected artifact root',()=>{
  assert.match(preflight,/\[string\]\$ArtifactDirectory/);
  assert.match(browser,/process\.argv\[2\]/);
  assert.match(browser,/writeFile\(path\.join\(report,'prototype-browser\.png'\)/);
+ const chromeAt=browser.indexOf('Google/Chrome/Application/chrome.exe');
+ const edgeAt=browser.indexOf('Microsoft/Edge/Application/msedge.exe');
+ assert.ok(chromeAt>=0&&edgeAt>chromeAt);
 });

@@ -1,0 +1,225 @@
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { buildSource, physicalFiles, proposedOutput, testCounts } from './platform-build.mjs';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const digestPattern = /^[a-f0-9]{64}$/i;
+const baseline = 'tests/platform/runtime/source-baseline.test.ts';
+const publishedCatalog = 'tests/platform/runtime/published-catalog.test.ts';
+const compatibility = 'tests/platform/runtime/runtime-compatibility.test.ts';
+const buildEvidence = 'build-evidence';
+const buildSteps = `${buildEvidence}/build-steps.json`;
+const sdkTap = `${buildEvidence}/sdk-compatibility.tap`;
+const suites = new Map([
+    ['source', [baseline, publishedCatalog, compatibility]],
+    ['contracts', []],
+    ['operations', []],
+    ['desktop', [
+        'tests/platform/desktop/dependency-lock.test.ts',
+        'tests/platform/desktop/runtime-pins.test.ts',
+        'tests/platform/desktop/bridge-isolation.test.ts',
+        'tests/platform/desktop/untrusted-content.test.ts',
+        'tests/platform/desktop/selection-identity.test.ts',
+        'tests/platform/desktop/draft-persistence.test.ts',
+        'tests/platform/desktop/panel-compatibility.test.ts',
+        'tests/platform/desktop/brand-help.test.ts',
+        'tests/platform/desktop/modes.test.ts',
+        'tests/platform/desktop/workbench-journeys.test.ts',
+        'tests/platform/desktop/action-availability.test.ts',
+        'tests/platform/desktop/binding-outcomes.test.ts',
+    ]],
+]);
+
+function verifyProduct(path, expected) {
+    if (!path || !digestPattern.test(expected ?? '')) throw new Error('Supply explicit package directory and manifest SHA-256');
+    const directory = resolve(path);
+    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() || realpathSync.native(directory) !== directory) {
+        throw new Error('Package directory must be a physical directory');
+    }
+    const manifestPath = join(directory, 'package-manifest.json');
+    if (!lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile()) {
+        throw new Error('Product package-manifest.json is required; a source manifest is not a product package');
+    }
+    const bytes = readFileSync(manifestPath);
+    const digest = sha256(bytes);
+    if (digest !== expected.toLowerCase()) throw new Error('Product package manifest SHA-256 mismatch');
+    const manifest = JSON.parse(bytes);
+    if (manifest?.schemaVersion !== 1 || manifest.phase !== 'product' || !Array.isArray(manifest.files) || manifest.files.length === 0) {
+        throw new Error('Expected a versioned product package manifest');
+    }
+    const listed = new Map();
+    for (const file of manifest.files) {
+        if (typeof file?.path !== 'string' || !digestPattern.test(file.sha256) || listed.has(file.path)) {
+            throw new Error('Invalid or duplicate product file entry');
+        }
+        listed.set(file.path, file.sha256.toLowerCase());
+    }
+    const actual = physicalFiles(directory).filter(({ path }) => path !== 'package-manifest.json');
+    if (actual.length !== listed.size || actual.some(({ path, sha256 }) => sha256 !== listed.get(path))) {
+        throw new Error('Product payload differs from its manifest');
+    }
+    return { directory, digest, consumed: false };
+}
+
+function runSourceCheck(artifactDirectory, { file, tap, name, timeout }) {
+    const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(root, file)], {
+        cwd: root, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024, windowsHide: true,
+    });
+    const stdout = child.stdout ?? '';
+    writeFileSync(join(artifactDirectory, tap), stdout + (child.stderr ?? ''), { flag: 'wx' });
+    let counts = null;
+    try { counts = testCounts(stdout); } catch { /* A crash before the summary is still a failed check. */ }
+    const passed = child.status === 0 && counts !== null && counts.total === counts.passed;
+    return { file, state: passed ? 'passed' : 'failed', exitCode: child.status, counts, tap,
+        error: passed ? null : child.error?.message ?? `${name} did not pass every discovered test` };
+}
+
+function checkSdkAttempt(artifactDirectory) {
+    const stepsPath = join(artifactDirectory, buildSteps);
+    if (!lstatSync(stepsPath, { throwIfNoEntry: false })?.isFile()) return null;
+    const evidence = JSON.parse(readFileSync(stepsPath, 'utf8'));
+    if (evidence.schemaVersion !== 1 || !Array.isArray(evidence.steps)) throw new Error('Invalid build steps evidence');
+    const step = evidence.steps.find(({ name }) => name === 'sdk-compatibility');
+    if (!step) return null;
+
+    let counts = null;
+    try { counts = testCounts(readFileSync(join(artifactDirectory, sdkTap), 'utf8')); } catch { /* An interrupted run may lack a TAP summary. */ }
+    const passed = step.state === 'passed' && step.exitCode === 0 && counts !== null && counts.total === counts.passed;
+    return { state: passed ? 'passed' : 'failed', exitCode: step.exitCode, counts, tap: sdkTap,
+        error: passed ? null : step.error ?? 'SDK compatibility did not pass every discovered test' };
+}
+
+const { values } = parseArgs({ options: Object.fromEntries([
+    'suite', 'scope', 'artifacts', 'package-directory', 'package-digest',
+].map(name => [name, { type: 'string' }])) });
+const artifactDir = proposedOutput(values.artifacts);
+mkdirSync(artifactDir, { recursive: true });
+const report = { schemaVersion: 1, gateScope: values.scope, requestedSuite: values.suite, state: 'failed', exitCode: 1,
+    requirementsSha256: null, requirements: [], registeredSuites: [...suites.keys()], missingSuites: [],
+    sourcePinSha256: null, package: null, checks: [], pending: [], error: null };
+
+try {
+    if (!['development', 'foundation', 'full-product'].includes(values.scope)) throw new Error('Unknown platform gate scope');
+    const bytes = readFileSync(join(root, 'tests/platform/gate-requirements.json'));
+    report.requirementsSha256 = sha256(bytes);
+    report.sourcePinSha256 = sha256(readFileSync(join(root, 'runtime/pi-upstream.json')));
+    const requirements = JSON.parse(bytes);
+    if (requirements?.schemaVersion !== 1 || !Array.isArray(requirements.foundation) || requirements.foundation.length === 0) {
+        throw new Error('Invalid foundation requirements');
+    }
+    report.requirements = values.scope === 'full-product' ? requirements.fullProduct?.requirements ?? [] : requirements.foundation;
+    report.missingSuites = report.requirements.filter(({ suite }) => !suites.has(suite)).map(({ suite }) => suite);
+    report.pending = [...report.requirements];
+    if (values.scope !== 'development' && values.suite !== 'all') throw new Error('Release gate scopes require -Suite all');
+    if (values['package-directory'] || values['package-digest'] || values.scope !== 'development') {
+        report.package = verifyProduct(values['package-directory'], values['package-digest']);
+    }
+    if (values.scope === 'full-product' && report.requirements.length === 0) {
+        throw new Error('Full-product coverage requirements are not registered by S16');
+    }
+    if (values.scope !== 'development' && report.missingSuites.length > 0) {
+        throw new Error(`Required suites are not registered: ${report.missingSuites.join(', ')}`);
+    }
+    if (values.scope !== 'development') throw new Error('Exact product-package execution is not registered');
+    if (report.package) throw new Error('Product-package execution is not registered in development scope');
+    if (values.suite === 'host') {
+        const { observeHostFoundation } = await import('./platform-host-admission.mjs');
+        const requirement = report.pending.find(({ suite }) => suite === 'host');
+        if (!requirement) throw new Error('Required Host acceptance scenarios are missing');
+        report.host = observeHostFoundation(root, artifactDir, requirement);
+        report.state = report.host.state;
+        throw new Error(report.host.error);
+    }
+    if (values.suite !== 'all' && !suites.has(values.suite)) throw new Error(`Unknown or not implemented suite: ${values.suite}`);
+    if (values.suite === 'source' || values.suite === 'all') {
+    for (const file of suites.get('source')) {
+        if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required source test missing: ${file}`);
+    }
+    const sourceCheck = runSourceCheck(artifactDir, {
+        file: baseline, tap: 'source-baseline.tap', name: 'Source admission', timeout: 15_000,
+    });
+    report.checks.push(sourceCheck);
+    if (sourceCheck.state !== 'passed') throw new Error(sourceCheck.error);
+    const catalogCheck = { file: publishedCatalog, state: 'not-run', exitCode: null, counts: null };
+    const sdkCheck = { file: compatibility, state: 'not-run', exitCode: null, counts: null };
+    report.checks.push(catalogCheck, sdkCheck);
+    if (!lstatSync(join(root, 'runtime/pi-model-data.lock.json'), { throwIfNoEntry: false })?.isFile()) {
+        report.state = 'blocked';
+        throw new Error('Source suite cannot run the published catalog checks or built SDK probe without the licensed Pi catalog lock');
+    }
+    Object.assign(catalogCheck, runSourceCheck(artifactDir, {
+        file: publishedCatalog, tap: 'published-catalog.tap', name: 'Published catalog', timeout: 90_000,
+    }));
+    if (catalogCheck.state !== 'passed') throw new Error(catalogCheck.error);
+    let build;
+    try {
+        build = await buildSource(join(artifactDir, 'source'), { evidenceDirectory: join(artifactDir, buildEvidence) });
+    } catch (error) {
+        try {
+            Object.assign(sdkCheck, checkSdkAttempt(artifactDir));
+        } catch (evidenceError) {
+            report.buildEvidenceError = evidenceError.message;
+        }
+        throw error;
+    } finally {
+        if (lstatSync(join(artifactDir, buildSteps), { throwIfNoEntry: false })?.isFile()) report.buildSteps = buildSteps;
+    }
+    sdkCheck.state = 'passed';
+    sdkCheck.exitCode = 0;
+    sdkCheck.counts = build.compatibilityTests;
+    sdkCheck.tap = sdkTap;
+    report.source = { manifest: 'source/source-manifest.json', digest: build.sha256 };
+    report.pending = report.pending.filter(({ suite }) => suite !== 'source');
+    }
+    if (values.suite === 'contracts' || values.suite === 'all') {
+        const { runContracts } = await import('./platform-contracts.mjs');
+        report.contracts = runContracts(root, join(artifactDir, 'contracts'), report.checks);
+        report.pending = report.pending.filter(({ suite }) => suite !== 'contracts');
+    }
+    if (values.suite === 'operations' || values.suite === 'all') {
+        const { runOperations } = await import('./platform-operations.mjs');
+        report.operations = runOperations(root, join(artifactDir, 'operations'), report.checks);
+        report.pending = report.pending.filter(({ suite }) => suite !== 'operations');
+    }
+    if (values.suite === 'desktop' || values.suite === 'all') {
+        for (const file of suites.get('desktop')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required desktop test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/desktop/dependency-lock.test.ts', 'desktop-dependency-lock.tap'],
+            ['tests/platform/desktop/runtime-pins.test.ts', 'desktop-runtime-pins.tap'],
+            ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
+            ['tests/platform/desktop/untrusted-content.test.ts', 'desktop-untrusted-content.tap'],
+            ['tests/platform/desktop/selection-identity.test.ts', 'desktop-selection-identity.tap'],
+            ['tests/platform/desktop/draft-persistence.test.ts', 'desktop-draft-persistence.tap'],
+            ['tests/platform/desktop/panel-compatibility.test.ts', 'desktop-panel-compatibility.tap'],
+            ['tests/platform/desktop/brand-help.test.ts', 'desktop-brand-help.tap'],
+            ['tests/platform/desktop/modes.test.ts', 'desktop-modes.tap'],
+            ['tests/platform/desktop/workbench-journeys.test.ts', 'desktop-workbench-journeys.tap'],
+            ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
+            ['tests/platform/desktop/binding-outcomes.test.ts', 'desktop-binding-outcomes.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Desktop bridge and pin probes', timeout: 30_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        const { evaluateWebView2 } = await import('./platform-desktop-pins.mjs');
+        const webview2 = evaluateWebView2(root);
+        report.desktop = { state: 'passed', webview2, openItems: webview2.state === 'ready' ? [] : [webview2.reason] };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'desktop');
+    }
+    report.state = 'passed';
+    report.exitCode = 0;
+} catch (error) {
+    report.error = error.message;
+    console.error(report.error);
+} finally {
+    writeFileSync(join(artifactDir, 'gate-report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+    console.log(join(artifactDir, 'gate-report.json'));
+    process.exitCode = report.exitCode;
+}

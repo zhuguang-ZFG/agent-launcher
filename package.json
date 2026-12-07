@@ -1,0 +1,28 @@
+{
+  "name": "chipdeck",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "packageManager": "npm@11.9.0",
+  "engines": {
+    "node": "24.14.0",
+    "npm": "11.9.0"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "platform:identity": "node scripts/check-product-identity.mjs",
+    "platform:typecheck": "tsc -p tsconfig.base.json",
+    "platform:test": "powershell -NoProfile -File scripts/test-platform.ps1",
+    "platform:test:desktop": "powershell -NoProfile -File scripts/test-platform.ps1 -Suite desktop",
+    "platform:prototype": "node scripts/preview-workbench.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.1"
+  }
+}

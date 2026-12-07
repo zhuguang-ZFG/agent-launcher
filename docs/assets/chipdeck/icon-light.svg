@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title desc">
+  <title id="title">芯舟 · ChipDeck</title>
+  <desc id="desc">开放芯片边界与扬帆的舟组成的嵌入式开发标识。</desc>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#f3faf8"/>
+  <g fill="none" stroke="#12343b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M18 27v-6a4 4 0 0 1 4-4h6m8 0h6a4 4 0 0 1 4 4v6M46 37v6a4 4 0 0 1-4 4h-6m-8 0h-6a4 4 0 0 1-4-4v-6"/>
+    <path d="M24 10v7m16-7v7M24 47v7m16-7v7M10 24h8m-8 16h8m28-16h8m-8 16h8"/>
+  </g>
+  <path d="M30 15v20H18z" fill="#12343b"/>
+  <path d="M35 22l11 13H35z" fill="#146653"/>
+  <path d="M17 39h30l-7 8H25z" fill="#12343b"/>
+</svg>

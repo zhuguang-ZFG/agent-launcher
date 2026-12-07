@@ -121,7 +121,7 @@ internal static class MemoryAdmissionChecks
         test("ACC-R07 failed samples offer verification without declaring a final tool rejection", () =>
         {
             var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 0, "memory-check", temp, new(temp, "memory-check"),
-                false, new("fixture.exe", [], "exe"), 2 * gib, AgentId: "omp");
+                false, new("fixture.exe", [], "exe"), 2 * gib, AgentId: "chipdeck");
             var entry = new ControlEntry { Plan = plan, State = "Started" };
             var denied = ToolMemoryPolicy.Check(Sample(policy.CommitFloor), 2 * gib, gib, null, null, policy.PhysicalFloor, policy.CommitFloor);
             entry.Detail = ToolRecovery.DescribeCheck(new(denied.Allowed, denied.Reason));
@@ -139,7 +139,7 @@ internal static class MemoryAdmissionChecks
             entry.State = "Settled";
             Assert(!ToolRecovery.CanOffer(entry), "finished attempt offered an active-tool verification action");
             entry.State = "Started";entry.Plan = plan with { AgentId = "codex" };
-            Assert(!ToolRecovery.CanOffer(entry), "an unrelated agent inherited Omp verification behavior");
+            Assert(!ToolRecovery.CanOffer(entry), "a retired agent inherited ChipDeck verification behavior");
             Assert(ToolRecovery.ContinuePrompt.Contains("禁止重发仍在等待中的步骤", StringComparison.Ordinal)
                 && ToolRecovery.ContinuePrompt.Contains("已执行或结果不明", StringComparison.Ordinal), "verification prompt permitted replay before checking the tool outcome");
         });

@@ -1,0 +1,189 @@
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using AgentLauncher.Host.Authority;
+
+namespace AgentLauncher.Host;
+
+internal static class Program
+{
+    private static int Main(string[] args) => HostCommandBoundary.Run(() => RunCommand(args), Console.Error);
+
+    private static int RunCommand(string[] args)
+    {
+        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? typeof(Program).Assembly.GetName().Version?.ToString() ?? "unknown";
+        if (args is ["--version"])
+        {
+            Console.WriteLine($"ChipDeck Host {version}");
+            return 0;
+        }
+        if (args is ["--help"] or ["authority", "--help"] or ["bootstrap", "--help"])
+        {
+            Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
+            Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
+            Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
+            Console.WriteLine("apply/resume 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划。repair 尚未交付。");
+            Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
+            Console.WriteLine("authority serve 仅供固定 Windows SCM 服务调用；服务生命周期就绪不表示根或资源准入已开放。");
+            return 0;
+        }
+        if (args is ["authority", "plan"] || args is ["authority", "plan", "--action", "provision" or "service-upgrade" or "repair" or "decommission"])
+        {
+            var result = AuthorityPlanning.Observe(args.Length == 2 ? "provision" : args[3]);
+            Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+            return result.Plan.Blockers.Length == 0 ? 0 : 4;
+        }
+        if (args is ["authority", "status", "--operation-id", var operationId])
+        {
+            if (!Guid.TryParseExact(operationId, "D", out var id) || id == Guid.Empty || id.ToString("D") != operationId)
+            {
+                Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+                return 2;
+            }
+            var result = AuthorityStatus.Observe(operationId, Protocol.ContractRegistry.LoadEmbedded(), version);
+            Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+            return result.ExitCode;
+        }
+        if (args is ["authority", "apply" or "resume", ..]) return RunApplyOrResume(args, version);
+        if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
+        if (args is ["authority", "serve"]) return CoordinatorServiceRuntime.Run(version);
+        if (args is ["--diagnostics"])
+        {
+            var store = FixedCoordinationStore.Diagnose();
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                schemaVersion = 1,
+                component = "chipdeck-host",
+                version,
+                state = "not-ready",
+                runtime = RuntimeInformation.FrameworkDescription,
+                architecture = RuntimeInformation.ProcessArchitecture.ToString(),
+                authorityReady = false,
+                executionAvailable = false,
+                coordinationStoreError = store.Error,
+                coordinationStorePath = store.Path,
+                coordinationStoreDetail = store.Detail,
+                missing = new[] { "host-authority", "root-owner", "authenticated-transport", "durable-process-claims", "terminal-service" },
+            }));
+            return 0;
+        }
+        if (args is ["start"])
+        {
+            var store = FixedCoordinationStore.Diagnose();
+            Console.Error.WriteLine(store.Error is null
+                ? "HostAuthorityUnavailable: Shared execution admission is not ready; execution cannot start."
+                : $"{store.Error}: The fixed machine coordination store is unavailable ({store.Detail}); execution cannot start.");
+            return 4;
+        }
+        Console.Error.WriteLine("Host execution is unavailable. Use --version, --diagnostics or authority --help.");
+        return 2;
+    }
+
+    private static int RunApplyOrResume(string[] args, string version)
+    {
+        var resume = args[1] == "resume";
+        string? planPath = null, planDigest = null, operationId = null;
+        var acceptPlan = false;
+        for (var index = 2; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--accept-plan" when !acceptPlan:
+                    acceptPlan = true;
+                    break;
+                case "--plan" when !resume && planPath is null && index + 1 < args.Length:
+                    planPath = args[++index];
+                    break;
+                case "--plan-digest" when planDigest is null && index + 1 < args.Length:
+                    planDigest = args[++index];
+                    break;
+                case "--operation-id" when operationId is null && index + 1 < args.Length:
+                    operationId = args[++index];
+                    break;
+                default:
+                    Console.Error.WriteLine("未知、重复或缺少取值的选项：" + args[index]);
+                    return 2;
+            }
+        }
+        if (!acceptPlan)
+        {
+            Console.Error.WriteLine("apply/resume 需要显式 --accept-plan，确认使用已审阅的冻结计划。");
+            return 2;
+        }
+        if (!AuthorityApply.IsCanonicalOperationId(operationId))
+        {
+            Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+            return 2;
+        }
+        if (!AuthorityApply.IsSha256(planDigest))
+        {
+            Console.Error.WriteLine("计划摘要必须是 64 位小写十六进制 SHA-256。");
+            return 2;
+        }
+        AuthorityPlanResult? plan = null;
+        if (!resume)
+        {
+            if (planPath is null)
+            {
+                Console.Error.WriteLine("apply 需要 --plan <冻结计划文件>。");
+                return 2;
+            }
+            try
+            {
+                var file = new FileInfo(planPath);
+                if (!file.Exists || file.Length is 0 or > AuthorityJson.MaxBytes)
+                {
+                    Console.Error.WriteLine("计划文件不存在或超出 64 KiB 读取上限。");
+                    return 2;
+                }
+                plan = AuthorityJson.Read<AuthorityPlanResult>(File.ReadAllBytes(planPath));
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Console.Error.WriteLine("计划文件无法按计划契约读取：" + error.Message);
+                return 2;
+            }
+        }
+        var registry = Protocol.ContractRegistry.LoadEmbedded();
+        var result = resume
+            ? AuthorityApply.Resume(operationId!, planDigest!, registry, version)
+            : AuthorityApply.Apply(plan!, operationId!, planDigest!, registry, version);
+        Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+        return result.ExitCode;
+    }
+
+    private static int RunBootstrap(string[] args, string version)
+    {
+        string? planDigest = null, operationId = null;
+        var consent = false;
+        for (var index = 2; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--help" when index == 2 && args.Length == 3:
+                    Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan");
+                    Console.WriteLine("在已预览机器计划并明确同意后，经一次可见 UAC 调用固定 authority apply 辅助进程；拒绝授权返回 MachineProvisioningRequired。");
+                    return 0;
+                case "--accept-machine-plan" when !consent:
+                    consent = true;
+                    break;
+                case "--plan-digest" when planDigest is null && index + 1 < args.Length:
+                    planDigest = args[++index];
+                    break;
+                case "--operation-id" when operationId is null && index + 1 < args.Length:
+                    operationId = args[++index];
+                    break;
+                default:
+                    Console.Error.WriteLine("未知、重复或缺少取值的选项：" + args[index]);
+                    return 2;
+            }
+        }
+        operationId ??= Guid.NewGuid().ToString("D");
+        var registry = Protocol.ContractRegistry.LoadEmbedded();
+        var result = BootstrapProvisioning.Provision(operationId, planDigest, consent,
+            BootstrapProvisioning.ProductionHooks(registry, version));
+        Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+        return result.ExitCode;
+    }
+}

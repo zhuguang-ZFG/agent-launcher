@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -14,11 +14,10 @@ public partial class MainWindow
         var prior = taskStore.Load(); var priorDraft = config.Draft.Copy();
         try
         {
-            await RunApiTaskBindingChecksAsync(check);
             Store.Save(taskStore.FilePath, new TaskBook()); await LoadTasksAsync();
             var fixture = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
             config.Draft.Project = Store.Root;
-            config.Draft.Slots = [new Slot { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new AgentProfile { Executable = fixture, Arguments = ["--draft-fixture", "中文 value"] } } }];
+            config.Draft.Slots = [new Slot { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new AgentProfile { Executable = fixture, Arguments = ["--draft-fixture", "中文 value"] } } }];
             var exercise = Dispatcher.InvokeAsync(async () =>
             {
                 var form = OwnedWindows.OfType<FormWindow>().Single(window => window.Title == "新建任务");
@@ -30,7 +29,7 @@ public partial class MainWindow
                 }
                 try
                 {
-                    check("UX11 new task inherits configured CLI executable and structured arguments", form.ReadValue("exe") == fixture && form.ReadValue("agent") == "codex");
+                    check("UX11 new task inherits configured CLI executable and structured arguments", form.ReadValue("exe") == fixture && form.ReadValue("agent") == "chipdeck");
                     form.SetValue("name", "保留草稿"); form.SetValue("project", Path.Combine(Store.Root, "does-not-exist"));
                     form.SetValue("description", "保留中文说明\n第二行"); form.SetValue("acceptance", "保留验收一\n保留验收二");
                     await ApplyAndWaitAsync();
@@ -107,7 +106,7 @@ public partial class MainWindow
         try
         {
             var book = new TaskBook();
-            TaskCard CreateCard(string name) => TaskBookOps.Create(book, name, Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            TaskCard CreateCard(string name) => TaskBookOps.Create(book, name, Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
             var task = CreateCard("编辑期间保留完成任务");
             var command = new CommandSpec(fixture, [], "exe");
             var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, task.Name, Store.Root, PhysicalDirectory.Workspace(Store.Root), true, command,
@@ -167,7 +166,7 @@ public partial class MainWindow
             var book = new TaskBook(); var plans = new List<LaunchItem>();
             for (var i = 0; i < 2; i++)
             {
-                var task = TaskBookOps.Create(book, "普通隔离任务 " + i, source, "codex", new AgentProfile { Executable = fixture }, "", [], "isolated", null, 0);
+                var task = TaskBookOps.Create(book, "普通隔离任务 " + i, source, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "isolated", null, 0);
                 var command = Commands.Resolve(task.AgentId, task.Profile);
                 var entry = TaskBookOps.Enqueue(book, task.Id, command, AgentProbe.Fingerprint(command));
                 var draft = new Draft { Revision = configuration.Draft.Revision, Project = entry.Project, DirectoryMode = entry.DirectoryMode, Slots = [new Slot { Id = task.Id, Enabled = true, AgentId = task.AgentId, Profiles = new() { [task.AgentId] = task.Profile.Copy() } }] };

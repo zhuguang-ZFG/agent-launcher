@@ -1,0 +1,82 @@
+// 中文帮助：目录只显示注册表实际内容与可用性；详情含逐参数说明、前置与错误含义。
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { COMMANDS, CONVENIENCES, findCommand } from "./registry.mjs";
+import { ChipdeckError } from "./errors.mjs";
+
+// 源码树取 apps/cli/package.json；产品包由构建脚本把 app/package.json 版本改写为 runtime/product.json。
+function readOwnVersion() {
+    let dir = dirname(fileURLToPath(import.meta.url));
+    for (;;) {
+        try {
+            const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf-8").replace(/^\uFEFF/, ""));
+            if (typeof manifest.version === "string" && manifest.version) return manifest.version;
+        } catch {
+            // 无可读清单则继续向上一级查找
+        }
+        const parent = dirname(dir);
+        if (parent === dir) return "0.0.0";
+        dir = parent;
+    }
+}
+
+export const VERSION = readOwnVersion();
+
+function mark(command) {
+    return command.availability.state === "available" ? "可执行" : "未实现";
+}
+
+export function renderCatalog(io) {
+    const lines = [
+        `ChipDeck ${VERSION} — 芯舟工作台命令（Pi 底座）`,
+        "",
+        "用法：",
+        "  chipdeck command <commandId> [--参数 值] [--json]",
+        "  chipdeck help [--command <commandId|别名>]",
+        "  chipdeck doctor",
+        "  chipdeck --version",
+        "",
+        `业务命令（${COMMANDS.length} 条，标注「未实现」的命令只保留注册、参数校验与中文帮助，执行返回 CapabilityUnavailable）：`,
+    ];
+    const width = Math.max(...COMMANDS.map((command) => command.id.length));
+    for (const command of COMMANDS) {
+        const aliases = command.aliases.map((alias) => `/${alias}`).join(" ");
+        lines.push(`  ${command.id.padEnd(width)}  ${aliases.padEnd(12)} [${mark(command)}] ${command.summary}`);
+    }
+    lines.push("", "便捷入口：");
+    for (const item of CONVENIENCES) lines.push(`  chipdeck ${item.name.padEnd(10)} ${item.summary}`);
+    lines.push("", "退出码：0 成功；1 失败；2 参数/上下文无效；3 缺授权；4 依赖不可用；5 结果未知；130 已确认取消。");
+    io.stdout.write(`${lines.join("\n")}\n`);
+}
+
+export function renderCommandHelp(io, idOrAlias) {
+    const command = findCommand(idOrAlias);
+    if (!command) {
+        throw new ChipdeckError("UnknownCommand", `命令不存在或不止一个别名匹配：「${idOrAlias}」；打开目录帮助重新选择`);
+    }
+    const lines = [
+        `${command.id}  ${command.aliases.map((alias) => `/${alias}`).join(" ")}`,
+        `  ${command.summary}`,
+        "",
+        `可用性：${mark(command)}${command.availability.state === "unavailable" ? ` — ${command.availability.reason}` : ""}`,
+        "",
+        "参数：",
+    ];
+    for (const param of command.params ?? []) {
+        const requirement = param.value === "flag" ? "开关" : param.value === "required" ? "必需" : "可选";
+        lines.push(`  --${param.name}${param.value === "flag" ? "" : " <值>"}  [${requirement}] ${param.help}`);
+    }
+    if (command.actions?.length) {
+        lines.push("", `动作：${command.actions.join("/")}`);
+        for (const [action, availability] of Object.entries(command.actionAvailability ?? {})) {
+            if (availability.state === "unavailable") lines.push(`  ${action}：未实现 — ${availability.reason}`);
+        }
+    }
+    if (command.preview === "write") {
+        lines.push("", "写入规则：先 `--preview` 生成冻结预览（退出码 0），无预览执行返回退出码 3；执行必须携带 --preview-id 与 --preview-digest，不接受新参数覆盖冻结内容。");
+    }
+    lines.push("", "查询类命令无需预览控制参数；诊断写入 stderr，stdout 只输出一份 JSON（--json）。");
+    io.stdout.write(`${lines.join("\n")}\n`);
+}

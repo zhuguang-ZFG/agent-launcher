@@ -50,24 +50,21 @@ internal static class ManagedStopApiChecks
             });
         }
 
-        foreach(var legacyAdapterOnly in new[]{false,true})
+        await Test("R42 console close refuses retired remote authority before inbox or IPC",async()=>
         {
-            await Test("R42 console close refuses retired remote authority before inbox or IPC: "+(legacyAdapterOnly?"adapter":"plan"),async()=>
-            {
-                await using var monitor=new MonitorFixture();
-                var entry=monitor.ReadEntry();
-                entry.Plan=entry.Plan with{Command=new("codex",[],"remote"),RemoteExecution=legacyAdapterOnly?null:new("retired.invalid",22,"fixture","fixture","codex","/legacy",[],null,null)};
-                entry.Digest=Store.Digest(entry.Plan);monitor.SaveEntry(entry);
-                var before=File.ReadAllBytes(Store.FilePath("control.json"));
-                var type=System.Reflection.Assembly.Load("AgentLauncher.Worker").GetType("AgentLauncher.Worker.PaneCloseStop")!;
-                using var handler=(IDisposable)Activator.CreateInstance(type,[monitor.Id])!;
-                var callback=(Delegate)type.GetField("handler",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(handler)!;
-                callback.DynamicInvoke(2U);
-                Assert(!File.Exists(Store.FilePath(Path.Combine("attempts",monitor.Id.ToString("N"),"stop-request.json"))),"retired remote console close published stop intent for an old monitor");
-                Assert(monitor.Requests.Count==0,"retired remote console close contacted the monitor");
-                Assert(before.SequenceEqual(File.ReadAllBytes(Store.FilePath("control.json"))),"retired remote console close changed retained authority");
-            });
-        }
+            await using var monitor=new MonitorFixture();
+            var entry=monitor.ReadEntry();
+            entry.Plan=entry.Plan with{Command=new("codex",[],"remote")};
+            entry.Digest=Store.Digest(entry.Plan);monitor.SaveEntry(entry);
+            var before=File.ReadAllBytes(Store.FilePath("control.json"));
+            var type=System.Reflection.Assembly.Load("AgentLauncher.Worker").GetType("AgentLauncher.Worker.PaneCloseStop")!;
+            using var handler=(IDisposable)Activator.CreateInstance(type,[monitor.Id])!;
+            var callback=(Delegate)type.GetField("handler",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(handler)!;
+            callback.DynamicInvoke(2U);
+            Assert(!File.Exists(Store.FilePath(Path.Combine("attempts",monitor.Id.ToString("N"),"stop-request.json"))),"retired remote console close published stop intent for an old monitor");
+            Assert(monitor.Requests.Count==0,"retired remote console close contacted the monitor");
+            Assert(before.SequenceEqual(File.ReadAllBytes(Store.FilePath("control.json"))),"retired remote console close changed retained authority");
+        });
 
         await Test("R42 replacing a local-capable peer with v1 cannot reinterpret stop-all",async()=>
         {
@@ -169,7 +166,7 @@ internal static class ManagedStopApiChecks
         {
             const string lostReason="任务停止未确认：该尝试的资源组句柄丢失，无法证明后代已退出；停止仍待核对。";
             var secondPlan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"live-draining",Store.Root,new(Store.Root,"live-draining"),true,
-                new("unused-live-draining.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+                new("unused-live-draining.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
             var second=new ControlEntry{Plan=secondPlan,Digest=Store.Digest(secondPlan),State="Started",Detail="live draining"};
             var secondPolls=0;
             await using var monitor=new MonitorFixture{ExtraEntries=[second]};
@@ -244,7 +241,7 @@ internal static class ManagedStopApiChecks
             // Keep the same listening instance across requests; a peer never needs to launch a real monitor.
             pipe=new(Store.Pipe,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
             var plan=new LaunchItem(Id,Guid.NewGuid(),1,"stop-api-fixture",Store.Root,new(Store.Root,"stop-api-fixture"),true,
-                new("unused-stop-api-fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+                new("unused-stop-api-fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
             Digest=Store.Digest(plan);
             SaveEntry(new(){Plan=plan,Digest=Digest,State="Disconnected",Detail="fixture has no evidence of process exit"});
             serving=ServeAsync();

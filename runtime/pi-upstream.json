@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "repository": "https://github.com/earendil-works/pi",
+  "tag": "v1.7.0",
+  "commit": "fb0fe823539f6d04850f6e34748c01f01f212e1f",
+  "license": "MIT",
+  "gitTree": "12bd22b80a5e430b42054f55b5cf7885320950fb",
+  "archiveSha256": "dcbe37ba092c76132deefa53d5d6fa6d23f3225159a52df73ffbc58163aee35d",
+  "source": {
+    "fileCount": 5215,
+    "treeSha256": "f17efb18e66037091e4e1cda8ae736a127c5fd39f1e6c533f3d7c62dfeba9d7c",
+    "hashFormat": "sorted-path-nul-byte-length-nul-sha256-lf-v1",
+    "licenseSha256": "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7",
+    "dependencyLockSha256": "2a2523fdeacf04ccc5f707132d62ba6a091df196d0b56ff07da1d527f1ff7502"
+  },
+  "sdk": {
+    "name": "@earendil-works/pi-coding-agent",
+    "version": "1.7.0",
+    "manifestSha256": "032cb167937cb453b3d3d8565ce1e4d91cc05ccbaa01169a4794988373477583"
+  },
+  "excluded": [
+    {
+      "prefix": ".pi/",
+      "reason": "upstream developer-specific configuration and extensions are not vendored"
+    },
+    {
+      "prefix": "packages/coding-agent/examples/extensions/doom-overlay/",
+      "reason": "optional demo contains prebuilt third-party DOOM artifacts without a bundled corresponding license; not used by the SDK build"
+    }
+  ]
+}

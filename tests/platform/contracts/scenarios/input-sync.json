@@ -1,0 +1,426 @@
+[
+  {
+    "id": "input-invalidation-requires-authoritative-watermark",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "event": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000082",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "kind": "input-invalidated",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "revision": 4,
+        "admissionEpoch": 3
+      }
+    },
+    "candidates": [
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 3,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 6
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": true,
+          "admissionEpoch": 2,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 6
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 3,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 3,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 3,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 2,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 3,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": true,
+          "admissionEpoch": 2,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": true,
+          "admissionEpoch": 3,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 5,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 8
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 2,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        },
+        "error": "CursorExpired"
+      },
+      {
+        "snapshot": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "attemptId": "00000000-0000-0000-0000-000000000004",
+          "revision": 4,
+          "phase": "running",
+          "cursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          },
+          "inputCapabilities": {
+            "immediate": true,
+            "queue": false,
+            "steer": false
+          },
+          "inputAccepting": false,
+          "admissionEpoch": 3,
+          "inputEntries": {
+            "items": []
+          },
+          "submissions": {
+            "items": []
+          },
+          "currentOperations": {
+            "items": [
+              {
+                "operationId": "00000000-0000-0000-0000-000000000009",
+                "state": "running"
+              }
+            ]
+          },
+          "pendingApprovals": {
+            "items": []
+          },
+          "terminalReceipts": {
+            "items": []
+          }
+        }
+      }
+    ]
+  }
+]

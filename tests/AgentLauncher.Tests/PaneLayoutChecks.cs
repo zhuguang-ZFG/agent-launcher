@@ -92,16 +92,16 @@ internal static class PaneLayoutChecks
             }
             finally{CultureInfo.CurrentCulture=before;}
         });
-        Test("ACC-T01 every pane receives its Agent color and old names retain their color",()=>
+        Test("ACC-T01 every pane receives its Agent color and retired names stay neutral",()=>
         {
-            var colors=new Dictionary<string,string>{{"omp","#D19A66"},{"codex","#E5C07B"},{"claude","#C678DD"},{"agy","#56B6C2"},{"cursor","#61AFEF"},{"kimi","#98C379"},{"qoder","#E06C75"}};
+            var colors=new Dictionary<string,string>{{"chipdeck","#61AFEF"}};
             var items=Items(Agents.All.Length);
-            for(var i=0;i<items.Length;i++)items[i]=items[i] with{AgentId=Agents.All[i].Id,Name="Codex"};
+            for(var i=0;i<items.Length;i++)items[i]=items[i] with{AgentId=Agents.All[i].Id,Name="ChipDeck"};
             CheckColors(items,colors);
             for(var i=0;i<items.Length;i++)items[i]=items[i] with{AgentId=null,Name=Agents.All[i].Name.ToUpperInvariant()};
             CheckColors(items,colors);
-            var unknown=Items(3);unknown[0]=unknown[0] with{AgentId="retired",Name="Codex"};unknown[1]=unknown[1] with{AgentId="unknown",Name="Omp"};unknown[2]=unknown[2] with{AgentId=null,Name="User-defined agent"};
-            Assert(PaneCommands(Commands.ComposeTerminalArguments(unknown,"vertical")).All(c=>Value(c,"--tabColor")=="#ABB2BF"),"explicit/unknown identity was guessed from display name");
+            var unknown=Items(3);unknown[0]=unknown[0] with{AgentId="retired",Name="Codex"};unknown[1]=unknown[1] with{AgentId="unknown",Name="Omp"};unknown[2]=unknown[2] with{AgentId=null,Name="Omp"};
+            Assert(PaneCommands(Commands.ComposeTerminalArguments(unknown,"vertical")).All(c=>Value(c,"--tabColor")=="#ABB2BF"),"explicit or retired identity was guessed from a display name");
         });
         Test("ACC-T01 named profile rides every pane only when supplied",()=>
         {

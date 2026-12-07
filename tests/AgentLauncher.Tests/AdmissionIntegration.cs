@@ -20,7 +20,7 @@ internal static class AdmissionIntegration
             catch (Exception e) { Console.WriteLine("FAIL " + name + ": " + e.Message); evidence.Add(new { name, passed = false, error = e.ToString() }); }
         }
 
-        var authoritySlots=Enumerable.Range(0,ResourcePolicy.MaxSlots).Select(index=>new Slot{Enabled=index<3,AgentId=index%2==0?"omp":"codex"}).ToArray();
+        var authoritySlots=Enumerable.Range(0,ResourcePolicy.MaxSlots).Select(index=>new Slot{Enabled=index<3,AgentId="chipdeck"}).ToArray();
         LaunchItem Item(string name,int position=1) => new(Guid.NewGuid(), Guid.NewGuid(), position, name, cwd, PhysicalDirectory.Workspace(cwd), true,
             new(Environment.ProcessPath!, ["--hold", "1"], "exe"), ResourcePolicy.DefaultJobMemoryLimit, "agent",
             PlanningBytes: ResourcePolicy.DefaultPlanningBytes, ResourceMode: "practical",SourceSlotId:authoritySlots[position-1].Id,AgentId:authoritySlots[position-1].AgentId);
@@ -273,10 +273,10 @@ internal static class AdmissionIntegration
                 var command = new CommandSpec(Environment.ProcessPath!, ["--hold", "1"], "exe");
                 var profile = new AgentProfile { Executable = command.Executable, Arguments = command.Arguments };
                 var book = new TaskBook();
-                var practicalTask = TaskBookOps.Create(book, "frozen practical", cwd, "codex", profile, "", [], "shared", new ResourceSettings { Mode = "practical" }, 0);
+                var practicalTask = TaskBookOps.Create(book, "frozen practical", cwd, "chipdeck", profile, "", [], "shared", new ResourceSettings { Mode = "practical" }, 0);
                 var practicalQueue = TaskBookOps.Enqueue(book, practicalTask.Id, command, AgentProbe.Fingerprint(command));
                 practicalQueue.Resource = practicalTask.Resource!.Copy(); // Arrange the policy frozen by the old launcher.
-                var conservativeTask = TaskBookOps.Create(book, "frozen conservative", cwd, "codex", profile, "", [], "shared", new ResourceSettings { Mode = "conservative" }, 0);
+                var conservativeTask = TaskBookOps.Create(book, "frozen conservative", cwd, "chipdeck", profile, "", [], "shared", new ResourceSettings { Mode = "conservative" }, 0);
                 var conservativeQueue = TaskBookOps.Enqueue(book, conservativeTask.Id, command, AgentProbe.Fingerprint(command));
                 conservativeQueue.Resource = conservativeTask.Resource!.Copy();
                 Store.Save(taskPath, book);

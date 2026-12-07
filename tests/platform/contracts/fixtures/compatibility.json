@@ -1,0 +1,136 @@
+[
+  {
+    "id": "hello-v1",
+    "contract": "BootstrapHello",
+    "input": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "valid": true
+  },
+  {
+    "id": "hello-duplicate-major",
+    "contract": "BootstrapHello",
+    "input": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "valid": false
+  },
+  {
+    "id": "hello-unknown-field",
+    "contract": "BootstrapHello",
+    "input": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": [],
+      "sessionId": "00000000-0000-0000-0000-000000000027"
+    },
+    "valid": false
+  },
+  {
+    "id": "hello-contract-repeated",
+    "contract": "BootstrapHello",
+    "input": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "valid": false
+  },
+  {
+    "id": "exact-contract-reference",
+    "contract": "ApiContractRef",
+    "input": {
+      "id": "chipdeck.session",
+      "apiVersion": "1.0.0",
+      "schemaId": "SessionSnapshot",
+      "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": true
+  },
+  {
+    "id": "bad-contract-digest",
+    "contract": "ApiContractRef",
+    "input": {
+      "id": "chipdeck.session",
+      "apiVersion": "1.0.0",
+      "schemaId": "SessionSnapshot",
+      "schemaDigest": "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    "valid": false
+  }
+]

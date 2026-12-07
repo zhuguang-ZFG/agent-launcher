@@ -33,7 +33,11 @@ public sealed class CustomAgentTemplate
 }
 public static class Agents
 {
-    public static readonly AgentDefinition[] All =
+    public static readonly AgentDefinition[] All = [new("chipdeck", "ChipDeck", "chipdeck")];
+    // The former third-party CLI aliases are retired identities now; keep the array so old callers still compile.
+    public static readonly AgentDefinition[] Aliases = [];
+    // Retired identities remain readable for old configuration and task history; they are never launchable.
+    public static readonly AgentDefinition[] Retired =
     [
         new("omp", "Omp", "omp"),
         new("codex", "Codex", "codex"),
@@ -48,23 +52,22 @@ public static class Agents
         new("opencode", "OpenCode", "opencode"),
         new("aider", "Aider", "aider"),
         new("kiro", "Kiro", "kiro-cli"),
-        new("copilot", "Copilot", "copilot")
+        new("copilot", "Copilot", "copilot"),
+        new("hermes", "Hermes", "hermes"),
+        new("qodercli", "Qoder", "qodercli"),
+        new("custom", "自定义", "")
     ];
-    public static readonly AgentDefinition[] Aliases = [new("qodercli", "Qoder", "qodercli"), new("custom", "自定义", "")];
-    // Retired identities remain readable for old configuration and task history; they are never launchable.
-    public static readonly AgentDefinition[] Retired = [new("hermes", "Hermes", "hermes")];
     public static bool IsCustomId(string? id) => !string.IsNullOrEmpty(id) && Regex.IsMatch(id, @"^user-[a-z0-9][a-z0-9-]{0,30}$", RegexOptions.CultureInvariant);
-    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
-        All.Any(agent => agent.Id == id) || Aliases.Any(agent => agent.Id == id) || (IsCustomId(id) && (customAgents is null || customAgents.Any(c => c.Id == id)));
-    public static bool IsKnown(string? id) => IsSupported(id) || Retired.Any(agent => agent.Id == id);
+    // ChipDeck is the only launchable agent. Custom templates and former third-party ids stay readable but unsupported.
+    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) => All.Any(agent => agent.Id == id);
+    public static bool IsKnown(string? id) => IsSupported(id) || IsCustomId(id) || Retired.Any(agent => agent.Id == id);
     public static AgentDefinition Get(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
         All.FirstOrDefault(agent => agent.Id == id)
         ?? Aliases.FirstOrDefault(agent => agent.Id == id)
         ?? customAgents?.FirstOrDefault(agent => agent.Id == id)?.ToDefinition()
         ?? Retired.FirstOrDefault(agent => agent.Id == id)
         ?? (IsCustomId(id) ? new AgentDefinition(id, id[5..], "") : throw new InvalidDataException("未知 Agent。"));
-    public static IReadOnlyList<AgentDefinition> Catalog(IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
-        customAgents is { Count: > 0 } ? [.. All, .. customAgents.Select(c => c.ToDefinition())] : All;
+    public static IReadOnlyList<AgentDefinition> Catalog(IReadOnlyList<CustomAgentTemplate>? customAgents = null) => All;
     public static string[] CommandCandidates(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null)
     {
         if (IsCustomId(id))
@@ -72,13 +75,9 @@ public static class Agents
             var custom = customAgents?.FirstOrDefault(a => a.Id == id)?.Executable;
             return string.IsNullOrWhiteSpace(custom) ? [] : [custom];
         }
-        return id switch
-        {
-            "qoder" or "qodercli" => ["qoder", "qodercli"],
-            "cursor" => ["cursor-agent"],
-            "kiro" => ["kiro-cli", "kiro"],
-            _ => Get(id).Command is { Length: > 0 } cmd ? [cmd] : []
-        };
+        // Retired identities never resolve a launch command, so install discovery cannot surface them again.
+        if (!IsSupported(id)) return [];
+        return Get(id).Command is { Length: > 0 } cmd ? [cmd] : [];
     }
     public static int RetiredCount(Draft draft) => draft?.Slots?.Count(slot => slot != null && !IsSupported(slot.AgentId)) ?? 0;
 }
@@ -86,16 +85,13 @@ public sealed class AgentProfile
 {
     [JsonRequired] public string Executable { get; set; } = "";
     [JsonRequired] public string[] Arguments { get; set; } = [];
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EncryptedEnvironment { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? ApiBindingName { get; set; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CodexProfileBinding? CodexBinding { get; set; }
-    public AgentProfile Copy() => new() { Executable = Executable, Arguments = [.. Arguments], EncryptedEnvironment = LaunchEnvironment.Copy(EncryptedEnvironment), ApiBindingName = ApiBindingName, CodexBinding = CodexBinding };
+    public AgentProfile Copy() => new() { Executable = Executable, Arguments = [.. Arguments] };
 }
 public sealed class Slot
 {
     [JsonRequired] public Guid Id { get; set; } = Guid.NewGuid();
     [JsonRequired] public bool Enabled { get; set; }
-    [JsonRequired] public string AgentId { get; set; } = "omp";
+    [JsonRequired] public string AgentId { get; set; } = "chipdeck";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? CustomName { get; set; }
     [JsonIgnore] public string DisplayName=>!string.IsNullOrWhiteSpace(CustomName)?CustomName:Agents.Get(AgentId).Name;
     [JsonRequired] public string Directory { get; set; } = "";
@@ -124,7 +120,7 @@ public sealed class Draft
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool IsPortableTemplate { get; set; }
     [JsonRequired] public string DirectoryMode { get; set; } = "isolated";
     [JsonRequired] public string Layout { get; set; } = "vertical";
-    [JsonRequired] public List<Slot> Slots { get; set; } = [new() { Enabled = true }, new() { AgentId = "codex" }, new() { AgentId = "claude" }, new()];
+    [JsonRequired] public List<Slot> Slots { get; set; } = [new() { Enabled = true }];
     public ResourceSettings Resource { get; set; } = new();
     public Draft Copy() => new() { SchemaVersion = SchemaVersion, Revision = Revision, Project = Project, IsPortableTemplate = IsPortableTemplate, DirectoryMode = DirectoryMode, Layout = Layout, Slots = Slots.Select(s => s.Copy()).ToList(), Resource = (Resource ?? new ResourceSettings()).Copy() };
     public void Validate()
@@ -156,8 +152,6 @@ public sealed class Draft
             if(slot.DirectoryModeOverride is not null and not ("shared" or "isolated"))throw new InvalidDataException("项目目录方式仅支持 shared 或 isolated。");
             if(slot.CustomName?.Contains('\0')==true)throw new InvalidDataException("Agent 名称不能包含 NUL。");
             foreach (var p in slot.Profiles.Values) if(p==null||p.Executable==null||p.Arguments==null||p.Arguments.Any(a=>a==null||a.Contains('\0')))throw new InvalidDataException("程序/参数缺失或含 NUL。");
-            foreach (var p in slot.Profiles.Values) LaunchEnvironment.Validate(p.EncryptedEnvironment);
-            foreach (var p in slot.Profiles.Values) LaunchEnvironment.ValidateCodexBinding(p.CodexBinding, p.Arguments);
         }
     }
 }
@@ -178,7 +172,6 @@ public sealed class Configuration
     public List<string> RecentProjects { get; set; } = [];
     public List<string> RecentAgents { get; set; } = [];
     public List<CustomAgentTemplate> CustomAgents { get; set; } = [];
-    public List<RemoteHost> RemoteHosts { get; set; } = [];  // 远程主机配置（VPS）
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NotifyOnSessionEvents { get; set; }
     [JsonIgnore] public bool NotifyOnSessionEventsEnabled => NotifyOnSessionEvents ?? true;
     public void Edit(Action<Draft> change)
@@ -203,14 +196,9 @@ public sealed class Configuration
 }
 public sealed record MemorySnapshot(ulong Total, ulong Available, ulong CommitLimit, ulong CommitAvailable, double CpuPercent, DateTimeOffset At);
 public sealed record Admission(bool Allowed, string Reason);
-public sealed record CommandSpec(string Executable, string[] Arguments, string Adapter)
-{
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<string, string>? EncryptedEnvironment { get; init; }
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CodexProfileBinding? CodexBinding { get; init; }
-}
-public sealed record CodexProfileBinding(string ProfileName, string ProfilePath, string Sha256);
+public sealed record CommandSpec(string Executable, string[] Arguments, string Adapter);
 public sealed record WorkspaceIdentity(string Path, string Key);
-public sealed record LaunchItem(Guid Id, Guid BatchId, int Position, string Name, string Cwd, WorkspaceIdentity Workspace, bool Shared, CommandSpec Command, ulong Budget, string Kind = "agent", [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? RetryOf = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? PlanningBytes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResourceMode = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? SourceSlotId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? AgentId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? PoolId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RemoteExecutionSpec? RemoteExecution = null);
+public sealed record LaunchItem(Guid Id, Guid BatchId, int Position, string Name, string Cwd, WorkspaceIdentity Workspace, bool Shared, CommandSpec Command, ulong Budget, string Kind = "agent", [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? RetryOf = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? PlanningBytes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResourceMode = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? SourceSlotId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? AgentId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? PoolId = null);
 public sealed class ControlEntry
 {
     public required LaunchItem Plan { get; set; }
@@ -251,6 +239,8 @@ public sealed record TaskClaimArchiveHead([property:JsonRequired] string Hash, [
 public sealed class Ledger : IJsonOnDeserialized
 {
     public int SchemaVersion { get; set; } = LedgerMigration.CurrentSchemaVersion;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Guid? DispatchFenceId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public LegacyRootEnrollment? HostEnrollment { get; set; }
     public string BootId { get; set; } = "";
     public List<ControlEntry> Entries { get; set; } = [];
     public List<PoolRecord> Pools { get; set; } = [];
@@ -284,13 +274,11 @@ public sealed class Ledger : IJsonOnDeserialized
     }
 }
 public sealed record Receipt(string Phase, int Pid, long ProcessTime, int? ExitCode, string Detail, DateTimeOffset At, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JobMemoryEvidence? JobMemory = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] JobMemoryEvidence? PoolMemory = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? HandshakeAt = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] long? HandshakeWaitMs = null);
-public sealed record Request(string Operation, Guid RequestId, LaunchItem[]? Items = null, Guid? Attempt = null, string? Epoch = null, string? Digest = null, string? StatusEpoch = null, string? StatusSignature = null, long? DraftRevision = null, string? PolicyHash = null, string? PlanDigest = null, IReadOnlyList<Guid>? EnabledSlotIds = null, ResourcePolicySnapshot? Policy = null, Guid? TaskEntryId = null, OperatorRelease? Release = null, OperatorReattach? Reattach = null);
-public sealed record Response(bool Ok, string Message, ControlEntry[]? Entries = null, MemorySnapshot? Memory = null, string? Epoch = null, string? AdmissionBlockedReason = null, bool More = false, bool Unchanged = false, string? Decision = null, string? StatusSignature = null, int? RootCpuRate = null, bool? ReconcileOffered = null, PoolRecord[]? Pools = null, BudgetItem[]? Budgets = null, string? AdmissionHardBlockedReason = null, bool AdmissionPressure = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ReattachProbePending = false);
+public sealed record Request(string Operation, Guid RequestId, LaunchItem[]? Items = null, Guid? Attempt = null, string? Epoch = null, string? Digest = null, string? StatusEpoch = null, string? StatusSignature = null, long? DraftRevision = null, string? PolicyHash = null, string? PlanDigest = null, IReadOnlyList<Guid>? EnabledSlotIds = null, ResourcePolicySnapshot? Policy = null, Guid? TaskEntryId = null, OperatorRelease? Release = null, OperatorReattach? Reattach = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LegacyRootEnrollment? Enrollment = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LegacySharedProjectJoin? SharedProjectJoin = null);
+public sealed record Response(bool Ok, string Message, ControlEntry[]? Entries = null, MemorySnapshot? Memory = null, string? Epoch = null, string? AdmissionBlockedReason = null, bool More = false, bool Unchanged = false, string? Decision = null, string? StatusSignature = null, int? RootCpuRate = null, bool? ReconcileOffered = null, PoolRecord[]? Pools = null, BudgetItem[]? Budgets = null, string? AdmissionHardBlockedReason = null, bool AdmissionPressure = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool ReattachProbePending = false, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LegacyAttemptSnapshot? HostAttempt = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] LegacyCutoverOffer? CutoverOffer = null);
 
 public sealed record ArchivedAttempt(int SchemaVersion,Guid AttemptId,string Digest,ControlEntry Entry);
 public sealed record AttemptStopIntent(Guid AttemptId,string Digest,DateTimeOffset At);
-public sealed record RemoteStopProtocol(Guid AttemptId,string Digest,int Version=1);
-public sealed record RemoteCompletionEvidence(Guid AttemptId,string Digest,DateTimeOffset At,int Version=1);
 
 // R28 操作员核对释放：Judgment 取值 Running（仍在）/ Gone（已不在）/ Unknown（无法判断）。
 // 结束本地 SSH 不能证明远程进程已退出；只有 Gone + 释放原因 + Confirmed（二次确认）才允许释放 Disconnected 远程条目。
@@ -300,16 +288,5 @@ public sealed record OperatorReleaseRecord(int SchemaVersion,Guid AttemptId,stri
 // R33 操作员确认重新挂接。与 OperatorRelease 分开：确认释放不得变成挂接，挂接也不得把尝试终态化。
 // Confirmed 为 false 时监视器拒绝且不探活。成功证据在 attempts/<id>/operator-reattach.json，账本保持非终态。
 public sealed record OperatorReattach(bool Confirmed);
-public sealed record OperatorReattachRecord(int SchemaVersion,Guid AttemptId,string Host,string RemoteDirectory,string SyncMode,string? SyncSession,string Probe,bool Confirmed,DateTimeOffset At,string Digest);
-
-// A1/B3 工作区同步证据（attempts/<id>/）：sync-session.json 在 Mutagen 会话创建后持久化会话名（名字含随机 GUID，
-// 无法从配置反推；App 重启后据此按名匹配 mutagen sync list）。sync-final.json 在远程会话终态时（flush 成功/失败后）
-// 写入；会话终止后徽章不再显示「未同步」，而是回退到该记录（synced→已同步，其余 fail-closed→同步有问题）。
-public sealed record SyncSessionRecord(int SchemaVersion,string Name,string LocalPath,string RemotePath,DateTimeOffset At);
-public sealed record SyncFinalRecord(int SchemaVersion,string State,string Detail,DateTimeOffset At)
-{
-    public const string Synced="synced";
-    public const string Problem="problem";
-}
 
 public sealed record PoolLimitNotice(Guid PoolId,int Pid,DateTimeOffset At);
