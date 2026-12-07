@@ -33,7 +33,7 @@ public sealed class TaskCard
     [JsonRequired] public long Revision { get; set; }
     [JsonRequired] public string Name { get; set; } = "";
     [JsonRequired] public string Project { get; set; } = "";
-    [JsonRequired] public string AgentId { get; set; } = "omp";
+    [JsonRequired] public string AgentId { get; set; } = "chipdeck";
     [JsonRequired] public AgentProfile Profile { get; set; } = new();
     public string Description { get; set; } = "";
     public string DeliveryMode { get; set; } = "manual";

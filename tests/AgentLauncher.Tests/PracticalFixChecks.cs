@@ -9,7 +9,7 @@ internal static class PracticalFixChecks
     public static void Run(Action<string,Action> test,string temp)
     {
         void Check(bool value,string why){if(!value)throw new Exception(why);}
-        TaskCard Card(TaskBook book)=>TaskBookOps.Create(book,"任务 \"中文\"",temp,"codex",new(){Executable=Environment.ProcessPath!},"修改第一行\n第二行；保留引号 \" 和反斜线 \\", ["验收完整"],"shared",null,0);
+        TaskCard Card(TaskBook book)=>TaskBookOps.Create(book,"任务 \"中文\"",temp,"chipdeck",new(){Executable=Environment.ProcessPath!},"修改第一行\n第二行；保留引号 \" 和反斜线 \\", ["验收完整"],"shared",null,0);
         test("UX12 exit outcome retains abnormal code and child-drain distinction",()=>
         {
             var entry=new ControlEntry{Plan=new(Guid.NewGuid(),Guid.NewGuid(),1,"test",temp,PhysicalDirectory.Workspace(temp),false,new("fixture.exe",[],"exe"),ResourcePolicy.AgentBudget),State="Settled",ExitCode=-1073740791,Detail="资源分配被拒绝"};
@@ -36,10 +36,9 @@ internal static class PracticalFixChecks
                 Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",output);
                 var task=Card(new());Check(TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult().Arguments.Length==0,"manual mode sent prompt");
                 task.DeliveryMode="automatic";var profile=TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();
-                Check(profile.Arguments.SequenceEqual(new[]{"exec","--",TaskDelivery.Prompt(task)}),"wrong execution mode");
+                Check(profile.Arguments.SequenceEqual(new[]{"--print","--",TaskDelivery.Prompt(task)}),"wrong execution mode");
                 var result=AgentProbe.RunAsync(Commands.Resolve(task.AgentId,profile),temp,TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
                 Check(result.ExitCode==0&&JsonSerializer.Deserialize<string[]>(File.ReadAllText(output))!.SequenceEqual(profile.Arguments),"prompt changed across process boundary");
-                task.AgentId="claude";profile=TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();Check(profile.Arguments[0]=="--print","print mode missing");
                 task.Profile.Arguments=["--continue"];try{TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();throw new Exception("resume accepted initial prompt");}catch(IOException){}
             }
             finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",before);}
@@ -59,7 +58,7 @@ internal static class PracticalFixChecks
             var id=Guid.NewGuid();File.WriteAllText(Path.Combine(root,"good.jsonl"),JsonSerializer.Serialize(new{type="session_meta",payload=new{id=id.ToString(),cwd=temp}})+"\n{\"secret\":\"conversation\"}");
             File.WriteAllText(Path.Combine(root,"other.jsonl"),JsonSerializer.Serialize(new{type="session_meta",payload=new{id=Guid.NewGuid().ToString(),cwd=other}}));
             File.WriteAllText(Path.Combine(root,"broken.jsonl"),"{partial");
-            var result=SessionDiscovery.Find("codex",temp,root);Check(result.Sessions.Count==1&&result.Sessions[0].Reference==id.ToString(),"wrong workspace session exposed");
+            var result=SessionDiscovery.Find("chipdeck",temp,root);Check(result.Sessions.Count==1&&result.Sessions[0].Reference==id.ToString(),"wrong workspace session exposed");
             Check(!JsonSerializer.Serialize(result).Contains("conversation"),"conversation leaked");
             Check(SessionDiscovery.Find("qoder",temp,root).Sessions.Count==0,"retired Qoder session discovery remained available");
         });
@@ -69,10 +68,10 @@ internal static class PracticalFixChecks
             foreach(var (name,content) in new[]{("array","[]"),("null","null"),("type","{\"type\":3}"),("payload","{\"type\":\"session_meta\",\"payload\":[]}")})
                 File.WriteAllText(Path.Combine(root,name+".jsonl"),content);
             File.WriteAllText(Path.Combine(root,"valid.jsonl"),JsonSerializer.Serialize(new{type="session_meta",payload=new{id=id.ToString(),cwd=temp}}));
-            Check(SessionDiscovery.Find("codex",temp,root).Sessions.Single().Reference==id.ToString(),"malformed Codex metadata aborted discovery");
+            Check(SessionDiscovery.Find("chipdeck",temp,root).Sessions.Single().Reference==id.ToString(),"malformed session metadata aborted discovery");
             Check(SessionDiscovery.Find("qoder",temp,root).Sessions.Count==0,"retired Qoder metadata was discovered");
             File.WriteAllText(Path.Combine(root,"valid.jsonl"),JsonSerializer.Serialize(new{cwd=temp,sessionId=id.ToString()}));
-            Check(SessionDiscovery.Find("claude",temp,root).Sessions.Single().Reference==id.ToString(),"malformed Claude metadata aborted discovery");
+            Check(SessionDiscovery.Find("chipdeck",temp,root).Sessions.Single().Reference==id.ToString(),"flat session metadata aborted discovery");
         });
         test("UX12 cleanup inventory handles rename and quoted unusual names",()=>
         {
@@ -92,14 +91,6 @@ internal static class PracticalFixChecks
             try{AgentProbe.RunAsync(new(Environment.ProcessPath!,["--hold","8000"],"exe"),temp,TimeSpan.FromSeconds(8),ct:cancel.Token).GetAwaiter().GetResult();throw new Exception("cancel ignored");}
             catch(OperationCanceledException){}
             Check(clock.Elapsed<TimeSpan.FromSeconds(3),"probe kept editing busy after close");
-        });
-        test("UX12 Claude native npm shim resolves exact argv and refuses added shell commands",()=>
-        {
-            var root=Path.Combine(temp,"claude-native");var native=Path.Combine(root,"node_modules","@anthropic-ai","claude-code","bin","claude.exe");Directory.CreateDirectory(Path.GetDirectoryName(native)!);File.WriteAllText(native,"fixture");
-            var shim=Path.Combine(root,"claude.cmd");var template="@ECHO off\nGOTO start\n:find_dp0\nSET dp0=%~dp0\nEXIT /b\n:start\nSETLOCAL\nCALL :find_dp0\n\"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe\"   %*";File.WriteAllText(shim,template);
-            var args=new[]{"--print","--","中文 \" arg"};var command=Commands.Resolve("claude",new(){Executable=shim,Arguments=args});
-            Check(command.Executable==native&&command.Adapter=="exe"&&command.Arguments.SequenceEqual(args),"native shim argv differs");
-            File.AppendAllText(shim,"\necho unsafe");try{Commands.Resolve("claude",new(){Executable=shim});throw new Exception("extra shell semantics ignored");}catch(IOException){}
         });
     }
 }

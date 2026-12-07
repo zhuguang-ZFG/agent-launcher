@@ -124,8 +124,8 @@ internal static class UnlimitedResourceChecks
             var text = ExitDiagnostics.MemoryText(memory);
             Assert(text.Contains("3072 MiB") && text.Contains("未设置内存上限") && !text.Contains("接近")
                 && !text.Contains("上限 0") && !ExitDiagnostics.NearLimit(memory), "unlimited peak was presented as a cap breach");
-            var draft = new Draft { Slots = [new() { AgentId = "omp", Enabled = true }] };
-            Assert(!LongTaskResources.Suggested(draft), "unlimited Omp was offered a limited profile");
+            var draft = new Draft { Slots = [new() { AgentId = "chipdeck", Enabled = true }] };
+            Assert(!LongTaskResources.Suggested(draft), "unlimited ChipDeck was offered a limited profile");
             var next = LongTaskResources.Create(draft.Resource);
             Assert(next.Mode == ResourcePolicy.UnlimitedMode && !ReferenceEquals(next, draft.Resource), "long-task helper restored a memory limit");
             Assert(ResourcePolicy.SnapshotFor(next, 0, 0).JobMemoryLimit == 0, "long-task helper changed effective cap");
@@ -147,7 +147,7 @@ internal static class UnlimitedResourceChecks
     private static MemorySnapshot Sample(ulong physical, ulong commit) =>
         new(16 * ResourcePolicy.GiB, physical, 32 * ResourcePolicy.GiB, commit, 10, DateTimeOffset.UtcNow);
     private static LaunchItem Plan() => new(Guid.NewGuid(), Guid.NewGuid(), 1, "local", @"C:\project", new(@"C:\project", "local"),
-        true, new("agent.exe", [], "exe"), 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, AgentId: "omp");
+        true, new("agent.exe", [], "exe"), 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, AgentId: "chipdeck");
     private static void Reject(Action action)
     {
         try { action(); }

@@ -10,7 +10,7 @@ internal static class LiveStartupChecks
     public static async Task<int> RunAsync(string agent)
     {
         var isolated = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT");
-        if (agent != "omp" || isolated is null || !Path.IsPathFullyQualified(isolated)
+        if (agent != "chipdeck" || isolated is null || !Path.IsPathFullyQualified(isolated)
             || !Path.GetFileName(isolated).StartsWith("AgentLauncher-tests-live-startup-", StringComparison.Ordinal)
             || !string.Equals(Path.GetFullPath(isolated), Store.Root, StringComparison.OrdinalIgnoreCase)
             || Directory.Exists(Store.Root)) throw new IOException("Requires a fresh isolated integration build/root.");

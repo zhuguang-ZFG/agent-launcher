@@ -21,7 +21,7 @@ internal static class TaskStopChecks
         {
             var id=Guid.NewGuid();var item=new LaunchItem(id,Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),true,
                 new(Environment.ProcessPath!,argv??["--pane-ready",Store.FilePath(id.ToString("N")+".ready"),Store.FilePath(id.ToString("N")+".release")],"exe"),
-                kind=="git"?ResourcePolicy.GitBudget:ResourcePolicy.AgentBudget,kind,AgentId:kind=="agent"?"codex":null);
+                kind=="git"?ResourcePolicy.GitBudget:ResourcePolicy.AgentBudget,kind,AgentId:kind=="agent"?"chipdeck":null);
             plans.Add(item);return item;
         }
         async Task Reserve(params LaunchItem[] items)
@@ -62,7 +62,7 @@ internal static class TaskStopChecks
             await Test("R42 local stop capability leaves retained remote stop intent untouched",async()=>
             {
                 var remote=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"retained-remote",cwd,PhysicalDirectory.Workspace(cwd),true,
-                    new("codex",[],"remote"),0,AgentId:"codex");
+                    new("codex",[],"remote"),0,AgentId:"chipdeck");
                 var retained=new ControlEntry{Plan=remote,Digest=Store.Digest(remote),State="Disconnected",StopRequestedAt=DateTimeOffset.UtcNow.AddMinutes(-1),Detail="retained remote stop outcome is unknown"};
                 var expected=JsonSerializer.Serialize(retained,Store.Json);
                 Store.Save(Store.FilePath("control.json"),new Ledger{BootId=Store.BootId(),Entries=[retained]});

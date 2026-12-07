@@ -14,6 +14,6 @@ public static class ToolRecovery
 
     // This offers a verification prompt only; callers must not infer a stopped tool or replay it.
     public static bool CanOffer(ControlEntry entry) => entry.State == "Started"
-        && entry.Plan.AgentId == "omp" && (entry.Detail.Contains(CheckFailedMarker, StringComparison.Ordinal)
+        && entry.Plan.AgentId == "chipdeck" && (entry.Detail.Contains(CheckFailedMarker, StringComparison.Ordinal)
             || entry.Detail.Contains(BlockedMarker, StringComparison.Ordinal));
 }

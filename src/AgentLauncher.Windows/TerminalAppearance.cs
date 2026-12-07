@@ -62,8 +62,7 @@ public static class TerminalAppearance
         }
         return id switch
         {
-            "codex"=>"#E5C07B","claude"=>"#C678DD","omp"=>"#D19A66","agy"=>"#56B6C2",
-            "cursor"=>"#61AFEF","kimi"=>"#98C379","qoder" or "qodercli"=>"#E06C75",_=>"#ABB2BF"
+            "chipdeck"=>"#61AFEF",_=>"#ABB2BF"
         };
     }
 

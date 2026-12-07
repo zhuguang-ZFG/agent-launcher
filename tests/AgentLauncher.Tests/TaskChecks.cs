@@ -13,7 +13,7 @@ internal static class TaskChecks
             var book = new TaskBook();
             var settings = new ResourceSettings { Mode = "conservative", CpuRate = 2500,
                 Pool = ResourcePolicy.PoolShared, PoolMemoryLimit = 4 * ResourcePolicy.GiB };
-            var task = TaskBookOps.Create(book, "legacy", temp, "omp", new(), "", [], "shared", settings, 0);
+            var task = TaskBookOps.Create(book, "legacy", temp, "chipdeck", new(), "", [], "shared", settings, 0);
             var before = JsonSerializer.Serialize(task);
             var frozen = new QueueEntry { Resource = settings.Copy() };
             var frozenBefore = JsonSerializer.Serialize(frozen);
@@ -28,7 +28,7 @@ internal static class TaskChecks
         {
             var path = Path.Combine(temp, "lost-tasks.json");
             var store = new TaskStore(path);
-            var created = store.Update(0, book => TaskBookOps.Create(book, "保留任务", temp, "codex", new AgentProfile(), "", [], "shared", null, 0));
+            var created = store.Update(0, book => TaskBookOps.Create(book, "保留任务", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0));
             store.Update(created.Revision, _ => { });
             var backup = File.ReadAllBytes(path + ".bak");
             File.Delete(path);
@@ -64,7 +64,7 @@ internal static class TaskChecks
         test("ACC-B02 task edits bump revisions and only launch-relevant edits drop the queue entry", () =>
         {
             var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "修复登录", temp, "omp", new AgentProfile(), "说明", ["测试通过", "  "], "isolated", null, 3);
+            var task = TaskBookOps.Create(book, "修复登录", temp, "chipdeck", new AgentProfile(), "说明", ["测试通过", "  "], "isolated", null, 3);
             Assert(task.Acceptance.Count == 1 && task.Revision == 1, "task creation accepted blank acceptance or wrong revision");
             var entry = TaskBookOps.Enqueue(book, task.Id, new CommandSpec("C:\\tools\\omp.exe", ["--continue"], "exe"), new string('A', 64));
             Assert(book.Queue.Count == 1 && entry.Sequence == 1 && book.NextSequence == 1 && entry.TaskRevision == 1, "enqueue lost sequence or revision");
@@ -81,7 +81,7 @@ internal static class TaskChecks
         test("ACC-B03 runs respect the concurrency limit and resume needs a settled matching session", () =>
         {
             var book = new TaskBook { MaxRunning = 1 };
-            var task = TaskBookOps.Create(book, "续接", temp, "omp", new AgentProfile(), "", [], "isolated", null, 0);
+            var task = TaskBookOps.Create(book, "续接", temp, "chipdeck", new AgentProfile(), "", [], "isolated", null, 0);
             var entry = TaskBookOps.Enqueue(book, task.Id, new CommandSpec("C:\\tools\\omp.exe", [], "exe"), new string('B', 64));
             var workspace = "volume:abc";
             var run = TaskBookOps.StartRun(book, entry, Guid.NewGuid(), Guid.NewGuid(), workspace);
@@ -107,7 +107,7 @@ internal static class TaskChecks
         test("ACC-B09 resume dispatch rejects a session acquired after enqueue without consuming intent", () =>
         {
             var book = new TaskBook { MaxRunning = 2 };
-            var task = TaskBookOps.Create(book, "续接门禁", temp, "omp", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "续接门禁", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var command = new CommandSpec("C:\\tools\\omp.exe", [], "exe");
             var fingerprint = new string('D', 64);
             var original = TaskBookOps.StartRun(book, TaskBookOps.Enqueue(book, task.Id, command, fingerprint), Guid.NewGuid(), Guid.NewGuid(), "workspace");
@@ -125,7 +125,7 @@ internal static class TaskChecks
             foreach (var changed in new[] { "session", "workspace", "program", "parent-task", "parent-state" })
             {
                 var book = new TaskBook();
-                var task = TaskBookOps.Create(book, "续接边界", temp, "omp", new AgentProfile(), "", [], "shared", null, 0);
+                var task = TaskBookOps.Create(book, "续接边界", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
                 var command = new CommandSpec("C:\\tools\\omp.exe", [], "exe");
                 var fingerprint = new string('E', 64);
                 var original = TaskBookOps.StartRun(book, TaskBookOps.Enqueue(book, task.Id, command, fingerprint), Guid.NewGuid(), Guid.NewGuid(), "workspace");
@@ -145,7 +145,7 @@ internal static class TaskChecks
         test("ACC-B09 session registration records a settled matching attempt and rejects invalid input unchanged", () =>
         {
             var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "登记会话", temp, "omp", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "登记会话", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var command = new CommandSpec("C:\\tools\\omp.exe", [], "exe");
             var fingerprint = new string('G', 64);
             var entry = TaskBookOps.Enqueue(book, task.Id, command, fingerprint);
@@ -177,7 +177,7 @@ internal static class TaskChecks
         test("ACC-B09 session registration and resume dispatch refuse a reference held by a live attempt", () =>
         {
             var book = new TaskBook { MaxRunning = 3 };
-            var task = TaskBookOps.Create(book, "会话占用", temp, "omp", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "会话占用", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var command = new CommandSpec("C:\\tools\\omp.exe", [], "exe");
             var fingerprint = new string('I', 64);
             var original = TaskBookOps.StartRun(book, TaskBookOps.Enqueue(book, task.Id, command, fingerprint), Guid.NewGuid(), Guid.NewGuid(), "workspace");
@@ -200,7 +200,7 @@ internal static class TaskChecks
         test("ACC-B09 dispatch rejects a stale queue snapshot or mismatched resume identity without changing history", () =>
         {
             var book = new TaskBook { MaxRunning = 2 };
-            var task = TaskBookOps.Create(book, "派发快照", temp, "omp", new AgentProfile(), "", [], "shared", null, 0);
+            var task = TaskBookOps.Create(book, "派发快照", temp, "chipdeck", new AgentProfile(), "", [], "shared", null, 0);
             var command = new CommandSpec("C:\\tools\\omp.exe", [], "exe");
             var fingerprint = new string('J', 64);
             var original = TaskBookOps.StartRun(book, TaskBookOps.Enqueue(book, task.Id, command, fingerprint), Guid.NewGuid(), Guid.NewGuid(), "workspace");
@@ -232,7 +232,7 @@ internal static class TaskChecks
             var store = new TaskStore(path);
             var empty = store.Load();
             Assert(empty.Revision == 0 && empty.Tasks.Count == 0, "missing task book did not load as empty");
-            var created = store.Update(0, book => TaskBookOps.Create(book, "任务一", temp, "omp", new AgentProfile(), "", [], "isolated", null, 0));
+            var created = store.Update(0, book => TaskBookOps.Create(book, "任务一", temp, "chipdeck", new AgentProfile(), "", [], "isolated", null, 0));
             Assert(created.Revision == 1 && store.Load().Tasks.Count == 1, "first write was not persisted with a new revision");
             AssertThrows(() => store.Update(0, _ => { }), "stale revision overwrote the task book");
             var corrupt = "{\"SchemaVersion\":1,\"Revision\":9,\"Tasks\":\"bad\"}";
@@ -252,7 +252,7 @@ internal static class TaskChecks
         test("retired quick launch provenance still validates and round-trips in retained books", () =>
         {
             var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "旧快速任务", temp, "omp", new AgentProfile(), "", Array.Empty<string>(), "shared", null, 0);
+            var task = TaskBookOps.Create(book, "旧快速任务", temp, "chipdeck", new AgentProfile(), "", Array.Empty<string>(), "shared", null, 0);
             task.QuickLaunch = new QuickLaunchSource(new string('a', 64), task.Id, 1, "volume:x", temp, false);
             var entry = TaskBookOps.Enqueue(book, task.Id, new CommandSpec(Path.Combine(temp, "omp.exe"), Array.Empty<string>(), "exe"), new string('Q', 64));
             Assert(entry.QuickLaunch == task.QuickLaunch, "enqueue dropped retained provenance");
@@ -264,7 +264,7 @@ internal static class TaskChecks
             invalid.QuickLaunch = new QuickLaunchSource("short", Guid.NewGuid(), 1, "volume:x", temp, false);
             AssertThrows(invalid.Validate, "task validation accepted an invalid quick launch key");
             var badBook = new TaskBook();
-            var badTask = TaskBookOps.Create(badBook, "坏快速任务", temp, "omp", new AgentProfile(), "", Array.Empty<string>(), "shared", null, 0);
+            var badTask = TaskBookOps.Create(badBook, "坏快速任务", temp, "chipdeck", new AgentProfile(), "", Array.Empty<string>(), "shared", null, 0);
             badTask.QuickLaunch = new QuickLaunchSource(new string('0', 63), badTask.Id, 1, "volume:x", temp, false);
             AssertThrows(badBook.Validate, "book validation accepted invalid task metadata");
         });

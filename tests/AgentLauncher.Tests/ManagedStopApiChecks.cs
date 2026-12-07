@@ -166,7 +166,7 @@ internal static class ManagedStopApiChecks
         {
             const string lostReason="任务停止未确认：该尝试的资源组句柄丢失，无法证明后代已退出；停止仍待核对。";
             var secondPlan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"live-draining",Store.Root,new(Store.Root,"live-draining"),true,
-                new("unused-live-draining.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+                new("unused-live-draining.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
             var second=new ControlEntry{Plan=secondPlan,Digest=Store.Digest(secondPlan),State="Started",Detail="live draining"};
             var secondPolls=0;
             await using var monitor=new MonitorFixture{ExtraEntries=[second]};
@@ -241,7 +241,7 @@ internal static class ManagedStopApiChecks
             // Keep the same listening instance across requests; a peer never needs to launch a real monitor.
             pipe=new(Store.Pipe,PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly);
             var plan=new LaunchItem(Id,Guid.NewGuid(),1,"stop-api-fixture",Store.Root,new(Store.Root,"stop-api-fixture"),true,
-                new("unused-stop-api-fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+                new("unused-stop-api-fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
             Digest=Store.Digest(plan);
             SaveEntry(new(){Plan=plan,Digest=Digest,State="Disconnected",Detail="fixture has no evidence of process exit"});
             serving=ServeAsync();

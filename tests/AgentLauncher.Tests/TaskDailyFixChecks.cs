@@ -10,7 +10,7 @@ internal static class TaskDailyFixChecks
         TaskStoreBoundsChecks.Run(test, temp);
         var command = new CommandSpec(Path.Combine(Environment.SystemDirectory, "cmd.exe"), [], "exe");
         var fingerprint = new string('A', 64);
-        TaskCard Create(TaskBook book) => TaskBookOps.Create(book, "日常任务", temp, "codex", new AgentProfile { Executable = command.Executable }, "", [], "isolated", null, 0);
+        TaskCard Create(TaskBook book) => TaskBookOps.Create(book, "日常任务", temp, "chipdeck", new AgentProfile { Executable = command.Executable }, "", [], "isolated", null, 0);
         test("UX11 ordinary isolated tasks request a worktree while prepared and shared tasks reuse their directory", () =>
         {
             var book = new TaskBook(); var task = Create(book); var entry = TaskBookOps.Enqueue(book, task.Id, command, fingerprint);
@@ -43,9 +43,9 @@ internal static class TaskDailyFixChecks
         });
         test("UX17 quick task attempts retain original slot provenance after edits and copies", () =>
         {
-            var slot = new Slot { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new AgentProfile { Executable = command.Executable } } };
+            var slot = new Slot { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new AgentProfile { Executable = command.Executable } } };
             var book = new TaskBook();
-            var task = TaskBookOps.Create(book, "快速任务", temp, "codex", new AgentProfile { Executable = command.Executable }, "", Array.Empty<string>(), "shared", null, 0);
+            var task = TaskBookOps.Create(book, "快速任务", temp, "chipdeck", new AgentProfile { Executable = command.Executable }, "", Array.Empty<string>(), "shared", null, 0);
             task.QuickLaunch = new QuickLaunchSource(new string('a', 64), slot.Id, 1, "workspace", temp, false);
             TaskBookOps.Enqueue(book, task.Id, command, fingerprint);
             var run = TaskBookOps.StartRun(book, book.Queue.Single(), Guid.NewGuid(), Guid.NewGuid(), "workspace", workspacePath: temp);

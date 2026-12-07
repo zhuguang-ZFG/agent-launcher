@@ -33,9 +33,7 @@ public static class TaskUsability
 
     public static string SessionGuide(string agentId) => agentId switch
     {
-        "codex" => "1. 回到本次任务原来的 Codex 终端，查看退出时给出的 codex resume 提示，复制其中完整的会话 ID。\n2. 若未保留提示，先在 Codex 自身的会话历史中核对项目和对话，再取得该会话的 ID。\n3. 仅粘贴会话 ID，不粘贴 codex resume、引号或整条命令。任务编号不是会话 ID。",
-        "omp" => "1. 在本次任务原来的 Omp 会话信息或保存记录中找到对应会话文件。\n2. 核对项目目录和对话内容，复制完整会话文件路径（也支持会话 ID 前缀，建议使用完整路径避免重名）。\n3. 仅粘贴路径或 ID，不粘贴 omp --resume 或整条命令。任务编号不是会话 ID。",
-        "claude" => "1. 回到本次任务原来的 Claude Code 终端：输入 /resume 查看会话列表，或在退出提示中找到会话 ID。\n2. 仅粘贴会话 ID，不粘贴 claude resume、引号或整条命令。任务编号不是会话 ID。",
+        "chipdeck" => "1. 回到本次任务原来的 ChipDeck 终端，查看退出时给出的会话标识或会话文件。\n2. 核对项目目录和对话内容，复制完整会话标识；如果产品提示的是会话文件路径，请复制完整路径。\n3. 仅粘贴会话标识或路径，不粘贴整条启动命令。任务编号不是会话 ID。",
         _ => "请从原 Agent 的会话信息或保存记录中取得会话标识，核对项目和对话后再填写。不要填写任务编号，也不要粘贴整条启动命令。"
     };
 }

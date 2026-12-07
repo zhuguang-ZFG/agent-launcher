@@ -73,11 +73,11 @@ internal static class UnlimitedMemoryChecks
         {
             var id = Guid.NewGuid();
             var arguments = new[] { "--unlimited-memory-fixture", Store.FilePath(id.ToString("N") + ".json"), mebibytes.ToString(System.Globalization.CultureInfo.InvariantCulture), "--config", "task.maxConcurrency=7", "中文 & spaces" };
-            var command = Commands.Resolve("omp", new() { Executable = Environment.ProcessPath!, Arguments = arguments });
+            var command = Commands.Resolve("chipdeck", new() { Executable = Environment.ProcessPath!, Arguments = arguments });
             var item = new LaunchItem(id, Guid.NewGuid(), 1, name, cwd, PhysicalDirectory.Workspace(cwd), true, command,
                 mode == ResourcePolicy.UnlimitedMode ? 0 : ResourcePolicy.DefaultJobMemoryLimit,
                 PlanningBytes: mode == ResourcePolicy.UnlimitedMode ? 0 : ResourcePolicy.DefaultPlanningBytes,
-                ResourceMode: mode, AgentId: "omp");
+                ResourceMode: mode, AgentId: "chipdeck");
             plans.Add(item);
             return item;
         }
@@ -122,7 +122,7 @@ internal static class UnlimitedMemoryChecks
             await Test("R43 Omp resolution preserves user arguments without memory guard or tool concurrency injection", () =>
             {
                 string[] arguments = ["--config", "task.maxConcurrency=7", "--resume", "session path", "--", "literal --extension"];
-                var command = Commands.Resolve("omp", new() { Executable = Environment.ProcessPath!, Arguments = arguments });
+                var command = Commands.Resolve("chipdeck", new() { Executable = Environment.ProcessPath!, Arguments = arguments });
                 Assert(command.Arguments.SequenceEqual(arguments), "Omp command changed user arguments or inserted options");
                 Assert(!OmpMemoryGuard.IsAttached(command), "Omp command still auto-loads the guard that overrides tool concurrency");
                 return Task.CompletedTask;
@@ -141,8 +141,8 @@ internal static class UnlimitedMemoryChecks
                 };
                 old.Draft.Slots = [new()
                 {
-                    Enabled = true, AgentId = "omp", Directory = cwd,
-                    Profiles = new() { ["omp"] = new() { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } }
+                    Enabled = true, AgentId = "chipdeck", Directory = cwd,
+                    Profiles = new() { ["chipdeck"] = new() { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } }
                 }];
                 var migrated = ConfigurationCompatibility.Accept(old);
                 Assert(migrated.Draft.Resource is { Mode: ResourcePolicy.UnlimitedMode, Pool: ResourcePolicy.PoolShared, CpuRate: 2500 },

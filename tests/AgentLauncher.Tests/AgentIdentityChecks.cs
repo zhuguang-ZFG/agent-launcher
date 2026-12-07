@@ -15,7 +15,7 @@ internal static class AgentIdentityChecks
             var node=Commands.FindExe("node.exe")??throw new IOException("Node required for explicit-entry regression");
             var script=Path.Combine(root,"explicit-entry.cjs");
             File.WriteAllText(script,"const a=process.argv.slice(2);if(a.includes('--version'))console.log('98.76.54');else if(a.includes('--help'))console.log('Usage: fixture [PROMPT] [SESSION_ID]\\n --print  Non-interactive mode\\n --resume <id>');else process.exit(7);");
-            foreach(var agent in new[]{"codex","claude","omp"})
+            foreach(var agent in new[]{"chipdeck"})
             {
                 var profile=new AgentProfile{Executable=node,Arguments=[script,"--model","model name"]};
                 var resolved=Commands.Resolve(agent,profile);
@@ -26,7 +26,7 @@ internal static class AgentIdentityChecks
                 var task=new TaskCard{AgentId=agent,Profile=profile,Project=root,Name="entry fixture",Description="test prompt",DeliveryMode="automatic"};
                 var delivery=TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();
                 Assert(delivery.Arguments[0]==script,"automatic mode displaced the Node entry");
-                Assert(agent!="codex"||delivery.Arguments[1]=="exec","Codex command is before the Node entry");
+                Assert(delivery.Arguments[^2]=="--"&&delivery.Arguments[^1]==TaskDelivery.Prompt(task),"delivery lost the generic prompt separator");
                 var before=AgentProbe.Fingerprint(resolved);
                 File.AppendAllText(script,"\n// upgrade "+agent);
                 Assert(AgentProbe.Fingerprint(Commands.Resolve(agent,profile))!=before,"explicit entry upgrade retained identity");

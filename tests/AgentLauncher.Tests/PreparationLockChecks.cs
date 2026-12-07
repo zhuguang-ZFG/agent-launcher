@@ -43,7 +43,7 @@ internal static class PreparationLockChecks
             {
                 Project = workspace.Path,
                 DirectoryMode = "shared",
-                Slots = [new Slot { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new AgentProfile { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } } }]
+                Slots = [new Slot { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new AgentProfile { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } } }]
             };
             var firstDraft = DraftFor(first);
             var secondDraft = DraftFor(second);
@@ -190,7 +190,7 @@ internal static class PreparationLockChecks
                     DirectoryMode = "isolated",
                     Revision = current.Draft.Revision - 1,
                     Resource = new ResourceSettings { Mode = "practical", CpuRate = ResourcePolicy.DefaultCpuRate },
-                    Slots = [new Slot { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new AgentProfile { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } } }]
+                    Slots = [new Slot { Enabled = true, AgentId = "chipdeck", Profiles = new() { ["chipdeck"] = new AgentProfile { Executable = Environment.ProcessPath!, Arguments = ["--hold", "1"] } } }]
                 };
                 var plans = await new WorkspacePreparer(destination, _ => (100 * ResourcePolicy.GiB, 80 * ResourcePolicy.GiB)).PrepareAsync(draft, _ => { }, _ => Task.FromResult(false), default, forceIsolated: true);
                 Assert(plans.Single().ResourceMode == "practical" && plans.Single().Budget == ResourcePolicy.DefaultJobMemoryLimit,
