@@ -25,6 +25,7 @@ const suites = new Map([
         'tests/platform/desktop/bridge-isolation.test.ts',
         'tests/platform/desktop/untrusted-content.test.ts',
         'tests/platform/desktop/selection-identity.test.ts',
+        'tests/platform/desktop/draft-persistence.test.ts',
         'tests/platform/desktop/panel-compatibility.test.ts',
         'tests/platform/desktop/action-availability.test.ts',
     ]],
@@ -191,6 +192,7 @@ try {
             ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
             ['tests/platform/desktop/untrusted-content.test.ts', 'desktop-untrusted-content.tap'],
             ['tests/platform/desktop/selection-identity.test.ts', 'desktop-selection-identity.tap'],
+            ['tests/platform/desktop/draft-persistence.test.ts', 'desktop-draft-persistence.tap'],
             ['tests/platform/desktop/panel-compatibility.test.ts', 'desktop-panel-compatibility.tap'],
             ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
         ]) {
