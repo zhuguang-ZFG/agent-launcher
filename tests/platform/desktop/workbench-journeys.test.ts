@@ -202,3 +202,148 @@ test("F12.6a timeline projection aligns only valid segments and lists the rest",
     assert.deepEqual(projection.invalid, ["c", "e"]);
     assert.deepEqual(projection.missing, ["d"]);
 });
+
+import { COMMANDS } from "../../../apps/cli/src/registry.mjs";
+import {
+    WorkbenchLayout,
+    type MigratedEntry,
+    type OpsPorts,
+    type RegistryCommandRef,
+} from "../../../apps/desktop/src/features/workbench/workbench-layout.ts";
+
+const registry = COMMANDS as unknown as readonly RegistryCommandRef[];
+
+const entries: readonly MigratedEntry[] = [
+    { oldEntry: "旧格式工具箱", landing: "editor", commandId: "project.files" },
+    { oldEntry: "旧环境检查", landing: "profiling", commandId: "environment.inspect" },
+    { oldEntry: "旧端口诊断", landing: "connection", commandId: "host.network" },
+    { oldEntry: "旧构建缓存清理", landing: "build", commandId: "embedded.clean" },
+];
+
+function opsSpies(): { counts: Record<string, number>; ports: OpsPorts; allow: () => void } {
+    const counts: Record<string, number> = {};
+    let strict = true;
+    const port = (name: string) => () => {
+        counts[name] = (counts[name] ?? 0) + 1;
+        if (strict) throw new Error(`optional action must never run silently: ${name}`);
+    };
+    return {
+        counts,
+        allow: () => { strict = false; },
+        ports: {
+            formatDocument: port("formatDocument"), checkEnvironment: port("checkEnvironment"),
+            diagnosePorts: port("diagnosePorts"), cleanBuildCache: port("cleanBuildCache"),
+        },
+    };
+}
+
+function shell(density: "wide" | "narrow", extras: { entries?: readonly MigratedEntry[]; waveformService?: { available: boolean } } = {}) {
+    const { counts, ports, allow } = opsSpies();
+    const layout = new WorkbenchLayout({
+        density, entries: extras.entries ?? entries, commands: registry, ports,
+        waveformService: extras.waveformService,
+    });
+    return { counts, layout, allow };
+}
+
+test("F12.4a-i wide and narrow shells keep all five regions reachable and evidence docked", () => {
+    const wide = shell("wide").layout;
+    assert.deepEqual(wide.regions(), [
+        { region: "projects", reach: "docked" }, { region: "center", reach: "docked" },
+        { region: "agent", reach: "docked" }, { region: "evidence", reach: "docked" },
+    ]);
+    const narrow = shell("narrow").layout;
+    const regions = narrow.regions();
+    assert.equal(regions.length, 4);
+    assert.deepEqual(regions.find((entry) => entry.region === "agent"), { region: "agent", reach: "overlay" });
+    assert.deepEqual(regions.find((entry) => entry.region === "evidence"), { region: "evidence", reach: "docked" });
+    assert.equal(narrow.snapshot.agent, "overlay");
+    assert.deepEqual(narrow.keyboardOrder(), ["projects", "center", "agent", "evidence"]);
+});
+
+test("F12.4a-i page theme and target switches preserve draft focus and layout", () => {
+    const { layout } = shell("narrow");
+    layout.setDraft("宽度切换前的草稿");
+    layout.focusRegion("center");
+    layout.selectTarget("target-a");
+    layout.switchPage("diagnostics");
+    layout.switchTheme("dark");
+    layout.selectTarget("target-b");
+    const after = layout.snapshot;
+    assert.equal(after.draft, "宽度切换前的草稿");
+    assert.equal(after.focus, "center");
+    assert.equal(after.density, "narrow");
+    assert.equal(after.agent, "overlay");
+    assert.equal(after.theme, "dark");
+    assert.equal(after.page, "diagnostics");
+    assert.equal(after.target, "target-b");
+});
+
+test("F12.4a-i opening original evidence returns to the exact prior workbench state", () => {
+    const { layout } = shell("wide");
+    layout.setDraft("证据前的草稿");
+    layout.focusRegion("evidence");
+    layout.selectTarget("target-a");
+    layout.switchPage("tasks");
+    const before = layout.snapshot;
+    assert.deepEqual(layout.openEvidence("task-9"), { state: "evidence", taskId: "task-9", source: "original" });
+    assert.deepEqual(layout.back(), { state: "restored", snapshot: before });
+});
+
+test("F12.4a-i palette resolves registry commands and refuses unknown queries", () => {
+    const { layout } = shell("wide");
+    const flash = layout.palette("embedded.flash");
+    assert.equal(flash.state, "ok");
+    if (flash.state !== "ok") return;
+    assert.deepEqual(flash.commandIds, ["embedded.flash"]);
+    const alias = registry.find((command) => (command.aliases ?? []).length > 0);
+    assert.ok(alias);
+    const viaAlias = layout.palette((alias as RegistryCommandRef).aliases![0]);
+    assert.equal(viaAlias.state, "ok");
+    if (viaAlias.state !== "ok") return;
+    assert.equal(viaAlias.commandIds.includes(alias!.id), true);
+    assert.deepEqual(layout.palette("no.such.command"), { state: "not-found", query: "no.such.command" });
+});
+
+test("F12.4a-i entry migration keeps original commandId and rejects toolbox landings", () => {
+    const { layout } = shell("wide");
+    assert.deepEqual(layout.validateMigration(), { state: "ok", count: 4 });
+    const bad = shell("wide", {
+        entries: [
+            ...entries,
+            { oldEntry: "常驻工具箱", landing: "toolbox" as never, commandId: "embedded.flash" },
+            { oldEntry: "幽灵命令", landing: "editor", commandId: "ghost.command" },
+        ],
+    }).layout;
+    const result = bad.validateMigration();
+    assert.equal(result.state, "violations");
+    if (result.state !== "violations") return;
+    assert.equal(result.violations.some((line) => line.includes("常驻工具箱")), true);
+    assert.equal(result.violations.some((line) => line.includes("ghost.command")), true);
+});
+
+test("F12.4a-i optional actions without a selected target make zero operational calls", () => {
+    const { counts, layout, allow } = shell("wide");
+    for (const action of ["formatDocument", "checkEnvironment", "diagnosePorts", "cleanBuildCache"] as const) {
+        assert.deepEqual(layout.runOptional(action), { state: "refused", reason: "未选择目标；不发起运营调用。" });
+    }
+    assert.deepEqual(counts, {});
+    allow();
+    layout.selectTarget("target-a");
+    assert.deepEqual(layout.runOptional("formatDocument"), { state: "ran" });
+    assert.deepEqual(counts, { formatDocument: 1 });
+});
+
+test("F12.4a-i missing waveform service and mixed-project re-verify stay explainable gaps", () => {
+    const { layout } = shell("wide");
+    const panel = layout.expand({ kind: "waveform", id: "sig-1" });
+    assert.equal(panel.panel, "waveform");
+    assert.equal(panel.state, "gap");
+    assert.match(panel.reason ?? "", /服务未接入/);
+    assert.deepEqual(layout.expand({ kind: "code", id: "file-1" }), { panel: "code", state: "ready" });
+    const reverify = layout.reverify();
+    assert.equal(reverify.state, "blocked");
+    assert.match(reverify.reason, /真实服务与指针证据/);
+    const ready = shell("wide", { waveformService: { available: true } }).layout;
+    assert.deepEqual(ready.expand({ kind: "waveform", id: "sig-1" }), { panel: "waveform", state: "ready" });
+});
