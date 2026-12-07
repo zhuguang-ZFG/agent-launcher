@@ -69,11 +69,7 @@ if(args is ["--agent-workbench-checks"])
     var workbenchFailures = 0;
     void WorkbenchTest(string name, Action action) { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { workbenchFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } }
     AgentLauncher.Tests.EmbeddedWorkbenchChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.ContextCapsuleChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.ProtocolFrameChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.AgentWorkbenchMcpChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.AgentConfigParserChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.SystemOpsChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.ApplicationDataDirectoryChecks.Run(WorkbenchTest);
     return workbenchFailures == 0 ? 0 : 1;
 }

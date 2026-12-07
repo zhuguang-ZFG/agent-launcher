@@ -14,8 +14,6 @@ internal static class Program
         {
             // Early refusal diagnostics precede pane setup and must retain Chinese on non-Chinese Windows hosts.
             Console.OutputEncoding=new System.Text.UTF8Encoding(false);
-            if(args is ["mcp"])return WorkbenchAgentBridge.RunMcpStdioServer();
-            if(args.Length>=1&&args[0]=="tool")return WorkbenchAgentBridge.RunCliToolCommand(args);
             if(args is ["monitor-bridged"] or ["host-monitor"])return LegacyAdmissionBridge.RunMonitor();
             if(args.Length>0&&args[0] is "monitor" or "run" or "pane" or "embedded-pane" or "terminal-host" or "pool-host" or "pool-items" or "job-custody" or "root-anchor")
                 LegacyAdmissionBridge.RefuseOrdinaryExecution();
@@ -29,16 +27,15 @@ internal static class Program
             if(args.Length>=7&&args[0]=="pool-items")return PoolItems(args);
             if(args.Length>=6&&args[0]=="pool-host")return PoolHost(args);
             if(args.Length==2 && args[0] is "pane" or "run" && Guid.TryParse(args[1],out var id))return RunPane(id,args[0]=="pane");
-            if(args is ["pane",var reattachText,"reattach"] && Guid.TryParse(reattachText,out var reattachId))return RunReattach(reattachId);
-            Console.Error.WriteLine("用法: monitor | pane <attempt-guid> | pane <attempt-guid> reattach | pool-host <池> <项> <就绪> <释放> <新建池>");return 2;
+            Console.Error.WriteLine("用法: monitor | pane <attempt-guid> | pool-host <池> <项> <就绪> <释放> <新建池>");return 2;
         }
         catch(Exception e)when(e is not OutOfMemoryException)
         {
             if(args is ["monitor"]&&!LegacyAdmissionBridge.OrdinaryRefused)
                 try{Store.Save(Store.FilePath("monitor-error.json"),new{At=DateTimeOffset.UtcNow,Type=e.GetType().FullName,e.HResult,Error=e.ToString()});}catch(Exception writeError)when(writeError is not OutOfMemoryException){}
-            if(!LegacyAdmissionBridge.OrdinaryRefused&&(args.Length==2&&args[0] is "pane" or "run"||args is ["pane",_,"reattach"])&&Guid.TryParse(args[1],out var failedAttempt))
+            if(!LegacyAdmissionBridge.OrdinaryRefused&&args.Length==2&&args[0] is "pane" or "run"&&Guid.TryParse(args[1],out var failedAttempt))
                 try{Store.Save(Store.FilePath(Path.Combine("attempts",failedAttempt.ToString("N"),"runner-error.json")),new{At=DateTimeOffset.UtcNow,Pid=Environment.ProcessId,Type=e.GetType().FullName,e.HResult,Error=e.ToString()});}catch(Exception writeError)when(writeError is not OutOfMemoryException){}
-            Console.Error.WriteLine("启动器: "+e.Message);HoldPane(!LegacyAdmissionBridge.OrdinaryRefused&&args is ["pane",_] or ["pane",_,"reattach"],1,false);return 1;
+            Console.Error.WriteLine("启动器: "+e.Message);HoldPane(!LegacyAdmissionBridge.OrdinaryRefused&&args is ["pane",_],1,false);return 1;
         }
     }
 #if INTEGRATION_TESTS
@@ -72,12 +69,6 @@ internal static class Program
         void Add(string key,string value){env["GIT_CONFIG_KEY_"+count]=key;env["GIT_CONFIG_VALUE_"+count]=value;count++;}
         Add("core.fsmonitor","false");Add("core.pager","cat");Add("core.quotepath","false");Add("advice.detachedHead","false");
         env["GIT_CONFIG_COUNT"]=count.ToString(System.Globalization.CultureInfo.InvariantCulture);return env;
-    }
-    // 同步证据尽力写入（A1 sync-final / B3 sync-session）：失败只警告不阻断启动/退出——回执已携带同步结论，证据仅供徽章回退。
-    private static void TryWriteSyncEvidence<T>(string path,T record)
-    {
-        try{Store.Save(path,record);}
-        catch(Exception e)when(e is IOException or UnauthorizedAccessException or NotSupportedException){Console.Error.WriteLine($"同步证据写入失败（{Path.GetFileName(path)}）：{e.Message}");}
     }
     // A job created by a process that is already inside a job becomes its child. The pool therefore needs a short-lived
     // helper that the monitor starts inside the root job; the helper creates the pool/items, the monitor opens them by
@@ -165,8 +156,8 @@ internal static class Program
         // a pool helper before queued resume requests are served, exhausting the 8-second IPC budget.
         // Queue only the spawn transaction; release it as soon as Started is durable, so Agents still run in parallel.
         using var startup=new Mutex(false,Store.RootJob+"-startup");var startupOwned=false;
-        ProtectedProcess? child=null;SshRunnerBackend? sshChild=null;Job? root=null;Job? pool=null;Job? job=null;JobMemoryWatch? memoryWatch=null;var resumeIntent=false;var claimCreated=false;int? memoryOffender=null;
-        LaunchItem? plan=null;string? remoteHost=null;var retiredRemoteGrant=false;
+        ProtectedProcess? child=null;Job? root=null;Job? pool=null;Job? job=null;JobMemoryWatch? memoryWatch=null;var resumeIntent=false;var claimCreated=false;int? memoryOffender=null;
+        LaunchItem? plan=null;
         PaneCloseStop? closeStop=null;
         OmpMemoryGuard? toolGuard=null;Admission? observedToolDecision=null;var observedHandshake=false;
         JobMemoryEvidence? exitMemory=null;int? poolOffender=null;Guid? panePoolId=null;DateTimeOffset? poolNoticeAt=null;string poolNoticeDetail="";string? memoryNotificationError=null;var poolCheck=Stopwatch.StartNew();
@@ -188,113 +179,37 @@ internal static class Program
             try{startupOwned=startup.WaitOne(TimeSpan.FromSeconds(60));}catch(AbandonedMutexException){startupOwned=true;}
             if(!startupOwned)throw new IOException("同一监控器的启动队列等待超时，尚未创建 Agent；请在运行记录中核对。");
             var grant=Ipc.SendAsync(new("begin",Guid.NewGuid(),Attempt:id)).GetAwaiter().GetResult();
-            if(!grant.Ok||grant.Entries is not {Length:1})
-            {
-                retiredRemoteGrant=grant.Message==ExecutionSupport.LocalOnlyMessage;
-                throw new IOException(grant.Message);
-            }
-            var entry=grant.Entries[0];plan=entry.Plan;remoteHost=plan.RemoteExecution?.Host;
-            // A monitor from an older package can still grant remote authority through the same pipe protocol.
-            // Refuse at the execution boundary and preserve its old receipt; retirement proves nothing about remote exit.
-            retiredRemoteGrant=plan.RemoteExecution is not null||plan.Command.Adapter=="remote";
+            if(!grant.Ok||grant.Entries is not {Length:1})throw new IOException(grant.Message);
+            var entry=grant.Entries[0];plan=entry.Plan;
             ExecutionSupport.RequireLocal(plan);
             if(plan.Kind!="git"&&!Agents.IsSupported(plan.AgentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
-            
-            // 远程执行：不创建本地 Job/custody（远程进程不受本地资源限制，用 SSH PID/创建时间核验存活）
-            if(plan.RemoteExecution is null)
+            root=new Job(Store.RootJob,openOnly:true);job=new Job(Store.JobName(id),openOnly:true);
+            try
             {
-                root=new Job(Store.RootJob,openOnly:true);job=new Job(Store.JobName(id),openOnly:true);
-                try
-                {
 #if INTEGRATION_TESTS
-                    if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="MemoryWatchStart")throw new System.ComponentModel.Win32Exception(6,"Controlled notification initialization failure");
+                if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="MemoryWatchStart")throw new System.ComponentModel.Win32Exception(6,"Controlled notification initialization failure");
 #endif
-                    if(plan.Budget>0||plan.ResourceMode!=ResourcePolicy.UnlimitedMode)memoryWatch=new JobMemoryWatch(job);
-                }
-                catch(System.ComponentModel.Win32Exception e){memoryNotificationError=$"Win32 {e.NativeErrorCode}: {e.Message}";}
-                if(plan.PoolId is {} poolId){panePoolId=poolId;pool=new Job(Store.PoolName(poolId),openOnly:true);}
+                if(plan.Budget>0||plan.ResourceMode!=ResourcePolicy.UnlimitedMode)memoryWatch=new JobMemoryWatch(job);
             }
+            catch(System.ComponentModel.Win32Exception e){memoryNotificationError=$"Win32 {e.NativeErrorCode}: {e.Message}";}
+            if(plan.PoolId is {} poolId){panePoolId=poolId;pool=new Job(Store.PoolName(poolId),openOnly:true);}
             if(PhysicalDirectory.Workspace(plan.Cwd).Key!=plan.Workspace.Key)throw new IOException("工作目录物理身份变化，已阻止启动。");
-            
-            // 远程执行：拒绝共享池/本地内存策略（远程进程不受本地限制）
-            if(plan.RemoteExecution is not null)
-            {
-                if(pool is not null)throw new IOException("远程执行不支持共享资源池（本地 Job 限制不适用于远程进程）。");
-                if(plan.PlanningBytes is not null||plan.ResourceMode is not null)throw new IOException("远程执行不支持本地内存策略（远程进程不受本地 Job 限制）。");
-            }
-            
-            // 远程执行：跳过本地 custody（远程进程不受本地 Job 限制，用 SSH PID/创建时间核验存活）
-            if(plan.RemoteExecution is null)JobCustody.Retain(plan);
+            JobCustody.Retain(plan);
             LaunchEvidence.CaptureBaseline(plan);
             if(interactive)TerminalAppearance.WritePaneHeading(plan);
             Dictionary<string,string>? guardEnvironment=null;
-            
-            // 远程执行：跳过本地 MemoryGuard（远程进程无法加载 Windows 端 guard）
-            if(plan.RemoteExecution is null)
-            {
-                if(job is null)throw new InvalidOperationException("本地执行需要 job（逻辑错误）");
-                if(plan.ResourceMode!=ResourcePolicy.UnlimitedMode&&OmpMemoryGuard.IsAttached(plan.Command))
+            if(plan.ResourceMode!=ResourcePolicy.UnlimitedMode&&OmpMemoryGuard.IsAttached(plan.Command))
                 {
                     toolGuard=new OmpMemoryGuard(job,pool,entry.PhysicalFloor??2*ResourcePolicy.GiB,entry.CommitFloor??2*ResourcePolicy.GiB);
                     guardEnvironment ??= new(StringComparer.OrdinalIgnoreCase);
                     guardEnvironment[OmpMemoryGuard.PipeEnvironment]=toolGuard.PipeName;
-                }
             }
             Write("SpawnIntent",0,0,null,"正在受保护地创建进程");
-            
-            // 远程执行：如果 LaunchItem 有 RemoteExecution，用 SshRunnerBackend 替代 ProtectedProcess
-            // 明确：远程进程不受本地 Windows Job 限制，资源管理由远程主机负责
-            if(plan.RemoteExecution is not null)
-            {
-                // 启动工作区同步（如果启用），在 Create 之前（同步会话的远程路径会替换 Spec.RemoteWorkingDirectory）
-                IWorkspaceSyncSession? syncSession=null;
-                var remoteSpec=plan.RemoteExecution;
-                if(remoteSpec.WorkspaceSync is not null&&remoteSpec.WorkspaceSync.Mode!=WorkspaceSyncMode.None)
-                {
-                    try
-                    {
-                        // 超时 30 秒（Mutagen/SSHFS 启动可能需要时间）
-                        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                        syncSession=WorkspaceSync.StartAsync(remoteSpec.WorkspaceSync,remoteSpec,timeout.Token).GetAwaiter().GetResult();
-                        // B3 会话名持久化：会话名含随机 GUID 无法从配置反推；创建后立即落盘，App 重启后据此按名匹配 mutagen sync list。
-                        if(syncSession.SessionName is {} syncSessionName)TryWriteSyncEvidence(Store.SyncSessionPath(id),new SyncSessionRecord(1,syncSessionName,remoteSpec.WorkspaceSync.LocalPath,remoteSpec.WorkspaceSync.RemotePath,DateTimeOffset.UtcNow));
-                        try
-                        {
-                            syncSession.WaitReadyAsync(timeout.Token).GetAwaiter().GetResult();
-                        }
-                        catch(Exception readyError)when(readyError is not OutOfMemoryException)
-                        {
-                            // 就绪失败：dispose 会话（清理 Mutagen 会话/SSHFS 挂载）
-                            try{syncSession.DisposeAsync().AsTask().Wait(5000);}catch{}
-                            // A1：WaitReady 报问题/超时后启动被阻止（FailedBeforeStart 终态）；徽章回退该记录而不是显示「未同步」。
-                            TryWriteSyncEvidence(Store.SyncFinalPath(id),new SyncFinalRecord(1,SyncFinalRecord.Problem,"同步就绪失败："+readyError.Message,DateTimeOffset.UtcNow));
-                            throw;
-                        }
-                        // 用同步会话的远程路径替换 RemoteWorkingDirectory
-                        remoteSpec=remoteSpec with{RemoteWorkingDirectory=syncSession.GetRemoteWorkingDirectory()};
-                    }
-                    catch(Exception ex)when(ex is IOException or TimeoutException or OperationCanceledException)
-                    {
-                        // 同步失败：fail-closed（用户明确要求远程 agent 编辑本地工作区，同步失败不能静默降级）
-                        Write("FailedBeforeStart",0,0,null,$"工作区同步失败（{ex.Message}）：远程 agent 无法访问本地工作区，已阻止启动。请检查 Mutagen/SSHFS 是否可用。");
-                        throw new IOException($"工作区同步失败：{ex.Message}",ex);
-                    }
-                }
-                
-                sshChild=SshRunnerBackend.Create(remoteSpec,plan.Id);
-                Store.Save(Store.FilePath(Path.Combine("attempts",id.ToString("N"),"remote-stop-v1.json")),new RemoteStopProtocol(id,entry.Digest));
-                // 保持同步会话引用（Dispose 时清理）
-                if(syncSession is not null)sshChild.SyncSession=syncSession;
-                Write("CreatedSuspended",0,0,null,$"已创建 SSH 远程会话配置（{remoteSpec.Host}，不受本地资源限制），尚未运行");
-            }
-            else
-            {
-                if(root is null||job is null)throw new InvalidOperationException("本地执行需要 root/job（逻辑错误）");
-                var launchEnvironment=guardEnvironment;if(plan.Kind=="git"){var gitEnvironment=GitLaunchEnvironment();if(guardEnvironment!=null)foreach(var pair in guardEnvironment)gitEnvironment[pair.Key]=pair.Value;launchEnvironment=gitEnvironment;}
-                LegacyAdmissionBridge.RefuseOrdinaryExecution();
-                child=pool==null?new ProtectedProcess(plan.Command,plan.Cwd,root,job,redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment):new ProtectedProcess(plan.Command,plan.Cwd,[root,pool,job],redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment);
-                Write("CreatedSuspended",child.Process.Id,child.CreationTime,null,"已创建，尚未运行");
-            }
+            if(root is null||job is null)throw new InvalidOperationException("本地执行需要 root/job（逻辑错误）");
+            var launchEnvironment=guardEnvironment;if(plan.Kind=="git"){var gitEnvironment=GitLaunchEnvironment();if(guardEnvironment!=null)foreach(var pair in guardEnvironment)gitEnvironment[pair.Key]=pair.Value;launchEnvironment=gitEnvironment;}
+            LegacyAdmissionBridge.RefuseOrdinaryExecution();
+            child=pool==null?new ProtectedProcess(plan.Command,plan.Cwd,root,job,redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment):new ProtectedProcess(plan.Command,plan.Cwd,[root,pool,job],redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment);
+            Write("CreatedSuspended",child.Process.Id,child.CreationTime,null,"已创建，尚未运行");
             
 #if INTEGRATION_TESTS
             WaitAtFixtureBarrier(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_STOP_BARRIER"));
@@ -304,76 +219,46 @@ internal static class Program
 #if INTEGRATION_TESTS
             WaitAtFixtureBarrier(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_CUTOVER_RESUME_BARRIER"));
 #endif
-            if(child is not null)Write("ResumeIntent",child.Process.Id,child.CreationTime,null,"准备恢复初始线程");else Write("ResumeIntent",0,0,null,"准备启动 SSH 远程会话");
+            Write("ResumeIntent",child.Process.Id,child.CreationTime,null,"准备恢复初始线程");
             try
             {
 #if INTEGRATION_TESTS
                 if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="ResumeRejected")throw new System.ComponentModel.Win32Exception(6,"Controlled ResumeThread rejection");
 #endif
                 LegacyAdmissionBridge.RefuseOrdinaryExecution();
-                if(child is not null)child.Resume();else sshChild!.Start(keepStandardInput:interactive);
+                child.Resume();
                 resumeIntent=true;  // Start 成功后才设置（任何异常都跳过 FailedBeforeStart）
             }
             catch(System.ComponentModel.Win32Exception){resumeIntent=false;throw;}
             var startedDetail="已启动进程（不代表任务完成）";
-            if(sshChild is not null)startedDetail=$"已启动 SSH 远程会话（{plan.RemoteExecution!.Host}，不受本地资源限制）";
             // Fail open: an unconfirmed extension load weakens only the pre-limit, never the Job hard caps.
             handshakeWaitBegin=DateTimeOffset.UtcNow;
             if(toolGuard is not null&&!toolGuard.WaitForHandshake(TimeSpan.FromSeconds(3),child?.Process))
                 startedDetail+="；Omp 内存保护未确认加载：工具可能不受提前限流（硬上限仍生效），请核对版本与插件加载提示";
-            Write("Started",(child?.Process??sshChild!.Process).Id,(child?.CreationTime??sshChild!.CreationTime),null,startedDetail);
+            Write("Started",child!.Process.Id,child.CreationTime,null,startedDetail);
         }
         catch(Exception error)when(error is not OutOfMemoryException)
         {
             try
             {
                 // Only this claim owner may publish evidence. A duplicate runner must not overwrite a live attempt's receipt.
-                if(claimCreated&&child is null&&sshChild is null&&!resumeIntent&&!retiredRemoteGrant)Write("FailedBeforeStart",0,0,null,"未启动："+error.Message);
+                if(claimCreated&&child is null&&!resumeIntent)Write("FailedBeforeStart",0,0,null,"未启动："+error.Message);
                 if(child!=null&&!resumeIntent){child.AbortBeforeResume();Write("FailedBeforeStart",child.Process.Id,child.CreationTime,null,"未运行的进程已回收："+error.Message);}
-                if(sshChild!=null&&!resumeIntent){sshChild.Abort();Write("FailedBeforeStart",0,0,null,"未运行的 SSH 会话已回收："+error.Message);}
             }
-            finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
+            finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
             throw;
         }
         finally{if(startupOwned)startup.ReleaseMutex();mutex.ReleaseMutex();}
         try
         {
-            var process=(child?.Process??sshChild!.Process);
-            while(!process.WaitForExit(250))if(child is not null)ObserveMemory();
-            sshChild?.WaitForConsoleInput();
+            var process=child.Process;
+            while(!process.WaitForExit(250))ObserveMemory();
             if(pool!=null)try{Ipc.SendAsync(new("status",Guid.NewGuid())).GetAwaiter().GetResult();}catch(Exception e)when(e is IOException or OperationCanceledException or TimeoutException){poolNoticeDetail="共享池通知尚未核对；退出码不能单独证明内存超限。";}
-            if(child is not null)ObserveMemory(forcePool:true);var exit=process.ExitCode;
-            // Every remote transport exit needs exact supervisor drain evidence before teardown/terminal receipts.
-            var remoteCompletionError=sshChild is null?null:sshChild.IsSshConnectionError?"SSH 连接断开":sshChild.ConfirmCompletionAsync(id).GetAwaiter().GetResult();
-            if(sshChild is not null&&remoteCompletionError is not null)
-            {
-                var preserved=sshChild.SyncSession is not null?" 工作区文件连接已保留，未执行结束 flush 或停止同步。":"";
-                sshChild.SyncSession=null;
-                var disconnected=$"SSH 会话结束（{remoteHost}，退出码 {exit}，不受本地资源限制）：{remoteCompletionError} 远程进程状态未确认，占用保留。"+preserved;
-                Write("Disconnected",process.Id,sshChild.CreationTime,exit,disconnected);
-                if(interactive)Console.WriteLine("\n"+disconnected+"\n请检查网络连接和远程主机状态。");
-                return exit==0?1:exit;
-            }
-            if(sshChild is not null)Store.Save(Store.FilePath(Path.Combine("attempts",id.ToString("N"),"remote-completion.json")),new RemoteCompletionEvidence(id,Store.Digest(plan!),DateTimeOffset.UtcNow));
-            // 远程退出已确认后才执行结束 flush/卸载。失败保留会话，不假装已同步。
-            var syncNote="";
-            if(sshChild?.SyncSession is {} syncToFlush)
-            {
-                string? flushError;
-                try{flushError=syncToFlush.TryDisposeAsync().GetAwaiter().GetResult();}
-                catch(Exception ex)when(ex is not OutOfMemoryException){flushError="工作区同步结束失败："+ex.Message;}
-                sshChild.SyncSession=null;  // 已处置，避免 Dispose 重复 flush
-                var mutagen=plan?.RemoteExecution?.WorkspaceSync?.Mode==WorkspaceSyncMode.Mutagen;
-                syncNote=flushError is not null?" "+flushError:mutagen?" 已同步只表示该次结束时的 flush。":" SSHFS 挂载已关闭；未上传或回写所选本地项目，也未执行 Mutagen flush。";
-                // A1 终态证据：会话即将终止，App 之后找不到活会话；徽章回退该记录（synced/problem），不再误报「未同步」。
-                if(mutagen)TryWriteSyncEvidence(Store.SyncFinalPath(id),new SyncFinalRecord(1,flushError is null?SyncFinalRecord.Synced:SyncFinalRecord.Problem,flushError??"Mutagen flush 成功，会话已终止。已同步只表示该次结束时的 flush。",DateTimeOffset.UtcNow));
-            }
-            exitMemory=child is not null?MemoryEvidence():null;var detail=ExitDiagnostics.Describe(exit,exitMemory)+syncNote;
-            
-            if(sshChild is not null)detail=$"SSH 远程会话（{remoteHost}，不受本地资源限制）："+detail;
+            ObserveMemory(forcePool:true);var exit=process.ExitCode;
+            exitMemory=MemoryEvidence();var detail=ExitDiagnostics.Describe(exit,exitMemory);
             if(pool is not null)detail+="共享资源池："+ExitDiagnostics.MemoryText(PoolEvidence(),sharedPool:true)+poolNoticeDetail;
             if(memoryRecovered)detail+="当前已回落：提交低于上限 85%（历史触及不撤销）。";
-            Write("Exited",process.Id,(child?.CreationTime??sshChild!.CreationTime),exit,"进程已退出。"+detail);
+            Write("Exited",process.Id,child.CreationTime,exit,"进程已退出。"+detail);
             if(interactive&&exit!=0)Console.WriteLine("\nAgent 异常退出。"+detail+"\n工作目录已保留；如仍有工具运行，将等待它们结束。");
             var reapedGit=false;
             if(job is not null)
@@ -392,15 +277,14 @@ internal static class Program
                 }
                 if(reapedGit&&job.Members().Length>0)throw new IOException("Git 准备结束后仍有受管进程，已停止等待。");
             }
-            if(child is not null)ObserveMemory(forcePool:true);exitMemory=child is not null?MemoryEvidence():null;detail=ExitDiagnostics.Describe(exit,exitMemory)+syncNote+(pool is null?"":"共享资源池："+ExitDiagnostics.MemoryText(PoolEvidence(),sharedPool:true)+poolNoticeDetail)+(memoryRecovered?"当前已回落：提交低于上限 85%（历史触及不撤销）。":"")+(reapedGit?"Git 准备留下的后台进程已结束，不再等待。":"");
-            if(sshChild is not null)detail=$"SSH 远程会话（{remoteHost}，不受本地资源限制）："+detail;
-            Write("Finished",process.Id,(child?.CreationTime??sshChild!.CreationTime),exit,"全部受管进程已退出。"+detail);
+            ObserveMemory(forcePool:true);exitMemory=MemoryEvidence();detail=ExitDiagnostics.Describe(exit,exitMemory)+(pool is null?"":"共享资源池："+ExitDiagnostics.MemoryText(PoolEvidence(),sharedPool:true)+poolNoticeDetail)+(memoryRecovered?"当前已回落：提交低于上限 85%（历史触及不撤销）。":"")+(reapedGit?"Git 准备留下的后台进程已结束，不再等待。":"");
+            Write("Finished",process.Id,child!.CreationTime,exit,"全部受管进程已退出。"+detail);
 #if !INTEGRATION_TESTS
             HoldPane(interactive&&holdOnExit,exit,exitMemory?.LimitReached==true||poolOffender!=null);
 #endif
             return exit;
         }
-        finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
+        finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
         JobMemoryEvidence? MemoryEvidence()=>job?.QueryMemory() is {} evidence?evidence with{LimitReached=memoryOffender!=null,OffendingProcessId=memoryOffender,NotificationError=memoryNotificationError}:null;
         JobMemoryEvidence? PoolEvidence()=>pool?.QueryMemory() is {} evidence?evidence with{LimitReached=poolOffender!=null,OffendingProcessId=poolOffender}:null;
         void ObserveMemory(bool forcePool=false)
@@ -484,73 +368,11 @@ internal static class Program
 #endif
         }
     }
-    // 同一条账本上的重新挂接窗格。不走 begin/resume，不创建本地 Job，不把尝试写成终态。
-    // 本地 SSH 结束后回到 Disconnected：远程进程是否还在仍要操作员用 R28 判断，这里不自动释放。
-    private static int RunReattach(Guid id)
-    {
-        using var mutex=new Mutex(false,Store.AttemptLock(id));bool owned;
-        try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
-        if(!owned)throw new IOException("该启动请求正在处理。");
-        SshRunnerBackend? ssh=null;IWorkspaceSyncSession? sync=null;var started=false;var claimed=false;PaneCloseStop? closeStop=null;
-        try
-        {
-            var claim=Path.Combine(Store.Root,"attempts",id.ToString("N"),"claim");Directory.CreateDirectory(Path.GetDirectoryName(claim)!);
-            var grant=Ipc.SendAsync(new("reattach-begin",Guid.NewGuid(),Attempt:id)).GetAwaiter().GetResult();
-            if(!grant.Ok||grant.Entries is not {Length:1})throw new IOException(grant.Message);
-            using(var file=new FileStream(claim,FileMode.CreateNew,FileAccess.Write,FileShare.Read)){claimed=true;file.WriteByte(1);file.Flush(true);}
-            WriteRunnerIdentity(id,reattach:true);
-            closeStop=new PaneCloseStop(id);
-            var plan=grant.Entries[0].Plan;var remote=plan.RemoteExecution??throw new IOException("该条目不是远程执行，不能重新挂接。");
-            if(!Agents.IsSupported(plan.AgentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
-            if(RemoteReattach.RestoresSync(remote.WorkspaceSync?.Mode)&&remote.WorkspaceSync is {} syncSpec)
-            {
-                SyncFinalRecord? final=null;SyncSessionRecord? saved=null;
-                try{if(File.Exists(Store.SyncFinalPath(id)))final=Store.Read<SyncFinalRecord>(Store.SyncFinalPath(id));}catch(Exception ex)when(ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){}
-                try{if(File.Exists(Store.SyncSessionPath(id)))saved=Store.Read<SyncSessionRecord>(Store.SyncSessionPath(id));}catch(Exception ex)when(ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){}
-                if(saved is not null&&final is not {State:SyncFinalRecord.Synced})syncSpec=syncSpec with{MutagenSessionName=saved.Name};
-                else if(final is {State:SyncFinalRecord.Synced})syncSpec=syncSpec with{MutagenSessionName=null};
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
-                sync=WorkspaceSync.RestoreAsync(syncSpec,remote,timeout.Token).GetAwaiter().GetResult();
-                if(sync.SessionName is {} syncSessionName)TryWriteSyncEvidence(Store.SyncSessionPath(id),new SyncSessionRecord(1,syncSessionName,syncSpec.LocalPath,syncSpec.RemotePath,DateTimeOffset.UtcNow));
-                sync.WaitReadyAsync(timeout.Token).GetAwaiter().GetResult();
-                try{if(File.Exists(Store.SyncFinalPath(id)))File.Delete(Store.SyncFinalPath(id));}catch(Exception ex)when(ex is IOException or UnauthorizedAccessException){}
-            }
-            ssh=SshRunnerBackend.CreateAttachment(remote,id);
-            ssh.Start(keepStandardInput:true);
-            var syncNote=remote.WorkspaceSync?.Mode switch{WorkspaceSyncMode.Mutagen=>"已恢复或复用 Mutagen 同步",WorkspaceSyncMode.SshfsMount=>"仅恢复 SSHFS 远程目录挂载，未上传本地项目",_=>"未启用文件同步"};
-            WriteReceipt(id,"Started",ssh.Process.Id,ssh.CreationTime,null,$"已打开远程工作 Shell（{remote.Host} 的 {remote.RemoteWorkingDirectory}，{syncNote}）。未恢复原 Agent 的终端或对话，输入会作为 Shell 命令执行；占用保留。");
-            started=true;
-        }
-        catch(Exception error)when(error is not OutOfMemoryException)
-        {
-            var pid=0;long time=0;
-            if(started&&ssh is not null){pid=ssh.Process.Id;time=ssh.CreationTime;}
-            if(claimed)WriteReceipt(id,"Disconnected",pid,time,null,"重新挂接失败："+error.Message+" 占用保留，未释放，也未把条目标为已结束。");
-            if(ssh is not null){ssh.SyncSession=null;ssh.Dispose();ssh=null;}
-            closeStop?.Dispose();
-            throw;
-        }
-        finally{if(owned)mutex.ReleaseMutex();}
-        try
-        {
-            while(!ssh!.WaitForExit(250)){}
-            ssh.WaitForConsoleInput();
-            var exit=ssh.ExitCode;
-            var detail=exit==255
-                ?$"远程工作 Shell 的 SSH 再次断开（{ssh.Spec.Host}，退出码 255）。远程进程可能仍在，同步与占用保留。"
-                :$"远程工作 Shell 已结束（退出码 {exit}）。这不证明原 Agent 已退出，同步与占用保留。若进程已不在，请使用「核对并确认释放」。";
-            WriteReceipt(id,"Disconnected",ssh.Process.Id,ssh.CreationTime,exit,detail);
-            Console.WriteLine("\n"+detail);
-            return exit==0?0:exit;
-        }
-        finally{closeStop?.Dispose();if(ssh is not null){ssh.SyncSession=null;ssh.Dispose();}}
-        static void WriteReceipt(Guid attempt,string phase,int pid,long time,int? code,string detail)=>Store.Save(Store.ReceiptPath(attempt),new Receipt(phase,pid,time,code,detail,DateTimeOffset.UtcNow));
-    }
     // Only the successful claim owner may publish the process identity used by recovery.
-    private static void WriteRunnerIdentity(Guid id,bool reattach=false)
+    private static void WriteRunnerIdentity(Guid id)
     {
         using var self=Process.GetCurrentProcess();
-        Store.Save(Store.FilePath(Path.Combine("attempts",id.ToString("N"),"runner-entered.json")),new{At=DateTimeOffset.UtcNow,Pid=self.Id,ProcessTime=self.StartTime.ToUniversalTime().ToFileTimeUtc(),Reattach=reattach});
+        Store.Save(Store.FilePath(Path.Combine("attempts",id.ToString("N"),"runner-entered.json")),new{At=DateTimeOffset.UtcNow,Pid=self.Id,ProcessTime=self.StartTime.ToUniversalTime().ToFileTimeUtc()});
     }
 }
 internal sealed partial class Monitor : IDisposable
@@ -603,8 +425,6 @@ internal sealed partial class Monitor : IDisposable
     private bool pressure=>pressureTracker.Pressure;
     private static readonly TimeSpan IdleTimeout=TimeSpan.FromSeconds(ResourcePolicy.IdleTimeoutSeconds);
     private static readonly TimeSpan AcceptTick=TimeSpan.FromSeconds(1);
-    private sealed record ReattachProbe(Guid RequestId,DateTimeOffset Expires,Task<string> Result);
-    private readonly Dictionary<Guid,ReattachProbe> reattachProbes=[];
     private const long LedgerBudget=6L*1024*1024;
     private static readonly TimeSpan TrimNoteLifetime=TimeSpan.FromMinutes(10);
     private const ulong TrimReportFloor=32UL*1024*1024;
@@ -811,7 +631,6 @@ internal sealed partial class Monitor : IDisposable
     {
         // Host owns bridge occupancy. Legacy refresh must not revoke or settle a held mapping.
         if(admissionBridge is not null){RefreshHostedAdmission();return;}
-        foreach(var id in reattachProbes.Where(p=>p.Value.Expires<=DateTimeOffset.UtcNow).Select(p=>p.Key).ToArray())reattachProbes.Remove(id);
         var samplingNeeded=jobs.Count>0||ledgerBroken||blocked!=null||pressure||ledger.Entries.Any(e=>!Store.IsTerminal(e));
         if(forceSample||sample==null||(samplingNeeded&&DateTimeOffset.UtcNow-sample.At>=TimeSpan.FromSeconds(2)))
             SampleResources();
@@ -879,65 +698,16 @@ internal sealed partial class Monitor : IDisposable
                 var receipt=ReadReceipt(e.Plan.Id);
                 if(receipt?.Phase is "Exited" or "Finished" && e.ExitCode!=receipt.ExitCode){e.ExitCode=receipt.ExitCode;changed=true;}
                 
-                // 远程执行：没有本地 Job，用 SSH PID/创建时间核验存活
-                if(e.Plan.RemoteExecution is not null)
-                {
-                    if(receipt?.Phase is "Exited" or "Finished")
-                    {
-                        if(!HasRemoteCompletion(e))
-                        {e.State="Disconnected";e.Detail="远程结束回执缺少身份匹配的排空证据；占用保留。";changed=true;continue;}
-                    }
-                    if(receipt?.Phase is "Started"&&receipt.Pid>0)
-                    {
-                        // 检查 SSH 进程是否仍存活（PID + 创建时间核验）
-                        try
-                        {
-                            using var sshProcess=Process.GetProcessById(receipt.Pid);
-                            if(sshProcess.StartTime.ToFileTimeUtc()==receipt.ProcessTime)
-                            {
-                                // SSH 进程仍存活（PID 和创建时间匹配），保持 Started 状态
-                                if(e.State!="Started"){e.State="Started";changed=true;}
-                                e.Detail=receipt.Detail;
-                                continue;  // 不进入本地 Job reconciliation
-                            }
-                        }
-                        catch(ArgumentException){/* 进程不存在 */}
-                    }
-                    // 重新挂接已授权、新窗格尚未写回执时，旧的 Disconnected 回执不能把状态打回去。
-                    // 新回执晚于 operator-reattach.json 且说明本地 SSH 又结束了，才回到 Disconnected；不终态化、不释放。
-                    if(e.State=="Reattaching")
-                    {
-                        var reattachRecord=TryReadReattach(e.Plan.Id);
-                        var attachmentEnded=reattachRecord!=null&&receipt!=null&&receipt.At>reattachRecord.At&&(receipt.Phase=="Disconnected"||(receipt.Phase=="Started"&&receipt.Pid>0&&!ProcessAlive(receipt.Pid,receipt.ProcessTime)));
-                        if(attachmentEnded)
-                        {
-                            e.State="Disconnected";e.Detail=receipt!.Phase=="Disconnected"?receipt.Detail:"重新挂接的本地 SSH 已结束，远程进程未证明退出；占用保留。";changed=true;continue;
-                        }
-                        continue;
-                    }
-                    // SSH 进程已退出或无法核验，进入 Disconnected 状态
-                    if(receipt?.Phase is "Started")
-                    {
-                        e.State="Disconnected";e.Detail="SSH 连接断开（远程进程可能仍存活，请手动核对远程主机状态）";changed=true;reconcileOffered=true;continue;
-                    }
-                    if(receipt?.Phase is not ("FailedBeforeStart" or "Finished"))
-                    {
-                        // Retired remote history has no local Job. Missing receipt/handle cannot prove remote exit.
-                        if(e.State!="Disconnected"){e.State="Disconnected";changed=true;}
-                        continue;
-                    }
-                }
-                
                 // 嵌入式窗格的 pane Worker（RunPane）已退出而回执仍停在 Started：它不会再写任何回执。保持非终态与占用，不猜测退出码（不写 255）。
                 // 只有 terminal-host 写过 embedded.json 的尝试才适用本分支；普通 run 的窗格退出由 Job/custody 排水路径如实结算（UX12）。
-                if(e.Plan.RemoteExecution is null&&receipt?.Phase=="Started"&&EmbeddedAttempt(e.Plan.Id)&&PaneWorkerGone(e.Plan.Id))
+                if(receipt?.Phase=="Started"&&EmbeddedAttempt(e.Plan.Id)&&PaneWorkerGone(e.Plan.Id))
                 {
                     if(e.Detail!="宿主已退出，退出码未知；占用保留"){e.Detail="宿主已退出，退出码未知；占用保留";changed=true;}
                     var hostExit=Store.FilePath(Path.Combine("attempts",e.Plan.Id.ToString("N"),"host-exit.json"));
                     if(!File.Exists(hostExit))Store.Save(hostExit,new{KnownExitCode=(int?)null,Detail="宿主已退出，退出码未知",At=DateTimeOffset.UtcNow});
                     reconcileOffered=true;continue;
                 }
-                if(j==null && receipt?.Phase is not ("Finished" or "FailedBeforeStart" or "Disconnected") && e.Plan.RemoteExecution is null) {blocked="资源组句柄丢失，无法证明后代已退出；保留预算，系统重启后可核对释放。";e.Detail=blocked;reconcileOffered=true;continue;}
+                if(j==null && receipt?.Phase is not ("Finished" or "FailedBeforeStart" or "Disconnected")) {blocked="资源组句柄丢失，无法证明后代已退出；保留预算，系统重启后可核对释放。";e.Detail=blocked;reconcileOffered=true;continue;}
                 // SSH 连接断开（Disconnected）且 Job 句柄丢失：远程执行没有本地 Job，保持可见未知状态
                 if(j==null && receipt?.Phase is "Disconnected")
                 {
@@ -950,11 +720,6 @@ internal sealed partial class Monitor : IDisposable
                     if(receipt?.Phase is "Disconnected")
                     {
                         e.State="Disconnected";e.Detail=receipt.Detail+"（远程进程可能仍存活，请手动核对远程主机状态）";changed=true;reconcileOffered=true;continue;
-                    }
-                    // 远程执行：不可验证的创建阶段（ResumeIntent/SpawnIntent/CreatedSuspended）映射到 Disconnected（远程进程可能存活）
-                    if(e.Plan.RemoteExecution is not null && receipt?.Phase is "ResumeIntent" or "SpawnIntent" or "CreatedSuspended")
-                    {
-                        e.State="Disconnected";e.Detail="远程创建中断（远程进程可能仍存活，请手动核对远程主机状态）";changed=true;reconcileOffered=true;continue;
                     }
                     e.State=receipt?.Phase is "Started" or "Exited" or "ResumeIntent" or "Finished"?"Settled":"FailedBeforeStart";e.Detail=receipt?.Detail??"创建者已退出，核对无存活进程";changed=true;continue;
                 }
@@ -1122,7 +887,7 @@ internal sealed partial class Monitor : IDisposable
             // decide a queue reservation whose snapshot was frozen as practical. Everything else still precedes the binding.
             if(AdmissionHardReason() is {} earlyReason)throw new IOException(earlyReason);
             var binding=request.Operation=="reserve-task"?BindTaskAuthority(request,items):BindAuthority(request,items);
-            if(pressure&&binding.Policy.Mode=="conservative"&&items.Any(i=>i.RemoteExecution is null))throw new IOException("资源压力尚未连续恢复，稍后重新检查。");
+            if(pressure&&binding.Policy.Mode=="conservative")throw new IOException("资源压力尚未连续恢复，稍后重新检查。");
             if(AdmissionHardReason() is {} reason)throw new IOException(reason);
             if(items.Length is <1 or >ResourcePolicy.MaxSlots||items.Select(i=>i.Id).Distinct().Count()!=items.Length)throw new IOException("启动项数量或 ID 无效。");
             var previous=ledger.Entries.Where(e=>items.Any(i=>i.Id==e.Plan.Id)).ToArray();
@@ -1133,16 +898,8 @@ internal sealed partial class Monitor : IDisposable
             var active=ledger.Entries.Where(e=>!Store.IsTerminal(e)).ToList();
             foreach(var p in items)
             {
-                // 执行域分域校验：远程计划只受远程合同约束，本地 Job/可执行文件规则不适用于远程域。
-                if(p.RemoteExecution is {} remotePlan)
-                {
-                    if(p.Kind!="agent"||p.Budget!=0||p.PoolId is not null||p.PlanningBytes is not null||p.ResourceMode is not null||p.Command.Adapter!="remote"||p.Command.Executable!=remotePlan.AgentType)throw new IOException("执行计划不支持。");
-                }
-                else
-                {
-                    var unlimited=p.ResourceMode==ResourcePolicy.UnlimitedMode&&p.Budget==0&&p.PlanningBytes==0&&p.PoolId is null;
-                    if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&!unlimited&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&!unlimited&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
-                }
+                var unlimited=p.ResourceMode==ResourcePolicy.UnlimitedMode&&p.Budget==0&&p.PlanningBytes==0&&p.PoolId is null;
+                if(p.Kind is not ("agent" or "git")||(p.Kind=="git"&&!unlimited&&p.Budget!=ResourcePolicy.GitJobMemoryLimit)||(p.Kind=="agent"&&!unlimited&&(p.Budget<ResourcePolicy.MinJobMemoryLimit||p.Budget>ResourcePolicy.MaxJobMemoryLimit))||!File.Exists(p.Command.Executable)||!p.Command.Executable.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new IOException("执行计划不支持。");
                 if(p.RetryOf is {} sourceId)
                 {
                     var source=ledger.Entries.SingleOrDefault(e=>e.Plan.Id==sourceId);
@@ -1158,8 +915,7 @@ internal sealed partial class Monitor : IDisposable
                 active.Add(new(){Plan=p});
             }
             var reservedItems=ActiveBudgets();
-            var requestedItems=items.Where(p=>p.RemoteExecution is null).Select(p=>ResourcePolicy.BudgetOf(p,p.PoolId is {} poolId?ledger.Pools.SingleOrDefault(pool=>pool.Id==poolId)?.MemoryLimit??binding.Policy.PoolMemoryLimit:null)).ToList();
-            // 远程域不消耗本地预算：纯远程批次跳过本地准入决策（安全类闸门仍在上方共享路径生效）。
+            var requestedItems=items.Select(p=>ResourcePolicy.BudgetOf(p,p.PoolId is {} poolId?ledger.Pools.SingleOrDefault(pool=>pool.Id==poolId)?.MemoryLimit??binding.Policy.PoolMemoryLimit:null)).ToList();
             if(requestedItems.Count>0)
             {
                 var decision=Decide(binding.Policy,reservedItems,requestedItems);
@@ -1167,7 +923,7 @@ internal sealed partial class Monitor : IDisposable
             }
             // Keep the pane concurrency ceiling independently of memory limits. Entries this request already covers
             // are not counted twice on replay/retry paths.
-            var concurrent=ledger.Entries.Count(e=>e.Plan.RemoteExecution is null&&!Store.IsTerminal(e)&&(e.Plan.Kind is null or "agent")&&!items.Any(i=>i.Id==e.Plan.Id))
+            var concurrent=ledger.Entries.Count(e=>!Store.IsTerminal(e)&&(e.Plan.Kind is null or "agent")&&!items.Any(i=>i.Id==e.Plan.Id))
                 +items.Count(i=>i.Kind is null or "agent");
             if(concurrent>ResourcePolicy.MaxConcurrentAgents)
                 throw new IOException($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个；请先结束或撤销部分 Agent 后再启动。");
@@ -1181,7 +937,7 @@ internal sealed partial class Monitor : IDisposable
                 if(record==null)addedPools.Add(new(){Id=poolId,MemoryLimit=policy.PoolMemoryLimit,PolicyHash=binding.Hash,BatchId=items[0].BatchId});
                 else if(record.MemoryLimit!=policy.PoolMemoryLimit||record.PolicyHash!=binding.Hash)throw new IOException("资源池策略已变化，请撤销后重新准备。");
             }
-            var entries=items.Select(p=>new ControlEntry{Plan=p,Digest=Store.Digest(p),Epoch=epoch,PolicySnapshot=policy,Mode=policy.Mode,JobMemoryLimit=p.Kind=="git"?policy.GitJobMemoryLimit:p.RemoteExecution is not null?policy.JobMemoryLimit:p.Budget,PlanningBytes=ResourcePolicy.BudgetOf(p).PlanningBytes,PhysicalFloor=policy.PhysicalFloor,CommitFloor=policy.CommitFloor,CpuRate=policy.CpuRate,Pool=policy.PoolMode,PoolMemoryLimit=policy.PoolMode==ResourcePolicy.PoolShared?policy.PoolMemoryLimit:null}).ToArray();
+            var entries=items.Select(p=>new ControlEntry{Plan=p,Digest=Store.Digest(p),Epoch=epoch,PolicySnapshot=policy,Mode=policy.Mode,JobMemoryLimit=p.Kind=="git"?policy.GitJobMemoryLimit:p.Budget,PlanningBytes=ResourcePolicy.BudgetOf(p).PlanningBytes,PhysicalFloor=policy.PhysicalFloor,CommitFloor=policy.CommitFloor,CpuRate=policy.CpuRate,Pool=policy.PoolMode,PoolMemoryLimit=policy.PoolMode==ResourcePolicy.PoolShared?policy.PoolMemoryLimit:null}).ToArray();
             foreach(var candidate in entries)Ipc.EnsureEntryRepresentable(candidate);
             TaskReservationClaim? claim=request.Operation=="reserve-task"?new(request.TaskEntryId!.Value,items[0].Id):null;
             var claims=ClaimArchive.PrepareReservation(ledger,claim);
@@ -1221,30 +977,25 @@ internal sealed partial class Monitor : IDisposable
             // A ledger written before the six-pane cap can still hold more Pending agent entries. Refuse the grant without
             // consuming it so every extra entry stays revocable; Git preparation is not an Agent pane and is not counted.
             if(entry.Plan.Kind!="git"&&!Agents.IsSupported(entry.Plan.AgentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
-            if(ledger.Entries.Count(e=>e.Plan.RemoteExecution is null&&!Store.IsTerminal(e)&&(e.Plan.Kind is null or "agent"))>ResourcePolicy.MaxConcurrentAgents)throw new IOException($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个；请先结束或撤销部分 Agent 后再启动。");
+            if(ledger.Entries.Count(e=>!Store.IsTerminal(e)&&(e.Plan.Kind is null or "agent"))>ResourcePolicy.MaxConcurrentAgents)throw new IOException($"同时运行的 Agent 窗格最多 {ResourcePolicy.MaxConcurrentAgents} 个；请先结束或撤销部分 Agent 后再启动。");
             if(UnrepresentableReason(ledger.Entries.Where(e=>!Store.IsTerminal(e)&&!Ipc.EntryRepresentable(e)).ToArray()) is {} reason)throw new IOException(reason);
             if(blocked!=null)throw new IOException(blocked);
             if(PhysicalDirectory.Workspace(entry.Plan.Cwd).Key!=entry.Plan.Workspace.Key)throw new IOException("目录物理身份已变化。");
-            // 执行域分域：远程条目不重建本地策略、不做本地准入决策、不创建本地 Job；
-            // 资源压力与预算属于本地域，远程进程的资源由远程主机负责。安全类闸门已在上方共享路径核对。
-            if(entry.Plan.RemoteExecution is null)
+            var policy=PolicyFromEntry(entry);
+            if(pressure&&policy.Mode=="conservative")throw new IOException("资源压力尚未连续恢复，暂不恢复运行。已保留预约，可撤销此项。");
+            var beginDecision=Decide(policy,ActiveBudgets(),[],includeSoftBudget:false);
+            if(beginDecision.Kind==AdmissionKind.Deny)throw new IOException(beginDecision.Reason.Contains("暂停新增任务",StringComparison.Ordinal)
+                ?"资源压力尚未连续恢复，暂不恢复运行。已保留预约，可撤销此项。":beginDecision.Reason+" 已保留预约，可撤销此项。");
+            if(entry.Plan.PoolId is {} poolId)
             {
-                var policy=PolicyFromEntry(entry);
-                if(pressure&&policy.Mode=="conservative")throw new IOException("资源压力尚未连续恢复，暂不恢复运行。已保留预约，可撤销此项。");
-                var beginDecision=Decide(policy,ActiveBudgets(),[],includeSoftBudget:false);
-                if(beginDecision.Kind==AdmissionKind.Deny)throw new IOException(beginDecision.Reason.Contains("暂停新增任务",StringComparison.Ordinal)
-                    ?"资源压力尚未连续恢复，暂不恢复运行。已保留预约，可撤销此项。":beginDecision.Reason+" 已保留预约，可撤销此项。");
-                if(entry.Plan.PoolId is {} poolId)
-                {
-                    if(!pools.TryGetValue(poolId,out var pool)){pool=new Job(Store.PoolName(poolId),openOnly:true);pools[poolId]=pool;}
-                    var poolLimit=pool.QueryMemory()?.LimitBytes??0;
-                    if(poolLimit==0)throw new IOException("资源池上限不可读，已停止创建。");
-                    jobs[entry.Plan.Id]=CreateItemJob(poolId,entry.Plan.Id,pool,poolLimit,entry.Plan.Budget);
-                }
-                else
-                {
-                    jobs[entry.Plan.Id]=new Job(Store.JobName(entry.Plan.Id),entry.Plan.Budget);
-                }
+                if(!pools.TryGetValue(poolId,out var pool)){pool=new Job(Store.PoolName(poolId),openOnly:true);pools[poolId]=pool;}
+                var poolLimit=pool.QueryMemory()?.LimitBytes??0;
+                if(poolLimit==0)throw new IOException("资源池上限不可读，已停止创建。");
+                jobs[entry.Plan.Id]=CreateItemJob(poolId,entry.Plan.Id,pool,poolLimit,entry.Plan.Budget);
+            }
+            else
+            {
+                jobs[entry.Plan.Id]=new Job(Store.JobName(entry.Plan.Id),entry.Plan.Budget);
             }
             entry.State="Creating";entry.Epoch=epoch;entry.Detail="正在创建进程";Save();return new(true,"单次创建授权",[entry],sample,epoch);
         }
@@ -1253,9 +1004,6 @@ internal sealed partial class Monitor : IDisposable
             if(entry.State!="Creating"||request.Epoch!=epoch||entry.Epoch!=epoch||request.Digest!=entry.Digest)throw new IOException("控制器代次或计划不符，请核对原尝试。");
             return new(true,"允许本次恢复线程",[entry],sample,epoch);
         }
-        if(request.Operation=="release-remote")return ReleaseRemote(entry,request.Release);
-        if(request.Operation is "reattach-remote" or "reattach-poll")return ReattachRemote(entry,request);
-        if(request.Operation=="reattach-begin")return ReattachBegin(entry);
         throw new IOException("未知协议操作。");
     }
     private Response Status()=>BuildStatus(null);
@@ -1299,8 +1047,6 @@ internal sealed partial class Monitor : IDisposable
                 if(!jobGone)continue;
                 var receipt=ReadReceipt(e.Plan.Id);
                 if(receipt==null){refusals.Add((e,"缺少回执，无法证明进程已退出"));continue;}
-                if(e.Plan.RemoteExecution is not null&&receipt.Phase!="FailedBeforeStart"&&!(receipt.Phase=="Finished"&&HasRemoteCompletion(e)))
-                {refusals.Add((e,"远程进程缺少身份匹配的排空证据，本机退出或重启不能证明远程任务结束"));continue;}
                 if(receipt.Phase is "Finished" or "FailedBeforeStart")
                 {
                     e.State=receipt.Phase=="Finished"?"Settled":"FailedBeforeStart";
@@ -1387,7 +1133,7 @@ internal sealed partial class Monitor : IDisposable
         foreach(var id in jobs.Keys.ToArray())
         {
             var entry=ledger.Entries.SingleOrDefault(e=>e.Plan.Id==id);
-            if(entry is not null&&entry.Plan.RemoteExecution is null)JobCustody.Retain(entry.Plan);
+            if(entry is not null)JobCustody.Retain(entry.Plan);
         }
         retireRequested=true;
         return new(true,"监控器准备切换至当前运行包",Epoch:epoch);
@@ -1402,7 +1148,7 @@ internal sealed partial class Monitor : IDisposable
             return BuildStatus(null) with{Ok=false,Message="缺少有效的核对释放说明（1–2048 字），未释放占用。"};
         var before=ledger.Entries.Select(entry=>(Entry:entry,entry.State,entry.Detail,entry.StopError)).ToArray();
         var settled=0;var refusals=new List<string>();
-        foreach(var e in ledger.Entries.Where(e=>e.Plan.RemoteExecution is null&&!Store.IsTerminal(e)&&e.State!="Pending").ToArray())
+        foreach(var e in ledger.Entries.Where(e=>!Store.IsTerminal(e)&&e.State!="Pending").ToArray())
         {
             using var gate=new Mutex(false,Store.AttemptLock(e.Plan.Id));bool own;
             try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
@@ -1457,103 +1203,6 @@ internal sealed partial class Monitor : IDisposable
             ledgerBroken=true;blocked=ledgerBrokenDetail="核对结果未写入，已停止启动与回收；原占用和证据保留，请修复记录目录后重新核对："+e.Message;
             return false;
         }
-    }
-    // R28 操作员确认释放：结束本地 SSH 客户端不能证明远程进程已退出，只有 Disconnected 远程条目在
-    // 「已不在（Gone）+ 释放原因 + 二次确认」齐备时才终态化；其余组合一律拒绝且账本不变（fail-closed）。
-    // 系统重启后的 boot 证明仍走 ReconcileRequests 的既有分支；本操作不提供会盲目再拉起远程进程的重试。
-    private Response ReleaseRemote(ControlEntry entry,OperatorRelease? release)
-    {
-        if(ledgerBroken)return new(false,ledgerBrokenDetail,[entry],sample,epoch);
-        if(entry.Plan.RemoteExecution is not {} remote||entry.State is not ("Disconnected" or "Reattaching"))return new(false,"只有连接断开或正在重新挂接、且本地 SSH 已结束的远程条目才能操作员确认释放；当前条目状态不变。",[entry],sample,epoch);
-        if(release is null)return new(false,"缺少操作员核对记录（判断与释放原因），未释放。",[entry],sample,epoch);
-        if(release.Judgment!="Gone")return new(false,"判断为仍在或无法判断时拒绝释放：结束本地 SSH 不能证明远程进程已退出。账本不变，请继续在远程主机核对。",[entry],sample,epoch);
-        var reason=release.Reason?.Trim()??"";
-        if(reason.Length==0)return new(false,"缺少释放原因，未释放；请填写核对结论后重新提交。",[entry],sample,epoch);
-        if(reason.Length>2048)return new(false,"释放原因超过 2048 字上限，未释放；请精简后重新提交。",[entry],sample,epoch);
-        if(!release.Confirmed)return new(false,"操作员尚未二次确认，未释放；条目保持连接断开，预算保留。",[entry],sample,epoch);
-        var receipt=ReadReceipt(entry.Plan.Id);
-        if(receipt?.Phase=="Started"&&receipt.Pid>0&&ProcessAlive(receipt.Pid,receipt.ProcessTime))return new(false,"本地 SSH 客户端仍在运行，条目不是断开状态；请等待核对刷新后再决定。",[entry],sample,epoch);
-        using var gate=new Mutex(false,Store.AttemptLock(entry.Plan.Id));bool own;
-        try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
-        if(!own)return new(false,"创建者仍在运行，不能核对释放；请稍后重试。",[entry],sample,epoch);
-        try
-        {
-            // 先发布身份绑定的操作员证据，再终态化账本（与裁剪前归档 outcome.json 同一纪律）；写入失败不终态化。
-            Store.Save(Store.OperatorReleasePath(entry.Plan.Id),new OperatorReleaseRecord(1,entry.Plan.Id,remote.Host,remote.RemoteWorkingDirectory,release.Judgment,reason,true,DateTimeOffset.UtcNow,entry.Digest));
-            var previousState=entry.State;var previousDetail=entry.Detail;
-            entry.State="Settled";entry.Detail=$"操作员确认释放：已核对 {remote.Host} 的 {remote.RemoteWorkingDirectory}，判断远程进程已不在；原因：{reason}";
-            try{Save();}catch{entry.State=previousState;entry.Detail=previousDetail;throw;}
-            return new(true,"操作员确认释放完成：条目已终态，占用与预算已释放；核对记录见 operator-release.json。",[entry],sample,epoch);
-        }
-        finally{gate.ReleaseMutex();}
-    }
-    // R33 操作员确认重新挂接。不自动重连。成功只把同一条账本改为 Reattaching，不释放预算、不写 operator-release、不新增条目。
-    // 远程进程已不在、回执尚不能证明启动过、或操作员未确认时拒绝，账本保持原样。窗格由调用方另行启动。
-    private Response ReattachRemote(ControlEntry entry,Request request)
-    {
-        if(ledgerBroken)return new(false,ledgerBrokenDetail,[entry],sample,epoch);
-        if(entry.Plan.RemoteExecution is not {} remote||entry.State is not ("Disconnected" or "Reattaching"))return new(false,"只有连接断开或正在重新挂接的远程条目才能重新挂接；当前条目状态不变。不会自动重连。",[entry],sample,epoch);
-        if(request.Reattach is not {Confirmed:true})return new(false,"操作员尚未确认重新挂接；不会自动重连，账本不变。",[entry],sample,epoch);
-        var receipt=ReadReceipt(entry.Plan.Id);
-        if(receipt is null||receipt.Phase is not ("Disconnected" or "Started"))return new(false,"远程工作尚未进入已启动，不能重新挂接；账本不变。若远程进程已不在，请使用「核对并确认释放」。",[entry],sample,epoch);
-        if(receipt.Phase=="Started"&&receipt.Pid>0&&ProcessAlive(receipt.Pid,receipt.ProcessTime))return new(false,"本地 SSH 仍在运行，不必重新挂接；账本不变。",[entry],sample,epoch);
-        using var gate=new Mutex(false,Store.AttemptLock(entry.Plan.Id));bool own;
-        try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
-        if(!own)return new(false,"创建者仍在运行，不能重新挂接；请稍后重试。账本不变。",[entry],sample,epoch);
-        try
-        {
-            var id=entry.Plan.Id;
-            if(!reattachProbes.TryGetValue(id,out var pending))
-            {
-                if(request.Operation=="reattach-poll")return new(false,"重新挂接核对已失效，请重新确认。",[entry],sample,epoch);
-                reattachProbes[id]=new(request.RequestId,DateTimeOffset.UtcNow.AddSeconds(35),Task.Run(()=>ProbeRemoteAsync(remote,id)));
-                return new(false,"正在核对远程进程。",Epoch:epoch,ReattachProbePending:true);
-            }
-            if(request.RequestId!=pending.RequestId || (request.Operation=="reattach-poll"&&request.Epoch!=epoch))
-                return new(false,"已有远程进程核对请求，请稍后重试。",[entry],sample,epoch);
-            if(request.Operation!="reattach-poll"||!pending.Result.IsCompleted)return new(false,"正在核对远程进程。",Epoch:epoch,ReattachProbePending:true);
-            reattachProbes.Remove(id);
-            var probe=pending.Result.GetAwaiter().GetResult();
-            if(probe is "timeout" or "error")return new(false,"无法登录远程主机核对进程，重新挂接已拒绝；账本不变。",[entry],sample,epoch);
-            if(probe=="gone")return new(false,"远程进程已不在，重新挂接已拒绝；账本不变。请使用「核对并确认释放」。本操作不会自动释放。",[entry],sample,epoch);
-            if(probe!="alive")return new(false,"远程进程核对结果无法判断，重新挂接已拒绝；账本不变。不会自动重连，也不会自动释放。",[entry],sample,epoch);
-            string? session=null;
-            try{if(File.Exists(Store.SyncSessionPath(entry.Plan.Id)))session=Store.Read<SyncSessionRecord>(Store.SyncSessionPath(entry.Plan.Id))?.Name;}catch(Exception ex)when(ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){}
-            var syncMode=remote.WorkspaceSync?.Mode.ToString()??"None";
-            var claim=Path.Combine(Store.Root,"attempts",id.ToString("N"),"claim");
-            if(File.Exists(claim))File.Move(claim,claim+".before-reattach",overwrite:true);
-            Store.Save(Store.OperatorReattachPath(entry.Plan.Id),new OperatorReattachRecord(1,entry.Plan.Id,remote.Host,remote.RemoteWorkingDirectory,syncMode,session,"ALIVE",true,DateTimeOffset.UtcNow,entry.Digest));
-            var previousState=entry.State;var previousDetail=entry.Detail;
-            entry.State="Reattaching";entry.Detail=$"已确认打开远程工作 Shell：{remote.Host} 的 {remote.RemoteWorkingDirectory}；远程进程仍在。等待新 Shell 打开，未恢复原 Agent 终端，占用保留。";
-            try{Save();}catch{entry.State=previousState;entry.Detail=previousDetail;throw;}
-        }
-        catch(Exception ex)when(ex is not OutOfMemoryException){return new(false,"重新挂接未能写入，账本保持原样："+ex.Message,[entry],sample,epoch);}
-        finally{gate.ReleaseMutex();}
-        return new(true,"已授权打开远程工作 Shell：远程进程仍在，占用保留。未恢复原 Agent 终端或对话，也未把条目标为已结束。",[entry],sample,epoch);
-    }
-    private Response ReattachBegin(ControlEntry entry)
-    {
-        if(entry.Plan.RemoteExecution is null||entry.State!="Reattaching")return new(false,"重新挂接授权已失效；条目状态不变。",[entry],sample,epoch);
-        return new(true,"允许本次重新挂接",[entry],sample,epoch);
-    }
-    private static async Task<string> ProbeRemoteAsync(RemoteExecutionSpec remote,Guid attemptId)
-    {
-        using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        try
-        {
-            if(!string.IsNullOrEmpty(remote.SshKeyPath))await SshAgent.EnsureKeyInAgentAsync(remote.SshKeyPath,deadline.Token);
-            var shell=RemoteReattach.ProbeShell(attemptId);
-            var wrapped=remote.SshUser==remote.AgentUser?shell:SshRemoteCommand.WrapSu(remote.AgentUser,shell);
-            var result=await SshRemoteCommand.RunAsync(SshRemoteCommand.CreateStartInfo(remote.Host,remote.SshPort,remote.SshUser,remote.SshKeyPath,wrapped),TimeSpan.FromSeconds(20),deadline.Token);
-            return RemoteReattach.ClassifyProbe(result.ExitCode,result.TimedOut,result.StdOut);
-        }
-        catch(OperationCanceledException){return "timeout";}
-        catch(Exception e)when(e is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){return "error";}
-    }
-    private OperatorReattachRecord? TryReadReattach(Guid id)
-    {
-        try{return File.Exists(Store.OperatorReattachPath(id))?Store.Read<OperatorReattachRecord>(Store.OperatorReattachPath(id)):null;}
-        catch(Exception ex)when(ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException){return null;}
     }
     private sealed record RunnerEntered(DateTimeOffset At,int Pid,long? ProcessTime=null);
     // A missing process or mismatched creation time proves the recorded runner is gone. Legacy PID-only records retain their conservative check; unreadable or missing evidence keeps the entry on the normal path.
@@ -1706,7 +1355,7 @@ internal sealed partial class Monitor : IDisposable
     {
         SampleResources();budgetBaseline=sample;
         var poolUsage=pools.ToDictionary(pair=>pair.Key,pair=>pair.Value.QueryMemory()?.LimitBytes==ledger.Pools.SingleOrDefault(p=>p.Id==pair.Key)?.MemoryLimit?JobUsageReader.Read(pair.Value):null);
-        var items=ledger.Entries.Where(e=>!Store.IsTerminal(e)&&e.Plan.RemoteExecution is null).Select(e=>
+        var items=ledger.Entries.Where(e=>!Store.IsTerminal(e)).Select(e=>
         {
             var usage=jobs.TryGetValue(e.Plan.Id,out var job)&&job.QueryMemory()?.LimitBytes==e.Plan.Budget?JobUsageReader.Read(job):null;
             var pooled=e.Plan.PoolId is {} poolId?poolUsage.GetValueOrDefault(poolId):null;
@@ -1846,8 +1495,8 @@ internal sealed partial class Monitor : IDisposable
         var settings=new ResourceSettings
         {
             Mode=entry.Mode??entry.Plan.ResourceMode??"practical",
-            JobMemoryLimit=(entry.Plan.RemoteExecution is not null&&entry.JobMemoryLimit is null or 0)?ResourcePolicy.DefaultJobMemoryLimit:entry.JobMemoryLimit??entry.Plan.Budget,
-            PlanningBytes=(entry.Plan.RemoteExecution is not null&&entry.PlanningBytes is null or 0)?ResourcePolicy.DefaultPlanningBytes:entry.PlanningBytes??entry.Plan.PlanningBytes??ResourcePolicy.DefaultPlanningBytes,
+            JobMemoryLimit=entry.JobMemoryLimit??entry.Plan.Budget,
+            PlanningBytes=entry.PlanningBytes??entry.Plan.PlanningBytes??ResourcePolicy.DefaultPlanningBytes,
             PhysicalFloorOverride=entry.PhysicalFloor,
             CommitFloorOverride=entry.CommitFloor,
             CpuRate=entry.CpuRate??ResourcePolicy.DefaultCpuRate,

@@ -7,12 +7,6 @@ internal sealed partial class Monitor
 {
     private readonly Dictionary<Guid,string> stopInboxErrors=[];
 
-    private static bool HasRemoteCompletion(ControlEntry entry)
-    {
-        var completion=Store.Read<RemoteCompletionEvidence>(Store.FilePath(Path.Combine("attempts",entry.Plan.Id.ToString("N"),"remote-completion.json")));
-        return completion is {Version:1}&&completion.AttemptId==entry.Plan.Id&&completion.Digest==entry.Digest&&entry.Digest==Store.Digest(entry.Plan);
-    }
-
     private Response RequestStop(Request request)
     {
         if(ledgerBroken)throw new IOException(ledgerBrokenDetail);
@@ -26,7 +20,7 @@ internal sealed partial class Monitor
             if(string.IsNullOrEmpty(request.Digest)||request.Digest!=entries[0].Digest)throw new IOException("停止请求缺少匹配的计划摘要。");
             if(entries[0].Plan.Kind!="agent")throw new IOException("Git 准备必须等待写入完成，不能强制停止。");
         }
-        else entries=ledger.Entries.Where(e=>e.Plan.Kind=="agent"&&e.Plan.RemoteExecution is null&&e.Plan.Command.Adapter!="remote"&&!Store.IsTerminal(e)).ToArray();
+        else entries=ledger.Entries.Where(e=>e.Plan.Kind=="agent"&&e.Plan.Command.Adapter!="remote"&&!Store.IsTerminal(e)).ToArray();
         foreach(var entry in entries)
             if(entry.Digest!=Store.Digest(entry.Plan))throw new IOException("停止请求的计划身份不符，未操作任何任务。");
         var before=entries.Select(e=>(Entry:e,e.StopRequestedAt,e.StopError,e.State,e.Detail)).ToArray();
@@ -52,7 +46,7 @@ internal sealed partial class Monitor
     {
         stopInboxErrors.Clear();
         if(ledgerBroken)return;
-        foreach(var entry in ledger.Entries.Where(e=>e.Plan.Kind=="agent"&&e.Plan.RemoteExecution is null&&e.Plan.Command.Adapter!="remote"&&!Store.IsTerminal(e)&&e.StopRequestedAt is null).ToArray())
+        foreach(var entry in ledger.Entries.Where(e=>e.Plan.Kind=="agent"&&e.Plan.Command.Adapter!="remote"&&!Store.IsTerminal(e)&&e.StopRequestedAt is null).ToArray())
         {
             var path=Store.FilePath(Path.Combine("attempts",entry.Plan.Id.ToString("N"),"stop-request.json"));
             if(!File.Exists(path))continue;
@@ -69,7 +63,7 @@ internal sealed partial class Monitor
             }
         }
         var changed=false;
-        foreach(var entry in ledger.Entries.Where(e=>e.Plan.RemoteExecution is null&&e.Plan.Command.Adapter!="remote"&&e.StopRequestedAt is not null&&!Store.IsTerminal(e)).ToArray())
+        foreach(var entry in ledger.Entries.Where(e=>e.Plan.Command.Adapter!="remote"&&e.StopRequestedAt is not null&&!Store.IsTerminal(e)).ToArray())
         {
             if(entry.StopError is not null)continue;
             try

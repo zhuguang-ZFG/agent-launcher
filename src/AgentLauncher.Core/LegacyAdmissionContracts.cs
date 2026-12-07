@@ -199,7 +199,7 @@ public static class LegacyAdmissionJson
     public static void RequirePlan(LaunchItem? plan)
     {
         if (plan is null || plan.Id == Guid.Empty || plan.BatchId == Guid.Empty || plan.Kind != "agent" ||
-            plan.PoolId is not null || plan.RemoteExecution is not null || plan.RetryOf is not null || plan.SourceSlotId is not null ||
+            plan.PoolId is not null || plan.RetryOf is not null || plan.SourceSlotId is not null ||
             plan.Command is not { Adapter: "exe", Arguments: not null } ||
             plan.Command.Arguments.Any(argument => argument is null || argument.Contains('\0')) || plan.Workspace is null ||
             string.IsNullOrWhiteSpace(plan.Cwd) || string.IsNullOrWhiteSpace(plan.Command.Executable) ||

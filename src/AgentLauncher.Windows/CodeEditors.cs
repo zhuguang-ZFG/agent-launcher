@@ -4,6 +4,11 @@ namespace AgentLauncher.Windows;
 
 public sealed record CodeEditorCandidate(string Id, string Name, string Executable, bool SupportsGotoFlag);
 
+public sealed record WorkspaceChangeList(bool Ok, string Branch, string[] Entries, string Error)
+{
+    public static WorkspaceChangeList Fail(string error) => new(false, "", [], error);
+}
+
 public static class CodeEditors
 {
     private static readonly (string Id, string Name, string CliName, string GuiExeName, string ProgramSubdir, bool SupportsGoto)[] KnownEditors =

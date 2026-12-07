@@ -6,7 +6,7 @@ public static class ExecutionSupport
 
     public static void RequireLocal(LaunchItem? plan)
     {
-        if (plan?.RemoteExecution is not null || plan?.Command?.Adapter == "remote")
+        if (plan?.Command?.Adapter == "remote")
             throw new InvalidDataException(LocalOnlyMessage);
     }
 }

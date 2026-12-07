@@ -194,12 +194,6 @@ public static class LedgerMigration
         if (ledger.BootId == boot) return false;
         foreach (var entry in ledger.Entries.Where(e => !ControlEntryStates.IsTerminal(e)))
         {
-            if (entry.Plan.RemoteExecution is not null && entry.State != "Pending")
-            {
-                entry.State = "Disconnected";
-                entry.Detail = "本机重启不能证明远程进程结束，请核对远程主机；未重放旧请求。";
-                continue;
-            }
             entry.State = "Settled";
             entry.Detail = "系统已重新启动，未重放旧请求";
         }
@@ -394,23 +388,7 @@ public static class ResourcePolicy
             Adapter = item.Command.Adapter,
             ResourceMode = item.ResourceMode,
             PoolId = item.PoolId?.ToString("N"),
-            PlanningBytes = item.PlanningBytes ?? 0,
-            // 远程执行身份（主机/用户/目录/同步模式）必须绑定到摘要：改主机或改同步方式会使旧计划失效
-            Remote = item.RemoteExecution is null ? null : new
-            {
-                item.RemoteExecution.Host,
-                item.RemoteExecution.SshPort,
-                item.RemoteExecution.SshUser,
-                item.RemoteExecution.AgentUser,
-                item.RemoteExecution.AgentType,
-                item.RemoteExecution.RemoteWorkingDirectory,
-                Arguments = item.RemoteExecution.Arguments,
-                item.RemoteExecution.MemoryLimitBytes,
-                item.RemoteExecution.SshKeyPath,
-                SyncMode = item.RemoteExecution.WorkspaceSync?.Mode,
-                SyncLocal = item.RemoteExecution.WorkspaceSync?.LocalPath,
-                SyncRemote = item.RemoteExecution.WorkspaceSync?.RemotePath
-            }
+            PlanningBytes = item.PlanningBytes ?? 0
         }));
         return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(payload))).ToLowerInvariant();
     }
@@ -527,18 +505,6 @@ public static class ResourcePolicy
             throw new InvalidDataException(item.AgentId is null
                 ? "执行计划缺少 Agent 身份，请选择当前受支持的本机 Agent。"
                 : "Agent 类型已移除，请选择当前受支持的本机 Agent。");
-        if (item.RemoteExecution is {} remote)
-        {
-            if(!Agents.IsSupported(remote.AgentType))throw new InvalidDataException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
-            if(!string.Equals(item.AgentId,remote.AgentType,StringComparison.Ordinal))throw new InvalidDataException("执行计划的 Agent 类型与远程执行身份不一致。");
-            remote.Validate();
-            if(remote.WorkspaceSync is {Mode:not WorkspaceSyncMode.None} sync&&
-                !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(sync.LocalPath)),Path.TrimEndingDirectorySeparator(Path.GetFullPath(item.Cwd)),StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("远程同步的本地目录必须与本次启动的工作目录一致。");
-            if (item.Kind != "agent" || item.Budget != 0 || item.PoolId is not null || item.PlanningBytes is not null || item.ResourceMode is not null)
-                throw new InvalidDataException("远程执行不接受本地 Job、资源池或内存预算。");
-            return;
-        }
         if (item.Kind == "git")
         {
             if (item.Budget != policy.GitJobMemoryLimit || item.PoolId is not null)
@@ -582,7 +548,6 @@ public static class ResourcePolicy
 
     public static BudgetItem BudgetOf(LaunchItem plan, ulong? poolLimit = null)
     {
-        if (plan.RemoteExecution is not null) return new(plan.Id, "agent", 0, 0, Remote: true);
         if (plan.ResourceMode == UnlimitedMode && plan.Budget == 0 && plan.PlanningBytes == 0 && plan.PoolId is null)
             return new(plan.Id, plan.Kind ?? "agent", 0, 0, Unlimited: true);
         var git = plan.Kind == "git";

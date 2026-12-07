@@ -173,7 +173,6 @@ public sealed class Configuration
     public List<string> RecentProjects { get; set; } = [];
     public List<string> RecentAgents { get; set; } = [];
     public List<CustomAgentTemplate> CustomAgents { get; set; } = [];
-    public List<RemoteHost> RemoteHosts { get; set; } = [];  // 远程主机配置（VPS）
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? NotifyOnSessionEvents { get; set; }
     [JsonIgnore] public bool NotifyOnSessionEventsEnabled => NotifyOnSessionEvents ?? true;
     public void Edit(Action<Draft> change)
@@ -200,7 +199,7 @@ public sealed record MemorySnapshot(ulong Total, ulong Available, ulong CommitLi
 public sealed record Admission(bool Allowed, string Reason);
 public sealed record CommandSpec(string Executable, string[] Arguments, string Adapter);
 public sealed record WorkspaceIdentity(string Path, string Key);
-public sealed record LaunchItem(Guid Id, Guid BatchId, int Position, string Name, string Cwd, WorkspaceIdentity Workspace, bool Shared, CommandSpec Command, ulong Budget, string Kind = "agent", [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? RetryOf = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? PlanningBytes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResourceMode = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? SourceSlotId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? AgentId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? PoolId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] RemoteExecutionSpec? RemoteExecution = null);
+public sealed record LaunchItem(Guid Id, Guid BatchId, int Position, string Name, string Cwd, WorkspaceIdentity Workspace, bool Shared, CommandSpec Command, ulong Budget, string Kind = "agent", [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? RetryOf = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ulong? PlanningBytes = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ResourceMode = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? SourceSlotId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? AgentId = null, [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? PoolId = null);
 public sealed class ControlEntry
 {
     public required LaunchItem Plan { get; set; }
