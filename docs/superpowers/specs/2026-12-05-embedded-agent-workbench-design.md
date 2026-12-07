@@ -103,7 +103,7 @@ F12先交已有能力的主流程导航/状态与证据定位；S10连接任务�
 | Electron + React + TypeScript | 与 Pi 同语言生态，适合编辑器、复杂面板和跨平台桌面 | 新产品默认路线，P0 验证打包、进程边界、UI 和性能后锁定依赖版本 |
 | Tauri + React + Rust | 可使用系统WebView，存在减少桌面壳体积的潜力，完整产品需实测 | Pi仍需Node运行环境，并增加Rust构建/桥接/平台WebView验证；不作为首版路线 |
 
-前端采用 Electron/React/TypeScript、Vite 构建、Monaco 代码/Diff 视图、xterm.js 终端呈现。UI 原生操作通过类型化 preload API；不把终端文本当 Agent 协议。Pi 派生运行时为独立 TypeScript/Node 服务。新Windows Host采用.NET 10 LTS，复用并重新验证旧Job、进程/串口与迁移边界，暴露窄接口；App/WPF依赖不能进入该服务。旧项目保持.NET8，旧“不升级框架”约束不适用于全新的Host/协议测试。
+前端采用 React/TypeScript、Vite 构建、Monaco 代码/Diff 视图、xterm.js 终端呈现，桌面壳为 Tauri 2（2026-12-07 选型见§2.3，Rust 仅壳层样板，不进入业务逻辑）。UI 原生操作通过 Tauri 类型化命令桥接；不把终端文本当 Agent 协议。Pi 派生运行时为独立 TypeScript/Node 服务。新Windows Host采用.NET 10 LTS，复用并重新验证旧Job、进程/串口与迁移边界，暴露窄接口；App/WPF依赖不能进入该服务。旧项目保持.NET8，旧“不升级框架”约束不适用于全新的Host/协议测试。
 
 .NET8已于2026-11-10结束支持；.NET10 LTS支持到2028-11-14。新SDK使用`runtime/dotnet-host.json`固定版本、官方ZIP/SHA512及独立安装目录，不改全局PATH或旧构建选择；F04/F06独立构建，新Host发行采用win-x64自包含并校验实际运行时。旧发布版.NET10迁移承诺仍单独待验，不能因新Host使用.NET10宣称旧包升级完成。依据：[官方支持表](https://github.com/dotnet/core/blob/main/releases.md)。
 
@@ -181,6 +181,8 @@ Rust候选默认通过Host管理的独立辅助进程接入，复用原CommandEn
 落地须固定rust-toolchain/Cargo.lock，纳入SBOM、目标二进制hash及版本握手，验收正常/畸形输入、限流、取消、进程崩溃、断线恢复；未验证目标明确标未验证。责任留在发生变化的F/E/S包，S18提供选型方法，不新增它作为P0的前置，不创建平行runtime重构项目。没有Rust模块准入时，不添加Cargo工具链、空crate或重复Host实现。
 
 若重新评估Tauri，必须比较完整产品（含Pi的Node、Host与工具）冷启动、任务/空闲内存、安装/升级成本和编辑器/终端/IME/多窗口交互。Tauri官方提供[Node sidecar](https://v2.tauri.app/learn/sidecar-nodejs/)及[外部二进制打包](https://v2.tauri.app/develop/sidecar/)机制，仍需按目标平台准备并管理Node辅助程序；换桌面壳不会自动移除Node、.NET或硬件适配依赖。2026-12-05通过官方文档核对该机制，未做两种壳的产品基准或迁移试验。
+
+**2026-12-07 选型决定：桌面壳改为 Tauri 2 + React/TypeScript。** 前端栈不变；依据是复用另一产品 Clasho 的同栈工程与构建链、壳层常驻内存与包体更小，Rust 仅限壳层样板、不进入业务逻辑，接受系统 WebView2 依赖。Pi 派生运行时仍为独立 Node sidecar，Windows Host 仍 .NET 10 LTS。上文要求的完整产品两壳对比（冷启动、任务/空闲内存、安装升级成本、编辑器/终端/IME/多窗口交互）尚未执行，按未验证记录，后续以实测补证。
 
 错误示例：因为“Rust快”把Pi/Host全改写，直接宣称更省内存或模型更强。正确示例：固定一组波形输入，发现解码延迟超预算；对比现有实现与隔离Rust模块，性能与取消/恢复均达标后仅替换解码器。
 

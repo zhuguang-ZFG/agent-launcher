@@ -197,7 +197,7 @@ MemoryService内部订阅该事件，按sourceRefs/citations/derivedFromMemory�
 | 维护与供应链 | 发布/提交及维护时间、支持期限、issue/修复来源、许可证/再分发、依赖树/锁、包来源认证、已知漏洞及检查时间；离线旧报告标日期，星数不等于可维护 |
 | 可复现与成本 | 固定包/源码/工具版本、生成器、构建脚本/网络范围、迁移工作与团队维护负担；相同输入重建保存真实结果，未重建不宣称可复现 |
 
-平台本身继续Electron/React/TypeScript与Windows .NET 10 LTS Host的既定边界。新引Rust必须先证明具体模块的实测性能、必要硬件SDK或部署价值，并说明FFI、构建与维护成本；“更安全/更快”的泛论不能触发整个平台改语言。底层执行权限仍由Host控制，不因语言改变而绕过。完整分工、受管辅助进程、工具链与发行门禁及Tauri重新选型条件见[总spec§2.3](2026-12-05-embedded-agent-workbench-design.md#23-rust的使用边界与重新选型条件)。LibraryLanguageDecisionPlan用于本专项的目标工程选型；平台自身主机组件采用模块架构决策记录，按真实OS/架构/进程和主机运行证据评审，不填虚构MCU字段或把主机基准标硬件验证。S18提供方法，不成为P0语言评估的反向前置。
+平台本身采用Tauri 2 + React/TypeScript（2026-12-07改选，见总spec§2.3；Rust仅限壳层样板）与Windows .NET 10 LTS Host的既定边界。新引Rust必须先证明具体模块的实测性能、必要硬件SDK或部署价值，并说明FFI、构建与维护成本；“更安全/更快”的泛论不能触发整个平台改语言。底层执行权限仍由Host控制，不因语言改变而绕过。完整分工、受管辅助进程、工具链与发行门禁及Tauri重新选型条件见[总spec§2.3](2026-12-05-embedded-agent-workbench-design.md#23-rust的使用边界与重新选型条件)。LibraryLanguageDecisionPlan用于本专项的目标工程选型；平台自身主机组件采用模块架构决策记录，按真实OS/架构/进程和主机运行证据评审，不填虚构MCU字段或把主机基准标硬件验证。S18提供方法，不成为P0语言评估的反向前置。
 
 固件按实际支持比较C/C++、Rust、MicroPython等；嵌入式Linux按组件比较C/C++/Rust/Python等，不要求全项目单一语言。硬实时ISR、资源受限驱动、应用协议/脚本有不同约束；MicroPython所需固件/堆/GC暂停、Rust目标/port/no_std/调试链、C++运行库/异常成本必须对应实际配置。允许保留当前栈或局部混合；无被测支持时状态unverified/unsupported，不能把“可生成代码”标成目标支持。
 

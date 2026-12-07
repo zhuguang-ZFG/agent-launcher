@@ -34,7 +34,7 @@ GitHub自动生成的Source code ZIP/tar.gz仅为源码，不是安装包；READ
 
 ## 3. 包闭包、安装路径与首启
 
-新Windows x64包包含Electron/React应用、共用CLI、后台工作区服务、固定Pi派生构建与补丁清单、匹配Node运行时、.NET 10 LTS win-x64自包含Host、已许可默认资源、原创提示词与品牌资源。不需要全局Node/Pi/.NET SDK或旧WPF Desktop Runtime才能打开。若P0确认Electron内Node不适合Pi，则随包交付固定独立运行时；不得fallback到用户PATH里的任意node。
+新Windows x64包包含Tauri 2 + React应用（系统WebView2运行时）、共用CLI、后台工作区服务、固定Pi派生构建与补丁清单、匹配Node运行时、.NET 10 LTS win-x64自包含Host、已许可默认资源、原创提示词与品牌资源。不需要全局Node/Pi/.NET SDK或旧WPF Desktop Runtime才能打开。若P0确认Tauri的Node sidecar模型不适合Pi，则随包交付固定独立运行时；不得fallback到用户PATH里的任意node。
 
 固定Pi源码仍不足以确定运行内容：该版本普通build会实时读取模型目录，providers/data也未随源码提交。发行闭包沿F03的`runtime/pi-model-data.lock.json`、受许可原始快照、生成器适配及生成输出摘要；`prepare-pi-model-data`只读锁定快照，再执行`check:model-data`和`build:offline`。禁止发行构建隐式fetch最新目录，缺快照/hash不符/许可未核时停止。包内只带已许可必要生成资源；原始目录响应是否可再分发单独核对，不因上游源码MIT就默认第三方响应同许可。
 

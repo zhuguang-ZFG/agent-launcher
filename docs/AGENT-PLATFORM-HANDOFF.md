@@ -4,6 +4,8 @@
 
 ## 当前批次与下一步（唯一状态入口）
 
+- 旧启动器退场提交与桌面壳改选 Tauri（2026-12-07）：启动器次要功能退场第三批（对比组、广播、快速队列及多窗格并发入口前置清理）经完整门禁 `scripts/test.ps1` 退出0（native 277、repair 37、stop-api 14、cutover 1、9套件集成0失败、UI与原型检查通过；日志 `artifacts/gate-c5.log`）提交 `51a905c`；旧任务书保留冻结的 QuickLaunch 来源可读，Worker 资源池助手非正常退出改为拒绝准备。用户同日选定桌面壳 Tauri 2 + React/TypeScript（总spec§2.3 决定段；两壳产品基准未执行，按未验证记录），旧 WPF 冻结为维护态、不再做视觉重建。下一步：并行执行旧端多 Agent 并行入口退场与单一 ChipDeck Agent 目录收敛的 Core/Windows/测试部分，再适配 App UI，随后新壳脚手架；推送/CI 按授权在阶段验证后执行，生产配置与选中包不切换。
+
 - spec续接（2026-12-07）：已修订上一轮R1–R5五项设计阻断，详见REVIEW续接记录及artifacts/spec-closure-20261207-175148。F07/E02与F13/S16分期解环、静态图/Host性能无硬件身份分支、MCP认证用途及两阶段binding已同步；独立审查指出的首次metadata字段死锁已修。文档检查退出0、范围/依赖99/99，属于设计静态验证，不关闭产品AP或OCR质量验收。当前改动尚待提交/CI；下一步先完成本阶段精确文档提交及CI，再沿现有F06交接推进，不重复已交付authority/apply/bootstrap实现。原工作树退场改动保留，生产配置与选中包未切换。
 
 - 旧多 Agent 启动器整体退场启动（2026-12-07）：用户确认“多 Agent 工作台能力也要去除，专注ChipDeck agent 功能”，范围含第三方 Agent 类型与自定义模板（Omp/Codex/Claude/Cursor/Pi/Kimi/Qoder/Qwen/Gemini/OpenCode/Aider/Kiro/Copilot及自定义）、多槽位并发、多窗格项目工作台、对比组、广播、批量/快速队列、远程主机与工作区同步、Agent 工作台 MCP 工具桥（`WorkbenchAgentBridge` 7 个workbench_*工具及`ContextCapsuleService`/`ProtocolFrameService`/`SystemOpsService`/`QuickLaunchQueue`支撑）与相关检查；保留ChipDeck嵌入式工具面板与 Host/Worker 平台、单 Agent 工作台壳。旧 WPF 多 Agent 启动器仅按git历史追溯，不保留可执行入口；执行与验证证据见后续实施记录。并行 Codex 进程已按用户指示停止，其未提交批次由`8ab16f4`接管提交（spec/计划审查与OCR细化、工作台结果UI、legacy admission），接管树Tests与App Release构建零警告/零错误。
@@ -176,7 +178,7 @@
 - 后续跨层功能按Kiro spec-first顺序先闭合用户需求/验收、设计/接口与恢复、再拆分带依赖和证据的实现任务；小型修复缩成对应的缺陷分析与回归断言。Agent速度需以可复算的端到端回合、首个可见结果、模型生成与工具等待分项及提示词/上下文token开销评测；system prompt维持模块化、来源/强度/覆盖范围可追溯。MCU、FPGA/CPLD、PLC型号覆盖由版本化官方/本地目录和自定义目标档案维护，按精确硬件身份与各操作证据分别声明。实现任务包或阶段通过验收后推送GitHub分支并记录CI，不等全项目收尾。
 - 工作必须分阶段，每阶段可用结果和实例出口明确；完整范围按下表保留，实际执行批次以页首为准，不一次派所有任务。
 
-架构方案为 Electron/React/TypeScript 桌面 + 共用CLI + 后台服务 + Pi派生runtime + 模型/扩展/知识层 + .NET 10 LTS Windows Host（旧项目仍.NET8）。UI为主/CLI为辅是本轮针对用户选型问题给出的推荐，采用共用内核避免分叉。Rust按有证据的计算热点/硬件SDK/后续平台Host需求局部评估，当前不改变主技术栈；选型依据和准入条件见总spec§2.3。不要据此宣称用户已验证某个新UI、语言性能收益或所有依赖版本。
+架构方案为 Tauri 2 + React/TypeScript 桌面（2026-12-07 用户改选，见总spec§2.3）+ 共用CLI + 后台服务 + Pi派生runtime + 模型/扩展/知识层 + .NET 10 LTS Windows Host（旧项目仍.NET8）。UI为主/CLI为辅是本轮针对用户选型问题给出的推荐，采用共用内核避免分叉。Rust 仅用于桌面壳层样板；其余 Rust 仍按有证据的计算热点/硬件SDK/后续平台Host需求局部评估，不进入业务逻辑。选型依据和准入条件见总spec§2.3；两壳产品基准尚未执行，不要据此宣称用户已验证某个新UI、语言性能收益或所有依赖版本。
 
 ## 阶段推进
 
