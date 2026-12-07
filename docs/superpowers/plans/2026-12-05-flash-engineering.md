@@ -521,7 +521,7 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 
 **输入→输出:** PerformancePlan固定baseline/candidate源快照与BuildPlan、ImmutableReference门禁/runner/夹具/刺激/方法；experimentalVariables与fixedFingerprintFields分开；生成ExperimentIterationPlan及产物/门禁绑定后的MeasurementRunPlan。三类本包采集统一输出ExperimentRun/PerformanceEvidence中的MetricDefinition、实际fingerprint、原始样本Artifact、单位/时钟域/分辨率/有效性/uncertainty及结束原因；evidenceKind保持static-analysis、host-benchmark或simulation，E16实机沿用同一证据模型。
 
-- [ ] 1. 用分支移动、同ID门禁/runner替换、缺引用写freeze拒绝测试；displaySourceRef不能在执行时重新解析。
+- [ ] 1. 用分支移动、同ID门禁/runner替换、缺引用写freeze拒绝测试；displaySourceRef不能在执行时重新解析。增加无芯片target/catalog但机器/OS/CPU/产品/runtime/负载完整的host-benchmark正例与Host身份漂移反例；simulation/real-hardware缺精确target/catalog必须拒绝。static-analysis绑定实际源/产物和分析器，target特定固件结论仍核硬件身份。
 - [ ] 2. freeze经CommandEnvelope/OperationJournal封存依赖闭包和方法参数；摘要不符FrozenDependencyChanged，缺依赖不自动取最新版。
 - [ ] 3. 每轮候选独立计划/批准绑定，应用走ChangeSet；baseline/candidate构建须有输入证明和实际Artifact，不接受unknown产物进入自动实验。
 - [ ] 4. 正确性门禁覆盖功能/边界/实时要求，先运行再比较；编译成功不是唯一门禁，候选失败即correctness-failed。
@@ -729,7 +729,9 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 
 **拟改文件:** `packages/contracts/src/file-context.ts`；`packages/code-intelligence/src/file-graph/{classification,identity,parsers,edges,snapshot,invalidation,boundaries}.ts`；`packages/workspace-service/src/files/{context,context-pack,ownership}.ts`；`apps/desktop/src/features/files/{ClassificationDetails,DependencyGraph,ImpactPanel,ContextPackPreview,OwnershipPreview}.tsx`；`apps/cli/src/commands/files.ts`；`tests/platform/file-context/{classification,dependencies,invalidation,context-pack,ownership,commands}.test.ts`。共享FileService/DocumentService/WorkspaceService/E07/F08/F11注册由原owner交接修改；文件正文、保存/授权、Build/SystemGraph、分配账本不复制，根依赖/套件注册由集成owner负责。
 
-**输入→输出:** FileClassification/Rule保留primary、roles、origin、sensitivity、editPolicy及规则理由；FileGraphSnapshot绑定project/worktree/root/source、文档版本、target/environment/compile DB/LSP/Build/SystemGraph摘要与覆盖。边种类include/import/build/generates/configures/links/runtime/data/ref，保存版本/解析器/证据/条件与unknown。FileContextPack给有预算、可追溯来源选择；OwnershipManifest仅为逐文件互斥写范围建议，不能替代原授权/派单。
+**上下文分支:** E21的本仓库只读声明图使用static上下文，固定真实source/document/parser manifest，无芯片target/嵌入式环境/compile database仍可完成分类与声明边。compiled分支必须核对target/environment/compile database，缺项拒绝，不能将static边提升为verified。
+
+**输入→输出:** FileClassification/Rule保留primary、roles、origin、sensitivity、editPolicy及规则理由；FileGraphSnapshot绑定project/worktree/root/source、文档版本和static/compiled上下文、解析器与覆盖；compiled另绑定target/environment/compile DB及所消费LSP/Build/SystemGraph摘要。边种类include/import/build/generates/configures/links/runtime/data/ref，保存版本/解析器/证据/条件与unknown。FileContextPack给有预算、可追溯来源选择；OwnershipManifest仅为逐文件互斥写范围建议，不能替代原授权/派单。
 
 - [ ] 1. 登记engineering-E21及运行时Schema，建立所有类别、交叉角色、unknown、用户覆盖、ignore/强制敏感、大小写/硬链接/根外联接点、LFS与二进制夹具；记录固定预期分类/原因和读取计数。创建本仓库只读实例清单，固定实际csproj/props/ignore版本，不扫描用户配置；真实Core/Windows/Worker/App声明关系与“未分析动态依赖”分别记录。
 - [ ] 2. 在E01现有文件/Document读取上实现分类优先级及规则预览/CAS；访问/敏感边界先于正文解析，人工primary覆盖不解除generated/vendor/evidence只读或secret排除。严格处理字符编码/物理身份/别名，重用SourceInputMaterialization，不把pointer当payload，不自动fetch/smudge；缺证据保留unknown，规则冲突不按扫描顺序吞掉。

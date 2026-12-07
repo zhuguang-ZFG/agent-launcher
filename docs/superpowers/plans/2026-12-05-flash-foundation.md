@@ -287,13 +287,13 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 8c-i. 持久水位以完整TerminalTarget为域；lease移交返回含lastInputSequence/resizeRevision/inputFrozen的原子TerminalSnapshot。新writer从水位接续，旧writer、重置序号、移交与写入竞争及Host恢复不能重复输入；换lease不解除unknown冻结，恢复缺水位保持recovery-required。
 - [ ] 8d. 实现stopRootAndExit服务编排：F06先设root准入屏障，按公共规则处理队列/待批准/运行任务及terminal/工具后代，停止走独立控制，逐项查询权威回执；全部收尾才允许退出完成。超时/未知保留draining和原操作，重连只核对不重新派发；另一root与旧App不受影响。后续S10树调度只扩展同一屏障/停止协调器。
 - [ ] 8e. 扩展原SessionService/SessionIndex历史读取入口，按当前SID、ProjectRootBinding、rootId及读取权过滤。游标绑定index revision和最后更新时间，支持有界的标题/工程/日期/目标/消息搜索，以及rename/archive/unarchive的CAS与原OperationId回执。查询不恢复后台任务、不连接设备或发送模型，归档不清理任务、工程和EvidencePin。
-- [ ] 8f. 验证会话历史分页、游标过期、并发rename/archive和跨SID/root拒绝；创建从选定turn分叉的独立session，保留父会话/Attempt/ContextSnapshot/message boundary，旧工具调用、批准和已发生硬件副作用仅留历史，绝不复制或重发。conversation-only保留文件现状；files-only及combined恢复经E02的ChangeSet预览/CAS处理并尊重撤权水位。
+- [ ] 8f. 验证会话历史分页、游标过期、并发rename/archive、跨SID/root拒绝及同操作回执读取。F07仅交索引、只读历史/证据和权威事件恢复，不创建分支或调用ChangeSet；F09/F12消费完整消息边界后验证conversation-only分支并保留文件现状，E02与S10后续联调files-only/combined的真实ChangeSet预览/CAS及撤权水位。对应能力在交接前明确不可用，不能伪造后置接口满足F07门禁。
 
 **正例:** 断管后重连看到同一次操作、待批准卡和完整回执，执行次数不变。**反例:** 游标过期取新快照；旧epoch不覆盖新状态；网络断开不能把运行任务标interrupted或完成。
 
 **验证:** 先将本包sessions与terminals实际测试文件全部登记到sessions套件，再执行 `powershell -NoProfile -File scripts/test-platform.ps1 -Suite sessions -ArtifactDirectory artifacts/flash-F07-$flashRunId`；真实命名管道断开配合可控子进程，不仅调用reducer函数，不能漏跑新增终端/退出用例。
 
-**会话历史/分支交接:** SessionService/SessionIndex由本包提供分页、受权搜索、rename/archive/unarchive及同op回执；按message/turn建新分支的父引用、文件恢复策略与UI放在S10/F12复用。历史索引只负责定位，不能恢复/重派发原Run；撤权后的输入重新组ContextSnapshot。AP02.03/AP16.02/AP12.06验跨SID/root拒绝、旧请求零重放、对话/文件恢复选项及会话父子血缘。
+**会话历史/分支交接:** SessionService/SessionIndex由本包提供分页、受权搜索、rename/archive/unarchive、只读历史/证据及同op回执；F09提供完整消息边界与Pi历史映射，F12接conversation-only分支/预览，保留文件现状；E02与S10接files-only/combined的真实ChangeSet与运行态联调。F07不依赖后置E02、S10或伪ChangeSet，未交接能力明确不可用。历史索引不恢复/重派发原Run，撤权输入重新组ContextSnapshot。AP02.03/AP16.02/AP12.06在F07验只读恢复、跨SID/root拒绝及旧请求零重放；分支血缘和完整对话/文件恢复仍按后续owner验收。
 
 **映射/完成产物:** AP02.02、AP02.03、AP02.06，AP12.04终端/退出服务部分、AP12.07输入接收基础、AP16.02会话恢复部分、AP13.04本机部分；事件/TerminalService、快照与输入回执、root drain和跨进程断管证据。AP12.04实际托盘/重开交F12，AP13.04硬件休眠交P4。
 
@@ -301,7 +301,7 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 ## F08：封存模型上下文、外发范围与预算准入
 
-**控制面用途:** F08 登记 model-auth、model-catalog、model-health 和 research，旧配置的权限维持当前用途。S02 接模型直连实际认证、目录与健康请求，同用 F08 Decision/epoch 检查。秘密走 Host 凭据服务。
+**控制面用途:** F08 登记 model-auth、model-catalog、model-health、research及mcp-auth，旧配置的权限维持当前用途；mcp-auth仅供S05经S02执行公共§16/§23的MCP认证控制请求，不授模型chat或MCP工具调用。S02 接模型直连实际认证、目录与健康请求，同用 F08 Decision/epoch 检查。秘密走 Host 凭据服务。
 
 **dependsOn:** F07。
 
@@ -490,7 +490,7 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **必读:** 工程生命周期§1/§3.1/§6、公共契约§7/§12来源、原M1 Task7、AP13/AP20；F01基线与本轮所有实际失败记录。
 
-**文件:** 完成 `scripts/build-platform.ps1/test-platform.ps1`、新增 `tests/platform/package/{manifest,relocation,clean-start}.test.ts`、`runtime/distribution-schema.json`；新Host自包含发布设置仅修改 `src/AgentLauncher.Host/AgentLauncher.Host.csproj`，不改旧App/Worker部署；更新IMPLEMENTATION和HANDOFF指向证据。沿F06同源Host交付机器预置与协调服务payload、受保护部署清单及中文帮助；不等待S16图形/下载安装体验才提供预置入口。
+**文件:** 完成 `scripts/build-platform.ps1/test-platform.ps1`、新增 `tests/platform/package/{manifest,relocation,clean-start}.test.ts`、`runtime/distribution-schema.json`；新Host自包含发布设置仅修改 `src/AgentLauncher.Host/AgentLauncher.Host.csproj`，不改旧App/Worker部署；更新IMPLEMENTATION和HANDOFF指向证据。沿F06同源Host交付机器预置与协调服务payload、受保护部署清单及中文帮助；另交可由S16消费的固定machine-authority plan/apply/status/resume接口和隔离package基础验证，不等待S16图形/下载安装体验才提供预置组件。F13不实现或验收完整bootstrap、用户级安装事务、安装/升级/修复/卸载体验，也不以人工预置代替同一安装流程。
 
 **输入/输出:** 产品manifest包含product/build、Pi SHA+patch digest、protocol、Host、依赖锁、文件hash、schema范围、许可/SBOM。新Host采用.NET10 LTS win-x64自包含；Electron/Pi兼容runtime随包固定；StartupReport与实际配套文件/数据根状态一致。新Host升级不代表旧预览运行时已迁移。
 
@@ -500,17 +500,17 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 - [ ] 2. 检查production无测试钩子、源码symlink/绝对路径和global pi依赖，核对所有许可/SBOM及可信来源验证记录。
 - [ ] 2a. 从runtime/product.json生成UI/CLI/Host产品元数据、Windows数字版本及包文件名；先运行产品身份检查，再核包内组件与最终manifest一致。同版品牌manifest/hash、全部PNG/ICO、任务栏/托盘/快捷方式必须实际加载；默认Electron图标或版本不符均失败。上游Pi/协议/数据schema版本独立展示，0.1.0-alpha.1不冒充正式发行。
 - [ ] 3. 将包复制到独立中文路径，用真实入口运行F09会话与F11CLI；确认两者连接同owner/authority。
-- [ ] 4. F13包验证在无开发Node/.NET/global Pi的干净Windows完成一键setup/bootstrap：从标准用户启动，核对内置依赖及机器payload，预览后接受一次可见UAC授权，由受限helper部署服务并自动返回原用户完成安装；另测拒绝授权时无半安装。Host底层`authority`隔离测试可独立使用人工审阅摘要，但须标明那是服务组件测试，不代表用户安装路径。缺可选模型/工具链只局部受限；不得把开发机已有协调服务冒充干净机首装。
+- [ ] 4. F13在隔离目录验证自包含Host机器authority组件、固定manifest/来源闭包、基础产品启动/relocation与缺依赖拒绝，并证明标准用户入口能生成reviewable机器计划、显式摘要同意与原OperationId交接契约；该步骤不请求UAC、不部署真实机器服务、不声称setup/每用户安装完成。真实干净机首次机器预置及返回原用户后完成安装由S16在同一setup/bootstrap事务验收；不得人工预置后再安装来冒充该路径。
 - [ ] 5. 测数据根不可写、未来schema、Host缺失/版本不符，诊断/修复入口可操作且原数据不覆盖；工作台不自行提权或调用系统任意runtime兜底，缺少机器服务时回到setup/bootstrap受控恢复流程。
 - [ ] 6. 运行所有已登记新套件和本轮必要旧门禁，记录源码/包身份与每次退出码；重跑覆盖同一最终包而非混合不同构建结果。
 - [ ] 7. 审核AP子场景完成/失败/未执行/受阻及LEG残留；真实模型、两类板卡、仪器、迁移等后续范围明确保留。
 - [ ] 8. 发布本地可审查包与证据索引，更新唯一交接入口的下一批；未经指定不切桌面生产入口、不上传发布或提交代码。
 
-**正例:** 单一setup/bootstrap在干净标准账户完成包内依赖校验、受限UAC机器服务部署并自动继续用户安装；安装后工作台在无模型时仍可浏览，并在本地接收器条件下完成真实Pi工具回合。拒绝UAC时明确受阻且不留下半安装。**反例:** 仅开发机通过、源码路径残留、混版本、无反馈双击或修复覆盖旧数据都失败；缺干净环境记录受阻，不能用删除PATH替代。
+**正例:** 隔离包在无开发Node/.NET/global Pi的干净Windows核对配套闭包及机器组件计划/同op交接，未预置时明确显示机器服务不可用，不请求UAC或冒充安装完成；已具备可信authority的组件测试环境另验证真实Pi工具回合并标明前提。单一setup/bootstrap的首次预置、原用户安装和拒绝UAC无半安装由S16实测，不能用该组件环境代替。**反例:** 仅开发机通过、源码路径残留、混版本、无反馈双击或修复覆盖旧数据都失败；缺干净环境记录受阻，不能用删除PATH替代。
 
 **验证:** 新入口已实现后运行`powershell -NoProfile -File scripts/build-platform.ps1 -Phase product -OutputDirectory artifacts/flash-F13-$flashRunId/package`。将该目录`package-manifest.json`经Get-FileHash读取的SHA-256保存到`$flashPackageManifestDigest`，再运行`powershell -NoProfile -File scripts/test-platform.ps1 -Suite all -GateScope foundation -PackageDirectory artifacts/flash-F13-$flashRunId/package -PackageManifestDigest $flashPackageManifestDigest -ArtifactDirectory artifacts/flash-F13-$flashRunId/gate`。测试启动前及发布结果前核对目录/hash/组件身份，不读取最近包或重新build后默用不同包；PackageManifest不包含自身hash，CLI参数校验的是已写manifest原字节。旧test.ps1另用报告目录，完整/专项/重跑分别标记。
 
-**映射/完成产物:** AP13.01、AP13.03独立入口子场景、AP13.07、AP20.01、AP20.02、AP20.04来源验证基础、LEG-10阶段门禁；完整包、manifest/SBOM/来源验证、干净首启证据和逐项结果。foundation必需套件/子场景齐全才完成F13；AP13.03回滚包、AP20.04完整更新/回退及其余正式范围交后续服务包。S16按full-product清单再次验证，不因foundation或development all为绿而提前关闭后续AP。
+**映射/完成产物:** AP13.01、AP13.03独立入口/基础启动子场景、AP13.07基础包身份、AP20.01、AP20.02、AP20.04来源验证基础、LEG-10阶段门禁；隔离package、manifest/SBOM/来源验证、机器authority组件接口和逐项结果。foundation必需套件/子场景齐全才完成F13；F13不关闭AP13.03真实setup首装/回滚、AP13.07真实安装路径、AP13.08–.10公开发行/安装指南、AP20.04完整更新/回退。S16产出安装器/用户级事务并在同一安装流程消费F13 machine-authority计划/组件，然后按full-product清单再次验证；不因foundation或development all为绿而提前关闭后续AP。
 
 **停止条件:** 关键门禁失败先回对应 F 包修复，再验最终包。真实账号、硬件和工作区迁移各按实际目标与授权验证。F13 交底座，后续 P2–P6 和范围内 LEG 责任按各自证据关闭。
 

@@ -847,20 +847,24 @@ interface BaselineFingerprint {
   artifactDigest: string;
   environmentDigest: string;
   configurationDigest: string;
-  targetIdentityRef: ImmutableReference;
-  catalogSnapshotRefs: ImmutableReference[];
+  identity:
+    | { kind: "host"; machineRef: ImmutableReference; osRef: ImmutableReference;
+        cpuRef: ImmutableReference; productRef: ImmutableReference; runtimeRef: ImmutableReference;
+        backgroundLoadDigest: string }
+    | { kind: "target"; targetId: string; targetIdentityRef: ImmutableReference;
+        catalogSnapshotRefs: ImmutableReference[]; boardIdentityRef?: ImmutableReference }
+    | { kind: "artifact-only"; analyzerOrToolchainRef: ImmutableReference };
   fixtureIdentity?: string;
   engineModelDigest?: string;
   workloadDigest: string;
   measurementConfigurationDigest: string;
   clockPolicy: string;
-  hostIdentity?: string;
 }
 interface PerformancePlan {
   id: string;
   revision: number;
   projectId: string;
-  targetId: string;
+  targetId?: string;
   evidenceKind: "real-hardware" | "simulation" | "host-benchmark" | "static-analysis";
   baseline: BaselineFingerprint;
   candidate: {
@@ -898,6 +902,8 @@ interface PerformancePlan {
 }
 ```
 
+身份按证据域校验：host-benchmark必须使用baseline.identity.kind=host，绑定实际机器/OS/CPU/产品/runtime/后台负载及workloadDigest，不要求targetId、芯片HardwareTargetIdentity或catalog。real-hardware与simulation必须使用kind=target，计划targetId与identity.targetId一致，绑定精确目标与完整适用catalog；Host身份不能替代硬件/模型身份。static-analysis可用artifact-only绑定源/产物及分析器/工具链；涉及固件目标布局或器件限制的结论必须使用target分支。Host身份或负载漂移使比较不可比/需重新冻结基线，只有预先声明的实验变量可变化。这些分支由严格Schema拒绝混填，不用可选字段绕过必需身份。
+
 `minimumEffect`单位和绝对/相对含义由comparison的版本化schema规定；禁止含糊百分比。`correctnessGates`应包含功能/边界/错误路径和项目已有要求，不能只有“编译成功”。对严格时限系统保留deadline/最坏情况目标，不能靠平均值改善放过最坏延迟退化。测量方法、允许变动字段和回归门槛在看到candidate结果前冻结。
 
 计划不可变引用（AP27.06）：freeze将源快照、BuildPlan、门禁定义/runner/夹具、刺激、reset/cache/统计方法及其参数解析为封存内容，按实际摘要验证完整依赖闭包后写入只读版本；displaySourceRef仅供显示，不在执行时重新解析分支。对象同ID/version却摘要不同返回`FrozenDependencyChanged`，缺失返回DependencyUnavailable，不能自动使用当前最新版。方法实现/runner二进制变更同样使旧计划不可执行，保存旧计划供查看。
@@ -908,7 +914,7 @@ interface PerformancePlan {
 
 ```typescript
 interface PerformanceService {
-  capabilities(targetId: string): Promise<MetricDefinition[]>;
+  capabilities(context: { kind: "host"; hostIdentityRef: ImmutableReference } | { kind: "target"; targetId: string } | { kind: "artifact-only"; artifactRef: ImmutableReference }): Promise<MetricDefinition[]>;
   validate(plan: PerformancePlan): Promise<PerformancePlanValidation>;
   freeze(command: CommandEnvelope<{ plan: PerformancePlan }>): Promise<OperationReceipt<ImmutableReference>>;
   preview(plan: PerformancePlan): Promise<CommandPreview>;

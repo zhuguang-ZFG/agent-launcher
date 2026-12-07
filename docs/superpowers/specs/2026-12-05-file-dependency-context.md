@@ -91,9 +91,12 @@ interface FileGraphSnapshot {
   id: string; digest: string; projectId: string; worktreeId: string;
   rootRevision: number; sourceManifestDigest: string; classificationRuleDigest: string;
   inputMode: "disk" | "document-snapshots"; documentManifestRef: ContentRef;
-  targetId: string; environmentRef: { id: string; revision: number; digest: string };
-  compileDatabaseRef?: { id: string; digest: string }; languageContextDigest?: string;
-  buildInputManifestRef?: ContentRef; systemGraphRef?: { id: string; revision: number; digest: string };
+  analysisContext:
+    | { kind: "static" }
+    | { kind: "compiled"; targetId: string;
+        environmentRef: { id: string; revision: number; digest: string };
+        compileDatabaseRef: { id: string; digest: string }; languageContextDigest?: string;
+        buildInputManifestRef?: ContentRef; systemGraphRef?: { id: string; revision: number; digest: string } };
   nodeManifestRef: ContentRef; edgeManifestRef: ContentRef; parserManifestRef: ContentRef;
   coverageRef: ContentRef; invalidationCursor: string;
   state: "current" | "partial" | "stale";
@@ -120,6 +123,8 @@ interface OwnershipManifest {
   conflictsRef: ContentRef; state: "proposal" | "conflict" | "stale";
 }
 ```
+
+analysisContext为严格判别联合。static图绑定实际sourceManifestDigest、documentManifestRef和parserManifestRef，不要求target、嵌入式EnvironmentProfile或compile database；只读声明边保留declared/unknown，不证明编译实际消费。compiled图必须绑定真实target、environment及compile database；缺任何一项都不能发布compiled图或verified语义边，不能伪造硬件身份。由static升级compiled生成新图及context digest，不把旧声明边原位提升为已验证事实。
 
 文件身份绑定projectId/worktreeId/rootRevision与真实目录/文件身份，path只用于显示/定位。Windows按真实文件系统大小写语义去重，不无条件lowercase所有平台路径；仅大小写改名保持身份/历史并记录新显示名。同路径替换为新物理对象使旧节点stale，文件ID可重用/缺失时继续核对root、版本hash与观察代际，不凭inode/file ID单独确认。硬链接/符号链接/联接点先解析既有允许根和真实身份；根外目标不读正文，只保留获准可见的external-reference，循环链接有界停止。
 
@@ -181,7 +186,7 @@ WorkspaceService的文件上下文子接口提供`listFiles/inspectFile/queryDep
 
 ## 8. 本仓库实例与文件布局
 
-本轮只读核对了现有`.csproj`与`.gitignore`声明：Windows显式ProjectReference指向Core，Worker和App指向Windows；Core项目本身未声明ProjectReference。此事实不证明运行时依赖全集或Core已满足所有纯净边界。E21必须用本仓库做一次真实分类/声明图/规则/影响与context实例，同时保留未来平台目录为规划，不把未创建目录算已分析文件。
+本轮只读核对了现有`.csproj`与`.gitignore`声明：Windows显式ProjectReference指向Core，Worker和App指向Windows；Core项目本身未声明ProjectReference。该实例使用static上下文，固定实际源码/文档与解析器manifest，不配置芯片target、嵌入式工具链或compile database也应能建图；另测compiled分支缺target/environment/compile database时拒绝。此事实不证明运行时依赖全集或Core已满足所有纯净边界。E21必须用本仓库做一次真实分类/声明图/规则/影响与context实例，同时保留未来平台目录为规划，不把未创建目录算已分析文件。
 
 | 路径/模块 | 分类与图/分配实例 |
 |---|---|

@@ -73,7 +73,7 @@
 **dependsOn:** F13、S01。
 **必读:** 契约§3/4/10.1/12/13.3/16；[模型配置专项](../specs/2026-12-05-model-configuration.md)§4–9；数据§2恢复凭据；UI§13/17。
 **文件:** 新增`packages/model-router/src/credentials.ts`、`egress-adapter.ts`、`config/network-profile.ts`；增量修改F04的`packages/contracts/src/egress.ts`、F08的`packages/workspace-service/src/policies/egress.ts`及`packages/agent-runtime/src/context/{prepare,manifest}.ts`，接入同一Host凭据服务；新增`apps/desktop/src/features/models/CredentialEditor.tsx`、`EgressPolicyEditor.tsx`、`tests/platform/model-router/{egress,network-profile}.test.ts`、`tests/platform/services/S02.test.ts`。
-**边界/字段:** CredentialRef固定id/provider/principalIdentity/bindingRevision/scope/storeKind；secretVersion由凭据层管理。EgressPolicy为local-only或allowed-destinations，绑定chat/embedding/ocr/rerank/evaluation/research/model-auth/model-catalog/model-health、来源范围与permissionEpoch；旧策略不默认授新增用途。NetworkProfile固定代理/信任库/允许目标及header引用，Renderer只持有引用和脱敏状态。F08的policy服务/存储/epoch协调是唯一权威，router adapter只通过注入接口提交实际目的地/用途/manifest并消费原Decision，不保存另一份policy或自行授权。控制面仅所选adapter的认证/刷新或目录/非生成健康请求，元数据成功不授chat；Host认证材料不写普通content manifest。原egress/network-profile测试覆盖旧策略迁移、缺model-auth拒绝、允许catalog不许生成及零隐式健康请求。
+**边界/字段:** CredentialRef固定id/provider/principalIdentity/bindingRevision/scope/storeKind；secretVersion由凭据层管理。EgressPolicy为local-only或allowed-destinations，绑定chat/embedding/ocr/rerank/evaluation/research/model-auth/model-catalog/model-health/mcp-auth、来源范围与permissionEpoch；旧策略不默认授新增用途。NetworkProfile固定代理/信任库/允许目标及header引用，Renderer只持有引用和脱敏状态。F08的policy服务/存储/epoch协调是唯一权威，router adapter只通过注入接口提交实际目的地/用途/manifest并消费原Decision，不保存另一份policy或自行授权。模型控制面仅所选adapter的认证/刷新或目录/非生成健康请求；MCP认证控制面使用独立mcp-auth及公共§16/§23的server/resource/issuer/metadata/端点角色binding，由S05消费，不复用模型授权。元数据成功不授chat；Host认证材料不写普通content manifest。原egress/network-profile测试覆盖旧策略迁移、缺model-auth拒绝、允许catalog不许生成及零隐式健康请求。
 
 1. 读取 Host 凭据服务和版本化存储，明确ChipDeck自身凭据的命名空间、使用范围与更新机制。
 2. 写测试：同身份token刷新不改requestDigest，换账号/binding变化拒绝旧未派发请求；已执行同op返回原回执，读取权限撤销则不返回正文。
@@ -146,6 +146,8 @@
 **停/受阻:** 实际服务、用量或来源无法核对时保留 unknown 或受阻，并记录已观测结果。
 
 ## S05：MCP连接、能力与实际工具调用
+
+**Egress接线:** S05按公共§16/§23与模型配置§10.7消费mcp-auth及严格认证binding：serverId/revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。S02/F08保持唯一policy/Decision/epoch权威；初次只读已授权server的精确metadata端点，跨源authorization server先独立预览批准，再交换/刷新/撤销。mcp-auth不授chat、工具调用或资源正文。原mcp测试须覆盖仅认证授权不授chat/工具、未批准跨issuer零派发、派发前撤权零网络、旧策略迁移不授mcp-auth及严格schema协商拒绝；不在Renderer/adapter旁建策略副本。
 
 **dependsOn:** F11、F13、S02。
 **必读:** 总spec§7.1；契约§4/5/12/16；命令专项§2；参考MCP SDK；UI§13。
@@ -550,6 +552,8 @@
 
 **S16安装体验子轮次（细化步骤8–11，不另开任务包）:**
 
+**F13交接边界:** F13只提供随包机器authority组件、固定manifest、plan/apply/status/resume合同与隔离package/基础启动证据，不以完整用户安装为其完成条件。S16独有上列Installer工程/GUI安装壳与用户级安装事务，消费F06/F13原OperationId/计划摘要/同op回执，在此生产并验证单一setup/bootstrap→受限UAC→原用户继续安装的完整流程。不得把F13隔离authority组件测试、人工预置或已部署开发机替代真实干净机首装；该验收留在本包AP13.03/.07/.10，不反向成为F13前置。
+
 **卸载/清除数据/机器退役交接：** Windows“已安装的应用”、bootstrap CLI、GUI与portable自带入口须解析到同一安装ID、PackageManifest及UninstallPlan。系统卸载项持有受信current-user控制入口，payload移除前保持入口和原OperationId恢复定位；portable只移除清单内owned payload，嵌套工程/worktree/备份/扩展/未知文件留存。S16覆盖draining、owned-file删除、payload-committed、finalizing-registration、committed各边界断电后同op恢复，以及Windows注册、快捷方式和PATH并发变化。F10 DataLifecycleService扩展DataErasePlan，S13接入writer/RetentionPin协调与分项中断恢复，S16从设置及卸载后的签名bootstrap执行同一擦除计划；无TTY不允许擦除。F06 HostAuthority增加每用户ProductInstallRegistration与decommission计划，S16通过受信bootstrap验证全SID/root/claim盘点、unknown阻断、机器服务移除恢复、用户数据保留与retirement tombstone；不将服务退役并入普通卸载。扩展按installId撤销执行绑定，最后一个同根安装退出后写入disabled和撤权水位，S06核对新安装ID的重新授权。S16必须验证同根双安装、目录已被外部删除后的原ID结算、首次删除前/后取消，以及保留维护闭包的独立离线运行。维护闭包含同源DataLifecycleService、域适配器和固定Node/Host运行时，全部随setup/bootstrap交付；产品payload移除及根Journal删除后仍能按原操作恢复。维护payload按发行§4的maintenance角色独立清单/签名认证，构建先冻结维护与机器闭包再封装产品/容器，测试跨角色替换拒绝。覆盖先擦除根再卸载的根外水位结算，实际不重建已删根。
 
 - A：F12交接UI§18的品牌/组件状态、错误术语与首启入口；冻结发行§3.2的bootstrap参数/JSON/退出码及Host现有安装协议，同一owner交接。先用行为用例证明未安装平台时本地help/version零联网、无TTY缺项立即返回、stdout JSON可解析和非ASCII路径保真。
@@ -665,3 +669,5 @@ F13 完成后按前置推进模型直连、扩展、知识和依赖验证。S09 
 每包交接提供：修改文件、公开接口/Schema变更、实际命令、通过/失败/受阻AP、证据目录、下一包输入、仍开放LEG。代码未实现时不能提前生成通过回执；所有完成状态只回填HANDOFF/验收/IMPLEMENTATION指定位置。
 
 文档自身检查只核对S01–S18唯一、依赖无环、引用AP存在、文件路径和必读章节完整；它不运行应用、不验证真实账号/板卡、不执行配置迁移。F/E依赖按已列具体包ID及分支条件执行，不能由Flash按编号相近推测依赖。
+
+MCP认证合同补充：认证binding采用严格kind分支：discovery仅核已登记server身份、精确approvedMetadataEndpoint与metadata角色，不能注册、authorize、交换或刷新token；resolved-auth必需resource/issuer/metadataDigest及端点角色，必须由新预览显式发布。缺分支、混填或把discovery用于token端点均零派发。

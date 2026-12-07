@@ -139,7 +139,7 @@ F06/F07/F12实现并验证实际PTY→屏幕快照→重连、双窗口writer移
 | ScopeRevocation | scopeId/epoch/revokedSources/revokedCapabilities | 权限服务；新请求核对当前epoch |
 | MemoryRecord / MemoryRecallSnapshot / MemoryTombstone | 采用记忆专项的版本、scope、来源/适用条件、召回快照及MemoryForgetLedger删除水位字段 | 单一MemoryService；索引沿Knowledge适配器，操作/外发/预算/备份沿已有服务 |
 
-`Target`以`HardwareTargetIdentity`作为硬件身份的唯一权威来源。构建、仿真、资料、记忆、FPGA/CPLD、PLC及DeviceService均引用同一个不可变身份版本。板卡通过同一Target的`boardIdentityRef`单独绑定。目录识别确定对象及其来源，各操作由精确工具/环境/目标组合、所需身份字段与支持证据判定可用性。
+`Target`以`HardwareTargetIdentity`作为硬件身份的唯一权威来源。涉及硬件目标的构建、仿真、资料、记忆、FPGA/CPLD、PLC及DeviceService均引用同一个不可变身份版本。板卡通过同一Target的`boardIdentityRef`单独绑定。目录识别确定对象及其来源，各操作由精确工具/环境/目标组合、所需身份字段与支持证据判定可用性。纯静态文件声明图不创建Target：按文件依赖专项的static上下文绑定真实source/document/parser manifest；compiled上下文另核实际target/environment/compile database。Host/UI性能按性能专项绑定实际机器/OS/CPU/产品/runtime/workload，不为通过校验虚构芯片身份；涉及固件目标的结论仍核精确硬件身份。
 
 ```typescript
 type HardwareDomain = "mcu" | "fpga" | "cpld" | "plc" | "custom";
@@ -555,7 +555,13 @@ interface EgressPolicy {
   revision: number;
   projectId: string;
   mode: "local-only" | "allowed-destinations";
-  destinations: { providerId: string; endpointIdentity: string; purposes: ("chat" | "embedding" | "ocr" | "rerank" | "evaluation" | "research" | "model-auth" | "model-catalog" | "model-health")[] }[];
+  destinations: { providerId: string; endpointIdentity: string; purposes: ("chat" | "embedding" | "ocr" | "rerank" | "evaluation" | "research" | "model-auth" | "model-catalog" | "model-health" | "mcp-auth")[];
+    mcpAuthenticationBinding?:
+      | { kind: "discovery"; serverId: string; serverRevision: number; serverOrigin: string;
+          approvedMetadataEndpoint: string; endpointRoles: ["metadata"] }
+      | { kind: "resolved-auth"; serverId: string; serverRevision: number; serverOrigin: string;
+          resourceIdentity: string; authorizationServerIdentity: string;
+          metadataDigest: string; endpointRoles: ("metadata" | "registration" | "authorize" | "token" | "revoke")[] } }[];
   allowedSourceScopes: string[];
   permissionEpoch: number;
 }
@@ -653,7 +659,7 @@ forkSession创建全新sessionId、rootPromptOperationId及独立ModelBinding/�
 
 编辑历史用户消息采用fork而非改写原Session。用户可选择历史user message并创建其前一完整settled边界的分支，将编辑内容作为新的user submission；原消息及其后代保持原摘要和回执可查。编辑历史assistant/tool消息不把它重写成用户输入，也不允许修补旧tool-result；需要另起分支时从最近可选的完整prompt边界开始，并在预览中显示会保留/舍弃的消息摘要。fork apply以新OperationId提交，source session无字节变化，branch的首次PromptSubmission为新的请求并重新过当前权限、模型与Egress检查。两个窗口同时重命名/归档/fork时按revision CAS拒绝过期写，不覆盖新状态。
 
-F07交付SessionIndex投影修复、分页查询、原Journal历史读取与同op事件恢复；F09提供可选完整消息边界及Pi历史映射；F12实现工程/目标下的历史列表、搜索、rename/archive、时间线fork点和编辑旧用户消息分支预览。AP16.02、AP02.06、AP12.06/AP12.07验证跨项目过滤、游标过期、索引重建、引用撤权、旧tool-call不重放、编辑产生新分支、未知operation禁止分支及旧会话字节不变。CLI使用相同SessionService接口；此契约不提供云同步、远程共享、PR或通用删除会话功能。
+F07交付SessionIndex投影修复、分页查询、原Journal只读历史/证据与同op事件恢复，不调用E02、不创建分支或伪ChangeSet；F09提供完整消息边界及Pi历史映射，F12实现工程/目标下的历史列表、搜索、rename/archive、conversation-only时间线fork和编辑旧用户消息分支预览，保留文件现状。files-only/combined恢复由E02真实ChangeSet预览/CAS与S10运行态后续联调后开放，此前明确不可用；该完整AP责任不作为F07完成前置。AP16.02、AP02.06、AP12.06/AP12.07验证跨项目过滤、游标过期、索引重建、引用撤权、旧tool-call不重放、编辑产生新分支、未知operation禁止分支及旧会话字节不变。CLI使用相同SessionService接口；此契约不提供云同步、远程共享、PR或通用删除会话功能。
 
 ## 17. 数据和工程生命周期专项
 
@@ -766,6 +772,10 @@ scope决定信任：builtin随发布包；user为用户显式创建；project为
 
 模型控制请求使用 EgressPolicy 的 model-auth、model-catalog 与 model-health，分别约束所选 adapter 的直连认证、目录和健康请求。相应 scope 不包含 chat。秘密经 Host 凭据 transport。旧策略保留原用途权限，首次使用新用途按实际授权核对。S02/F08 同步策略 Schema、消费与失败测试。
 
+MCP认证控制请求只使用`mcp-auth`，不得借用model-auth/model-catalog/model-health、chat或research。仅S05按用户明确server计划经S02/F08唯一Egress权威发起受支持协议的metadata、client registration、浏览器authorize跳转、token exchange/refresh与revoke；工具调用、资源正文读取和模型生成不在此purpose内。每条mcp-auth目的地必须绑定`providerId=mcp:<serverId>`、精确endpointIdentity与mcpAuthenticationBinding；该binding冻结server revision/origin、规范化resource、authorization server/issuer身份、受信metadata digest及端点角色。首次metadata发现只能访问用户已登记server的精确发现端点；不同源authorization server关系取得后须经独立预览授权并发布新binding，不能用未取得的metadata摘要作发现前提，也不能以响应URL自行扩大允许范围。每次重定向、交换/刷新/撤销前核对真实端点、角色、resource、计划摘要与当前policy revision/epoch，跨server/resource/issuer替换拒绝且零派发。撤销Egress后禁止任何新控制请求；logout仍先本地关闭新准入，远端revoke未获授权或结果未知则如实报告未确认，不用撤销动作绕过Egress。
+
+F08/S02同步严格Egress schema与Decision绑定，S05生产认证计划及消费；沿§23发布新的精确合同版本/摘要并显式协商，不在旧strict schema中偷加可选字段。旧策略迁移保持原purposes和授权，缺mcp-auth或binding拒绝该用途；未知新purpose的旧消费者拒绝，不自动授chat或MCP调用。兼容用例至少覆盖仅mcp-auth可登录但chat/工具调用零派发、A的resource配B的未批准issuer拒绝、准入后派发前撤权零请求，以及旧策略迁移后mcp-auth仍拒绝。fixture与真实第三方登录证据分列。
+
 提示词编辑辅助沿提示词专项§11扩展既有组合/草稿服务：本地补全调用CommandRegistry.complete与当前授权对象，模型改写使用同一Context/ModelRouter/Journal，chat用途仍需覆盖本次选中草稿。bufferRevision与持久draftRevision分开，接受提案只改buffer；迟到/取消不覆盖当前输入，保存/发布/发送各自明确。供应商能力与路由一致性探测沿模型专项§9，不建立真假型号鉴定权威或第二路由器。
 
 ## 22. 既有项目与主机任务接入归属
@@ -829,3 +839,5 @@ F04交付`packages/contracts/src/compatibility.ts`、双端协商/旧新schema�
 | 新增示例命令/面板/adapter、未知事件/版本被卸载 | 原registry帮助/预览/权限与UI一致；无空成功handler、任意主进程hook或成功误判；AP25.04、AP19.06 |
 
 这些子场景纳入原189项AP的必需覆盖表；协议fixture、示例插件和实际产品升级分别记录，不能以样例成功关闭真实设备/供应商或全部兼容矩阵。
+
+认证binding采用严格kind分支：discovery仅核已登记server身份、精确approvedMetadataEndpoint与metadata角色，不能注册、authorize、交换或刷新token；resolved-auth必需resource/issuer/metadataDigest及端点角色，必须由新预览显式发布。缺分支、混填或把discovery用于token端点均零派发。

@@ -4,6 +4,8 @@
 
 ## 当前批次与下一步（唯一状态入口）
 
+- spec续接（2026-12-07）：已修订上一轮R1–R5五项设计阻断，详见REVIEW续接记录及artifacts/spec-closure-20261207-175148。F07/E02与F13/S16分期解环、静态图/Host性能无硬件身份分支、MCP认证用途及两阶段binding已同步；独立审查指出的首次metadata字段死锁已修。文档检查退出0、范围/依赖99/99，属于设计静态验证，不关闭产品AP或OCR质量验收。当前改动尚待提交/CI；下一步先完成本阶段精确文档提交及CI，再沿现有F06交接推进，不重复已交付authority/apply/bootstrap实现。原工作树退场改动保留，生产配置与选中包未切换。
+
 - 旧多 Agent 启动器整体退场启动（2026-12-07）：用户确认“多 Agent 工作台能力也要去除，专注ChipDeck agent 功能”，范围含第三方 Agent 类型与自定义模板（Omp/Codex/Claude/Cursor/Pi/Kimi/Qoder/Qwen/Gemini/OpenCode/Aider/Kiro/Copilot及自定义）、多槽位并发、多窗格项目工作台、对比组、广播、批量/快速队列、远程主机与工作区同步、Agent 工作台 MCP 工具桥（`WorkbenchAgentBridge` 7 个workbench_*工具及`ContextCapsuleService`/`ProtocolFrameService`/`SystemOpsService`/`QuickLaunchQueue`支撑）与相关检查；保留ChipDeck嵌入式工具面板与 Host/Worker 平台、单 Agent 工作台壳。旧 WPF 多 Agent 启动器仅按git历史追溯，不保留可执行入口；执行与验证证据见后续实施记录。并行 Codex 进程已按用户指示停止，其未提交批次由`8ab16f4`接管提交（spec/计划审查与OCR细化、工作台结果UI、legacy admission），接管树Tests与App Release构建零警告/零错误。
 
 - 本轮spec/计划审查与PDF/OCR澄清（2026-12-07）：用户纠正本轮目标为审查计划，并确认芯片Datasheet PDF识别/OCR是刚需。总spec§7.2、S07、AP15.01–.04与UI§13已细化文本/扫描/混合页、表格/脚注/参数条件与区域引用、本地CPU离线依赖、质量门槛和取消恢复，去除“S07依赖P0已验证OCR”的错误前提；未新增包/AP、选定引擎或实现OCR。审查另有五项待修订，涉及F07/E02与F13/S16隐含环、E21静态图及Host性能的非硬件身份、MCP OAuth用途，详见`artifacts/spec-plan-review-20261207-173916/review.md`和REVIEW本轮记录；未把开放发现计作已闭合。文档检查45份/565链接/205 AP、范围/依赖99/99及本轮空白检查通过，仅为静态验证。后续先处理上述设计阻断并消费OCR细化要求，再沿下条F06交接推进；现有F03–F06实际证据和生产运行包保留，产品/管理员/跨SID/OCR质量验收未执行。

@@ -414,6 +414,8 @@ S04 按实际 provider、账号与模型记录健康、限流、Retry-After、�
 
 #### 10.7.1 用户授权的远程登录
 
+认证网络请求使用公共§16/§23的`mcp-auth`，不借模型控制用途。S05经S02/F08唯一Egress权威提交`providerId=mcp:<serverId>`、真实endpointIdentity及认证binding，冻结server revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。初次发现只访问用户已登记server的精确metadata端点；发现不同源授权服务器后须先预览批准其关系/目的地再发布完整binding，不能自动追随metadata/redirect。authorize浏览器跳转、注册、token exchange/refresh/revoke逐跳核对当前policy/epoch、角色及原计划，撤权后未派发请求为零。mcp-auth不授权chat、MCP工具或资源正文；logout先本地关闭准入，Egress拒绝远端revoke时显示远端未确认撤销。旧策略迁移不默认增加mcp-auth或binding，旧strict消费者经精确schema协商拒绝未知用途。
+
 对一个无有效凭据且明确选择的HTTP远程server，S05先只读解析已登记传输的服务origin、MCP resource和符合所支持协议版本的受信授权元数据。授权端点或resource指示缺失/格式错误、origin关系不符、scope和协议要求不一致、受支持协议无法确认时返回McpAuthenticationUnsupported或McpAuthorizationMetadataInvalid；若标准允许不请求scope，预览明确记录空scope，不能静默请求更宽scope。不从任意401正文、工具描述或模型输出拼接授权URL。发现文档、服务、资源与authorization server的允许关系必须属于S05经核验的标准映射，并形成不可变AuthenticationMetadataSnapshot。
 
 previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回ChipDeck的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
@@ -436,6 +438,8 @@ ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatal
 
 | 场景 | 必须结果 |
 |---|---|
+| 仅允许mcp-auth；旧策略迁移没有该purpose/binding | 前者只准精确认证控制请求，chat/工具调用仍拒绝；后者登录联网零派发，要求具体授权 |
+| server A/resource A的metadata指向未批准授权server B，或派发前撤权 | 不追随B、不交换/刷新token，当前epoch核验后网络请求为零，原凭据保持 |
 | 两个server同时登录且互换回调，或旧回调重放 | state、SID、server、resource、nonce、redirect URI不全匹配时零CredentialRef写入；第二次消费拒绝 |
 | 用户登录后取消、token exchange已派发后超时，或授权服务器返回其他账号/resource/scope | 不覆盖原有效凭据；未知exchange不重发code，返回具名错误并清短期授权材料，待用户新建预览 |
 | refresh令牌轮换但principal/scope不变；之后用户切换账号 | 第一种仅更新原secretVersion并保binding；第二种撤销新派发旧批准且要求新的principal预览，不自动迁移任务。无法验证账号时使用新grant identity并标身份未确认 |
@@ -449,7 +453,7 @@ ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatal
 
 1. 固定并记录被实现的MCP authorization discovery、HTTP transport、OAuth回调/refresh/revoke和tools/list_changed协议版本、SDK版本、支持/不支持的grant；建立受控授权server和工具目录测试server。
 2. 在`packages/contracts/src/mcp.ts`登记严格schema的AuthenticationMetadataSnapshot/登录计划与OperationReceipt、McpToolCatalogSnapshot、tool definition摘要和状态错误；合并前由F04 contracts owner核对schema版本，不在Renderer保存秘密。
-3. S05通过用户明确计划调用S02 Egress读取MCP server及标准关联的authorization metadata，保存issuer/resource/client-registration元数据摘要和请求scope；不取得授权即不打开浏览器/不创建回调监听。
+3. S05通过用户明确计划调用S02/F08 Egress的mcp-auth，先读取已批准server精确metadata端点，再预览不同源authorization server关系；发布server/resource/issuer/metadata/端点角色完整binding后才执行其余控制请求。保存摘要和scope，派发前复验当前epoch；不取得授权即不打开浏览器/不创建回调监听。
 4. 实现单OperationId的login state/nonce/PKCE和单次loopback callback lease，处理过期、取消、重放、错SID/server/resource/redirect及端口占用；callback受信后才将code交给S02 CredentialService-backed token exchange。
 5. token交换成功后按principal/resource/scope绑定受保护CredentialRef并原子提交登录回执；失败保留原绑定，清除短期secret材料。沿同一凭据服务实现refresh、user logout/revoke、远端未确认撤销显示和principal变化重新预览。
 6. 建立MCP工具完整分页列表并规范化Schema digest/local catalogRevision；订阅支持的目录变化通知，通知只置stale，再重新列表/校验后CAS发布完整新snapshot。reconnect/显式refresh复用同一更新路径。
@@ -458,3 +462,5 @@ ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatal
 9. 正反例至少覆盖双server同时登录/回调互换、重复或过期callback、取消和超时、令牌轮换/换账号、issuer撤销失败、错resource/scope、通知重复/乱序/旧epoch、列表分页缺项或非法Schema、同名参数变更/工具删除、在途结果unknown和重连不重复调用。fixture协议成功和真实第三方OAuth/服务登录分别报告。
 
 F11命令和UI只消费同一plan与回执。缺受支持协议文档或真实可验证OAuth fixture时标具体分支blocked/unsupported，不伪造真实第三方登录通过。
+
+认证binding采用严格kind分支：discovery仅核已登记server身份、精确approvedMetadataEndpoint与metadata角色，不能注册、authorize、交换或刷新token；resolved-auth必需resource/issuer/metadataDigest及端点角色，必须由新预览显式发布。缺分支、混填或把discovery用于token端点均零派发。
