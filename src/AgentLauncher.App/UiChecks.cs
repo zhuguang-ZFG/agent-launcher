@@ -300,19 +300,31 @@ public partial class MainWindow
         using(var process=Process.GetCurrentProcess()){process.Refresh();Store.Save(System.IO.Path.Combine(folder,"ui-idle-memory.json"),new{PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64});}
         if(ReturnToProjectsButton.IsVisible)ReturnToProjectsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check("return from management restores the project page",StartPagePanel.IsVisible&&!LegacyWorkspace.IsVisible);
+        var settledSize=(Width:double.NaN,Height:double.NaN);var settledRequest=(Width:double.NaN,Height:double.NaN);
         async Task ResizeForCheckAsync(double width,double height)
         {
+            var entryWidth=ActualWidth;var entryHeight=ActualHeight;
+            // A repeated identical request cannot move the window again; the previous settle already proved it.
+            var repeated=Math.Abs(settledRequest.Width-width)<0.5&&Math.Abs(settledRequest.Height-height)<0.5&&Math.Abs(settledSize.Width-entryWidth)<0.5&&Math.Abs(settledSize.Height-entryHeight)<0.5;
             Width=width;Height=height;
             var deadline=Stopwatch.StartNew();var settled=0;
-            // CI runners can take >2s to deliver WM_SIZE after heavy suites; 5s stays bounded but avoids flakes.
+            double lastWidth=double.NaN,lastHeight=double.NaN;
+            // CI runners can take >2s to deliver WM_SIZE after heavy suites, and constrained desktops clamp the
+            // outer window to their maximum tracking size; the coerced Height/ActualHeight then never equal the
+            // request (observed 1040x788 for 1040x800). Require a real resize (or exact match) plus a stable,
+            // valid layout instead of the requested number.
             while(deadline.Elapsed<TimeSpan.FromSeconds(5))
             {
                 // A Render callback can run before the native WM_SIZE message. Drain input and layout before measuring.
                 await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
                 var surface=StartPagePanel.IsVisible?(FrameworkElement)StartPagePanel:WorkbenchPanel.IsVisible?WorkbenchPanel:LegacyWorkspace;
-                var ready=Math.Abs(ActualWidth-Width)<1&&Math.Abs(ActualHeight-Height)<1&&surface.IsMeasureValid&&surface.IsArrangeValid;
+                var stable=Math.Abs(ActualWidth-lastWidth)<0.5&&Math.Abs(ActualHeight-lastHeight)<0.5;
+                var exact=Math.Abs(ActualWidth-width)<1&&Math.Abs(ActualHeight-height)<1;
+                var changed=repeated||exact||Math.Abs(ActualWidth-entryWidth)>=0.5||Math.Abs(ActualHeight-entryHeight)>=0.5;
+                var ready=stable&&changed&&ActualWidth>320&&ActualHeight>240&&surface.IsMeasureValid&&surface.IsArrangeValid;
                 settled=ready?settled+1:0;
-                if(settled>=2)return;
+                if(settled>=2){settledSize=(ActualWidth,ActualHeight);settledRequest=(width,height);return;}
+                lastWidth=ActualWidth;lastHeight=ActualHeight;
                 await Task.Delay(25);
             }
             Store.Save(System.IO.Path.Combine(folder,"layout-timeout.json"),new{RequestedWidth=width,RequestedHeight=height,Window=WindowDiagnosticsForChecks(),WorkGrid.IsMeasureValid,WorkGrid.IsArrangeValid});
