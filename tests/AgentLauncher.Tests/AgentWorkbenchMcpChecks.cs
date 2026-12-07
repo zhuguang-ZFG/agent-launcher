@@ -65,40 +65,6 @@ internal static class AgentWorkbenchMcpChecks
             Assert(unknownResp["result"]?["isError"]?.GetValue<bool>() == true, "unknown tool should return isError=true");
         });
 
-        test("MCP04 category filters cannot select update caches, installers or offline build caches", () =>
-        {
-            var root = Path.Combine(Path.GetTempPath(), "AgentLauncher-tests-mcp-cleaning-" + Guid.NewGuid().ToString("N"));
-            var temp = Path.Combine(root, "temp");
-            var update = Path.Combine(root, "update");
-            var dev = Path.Combine(root, "packages");
-            var downloads = Path.Combine(root, "downloads");
-            var files = new[] { Path.Combine(temp, "old.log"), Path.Combine(update, "update.bin"), Path.Combine(dev, "cached", "package.bin"), Path.Combine(downloads, "installer.zip") };
-            var old = DateTime.UtcNow.AddDays(-20);
-            try
-            {
-                foreach (var path in files)
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                    File.WriteAllBytes(path, new byte[16]);
-                    File.SetLastWriteTimeUtc(path, old);
-                }
-                Directory.SetLastWriteTimeUtc(Path.Combine(dev, "cached"), old);
-                var scan = SystemDeepCleanerService.ScanDeep(new DeepCleanScanOptions
-                {
-                    TempRoots = [temp], CrashDumpRoots = [], WindowsUpdateRoots = [update], ThumbnailCacheRoots = [],
-                    DevCacheRoots = [dev], BrowserCacheRoots = [], LargeFileRoots = [downloads], EmptyDirRoots = [],
-                    LargeFileThresholdBytes = 1, MinAgeDays = 7
-                });
-                Assert(scan.Candidates.Count == 4, "Fixture did not exercise all four cleanup categories");
-                foreach (var candidate in scan.Candidates) candidate.Selected = true;
-                var unsafeOnly = SystemDeepCleanerService.ExecuteDefaultDeepClean(scan, ["WindowsUpdateCache", "LargeInstallers", "DevPackageCache"], dryRun: false);
-                Assert(unsafeOnly.DeletedFiles == 0 && files.All(File.Exists), "Agent category filter authorized a scan-default-unselected path");
-                var narrowed = SystemDeepCleanerService.ExecuteDefaultDeepClean(scan, ["SystemTemp", "WindowsUpdateCache", "LargeInstallers", "DevPackageCache"], dryRun: false);
-                Assert(narrowed.DeletedFiles == 1 && !File.Exists(files[0]) && files.Skip(1).All(File.Exists), "Category filter failed to preserve the scanner's original safe selection");
-            }
-            finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
-        });
-
         test("MCP04 retired cleaner, security, Clash, API Hub and toolbox tools have no MCP or CLI dispatch", () =>
         {
             string[] removed = ["workbench_deep_clean_scan", "workbench_deep_clean_execute", "workbench_security_audit", "workbench_proxy_parse", "workbench_proxy_discover_kernels", "workbench_apihub_status", "workbench_apihub_check_in_summary",
