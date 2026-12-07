@@ -4,9 +4,9 @@
 
 **Goal:** 交付从固定 Pi 源码构建的自有运行时，以及共用后台服务的桌面/CLI；验证流式、只读工程工具、取消、恢复、提示词和扩展契约基础。
 
-**Architecture:** Electron/React 与 CLI 都调用 workspace-service；后者协调 Pi runtime 与 Windows Host。Pi SDK 的资源、工具、会话和模型显式配置，产品维护自己的协议与源码派生补丁。
+**Architecture:** Tauri 2/React 与 CLI 都调用同一 workspace-service；薄 Rust shell仅暴露窗口限定的类型化命令并管理应用生命周期。workspace-service协调由同一HostAuthority管理的Pi Node sidecar与Windows Host；Pi SDK的资源、工具、会话和模型显式配置，产品维护自己的协议与源码派生补丁。
 
-**Tech Stack:** Windows x64；Node24、TypeScript/npm、Electron/React；Pi v1.7.0；新.NET10 LTS Host（旧模块仍.NET8）；Node行为测试、C# console harness、Electron E2E。
+**Tech Stack:** Windows x64；Node24、TypeScript/npm、Tauri 2/Rust shell/React；随包固定WebView2 runtime；Pi v1.7.0；新.NET10 LTS Host（旧模块仍.NET8）；Node行为测试、C# console harness、Tauri/WebView2实包E2E。Electron F03 probe作为历史兼容数据保留，不作为本壳门禁。
 
 **Spec:** [总 spec](../specs/2026-12-05-embedded-agent-workbench-design.md)；[完整交付图](2026-12-05-pi-agent-platform-development.md)。本计划仅 P0/P1，不代表 AP01–AP31 已完成。
 
@@ -34,7 +34,7 @@ Flash执行模型按[共同执行规则](../../AGENT-PLATFORM-EXECUTION.md)及[F
 | `packages/prompt-system/src/{templates,compose}.ts` | 首批角色、变量和有效提示词组合 |
 | `src/AgentLauncher.Host/` | .NET10 LTS console Host；从既有Worker/Windows边界接入并重新验证进程权威 |
 | `packages/agent-runtime/src/tools/{inspect,read,bridge}.ts` | 两个只读工具与 Host 调用 |
-| `apps/desktop/src/{main,preload,renderer}/`、`packages/ui/` | 桌面壳、窄 API、设计与真实会话页 |
+| `apps/desktop/src-tauri/{src,capabilities}/`、`apps/desktop/src/{bridge,renderer}/`、`packages/ui/` | Tauri命令/每窗capability、窄类型化bridge、React视图与真实会话页；不含任意invoke、shell或路径API |
 | `apps/cli/src/main.ts` | 同服务的命令行客户端 |
 | `tests/platform/{contracts,runtime,host,desktop,cli}/` | 行为/集成/E2E，固定夹具与实际运行分层 |
 | `scripts/{build-platform,test-platform}.ps1` | 新平台串行构建/门禁与包检查 |
@@ -51,7 +51,7 @@ Flash执行模型按[共同执行规则](../../AGENT-PLATFORM-EXECUTION.md)及[F
 - [ ] 写基线失败检查：缺源清单、SHA/文件摘要不符、包版本不符、global pi 才能启动均失败。
 - [ ] 固定官方 commit 下载至隔离临时目录，核对发布版本和许可证后引入 vendor/pi；不导入 .git、node_modules、产物或个人配置。已存在目录有修改时先保留并对照。
 - [ ] 根 workspaces 包含 apps/*、packages/*；Pi 作为独立固定源码树构建，运行时引用其本地构建包。保留 Pi 上游 package-lock，自有根锁单独维护，不将 vendor workspaces 并入根 workspaces。依赖锁定并记录上游构建需要的安装脚本；只执行审查后的必要脚本。
-- [ ] 先按已核对的 engines/支持范围选定一个精确 Electron/React/Vite/测试工具组合，将版本、目标平台、来源/hash、许可及待验证状态写入 runtime/dependencies.json，之后才受控下载该组合。以隔离配置、零模型请求的独立 probe 验证本地 SDK import、有界消息、子进程创建/退出和搬移，不等待业务 UI/Host 完成。不兼容时记录明确的新候选及所需独立随包 Node，禁止 PATH fallback；原生/wasm 资源按实际入口验证。
+- [ ] 保留F03既有Electron源码probe的历史结果，不将其计为桌面产品证据。P1按已核对的Tauri 2 API/支持矩阵锁CLI、crate、Rust target及React/Vite版本，固定来源/hash/许可及待验证状态；WebView2固定运行时作为必需payload的生产者为本任务唯一owner，发行S16消费。隔离probe验证WebView启动、具名命令双向schema、窗口label/权限拒绝、Node sidecar创建/握手/取消/退出及搬移，零模型请求。不兼容时保留失败并定位依赖；禁止任意PATH fallback；原生/wasm资源按真实包入口验证。
 - [ ] 普通 Pi build 会实时获取模型目录；按 F03 先固定有限来源/目的地、字节/时限和本地输出，再取得获许可快照写入 vendor/pi-model-data。pi-model-data.lock.json 记录 URL/响应 hash/许可/时间和生成输出 hash；prepare-pi-model-data 只读已锁本地快照，经最小、入账的 source-loader 适配运行原生成器，固定时间和输入顺序，产出 TS 聚合/分片、providers/data JSON 及 manifest。缺必要响应、hash 不符或来源许可不明保持受阻，不用实时最新目录补空。
 - [ ] 建立本地包依赖闭包和搬移测试，运行包不能残留指向源码树的 symlink/绝对路径；SDK import 不解析到全局安装。
 - [ ] 记录基线/补丁/构建输入/许可证与已选组合的 P0 实测结果，完成断网重建及缺快照/hash 不符/隐式 fetch 的反例。source 阶段只标来源与兼容基础完成；不自动 npm publish 或远端 fork。
@@ -238,12 +238,12 @@ requestSdkCancel仅在明确取消时调用；SDK abort完成仍须核对已派�
 
 **Files:** apps/desktop、apps/cli、packages/ui、`docs/design/pi-agent-workbench.md`、tests/platform/desktop/cli。
 
-**Interfaces:** preload 暴露具名 startSession/sendPrompt/cancelSession/subscribe 等窄方法，禁止暴露 ipcRenderer；CLI 同服务，提供 `project inspect`、`agent run/status/cancel/resume`、`doctor` 与 `--json`，命令名在契约文档固定。
+**Interfaces:** Tauri只向获准工作台label发布具名startSession/sendPrompt/cancelSession/subscribe命令；禁止通用invoke、shell、path或原始Host RPC。命令核webview label、DTO、协商/运行清单与当前权限后转发原workspace-service。CLI调用同服务，提供`project inspect`、`agent run/status/cancel/resume`、`doctor`与`--json`，命令名在契约文档固定。
 
 - [ ] 先交付总 spec 全部关键屏的交互原型和 ZCode 对照，标清样例数据；建立 token/字体/图标/深浅色/状态/布局规则。
 - [ ] 依[UI规范](../specs/2026-12-05-agent-platform-ui.md)建立选择上下文、动作状态和场景布局：工程/目标/会话切换后，旧结果保留历史标记且不能成为新目标的操作输入；保存布局不保存授权或运行权。
 - [ ] 完成[专项spec](../specs/2026-12-05-commands-build-simulation-performance.md)的命令基础：同一注册表接输入框、命令面板与CLI，`/cancel`走控制通道。AP25.01/.02用中文路径、代码块、未知命令、IME composing和重复OperationId验证；另按§2.1以action/参数/版本查询具体按钮可用性，目录与帮助只显示总览，两窗口的迟到响应不串视图；P2再接MCP/skill/plugin命令。
-- [ ] 测试 sandbox、contextIsolation、nodeIntegration=false、sender 校验；模型 Markdown 不执行 HTML/脚本，凭据不进入 Renderer。
+- [ ] 实测Tauri打包WebView中工作台label/外部frame/远程导航/未知命令拒绝、单次文件对话框引用、命令schema拒绝、外链经用户确认、Markdown/HTML/SVG不执行、终端OSC/剪贴板零隐式动作；凭据不进入Renderer/事件。旧Electron contextIsolation/nodeIntegration结果仅作历史证据。
 - [ ] 实现真实会话页：项目/会话导航、对话/工具、输入/取消/恢复、当前模型/提示词版本；双击不重复发送，导航不销毁运行。
 - [ ] CLI JSON/退出码、Ctrl+C 取消和恢复；同 OperationId 从两端访问只有一条任务/回执，CLI 断开不误报结束。
 - [ ] 实测 680/960/1280 逻辑像素、125%/150% DPI、深浅色、键盘、长文本/日志/滚动；实际指针点击与拖动截图。无效按钮不能作为交付。
@@ -254,7 +254,7 @@ requestSdkCancel仅在明确取消时调用；SDK abort完成仍须核对已派�
 
 **Files:** build-platform/test-platform.ps1、根 scripts、tests/platform/package、ACCEPTANCE/IMPLEMENTATION。
 
-- [ ] 固定根 npm scripts：`platform:typecheck` 检查所有自有 TS package；`platform:test` 构建后运行 Node/契约/集成；`platform:test:desktop` 串行 Electron E2E；构建脚本按依赖顺序构建，逐命令检查退出码。
+- [ ] 固定根npm scripts：`platform:typecheck`检查所有自有TS package；`platform:test`构建后运行Node/契约/集成；`platform:test:desktop`串行实际Tauri/WebView2 package E2E，核正常/损坏runtime、隔离桥及sidecar lifecycle；构建脚本按依赖顺序构建，逐命令检查退出码。
 - [ ] 生产包离开源码目录测试，global pi 不可见也能运行；manifest 校验 JS/Host/许可和依赖；测试钩子不得混入生产包。
 - [ ] 按[工程生命周期](../specs/2026-12-05-agent-platform-project-lifecycle.md)在干净Windows标准账户、无开发运行时/模型/网络的条件启动，验独立Host运行时和首启诊断；缺编译器不能使整个桌面无法打开（AP13.07）。
 - [ ] `test-platform.ps1` 使用独立 TEMP 根和 artifacts 输出，保留失败日志；以真实源码 runtime 的模型夹具回合验证接线，不仅导入模块。包用例显式绑定本次 PackageDirectory 和 package-manifest.json 最终原字节 SHA-256；不得猜 current-preview/最近包或测试时重建后换包。

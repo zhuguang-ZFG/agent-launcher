@@ -274,7 +274,9 @@ interface HardwareCatalogEntry {
 
 ## 6. 调试与测量具体契约
 
-DebugSession绑定ELF hash、固件manifest与判别目标。`targetKind=hardware`必须绑定DUT/芯片/探针、代际与DeviceLease；`targetKind=simulation`必须绑定SimulationSessionId、profile revision/modelHash和虚拟资源代际，禁止提供或要求物理DeviceLease。连接前根据targetKind独立验证，不能因lease为空绕过实机检查，也不能由虚拟后端自动降级为实机连接。每个控制命令有OperationId，DAP/MI结果与目标状态区分。支持的能力由adapter返回；不可支持的RTOS/SWO/硬件断点不显示为可执行。寄存器/内存读有范围上限，写/复位有冻结批准。表达式求值若可能执行目标代码，按写操作处理。
+DebugSession的被调试subject与运行位置正交判别：`subject.kind="cpu-firmware"`绑定ELF hash、firmware/build manifest及符号映射；`subject.kind="programmable-logic"`绑定设计快照与probe-map/ILA信号映射，不要求虚构ELF或CPU寄存器。实机FPGA subject还须绑定准确器件/part、实际bitstream/网表摘要与设备代际，signal采集固定probe配置/触发/时钟域。`targetKind="hardware"|"simulation"`独立决定运行身份：hardware绑定DUT/芯片/探针、代际与DeviceLease；simulation绑定SimulationSessionId、profile revision/modelHash和虚拟资源代际，禁止提供或要求物理DeviceLease。只有adapter声明支持的subject×targetKind组合可连接；CPU寄存器/DAP能力不能因logic subject或bitstream存在而推定，硬件logic capture也不能由simulation波形代替。连接前分别核验subject及运行身份，每个控制命令有OperationId，DAP/MI或logic capture结果与目标状态区分。支持的能力由adapter返回；不可支持的RTOS/SWO/硬件断点不显示为可执行。寄存器/内存读有范围上限，写/复位/重新配置有冻结批准。表达式求值若可能执行目标代码，按写操作处理。
+
+Debug subject精确合同由原F04/E12 owner在既有debug协议发布新版本，E23消费。CPU subject必需elfRef、firmwareManifestRef及symbolMapRef。programmable-logic subject必需designManifestRef、probeMapRef及signalClockManifestRef；其binding再严格区分hardware与simulation：hardware必需programmedBitstreamRef、netlistRef及configurationEvidenceRef，证明当前设备代际已加载的bitstream与probe-map匹配；simulation只绑定原仿真设计快照，不要求尚未生成的bitstream。binding.targetKind必须与DebugSession.targetKind一致，不得把计划或旧退出码当当前配置证据。trigger/arm/capture沿原OperationId、实际arm回执与有限采样配置；取消只在原采集确认停止后释放自身claim。测试覆盖无CPU无ELF的合法逻辑采集、CPU缺ELF拒绝、错bitstream/probe-map、旧代际/旧arm及simulation误用物理lease。旧strict客户端对新subject明确unsupported，不降级或改写旧schema。
 
 CaptureConfig必须包含通道映射、采样率/模式、最大时长/字节、触发、量程/阈值、协议解码参数和时间基准。Artifact保存原始数据摘要、有效/丢失样本数、触发位置、单位/精度、校准/设备信息和时钟同步状态。量化/采样误差与仪器指标进入测量结果；不把所有频率小数显示成真实精度。
 
@@ -555,13 +557,22 @@ interface EgressPolicy {
   revision: number;
   projectId: string;
   mode: "local-only" | "allowed-destinations";
-  destinations: { providerId: string; endpointIdentity: string; purposes: ("chat" | "embedding" | "ocr" | "rerank" | "evaluation" | "research" | "model-auth" | "model-catalog" | "model-health" | "mcp-auth")[];
-    mcpAuthenticationBinding?:
-      | { kind: "discovery"; serverId: string; serverRevision: number; serverOrigin: string;
-          approvedMetadataEndpoint: string; endpointRoles: ["metadata"] }
-      | { kind: "resolved-auth"; serverId: string; serverRevision: number; serverOrigin: string;
-          resourceIdentity: string; authorizationServerIdentity: string;
-          metadataDigest: string; endpointRoles: ("metadata" | "registration" | "authorize" | "token" | "revoke")[] } }[];
+  destinations: Array<
+    { providerId: string; endpointIdentity: string;
+      purposes: ("chat" | "embedding" | "ocr" | "rerank" | "evaluation" | "research" | "model-auth" | "model-catalog" | "model-health")[] }
+    | { providerId: `mcp:${string}`; endpointIdentity: string; purposes: ["mcp-auth"];
+        mcpAuthenticationBinding:
+          | { kind: "discovery"; serverId: string; serverRevision: number; serverOrigin: string;
+              approvedMetadataEndpoint: string; endpointRoles: ["metadata"] }
+          | { kind: "resolved-auth"; serverId: string; serverRevision: number; serverOrigin: string;
+              resourceIdentity: string; authorizationServerIdentity: string;
+              metadataDigest: string; endpointRoles: ("metadata" | "registration" | "authorize" | "token" | "revoke")[] } }
+    | { providerId: `mcp:${string}`; endpointIdentity: string; purposes: ["mcp-operation"];
+        mcpOperationalBinding: { serverId: string; serverRevision: number; serverOrigin: string;
+          operationKinds: ("catalog-read" | "tool-call" | "resource-read" | "prompt-read" | "operation-status" | "operation-cancel")[];
+          allowedResourceIdentities: string[]; allowedToolDefinitionDigests: string[];
+          maxContentBytes: number; statusCancelOperationIds?: string[] } }
+  >;
   allowedSourceScopes: string[];
   permissionEpoch: number;
 }
@@ -772,9 +783,13 @@ scope决定信任：builtin随发布包；user为用户显式创建；project为
 
 模型控制请求使用 EgressPolicy 的 model-auth、model-catalog 与 model-health，分别约束所选 adapter 的直连认证、目录和健康请求。相应 scope 不包含 chat。秘密经 Host 凭据 transport。旧策略保留原用途权限，首次使用新用途按实际授权核对。S02/F08 同步策略 Schema、消费与失败测试。
 
-MCP认证控制请求只使用`mcp-auth`，不得借用model-auth/model-catalog/model-health、chat或research。仅S05按用户明确server计划经S02/F08唯一Egress权威发起受支持协议的metadata、client registration、浏览器authorize跳转、token exchange/refresh与revoke；工具调用、资源正文读取和模型生成不在此purpose内。每条mcp-auth目的地必须绑定`providerId=mcp:<serverId>`、精确endpointIdentity与mcpAuthenticationBinding；该binding冻结server revision/origin、规范化resource、authorization server/issuer身份、受信metadata digest及端点角色。首次metadata发现只能访问用户已登记server的精确发现端点；不同源authorization server关系取得后须经独立预览授权并发布新binding，不能用未取得的metadata摘要作发现前提，也不能以响应URL自行扩大允许范围。每次重定向、交换/刷新/撤销前核对真实端点、角色、resource、计划摘要与当前policy revision/epoch，跨server/resource/issuer替换拒绝且零派发。撤销Egress后禁止任何新控制请求；logout仍先本地关闭新准入，远端revoke未获授权或结果未知则如实报告未确认，不用撤销动作绕过Egress。
+MCP认证控制请求只使用`mcp-auth`，不得借用model-auth/model-catalog/model-health、chat或research。仅S05按用户明确server计划经S02/F08唯一Egress权威发起受支持协议的metadata、client registration、token exchange/refresh与revoke；工具调用、资源正文读取和模型生成不在此purpose内。每条mcp-auth目的地必须绑定`providerId=mcp:<serverId>`、精确endpointIdentity与mcpAuthenticationBinding；该binding冻结server revision/origin、规范化resource、authorization server/issuer身份、受信metadata digest及端点角色。首次metadata发现只能访问用户已登记server的精确发现端点；不同源authorization server关系取得后须先预览授权目的地并发布完整binding，不能自动追随metadata/redirect。应用发起的每个认证HTTP请求仍核对端点角色及当前policy revision/epoch。系统浏览器只在用户明确同意并启动精确的初始authorize URL；浏览器随后发往IdP/联邦站点的请求不由ChipDeck Egress代理/逐跳控制，UI必须说明该边界。撤权/取消使未完成loginOperation失效、清除待用state并拒绝后续callback/token exchange；已打开浏览器中已发生或后续的外部流量无法由应用证明被撤回或停止。logout先关闭本地新准入，远端revoke未获授权或结果未知则报告未确认，不用撤销动作绕过Egress。
 
-F08/S02同步严格Egress schema与Decision绑定，S05生产认证计划及消费；沿§23发布新的精确合同版本/摘要并显式协商，不在旧strict schema中偷加可选字段。旧策略迁移保持原purposes和授权，缺mcp-auth或binding拒绝该用途；未知新purpose的旧消费者拒绝，不自动授chat或MCP调用。兼容用例至少覆盖仅mcp-auth可登录但chat/工具调用零派发、A的resource配B的未批准issuer拒绝、准入后派发前撤权零请求，以及旧策略迁移后mcp-auth仍拒绝。fixture与真实第三方登录证据分列。
+MCP认证成功不授权tools/list或业务调用。远程MCP的catalog读取及目录刷新、`tools/call`、`resources/read`、`prompts/get`和既有调用的status/cancel须单独通过`mcp-operation`与同一S02/F08 EgressPolicy/Decision/epoch；不借用`mcp-auth`、模型用途、普通chat或research。策略按`serverId/serverRevision/origin`、精确endpointIdentity、操作种类及允许的resource身份/tool definition摘要绑定，限制`maxContentBytes`；resource与tool允许列表只含逐项冻结的身份/摘要，不支持通配，空集合表示禁止该类对象；operationKinds必须非空，且数组外字段/未知操作拒绝。Tool call的tool definition digest须属于本轮catalog；`resource-read`/`prompt-read`须有精确resource身份。单次EgressDecision再冻结实际contentManifestDigest、原OperationId（若恢复/取消）、当前permission epoch与发送来源范围。资源/提示响应的后续模型处理另过相应chat等用途。S05取得mcp-operation并不授ToolBroker执行批准，ToolBroker grant也不授网络外发；调用必须两者均许可且当前有效。status/cancel仅对原已派发OperationId、原用户批准与受保护recovery-custody执行查询/控制，不能创建新业务请求或升级为任意工具调用。S02/F08收到撤权须在实际网络派发前拒绝，未完成/未知操作按原回执核对，不假报对端已收到取消。
+
+公共DebugSession的subject合同也必须严格判别并在§23发布新精确版本：CPU firmware subject保留ELF/固件manifest/symbol map身份；programmable-logic subject绑定设计输入/bitstream与probe-map摘要及信号/时钟域，硬件capture必须另绑定实际bitstream、设备代际和lease，simulation则绑定SimulationSession及profile。`targetKind`（hardware/simulation）与subject域正交；无CPU的FPGA逻辑采集不要求或伪造ELF，CPU调试既有ELF校验不放宽。旧strict客户端对新subject明确unsupported，只读保留历史。
+
+F08/S02同步严格Egress schema与Decision绑定，S05生产认证/业务操作计划及消费；沿§23发布新的精确合同版本/摘要并显式协商，不在旧strict schema中偷加可选字段。旧策略迁移保持原purposes和授权，缺`mcp-auth`或`mcp-operation`/各自binding时分别拒绝，登录不自动升级为业务外发。兼容用例至少覆盖：仅mcp-auth可登录但`tools/list`与业务请求零派发；仅mcp-operation不能兑换token；ToolBroker grant缺Egress及Egress缺ToolBroker grant均零工具派发；错server/resource/tool digest、超内容限额、派发前撤权零请求；撤权使待处理callback无法交换，且不声称系统浏览器后续流量为零；status/cancel只查原OperationId、不重发；旧策略迁移后两种MCP用途均默认拒绝。fixture与真实第三方登录证据分列。
 
 提示词编辑辅助沿提示词专项§11扩展既有组合/草稿服务：本地补全调用CommandRegistry.complete与当前授权对象，模型改写使用同一Context/ModelRouter/Journal，chat用途仍需覆盖本次选中草稿。bufferRevision与持久draftRevision分开，接受提案只改buffer；迟到/取消不覆盖当前输入，保存/发布/发送各自明确。供应商能力与路由一致性探测沿模型专项§9，不建立真假型号鉴定权威或第二路由器。
 

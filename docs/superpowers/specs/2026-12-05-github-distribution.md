@@ -44,19 +44,21 @@ S16在AP20.01/.02既有来源与包闭包子场景核对最终包文件清单与
 
 ## 3. 包闭包、安装路径与首启
 
-新Windows x64包包含Tauri 2 + React应用（系统WebView2运行时）、共用CLI、后台工作区服务、固定Pi派生构建与补丁清单、匹配Node运行时、.NET 10 LTS win-x64自包含Host、已许可默认资源、原创提示词与品牌资源。不需要全局Node/Pi/.NET SDK或旧WPF Desktop Runtime才能打开。若P0确认Tauri的Node sidecar模型不适合Pi，则随包交付固定独立运行时；不得fallback到用户PATH里的任意node。
+新Windows x64包包含Tauri 2 + React应用与随产品闭包固定版本的WebView2 Fixed Version runtime、共用CLI、后台工作区服务、固定Pi派生构建与补丁清单、匹配Node运行时、.NET 10 LTS win-x64自包含Host、已许可默认资源、原创提示词与品牌资源。不要求系统预装WebView2、全局Node/Pi/.NET SDK或旧WPF Desktop Runtime。Tauri sidecar/Pi Node是固定Node依赖清单的一部分；不得fallback到用户PATH里的任意node。
+
+WebView2运行闭包选择Tauri Windows bundler的`fixedVersion`模式：从Microsoft官方固定版本runtime来源取得与产品target匹配的归档，先固定精确版本、架构、来源、SHA-256、许可文本和文件清单，再将runtime放入产品拥有的受保护/只读payload子目录，由Tauri打包配置固定其相对路径。系统已安装的Evergreen WebView2不作为满足条件的替代，也不允许系统/网络自动下载补齐；应用只从当前已验签产品目录加载runtime。每个setup/bootstrap/portable都包含该目录及逐文件manifest，单文件setup脱网安装不访问Microsoft网络。runtime缺项、摘要/目录错误、体系结构不符或文件被替换时在创建用户数据根/服务/快捷方式前拒绝。
+
+Windows版本基线按实际Tauri、.NET Host和固定WebView2组合在干净环境验证，不从Electron最低版本推导。WebView2安全更新以新的产品依赖锁/闭包、app/runtime兼容摘要和完整安装/回滚事务发布；升级过程中旧版本应用与其WebView运行闭包保留到新组合首启健康确认。固定runtime增大包体，按实际压缩/安装峰值报告；不为缩包偷偷回退到联网系统runtime。无法启动、策略拦截或迁移后回滚时保留原数据/旧包及OperationId，runtime更新失败不新建第二份RootOwner/Host authority。
 
 固定Pi源码仍不足以确定运行内容：该版本普通build会实时读取模型目录，providers/data也未随源码提交。发行闭包沿F03的`runtime/pi-model-data.lock.json`、受许可原始快照、生成器适配及生成输出摘要；`prepare-pi-model-data`只读锁定快照，再执行`check:model-data`和`build:offline`。禁止发行构建隐式fetch最新目录，缺快照/hash不符/许可未核时停止。包内只带已许可必要生成资源；原始目录响应是否可再分发单独核对，不因上游源码MIT就默认第三方响应同许可。
 
-图形setup、bootstrap和portable首启必须提供同一受控安装流程。安装包内置产品运行所需Electron/Node/Pi、自包含Windows Host、机器协调payload及验证材料，不要求用户先安装运行时/SDK/业务CLI或另行下载依赖。首次运行缺机器协调服务时，安装器说明受影响范围并由Windows UAC请求授权，随后仅以管理员权限启动签名的最小预置辅助进程；应用、模型、工具和用户数据仍在原标准用户上下文安装或启动。授权完成后安装器自动返回原流程并继续，不要求用户另开终端、切换账户或再次安装。UAC拒绝或组织策略阻止授权时，安装器不留下半安装状态并返回可供组织部署的错误与OperationId。无TTY流程不得弹出UAC或等待输入，应要求调用者提供受支持的组织管理员执行上下文。应用运行依赖不得留给用户手工安装；Git、编译器、SDK、WSL、驱动和仪器仅影响各自的可选任务能力，不阻止产品安装/启动。应用二进制根为`%LOCALAPPDATA%\Programs\ChipDeck`，数据默认`%LOCALAPPDATA%\ChipDeck`；仅最小机器协调组件放入受保护的ProgramData固定位置。用户选其他数据根必须沿既有物理根身份与RootOwner预检。二进制根与数据根分离；普通ZIP便携仍将应用留在解压目录，首次启动可调用同版bootstrap准备机器服务，不承诺把凭据和数据放到U盘随处可用。便携包仍使用已选用户数据根，换机器/用户需要核对预置授权、迁移及凭据重绑。旧`%LOCALAPPDATA%\AgentLauncher`只通过S14/S15明确迁移，不因改名自动搬走。
+图形setup、bootstrap和portable首启必须提供同一受控安装流程。安装包内置产品运行所需Tauri/WebView2固定runtime、Node/Pi、自包含Windows Host、机器协调payload及验证材料，不要求用户先安装运行时/SDK/业务CLI或另行下载依赖。首次运行缺机器协调服务时，安装器说明受影响范围并由Windows UAC请求授权，随后仅以管理员权限启动签名的最小预置辅助进程；应用、模型、工具和用户数据仍在原标准用户上下文安装或启动。授权完成后安装器自动返回原流程并继续，不要求用户另开终端、切换账户或再次安装。UAC拒绝或组织策略阻止授权时，安装器不留下半安装状态并返回可供组织部署的错误与OperationId。无TTY流程不得弹出UAC或等待输入，应要求调用者提供受支持的组织管理员执行上下文。应用运行依赖不得留给用户手工安装；Git、编译器、SDK、WSL、驱动和仪器仅影响各自的可选任务能力，不阻止产品安装/启动。应用二进制根为`%LOCALAPPDATA%\Programs\ChipDeck`，数据默认`%LOCALAPPDATA%\ChipDeck`；仅最小机器协调组件放入受保护的ProgramData固定位置。用户选其他数据根必须沿既有物理根身份与RootOwner预检。二进制根与数据根分离；普通ZIP便携仍将应用留在解压目录，首次启动可调用同版bootstrap准备机器服务，不承诺把凭据和数据放到U盘随处可用。便携包仍使用已选用户数据根，换机器/用户需要核对预置授权、迁移及凭据重绑。旧`%LOCALAPPDATA%\AgentLauncher`只通过S14/S15明确迁移，不因改名自动搬走。
 
-拟用electron-builder的NSIS完整安装器与ZIP目录目标。安装器需自定义受测流程固定per-user模式，显示安装路径、快捷方式选择、数据保留说明和当前签名状态；不得把`perMachine=false`误认为辅助安装器一定不提供全机安装选项，也不能只设置适用于one-click的deleteAppDataOnUninstall就声称自定义卸载已保数据。具体builder/NSIS版本在锁文件与runtime/dependencies.json固定并经过许可核对；本轮没有安装或选定未经验证的版本。
-
-本轮通过Context7核对[NSIS官方说明](https://www.electron.build/nsis.html)、[NsisOptions源码](https://github.com/electron-userland/electron-builder/blob/master/packages/app-builder-lib/src/targets/win/nsis/nsisOptions.ts)和[Windows代码签名说明](https://www.electron.build/code-signing-win.html)：辅助安装器下perMachine=false可出现安装模式选择，deleteAppDataOnUninstall声明限one-click；因此本产品需显式流程约束及实际卸载测试。文档当前master并非发行锁版本，实施时按固定版本再次核对。GitHub provenance依据[官方artifact attestations](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)；来源证明和功能验收分开。
+安装容器由S16的独立C# bootstrap与Tauri Windows打包产物共同编排，使用唯一安装事务；Tauri默认安装钩子不得另开依赖安装、卸载或更新权威。具体Tauri CLI/bundler、Rust crates及所用NSIS工具若实际采用，须按精确版本写锁文件与runtime/dependencies.json，核对来源/hash/许可。安装器显式per-user及真实卸载保数流程仍必需，不从任何打包器默认选项推定安全。Electron-builder/NSIS的旧研究保留在历史参考，不作为Tauri安装配置或证据。GitHub来源证明与产品功能验收分开。
 
 安装目录含受管稳定入口及版本payload，旧payload在更新成功前保留。任何自定义安装钩子只执行受控本地安装逻辑，不自动登录、安装工具链/驱动、启动模型或运行项目脚本。开始菜单入口默认创建，桌面快捷方式可选；CLI入口随包提供，是否加入当前用户PATH为显式选项，安装/卸载仅修改自己的路径项，不覆盖整个PATH或系统PATH。包内CLI可直接运行，不依赖选PATH才能诊断。
 
-首发支持Windows x64，具体最低Windows版本/构建号由固定Electron与Host实际干净机验证写入manifest；没有证据不得宣称Windows 10、ARM64模拟、macOS或Linux桌面已支持。Release必须给已测Windows版本、架构、所需磁盘与内存条件，不能只写“Windows通用”。磁盘预检计算下载/解包/新旧payload/备份峰值，不填未经测量的2GB等常量。
+首发支持Windows x64，具体最低Windows版本/构建号由固定Tauri/WebView2/Node与Host组合实际干净机验证写入manifest；没有证据不得宣称Windows 10、ARM64模拟、macOS或Linux桌面已支持。Release必须给已测Windows版本、架构、所需磁盘与内存条件，不能只写“Windows通用”。磁盘预检计算下载/解包/新旧payload/备份峰值，不填未经测量的2GB等常量。
 
 首启顺序继续是包完整性→只读核对机器预置与实际协调服务身份→数据根/schema→用户Host→唯一RootOwner→可交互首屏。setup、bootstrap或portable首次入口若确认机器组件`expectedAbsent`，在同一启动流程中展示变更计划、取得一次可见UAC授权、完成受限预置后自动回到原标准用户流程继续安装/启动；不得先进入“受阻诊断”后要求用户另找安装器或手工准备依赖。已安装应用被直接启动且发现组件缺失时，打开同版内置bootstrap的上述流程，结束后继续本次启动。机器前提已满足且没有模型/网络/编译器时可查看UI、帮助、工程和配置，不自动下载或发模型请求。只有固定机器位置存在但服务身份/协议/ACL不可核验，或UAC/组织策略拒绝必要授权时，才进入明确受阻/受控修复诊断；此时不创建产品数据根、不执行任务，保留操作ID及同流程恢复入口。其他失败进入repairRequired并保留旧根。独立包不能读取开发仓库的node_modules、源码路径、用户Pi或测试环境变量来补依赖。
 

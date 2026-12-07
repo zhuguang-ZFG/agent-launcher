@@ -4,9 +4,9 @@
 
 **Goal:** 把旧工程基线、Pi 源码派生、公共协议/执行权、可恢复会话、真实桌面与 CLI 及独立运行包做到可运行、可验证。
 
-**Architecture:** Electron/React桌面 + 共用CLI/workspace-service + Pi源码派生runtime + Windows .NET10 LTS新Host。RootOwner管理一根数据，HostAuthority复用已有进程/资源权威；不建立第二套Job、批准或幂等账本。
+**Architecture:** Tauri 2/React桌面 + 共用CLI/workspace-service + Pi源码派生runtime + Windows .NET10 LTS新Host。RootOwner管理一根数据，HostAuthority复用已有进程/资源权威；不建立第二套Job、批准或幂等账本。
 
-**Tech Stack:** Windows x64、Node24、TypeScript/npm、Electron/React、固定Pi v1.7.0、新Host .NET10 LTS。`runtime/dotnet-host.json`固定新SDK/下载摘要及目标框架；隔离安装、不改旧.NET8项目与全局PATH。所有依赖按实际兼容验证锁定。
+**Tech Stack:** Windows x64、Node24、TypeScript/npm、Tauri 2/React、固定Pi v1.7.0、新Host .NET10 LTS。`runtime/dotnet-host.json`固定新SDK/下载摘要及目标框架；隔离安装、不改旧.NET8项目与全局PATH。所有依赖按实际兼容验证锁定。
 
 **Spec:** [总规格](../specs/2026-12-05-embedded-agent-workbench-design.md)、[公共契约](../specs/2026-12-05-agent-platform-contracts.md)、[原 M1](2026-12-05-embedded-agent-workbench-m1.md)、[完整计划](2026-12-05-pi-agent-platform-development.md)；本文件只细化底座。当前批次与实际状态只在 [HANDOFF](../../AGENT-PLATFORM-HANDOFF.md) 及其指向的证据中维护。
 
@@ -125,6 +125,8 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 **停止条件:** 固定版本无法构建时先记录真实依赖/平台失败，停止依赖该SDK的F09；可继续不依赖SDK成功的协议设计，但不能自行改Pi版本或伪造基线通过。
 
+**Tauri改选后的增量交接（未验收）：** 上述已勾选Electron probe仅是原组合的历史证据，不改写为Tauri通过。F03原owner在runtime/dependencies.json新增独立Tauri/Rust工具、固定Windows x64 WebView2运行时和Node sidecar候选版本/来源/摘要/许可/待验证字段，F12消费具名桥与生命周期，F13冻结实际随包闭包。新增tests/platform/runtime/tauri-probe/仅验证本地受限桥、固定Node闭包、启动/停止/搬移与缺WebView2拒绝，零模型/设备请求；缺具体版本/许可或未跑probe保持未验证，不读取用户PATH补运行时。旧source与已发布schema原字节不重算；product不再携带Electron来补齐Tauri。
+
 ## F04：将公共字段变成双端运行时 schema
 
 **本轮契约增量：** 原data/backup契约登记数据§1的BackupPreviewRequest、RestorePreviewRequest、BackupSourceLocator、DataTargetIdentity与RestoreSourceSnapshot；原documents契约登记工程§2的bindingRevision/bindingState、ActiveDocumentExpectation和DocumentBindingTransition。严格样本拒绝未知locator、重复externalRefId、pending目标伪fileId、错误绑定状态/版本；计划消费者沿同一类型，F10/E01/E02交实际持久和恢复，不由Schema测试冒充磁盘行为。公共§14.1的ProtectedConfigurationPreimageRef在原migration/credentials合同登记，S02/S14消费，普通ContentRef不能充当可解密秘密引用。
@@ -202,7 +204,7 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 **依赖说明:** 对应 P1 / 原M1 Task4，必须先于可写Pi会话创建。
 
-**必读:** 数据生命周期 §4.1–4.3、公共契约 §2.1/§2.3/§3/§5、旧AGENTS中的Job/claim规则、原M1 Task4；按旧模块索引读取实际Worker/Windows执行权代码。旧主窗口默认停止全部只作为旧产品语义，不复制到新Electron窗口关闭。
+**必读:** 数据生命周期 §4.1–4.3、公共契约 §2.1/§2.3/§3/§5、旧AGENTS中的Job/claim规则、原M1 Task4；按旧模块索引读取实际Worker/Windows执行权代码。旧主窗口默认停止全部只作为旧产品语义，不复制到新Tauri窗口关闭。
 
 **文件:** 新增 `src/AgentLauncher.Host/AgentLauncher.Host.csproj`、`Program.cs`、`Authority/HostAuthority.cs`、`Authority/RootOwner.cs`、`Protocol/PipeServer.cs`、`Terminals/ConPtySession.cs`、`Terminals/TerminalRegistry.cs`、`packages/workspace-service/src/lifecycle/owner.ts`、`tests/platform/host/{owner,terminal-claim,root-drain}.test.ts`；必要复用修改限 `src/AgentLauncher.Windows/Services.cs`、`Native.cs`、`src/AgentLauncher.Worker/Program.cs` 的实际适配点。TerminalRegistry复用本Host的Job/claim与F05账本，不成为第二进程所有者。Windows机器预置与协调服务升级沿同一Host新增`Authority/Provisioning.cs`、`Authority/CoordinatorService.cs`、`Authority/CoordinatorClient.cs`、`Authority/Decommission.cs`和每用户ProductInstallRegistration，Program接入独立`authority plan/apply/status/resume/repair`、受控`authority serve`及decommission计划；原HostAuthority保留机器资源唯一写者，用户Host保留Job/进程所有权。新增`tests/AgentLauncher.Host.Tests/{AuthorityProvisioningChecks,CoordinatorServiceChecks,CoordinatorDecommissionChecks}.cs`并登记原host套件；路径可按现有同职责文件合并，不新建并行机器账本。
 
@@ -219,7 +221,7 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 3. 实现HostAuthority发现/身份验证及RootOwner原子claim；校验SID、boot、进程创建时间/摘要、endpoint和两层epoch。
 - [ ] 3a. 按数据生命周期§4.1交付最小机器预置与service-upgrade组件：`authority plan`只读冻结固定位置/身份/ACL/组件摘要，`apply`只接受调用者已明确取得的管理员权限及原计划摘要，建立固定SCM服务`ChipDeck.Coordinator.v1`与受保护payload/机器存储；`status`只读，`resume`可续同一service-upgrade OperationId的任一已持久阶段，包括准入关闭、draining和handoff，`repair`仅续原预置操作中已证明安全的阶段。独立升级计划冻结原provisioningId、authorityId/epoch、SCM配置、当前及目标payload摘要、协议兼容和受影响claims；准入关闭或排空阶段中断时，同ID resume继续核对/排空，活动或unknown execution claim使准入保持关闭并阻止handoff。服务接管须沿同一记录flush、交接锁并保留原authority/claims，失败按原OperationId恢复旧payload，不能清claim或创建空权威。服务不启动用户Host/工具；只接受按已登记process/job claim绑定的受限查询/同步/定向终止句柄，不建新进程。受管Job设置KILL_ON_JOB_CLOSE、禁止breakaway，Host与服务句柄全关闭后由OS排空；服务不可用时保留原记录、claims和恢复状态。首次记录、受信文件、SCM与ready发布顺序可恢复；预置/升级中断或服务/目录单边残留不得当空环境重建，不清claim。运行时从SCM、受保护部署清单及实际token/image/pipe取得可信进程证据，不能信自报PID。
 - [ ] 3b. F06直接构建同源Host，用管理员明确审阅的本地精确payload摘要在独立Windows环境验证预置前拒绝、预置后普通用户准入、第二SID身份隔离、并发/取消/崩溃/坏ACL或服务身份与恢复保全；本地信任标注admin-reviewed-digest，不伪称正式签名发行。另核对v1→v2升级、目标服务接管同一authority与claims、兼容性拒绝、准入关闭/draining/handoff各持久边界崩溃、`authority resume --operation-id <原ID> --plan-digest <原摘要> --accept-plan`从任一已持久阶段恢复及健康失败后精确回退原payload/原记录。Host/Coordinator分别终止与同时终止时核验job query handle、KILL_ON_JOB_CLOSE、breakaway拒绝及无遗留进程；Coordinator不可用期间尝试启动实际旧Worker，接入schema不得被改写或执行。隔离管理员环境缺失时仅对应实测受阻。该最小组件不依赖F13产品包、S12下载、S15升级或S16安装器；后续F13封装，S12/S16消费同一入口，不能用安装产品才能预置的循环前提。
-- [ ] 3c. 支持`authority plan --action decommission`和同计划摘要的apply/status/resume。安装首启/升级在机器记录中登记ProductInstallRegistration，只有同SID原UninstallPlan提交后撤销。退役计划从原HostAuthority盘点全部SID的安装登记、roots、RootOwner、操作、Job、claim、pin、迁移/安装意图；任何active/unknown/不可核对项目及held/unknown execution或非data-root resource claim阻止关闭准入。静止data-root rootClaim按物理身份转入retirement tombstone并标记rebind-required。逐项冻结保留数据并需rebind或已完成DataErasePlan，不由管理员退役隐式删除用户数据。实际管理员隔离Windows执行退役，覆盖服务停启/SCM删除/机器payload清理各提交点中断、原OperationId恢复、服务停止前后的claim不变、全机用户数据未改写及受保护retirement tombstone。验证已擦除根的expectedAbsent回执、服务到管理员helper的nonce/同锁交接、SCM marked-for-delete未完成状态和根擦除水位跨退役保留。未来重装对已核验tombstone走显式provision分支，经同authorityId更高epoch恢复服务并由原SID逐根rebind，核对rootClaim新令牌。
+- [ ] 3c. 支持`authority plan --action decommission`和同计划摘要的apply/status/resume。安装首启/升级在机器记录中登记ProductInstallRegistration，只有同SID原UninstallPlan提交后撤销。退役计划从原HostAuthority盘点全部SID的安装登记、roots、RootOwner、操作、Job、claim、pin、迁移/安装意图；任何active/unknown/不可核对项目及held/unknown execution或非data-root resource claim阻止关闭准入。静止data-root rootClaim按物理身份转入retirement tombstone并标记rebind-required。逐项冻结保留数据并需rebind；F06本包只验证原始保留根、数据根claim/tombstone、SCM退役与同锁恢复，不执行擦除或要求未来DataErasePlan回执。已擦除根的expectedAbsent证明和根外擦除水位由S13/S16在消费F06退役服务后，使用同一operationAuthority下实际DataErasePlan/Receipt端到端验证，不能伪造synthetic tombstone，也不能成为F06前置。F06真实管理员隔离Windows仍覆盖服务停启/SCM删除/机器payload清理各提交点中断、原OperationId恢复、服务停止前后的claim不变、全机用户数据未改写及受保护retirement tombstone；未来重装对已核验tombstone走显式provision分支，经同authorityId更高epoch恢复服务并由原SID逐根rebind，核对rootClaim新令牌。
 - [ ] 4. GUI/CLI同时连接同根时只有胜者创建后台；败者连接或有界受阻，不各占一个域写锁。
 - [ ] 5. 两根同时竞争16槽位、同工程/设备夹具及同卷预留；断言共用权威，RootOwner不能自行给第二份额度。
 - [ ] 6. 注入owner创建中崩溃/PID复用/旧发现文件/双版本，未证明旧owner终止保持recovery-required，心跳超时不接管。
@@ -446,17 +448,17 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **必读:** UI spec §1–7（含输入§3.1/终端退出§6.2）/§14–19（含三触点设计交接和不可信内容）、公共契约§2.3/§16.5、总spec§8、工程生命周期§3.1、[模式专项](../specs/2026-12-05-agent-modes.md)、[ChipDeck品牌与命令规范](../specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](../../CHIPDECK-COMMANDS.md)、参考记录中的固定ZCode来源/许可、原M1 Task6；复杂构建/波形页面只读其场景定位，不提前做静态成功演示。
 
-**文件:** 新增 `apps/desktop/src/main/{index,lifecycle,tray}.ts`、`apps/desktop/src/preload/index.ts`、`apps/desktop/src/renderer/App.tsx`、`apps/desktop/src/assets/brand.ts`、`apps/desktop/src/features/workbench/WorkbenchShell.tsx`、`features/agent/{AgentPanel,InputQueue}.tsx`、`features/commands/{CommandPalette,CommandHelp}.tsx`、`features/onboarding/StartupPage.tsx`、`features/terminal/{TerminalPanel,TerminalView}.tsx`（这些features同在`apps/desktop/src/`）；新增 `packages/workspace-service/src/bootstrap.ts`、`packages/ui/src/{tokens.ts,controls.tsx}`、`tests/platform/desktop/{workbench,workbench-journeys,input,session,terminal,lifecycle,brand-help}.test.ts`、`docs/design/pi-agent-workbench.md`。图标源只读使用`docs/assets/chipdeck/manifest.json`与`icon-light.svg`/`icon-dark.svg`/`icon-monochrome.svg`，`preview.html`用于视觉核对；ICO/托盘PNG复制转换的确切输出路径先按品牌规范登记，由唯一构建owner接入Electron资源与发行配置，不能多个worker同时改App/preload/锁文件。
+**文件:** 新增 `apps/desktop/src-tauri/src/{lib,commands,lifecycle,tray}.rs`、`apps/desktop/src-tauri/{Cargo.toml,Cargo.lock,tauri.conf.json}`、`apps/desktop/src-tauri/capabilities/main.json`、`apps/desktop/src/bridge/{client,schemas}.ts`、`apps/desktop/src/renderer/App.tsx`、`apps/desktop/src/assets/brand.ts`、`apps/desktop/src/features/workbench/WorkbenchShell.tsx`、`features/agent/{AgentPanel,InputQueue}.tsx`、`features/commands/{CommandPalette,CommandHelp}.tsx`、`features/onboarding/StartupPage.tsx`、`features/terminal/{TerminalPanel,TerminalView}.tsx`（这些features同在`apps/desktop/src/`）；新增 `packages/workspace-service/src/bootstrap.ts`、`packages/ui/src/{tokens.ts,controls.tsx}`、`tests/platform/desktop/{workbench,workbench-journeys,input,session,terminal,lifecycle,brand-help}.test.ts`、`docs/design/pi-agent-workbench.md`。图标源只读使用`docs/assets/chipdeck/manifest.json`与`icon-light.svg`/`icon-dark.svg`/`icon-monochrome.svg`，`preview.html`用于视觉核对；ICO/托盘PNG复制转换的确切输出路径先按品牌规范登记，由唯一构建owner接入Tauri资源与发行配置，不能多个worker同时改App/类型化桥接/锁文件。
 
-**输入/输出:** preload仅具名窄方法、renderer无Node权限；SelectionContext里的资源身份/版本与后台可用性来自权威服务，窗口/视图的selectionRevision及本地输入revision由UI维护并关联查询响应，不作为服务授权或资源revision。ActionState组合具名动作的服务结果与本地输入状态，不能按commandId共用一个enabled值。聊天发送采用PromptSubmission与草稿revision绑定，后续S10的队列读取公共SessionInputEntry而非自行调SDK；终端使用F07的TerminalSnapshot/outputCursor/writer lease及F06输入回执。布局只存视图；ConnectionState断线不改变任务phase，首屏按StartupReport能力显示正常/limited/repairRequired。
+**输入/输出:** Tauri invoke仅具名窄方法，WebView无Node或任意文件/进程权限；SelectionContext里的资源身份/版本与后台可用性来自权威服务，窗口/视图的selectionRevision及本地输入revision由UI维护并关联查询响应，不作为服务授权或资源revision。ActionState组合具名动作的服务结果与本地输入状态，不能按commandId共用一个enabled值。聊天发送采用PromptSubmission与草稿revision绑定，后续S10的队列读取公共SessionInputEntry而非自行调SDK；终端使用F07的TerminalSnapshot/outputCursor/writer lease及F06输入回执。布局只存视图；ConnectionState断线不改变任务phase，首屏按StartupReport能力显示正常/limited/repairRequired。
 
 **执行步骤:**
 
 - [ ] 1. 产出固定ZCode对照与ChipDeck的token/字体/图标来源记录，画出关键屏和独立面板。页面实现前按UI§5完成首次工程检查、混合双目标证据导航、并行待处理三条交互原型，含失败/受阻/退出返回、宽窄与键盘路径；夹具显式synthetic。在原`docs/design/pi-agent-workbench.md`记录任务脚本、对象/状态/下一步辨识、求助点/误操作/耗时与待修问题；未做参与者测试明确留空状态，不以自测代替，真实服务接入后按同任务复验。原型不关闭产品AP，也不重开F03源码底座。
 - [ ] 1a. 实际接入首启/窗口/关于/诊断品牌、应用/任务栏/托盘图标及打包各尺寸资源，核对深浅主题/DPI；不能以设计稿或单独SVG存在关闭品牌交付。
-- [ ] 2. 创建Electron安全边界：sandbox/contextIsolation启用、nodeIntegration关闭、sender校验、Markdown不执行HTML/脚本。
-- [ ] 2a. 按UI§19新增`apps/desktop/src/main/content-policy.ts`、`packages/ui/src/safe-content.tsx`与`tests/platform/desktop/untrusted-content.test.ts`：正文远程图片/字体零隐式请求、协议链接/OSC52零主机动作，普通日志/设备流不作ANSI终端处理；正常本地附件/代码/终端显示仍可用。以实际网络/剪贴板/协议启动观测断言，不用字符串过滤假验收。F07交接其唯一终端应答边界，F12不复制PTY所有者。
-- [ ] 3. 实现BootstrapService实际包/数据根/Host就绪探测及启动失败时main侧最小诊断；再接项目/会话导航、中央内容、右Agent、底部结果与布局保存。记忆中心纳入导航与能力状态，详细跨项目/长期记忆服务按专项接入；未实现时显示具体状态，不用聊天历史冒充记忆或默认跨项目共享。折叠/窄窗不销毁任务，不保存批准或运行权。
+- [ ] 2. 建立Tauri安全边界：按窗口/WebView固定capability与具名command allowlist，本地受信来源与frame核验、DTO大小/严格Schema校验；每次仍由后台核当前身份/epoch/权限。远程文档不能获得invoke桥，CSP/受控资源加载与Markdown按数据渲染；不配置通用shell/fs/http wildcard权限。
+- [ ] 2a. 按UI§19新增`apps/desktop/src/bridge/content-policy.ts`、`packages/ui/src/safe-content.tsx`与`tests/platform/desktop/untrusted-content.test.ts`：正文远程图片/字体零隐式请求、协议链接/OSC52零主机动作，普通日志/设备流不作ANSI终端处理；正常本地附件/代码/终端显示仍可用。以实际网络/剪贴板/协议启动观测断言，不用字符串过滤假验收。F07交接其唯一终端应答边界，F12不复制PTY所有者。
+- [ ] 3. 实现BootstrapService实际包/数据根/Host就绪探测及启动失败时Tauri壳层最小诊断；再接项目/会话导航、中央内容、右Agent、底部结果与布局保存。记忆中心纳入导航与能力状态，详细跨项目/长期记忆服务按专项接入；未实现时显示具体状态，不用聊天历史冒充记忆或默认跨项目共享。折叠/窄窗不销毁任务，不保存批准或运行权。
 - [ ] 3a. 按UI§6.1接入可跳过/重新进入的“检查这个工程”路径与范围明确的结果，缺画像服务时解释未实现，不输出空的通过报告。本包只接已可用只读服务，以`workbench-journeys.test.ts`的显式synthetic画像验证多目标、格式未知、缺适配器与返回；断言零工程hook/厂商工具/安装/模型/设备/外发及工程文件写入。E01/E18/E19/E23/E24分别补真实领域检查，本包不因此取得这些后续整包依赖，也不先实现新的扫描器。
 - [ ] 4. 接F11命令/补全和F09真实会话，工具/批准/日志/最终结果分开；P1 busy时输入可编辑、发送有原因，不能触发第二prompt。发送冻结draftRevision/submittedContentDigest，accepted只清仍匹配的原稿；后续S10的InputQueue按能力显示未实现或真实权威状态，S10完成后才启用queue/steer/撤回，不用本地数组模拟已接收。
 - [ ] 4a. 由当前CommandRegistry生成CommandHelp/命令面板/斜杠帮助与参数/能力/不可用原因，连接ChipDeck命令手册说明；帮助页、命令面板、斜杠候选与CLI显示同一份中文释义及不可用原因，缺中文释义的贡献不显示可执行入口；UI点击、键盘与CLI执行同一具名服务。新增`features/agent/ModeSelector.tsx`及`tests/platform/desktop/modes.test.ts`：ask/plan/build与策略/环境/模型/布局独立显示，经同一session.mode预览执行，分别显示原在途/后续模式、revision冲突及缺E能力，不先画切换成功。其他模式待S09/S10，公益签到/机场运营/泛AI学习中心不进导航或默认命令；源内容不清理。覆盖品牌命令名、未知命令、禁用理由与帮助跳转，不复制静态执行表。
@@ -467,9 +469,9 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 - [ ] 6a. 按UI§1.3/§3.2/§4.3在原工作台与任务视图分开查看对象/冻结执行范围，并提供“需我处理”和精确证据返回。`workbench-journeys.test.ts`覆盖双目标执行时查看第三目标、同名目标、单项通过但整组未通过、16条混合任务快照、已读不解除待处理、双窗口解除/失效批准、重连未同步与键盘返回；断言导航/通知关闭不产生新批准或设备调用。跨时间域映射有效/失效/缺段用显式fixture验投影，无真实映射只并列不猜对齐；F12不重建任务/时钟权威，E13/E20/E23/E24按原服务补实际联动，S10/E24补实际等待状态。
 - [ ] 7. 实测680/960/1280宽、125%/150%DPI、深浅、真实指针拖动/点击、键盘/中文IME、辅助技术及依赖错误入口。
 - [ ] 8. 用大数据夹具记录本地可见反馈P95目标/峰值内存/慢样本；每类预热后至少50次，>1秒冻结属于失败，不用动画掩盖。
-- [ ] 8a. 实现xterm真实投影与具名preload TerminalService API，输入/resize/close都携带terminal/restore代际和writer lease；创建/Job归属只由F06 Host执行。恢复F07完整screenState与同水位后续输出，恢复期间屏蔽onData及终端查询响应回灌；解析中断、备用屏幕和Unicode分片用实际ConPTY核对。
+- [ ] 8a. 实现xterm真实投影与具名Tauri bridge TerminalService API，输入/resize/close都携带terminal/restore代际和writer lease；创建/Job归属只由F06 Host执行。恢复F07完整screenState与同水位后续输出，恢复期间屏蔽onData及终端查询响应回灌；解析中断、备用屏幕和Unicode分片用实际ConPTY核对。
 - [ ] 8b. 实现断管缓存/输入禁用、过期cursor重取屏幕、单writer转移、partial/unknown输入状态及原ID查询；禁止自动补发粘贴/剩余字节。终端关闭等待原claim进程树排空才移除活动视图，结束后保留只读历史；切页/布局/隐藏及普通窗口关闭不执行terminal close。
-- [ ] 8c. Electron普通关窗flush草稿并进入后台；最后窗口隐藏前成功建立托盘，失败/Explorer重建失败恢复窗口。停止当前root并退出接F07 stopRootAndExit，展示范围与逐项结果，未知保留窗口/诊断/停止意图；不直接调用旧WPF全局停止，别根及旧App继续。两个窗口和CLI同时发新任务时，root屏障必须阻止迟到执行。
+- [ ] 8c. Tauri普通关窗flush草稿并进入后台；最后窗口隐藏前成功建立托盘，失败/Explorer重建失败恢复窗口。停止当前root并退出接F07 stopRootAndExit，展示范围与逐项结果，未知保留窗口/诊断/停止意图；不直接调用旧WPF全局停止，别根及旧App继续。两个窗口和CLI同时发新任务时，root屏障必须阻止迟到执行。
 - [ ] 8d. 在实际桌面包做ANSI/中文IME/粘贴/resize、ACK丢失零重发、快照/增量缺口、终端关闭旧claim、关窗重开同身份、托盘失败和跨root退出验证；将UI轨迹与Host回执/进程树对照。另核对图标资源、品牌与帮助；双窗口模式CAS、中文选字/接受补全不切模式、模式/布局切换零隐式工具调用、旧流回执不改标签、无模型仍可查询和保稿。
 - [ ] 9. 公共§23的声明式面板投影由`features/workbench/PanelRegistry.ts`解释，新增`tests/platform/desktop/panel-compatibility.test.ts`。面板只引用已协商的数据/命令，缺来源或新旧版本不兼容时保留布局占位和修复说明，不执行未知HTML/JS或清空布局；旧客户端不能静默全量覆盖新配置。F12用明确fixture验证UI边界，S06提供真实贡献后补启停/升级/崩溃实例。
 - [ ] 10. 将命令专项§2.1查询身份接入每个ActionState，新增`tests/platform/desktop/action-availability.test.ts`：两个窗口/同窗两个面板各有clientInstanceId/viewId及选择/输入revision；query/apply按钮发不同action，输入变化即使目标没变也作废旧响应。原视图销毁后旧响应不能更新新同名面板；缺输入提供可达表单/帮助，unavailable显示原因，available不代批准。用实际系统指针/键盘验证两分支不同状态且本可查询的按钮能用，同时观察查询业务副作用计数为0，不能仅靠前端独立规则凑绿。
@@ -492,13 +494,13 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **文件:** 完成 `scripts/build-platform.ps1/test-platform.ps1`、新增 `tests/platform/package/{manifest,relocation,clean-start}.test.ts`、`runtime/distribution-schema.json`；新Host自包含发布设置仅修改 `src/AgentLauncher.Host/AgentLauncher.Host.csproj`，不改旧App/Worker部署；更新IMPLEMENTATION和HANDOFF指向证据。沿F06同源Host交付机器预置与协调服务payload、受保护部署清单及中文帮助；另交可由S16消费的固定machine-authority plan/apply/status/resume接口和隔离package基础验证，不等待S16图形/下载安装体验才提供预置组件。F13不实现或验收完整bootstrap、用户级安装事务、安装/升级/修复/卸载体验，也不以人工预置代替同一安装流程。
 
-**输入/输出:** 产品manifest包含product/build、Pi SHA+patch digest、protocol、Host、依赖锁、文件hash、schema范围、许可/SBOM。新Host采用.NET10 LTS win-x64自包含；Electron/Pi兼容runtime随包固定；StartupReport与实际配套文件/数据根状态一致。新Host升级不代表旧预览运行时已迁移。
+**输入/输出:** 产品manifest包含product/build、Pi SHA+patch digest、protocol、Host、依赖锁、文件hash、schema范围、许可/SBOM。新Host采用.NET10 LTS win-x64自包含；Tauri/WebView2与独立Node/Pi兼容runtime随包固定；StartupReport与实际配套文件/数据根状态一致。新Host升级不代表旧预览运行时已迁移。
 
 **执行步骤:**
 
 - [ ] 1. 冻结本次源码/lock/工具/补丁输入，构建自有runtime/服务/桌面/CLI/Host及F06机器预置组件全闭包；不修改用户当前预览选择。
 - [ ] 2. 检查production无测试钩子、源码symlink/绝对路径和global pi依赖，核对所有许可/SBOM及可信来源验证记录。
-- [ ] 2a. 从runtime/product.json生成UI/CLI/Host产品元数据、Windows数字版本及包文件名；先运行产品身份检查，再核包内组件与最终manifest一致。同版品牌manifest/hash、全部PNG/ICO、任务栏/托盘/快捷方式必须实际加载；默认Electron图标或版本不符均失败。上游Pi/协议/数据schema版本独立展示，0.1.0-alpha.1不冒充正式发行。
+- [ ] 2a. 从runtime/product.json生成UI/CLI/Host产品元数据、Windows数字版本及包文件名；先运行产品身份检查，再核包内组件与最终manifest一致。同版品牌manifest/hash、全部PNG/ICO、任务栏/托盘/快捷方式必须实际加载；默认壳图标或版本不符均失败。上游Pi/协议/数据schema版本独立展示，0.1.0-alpha.1不冒充正式发行。
 - [ ] 3. 将包复制到独立中文路径，用真实入口运行F09会话与F11CLI；确认两者连接同owner/authority。
 - [ ] 4. F13在隔离目录验证自包含Host机器authority组件、固定manifest/来源闭包、基础产品启动/relocation与缺依赖拒绝，并证明标准用户入口能生成reviewable机器计划、显式摘要同意与原OperationId交接契约；该步骤不请求UAC、不部署真实机器服务、不声称setup/每用户安装完成。真实干净机首次机器预置及返回原用户后完成安装由S16在同一setup/bootstrap事务验收；不得人工预置后再安装来冒充该路径。
 - [ ] 5. 测数据根不可写、未来schema、Host缺失/版本不符，诊断/修复入口可操作且原数据不覆盖；工作台不自行提权或调用系统任意runtime兜底，缺少机器服务时回到setup/bootstrap受控恢复流程。

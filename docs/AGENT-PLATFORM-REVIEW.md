@@ -467,3 +467,11 @@ F06当前原锁/原记录上的首次apply编排仍按HANDOFF推进；本轮未�
 用户追加要求开源引用声明：发行专项§2.1、S16、AP20.01要求参考/源码复用/运行依赖/随包资产分类，逐组件作者/来源/固定版本/摘要、版权/许可证/NOTICE/修改及适用再分发义务，最终包SBOM与同版GUI/CLI离线归属入口核对。Pi原NOTICE与vendor/pi/LICENSE版权及MIT已只读核对；没有声称完成全部依赖许可审计，未改写或移除上游版权。系统镜像/驱动/固件/权重单独核权，不把免费下载视为再分发许可。
 
 静态文档检查45份/565链接/205 AP、范围与依赖99/99零失败/跳过、修改文件空白检查退出0。新严格DTO须由E19 owner沿公共§23发布精确版本，不回填旧schema。此前审查的F06退役消费后置擦除回执、Host性能BuildPlan及系统浏览器Egress保证三项仍开放，本轮不声称关闭。没有执行SSH、板卡、安装或模型请求，生产运行包/配置未切换。
+
+## 2026-12-07：续接三项设计阻断与Tauri增量复核
+
+本轮承接已有未提交规格，修订F06退役、Host性能与MCP浏览器边界，不增加任务包或AP编号。F06保留根/claim/tombstone/SCM及同锁恢复的基础验收不再要求后置S13的真实擦除回执；S13/S16仍必须消费实际DataEraseReceipt/根外删除水位完成expectedAbsent端到端集成。Host的PerformancePlan.candidate严格区分build与host-workload；后者消费F13已验证产品manifest/runtime闭包、runner/workload，不要求固件BuildPlan、E22 HostTaskPlan或伪BuildResult，E15/AP27同步分支。MCP认证仅核对获批初始authorize URL与应用自身请求，系统浏览器后续IdP/联邦流量不由应用逐跳控制；撤权作废pending login/state/callback并拒绝后续token exchange。
+
+自查同时修复notifications/tools/list_changed断行、MCP目录权限措辞，以及公共Debug的subject.kind=cpu-firmware/programmable-logic与FPGA消费者使用不同字段/分支名的问题；logic simulation沿原设计快照而不要求尚不存在的bitstream。EnvironmentProfile跨MCU/FPGA/PLC领域的计划合同、Tauri薄壳/具名bridge、固定WebView2与Node闭包的职责沿既有owner交接，不把已通过的Electron源码probe回填为新壳产品证据。
+
+独立只读复核由/root/spec_closure_review完成，限定三项原阻断与以上直接上下游，未发现必须再改的规格阻断；前两次因429限流未完成的尝试不算复核。本结论不覆盖14份规格的全部历史语义，也不代表新合同已经实现。静态门禁及本轮精确差异证据统一保存在artifacts/continue-chipdeck-20261207；产品、管理员/跨SID、真实OAuth、板卡、OCR质量与安装验收均未由本次规格复核执行，不关闭相关产品AP。

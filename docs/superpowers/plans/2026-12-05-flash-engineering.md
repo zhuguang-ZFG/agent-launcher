@@ -519,11 +519,11 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 
 **拟改文件:** `packages/contracts/src/performance.ts`；`packages/embedded-tools/src/performance/{plans,metrics,compare,evidence,host-runner,simulation-metrics}.ts`；`tests/platform/performance/{freeze,static-compare,host-collection,simulation-collection}.test.ts`、`fixtures/workloads/`；`apps/desktop/src/features/performance/`。本包持有新增采集adapter，通过E03/E08/E09已交接接口调用，不并发修改其他包所有者持有的服务文件。
 
-**输入→输出:** PerformancePlan固定baseline/candidate源快照与BuildPlan、ImmutableReference门禁/runner/夹具/刺激/方法；experimentalVariables与fixedFingerprintFields分开；生成ExperimentIterationPlan及产物/门禁绑定后的MeasurementRunPlan。三类本包采集统一输出ExperimentRun/PerformanceEvidence中的MetricDefinition、实际fingerprint、原始样本Artifact、单位/时钟域/分辨率/有效性/uncertainty及结束原因；evidenceKind保持static-analysis、host-benchmark或simulation，E16实机沿用同一证据模型。
+**输入→输出:** PerformancePlan按专项§5.2严格判别：build分支固定baseline/candidate源快照与BuildPlan，host-workload分支固定两方已验证产品manifest/runtime闭包、runner/workload，不要求固件BuildPlan或E22 HostTaskPlan；共同冻结ImmutableReference门禁/夹具/刺激/方法。experimentalVariables与fixedFingerprintFields分开；生成ExperimentIterationPlan及对应分支产物/门禁绑定后的MeasurementRunPlan。三类本包采集统一输出ExperimentRun/PerformanceEvidence中的MetricDefinition、实际fingerprint、原始样本Artifact、单位/时钟域/分辨率/有效性/uncertainty及结束原因；evidenceKind保持static-analysis、host-benchmark或simulation，E16实机沿用同一证据模型。
 
 - [ ] 1. 用分支移动、同ID门禁/runner替换、缺引用写freeze拒绝测试；displaySourceRef不能在执行时重新解析。增加无芯片target/catalog但机器/OS/CPU/产品/runtime/负载完整的host-benchmark正例与Host身份漂移反例；simulation/real-hardware缺精确target/catalog必须拒绝。static-analysis绑定实际源/产物和分析器，target特定固件结论仍核硬件身份。
 - [ ] 2. freeze经CommandEnvelope/OperationJournal封存依赖闭包和方法参数；摘要不符FrozenDependencyChanged，缺依赖不自动取最新版。
-- [ ] 3. 每轮候选独立计划/批准绑定，应用走ChangeSet；baseline/candidate构建须有输入证明和实际Artifact，不接受unknown产物进入自动实验。
+- [ ] 3. 每轮候选独立计划/批准绑定，源码应用走ChangeSet；build分支baseline/candidate构建须有输入证明和实际Artifact，不接受unknown产物进入自动实验。host-workload直接复核F13产品manifest/runtime闭包与runner/workload，不创建伪BuildResult；重新构建产品先取得新的已验证包。
 - [ ] 4. 正确性门禁覆盖功能/边界/实时要求，先运行再比较；编译成功不是唯一门禁，候选失败即correctness-failed。
 - [ ] 5. 接section/map静态指标与语言能力，对固定fixture和真实产物做大小/布局比较；标static-analysis、记录单位/方法/允许自变量。未知编译器选项/库API先核固定版本资料，不向Rust/MP套gcc flags，不从缩小体积推断功耗下降。
 - [ ] 6. 实现Host托管的host-runner：冻结工作负载可执行文件/输入hash、argv、机器/OS/产品/runtime/CPU/后台负载与缓存条件，按计划warmup/repetition执行实际构建或产品工作负载；记录单调时钟来源/分辨率及实际start/end、采样窗口、退出状态和逐次trace。延迟/吞吐从本次有效样本计算，内存等只采集已声明能力；每次run以OperationId和受管进程claim取消/收尾，未知收尾不启动下一次。
@@ -806,15 +806,15 @@ E22-A可作为明确独立子步骤在F13/E01通过后先交付：仅含步骤1/
 
 **拟改文件:** 新增`packages/contracts/src/fpga.ts`；`packages/embedded-tools/src/fpga/{profile,graph,plans,implementation,reports,timing,cdc,resources,evidence,engineering-pack}.ts`、`fpga/adapters/`；`packages/workspace-service/src/projects/fpga.ts`；`packages/embedded-tools/src/simulation/fpga/{plan,runner,assertions,waveform}.ts`；`packages/embedded-tools/src/devices/fpga/{deployment,identity,recovery}.ts`、`packages/embedded-tools/src/debug/fpga/{probe-map,capture}.ts`；`apps/desktop/src/features/fpga/{ProjectPanel,SimulationPanel,ImplementationPanel,TimingResourcesPanel,DevicePanel}.tsx`、`apps/cli/src/commands/fpga.ts`；`tests/platform/fpga/{profile,changes-context,simulation,implementation,timing-cdc,programming,capture,workflow}.test.ts`及`tests/platform/engineering/E23.test.ts`。路径为拟实现；若既有同职责目录存在则扩展。共享Build/Simulation/Device/Debug合同、原registry/Host/锁文件由原owner集成，新domain schema不改写旧六类MCU枚举。
 
-**输入→输出:** FpgaProjectProfile、DomainSimulationPlan的fpga分支、FpgaImplementationPlan/Result及DeviceDeploymentPlan.fpga严格沿专项§2运行时Schema；源/约束/IP/testbench、part/package/speed、工具/许可/策略/seed和证据方法全部冻结。原BuildResult/Artifact/ValidationEvidence与设备回执分别归原owner；时序/CDC/资源与板上采集不是同一种passed。
+**输入→输出:** FpgaProjectProfile、DomainSimulationPlan的fpga分支、FpgaImplementationPlan/Result及DeviceDeploymentPlan.fpga严格沿专项§2运行时Schema；EnvironmentProfile消费E03原owner发布的domain=fpga语言/方言/产物能力合同，CPLD由精确目标身份区分，不改旧MCU枚举；源/约束/IP/testbench、part/package/speed、工具/许可/策略/seed和证据方法全部冻结。原BuildResult/Artifact/ValidationEvidence与设备回执分别归原owner；时序/CDC/资源与板上采集不是同一种passed。
 
 - [ ] 1. 登记engineering-E23及八个行为文件，冻结版本化domain合同/错误/adapter能力与候选矩阵；建立合法匿名RTL/testbench/约束/IP、多个part/速度等级、厂商格式/中文路径与错误夹具。按专项§1.1–1.5登记主流厂商/国产候选、fabric/SoC/软核、HDL及每项操作的精确工具/许可/器件/环境/证据；未知版本、同系列不同part、缺许可分别拒绝或受阻，不从候选文档写verified。
 - [ ] 2. 实现有界只读profile/图、E21分类/ContextPack及E02编辑/恢复；不执行工程Tcl/hook。覆盖module/entity/testbench/约束/IP依赖、黑盒/动态unknown、两worktree同名top、dirty/外部编辑、旧constraint/source失效与二进制IP保真。RTL、约束或testbench修复都走原ChangeSet。
 - [ ] 3. 由延迟/通信/复位恢复需求生成原ValidationPlan的可审阅测试映射，固定阈值/单位/刺激/必需断言及simulation/HIL缺项；接实际仿真引擎elaboration→run，冻结seed/timescale/reset/时钟，保存断言计数和波形。X/Z、零断言、超时、工具缺失、仿真模型与器件不匹配、取消/崩溃均留真实状态，不暗连设备。
-- [ ] 4. 接BuildService实际厂商adapter，固定RTL/约束/IP/工具/许可及输入保护，运行综合→布局布线→报告→bitstream的DAG；生成输入按原阶段封存。工具/许可缺失明确受阻，失败后旧产物不认新结果，构建/clean零隐式program/联网或全局环境修改；保存真实成功、错误和取消实例。
+- [ ] 4. 先消费E03已交接的新精确EnvironmentProfile/BuildPlan合同及其domain=fpga分支，再接BuildService实际厂商adapter；VHDL/SystemVerilog、bitstream/timing/CDC/probe-map能力不得伪标为c-cpp或ELF/BIN。合同正反例包含跨域language/artifact、缺方言和错目标域，未知新schema零进程。固定RTL/约束/IP/工具/许可及输入保护，运行综合→布局布线→报告→bitstream的DAG；生成输入按原阶段封存。工具/许可缺失明确受阻，失败后旧产物不认新结果，构建/clean零隐式program/联网或全局环境修改；保存真实成功、错误和取消实例。
 - [ ] 5. 实现时序/CDC/RDC/资源报告解析与要求核对：每时钟/角/路径的单位、slack、约束覆盖、异步域和waiver出处、逻辑/存储/时钟资源预算绑定本次实现。负裕量、未约束必要路径、未解决必需CDC规则或资源超限不能被exit0掩盖；解析覆盖不足/工具缺能力标unknown，诊断只定位准确封存源码/网表。
 - [ ] 6. 接DeviceService FPGA下载，预览bitstream/精确目标/chain代际、volatile或持久目标及输出影响；原Host取得完整lease-set并持久子操作。真实器件下载/验证，注入错part、chain变化、ACK丢失/断连及取消；未知不重烧/复位/释放占用，不凭JTAG序号猜设备。人工核对与新恢复计划可达。
-- [ ] 7. 接DebugService片上采集，固定实际bitstream/probe map、位宽/时钟域、深度/触发及arm/capture回执；换bitstream/探针配置拒绝旧命令，掉线/截断/取消保留原始数据和未知状态。至少一台明确支持FPGA完成真实采集，仿真VCD独立标simulation；按所声明协议实现解码/错误帧/超时/隔离回放，回放零现场输出。
+- [ ] 7. 消费公共DebugSession.subject的programmable-logic分支并协商新精确合同，旧CPU历史字节保留；无CPU的FPGA capture合法且不要求ELF/firmware，cpu-firmware分支仍严格核符号。targetKind实板/仿真与subject分开核验，不可用programmable-logic绕过DUT/lease代际。接DebugService片上采集，固定实际bitstream/probe map、位宽/时钟域、深度/触发及arm/capture回执；换bitstream/探针配置拒绝旧命令，掉线/截断/取消保留原始数据和未知状态。至少一台明确支持FPGA完成真实采集，仿真VCD独立标simulation；按所声明协议实现解码/错误帧/超时/隔离回放，回放零现场输出。
 - [ ] 8. 注册engineering.fpga /fpga与专项action矩阵、typed参数/权限/help，接画像→Diff→仿真→实现/时序→独立下载→采集→故障定位→新subject复验。保存真实键鼠/CLI同回执、跨目标代码/配置/日志/波形关联与时钟误差；缺联合目标时该分支开放。导出/重导入工程包，含工具/器件/接线/实例/测试/许可/限制，导入零执行/安装/连接；经验仅经原S17确认。运行V0/V1/V2，AP32逐项及A–D支持矩阵交S16。
 
 **正常例:** 固定RTL/testbench复现复位后跨域丢事件，经ChangeSet修复后仿真与实际实现/CDC/时序满足冻结要求，明确下载当前bitstream并以匹配probe map采集；与已验证MCU/Linux日志按有界时钟误差关联，报告精确范围和未测项。
@@ -837,12 +837,12 @@ E22-A可作为明确独立子步骤在F13/E01通过后先交付：仅含步骤1/
 
 **拟改文件:** 新增`packages/contracts/src/plc.ts`；`packages/embedded-tools/src/plc/{profile,graph,io-mapping,logic,compile,scan-cycle,evidence,engineering-pack}.ts`、`plc/adapters/`；`packages/workspace-service/src/projects/plc.ts`；`packages/embedded-tools/src/simulation/plc/{plan,runner,stimuli,assertions}.ts`；`packages/embedded-tools/src/devices/plc/{identity,monitor,deploy-plan,deployment,recovery}.ts`；`apps/desktop/src/features/plc/{ProjectPanel,IoMappingPanel,LogicReview,SimulationPanel,VariableMonitor,DeploymentPreview}.tsx`、`apps/cli/src/commands/plc.ts`；`tests/platform/plc/{profile,io-logic,simulation,compile,monitor,deployment,online-boundaries,workflow}.test.ts`及`tests/platform/engineering/E24.test.ts`。共享服务/Host/registry/schema版本/根锁文件交原owner，禁止另起PLC权限、任务或设备账本；新路径须先核对已有职责。
 
-**输入→输出:** PlcProjectProfile、DomainSimulationPlan.plc、PlcCompilePlan/Result、DeviceDeploymentPlan.plc及有界只读监控计划沿专项Schema；POU/任务/语言/库/I/O、controller/firmware、源/符号/程序及retained布局独立冻结。编译/仿真/设备部署/变量质量和现场安全核对分别留证，不由软件passed生成设备安全结论。
+**输入→输出:** PlcProjectProfile、DomainSimulationPlan.plc、PlcCompilePlan/Result、DeviceDeploymentPlan.plc及有界只读监控计划沿专项Schema；EnvironmentProfile消费E03原owner发布的domain=plc语言/方言与vendor-program/symbol-map能力合同，不冒充MCU环境；POU/任务/语言/库/I/O、controller/firmware、源/符号/程序及retained布局独立冻结。编译/仿真/设备部署/变量质量和现场安全核对分别留证，不由软件passed生成设备安全结论。
 
 - [ ] 1. 登记engineering-E24与八个行为文件，按专项§1.1–1.5冻结主流及国产候选生态、语言/方言/格式/工具/许可/控制器/firmware/runtime/协议的逐操作矩阵和versioned schema；建立文本及只读厂商二进制、设备树、POU/任务、库、I/O/retained夹具。厂商兼容声明、PLCopen交换格式与实际可逆编辑分别验证；未知版本不执行，未知格式不执行导入脚本或重写二进制。
 - [ ] 2. 实现profile/依赖、I/O方向/类型/地址/单位/扫描关系及E21上下文，检测重叠/错位宽/错符号/不明接线；ST/LD/FBD/SFC逐语言声明读/编辑/编译能力。图形逻辑只用已验证可逆格式导入导出；所有逻辑/映射修改沿E02 ChangeSet，测试dirty冲突/部分恢复/旧计划失效，安全程序边界未知不得自动在线修改。
 - [ ] 3. 将延迟/通信/故障恢复需求映射到原ValidationPlan的初态/输入序列/周期/阈值/断言及可审阅预期。运行实际PLC仿真引擎，冻结任务顺序、定时器/计数器、边沿/类型溢出、retained初值和看门狗；输出/互锁仅模拟语义证据，接收端证明零物理写入。零测试/超时/缺引擎/取消/重启不伪passed。
-- [ ] 4. 接原BuildService真实厂商编译adapter，固定控制器/firmware/库/I/O/程序/符号/产物及输入证明；官方工具调用和许可依据逐版本记录。覆盖真实成功、错误POU/库/设备配置、缺许可、失败残留旧包、进程树取消与恢复；编译不隐含下载、切RUN或安装工具。
+- [ ] 4. 先消费E03已交接的domain=plc EnvironmentProfile及原BuildPlan新精确合同，再接原BuildService真实厂商编译adapter；覆盖ST/LD/FBD/SFC各自方言/版本、vendor-program/symbol-map能力及跨域语言/产物拒绝，不把PLC编译标成c-cpp/BIN。固定控制器/firmware/库/I/O/程序/符号/产物及输入证明；官方工具调用和许可依据逐版本记录。覆盖真实成功、错误POU/库/设备配置、缺许可、失败残留旧包、进程树取消与恢复；编译不隐含下载、切RUN或安装工具。
 - [ ] 5. 实现DeviceService有界只读变量监控，冻结控制器/boot generation/当前程序/符号/I/O、变量集合及频率/时长；值带时间/质量/fresh或stale。实际读取扫描周期/抖动/看门狗指标按厂商能力留证；重启/更新/断线拒绝旧符号和控制，read-clear变量按真实副作用处理，不伪作普通只读。
 - [ ] 6. 实现独立deploy preview/execute：展示产物/精确目标/前程序/模式、I/O及retained布局变化、预计停机/输出影响、原现场方案/确认及恢复限制。按授权步骤stop/download/verify/模式转换，不隐含切RUN/清retained。真实测试控制器核对成功；错目标/程序/代际/配置或缺必要前态零派发，旧批准不自动改成新目标。
 - [ ] 7. 在协议/命令/Agent入口拒绝无人值守online-change/force-output/safety-logic修改，仿真inject/monitor参数不能绕过；保留需人工处理状态。注入每个部署边界掉电/掉网/ACK丢失/取消，先关后续准入，当前步骤按实际取消能力查询；effect-unknown保持claim，无自动重下/复位/切RUN/回退。人工核对后新恢复计划复验目标/前像/retained/权限，旧机械运动不宣称撤销。

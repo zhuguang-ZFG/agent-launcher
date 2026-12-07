@@ -100,8 +100,8 @@ F12先交已有能力的主流程导航/状态与证据定位；S10连接任务�
 | 方案 | 适用点 | 决定 |
 |---|---|---|
 | 继续 WPF 主界面 | 可复用现有界面 | 作为迁移期间旧产品入口；复杂代码/Diff/调试工作区不继续受其页面结构约束 |
-| Electron + React + TypeScript | 与 Pi 同语言生态，适合编辑器、复杂面板和跨平台桌面 | 新产品默认路线，P0 验证打包、进程边界、UI 和性能后锁定依赖版本 |
-| Tauri + React + Rust | 可使用系统WebView，存在减少桌面壳体积的潜力，完整产品需实测 | Pi仍需Node运行环境，并增加Rust构建/桥接/平台WebView验证；不作为首版路线 |
+| Tauri 2 + React + TypeScript | 复用已选前端工程链；Rust只承载桌面壳、类型化窗口桥与必要OS生命周期 | **当前唯一桌面壳**；生产能力和安全边界按本节及发行专项验收。Electron历史probe不代表Tauri证据，不保留Electron平行产品实现 |
+| Electron + React + TypeScript | 曾评估的同语言生态候选 | 已于2026-12-07由Tauri选择覆盖；旧probe仅作为Electron历史证据，不解锁当前支持或发行验收 |
 
 前端采用 React/TypeScript、Vite 构建、Monaco 代码/Diff 视图、xterm.js 终端呈现，桌面壳为 Tauri 2（2026-12-07 选型见§2.3，Rust 仅壳层样板，不进入业务逻辑）。UI 原生操作通过 Tauri 类型化命令桥接；不把终端文本当 Agent 协议。Pi 派生运行时为独立 TypeScript/Node 服务。新Windows Host采用.NET 10 LTS，复用并重新验证旧Job、进程/串口与迁移边界，暴露窄接口；App/WPF依赖不能进入该服务。旧项目保持.NET8，旧“不升级框架”约束不适用于全新的Host/协议测试。
 
@@ -113,9 +113,9 @@ F12先交已有能力的主流程导航/状态与证据定位；S10连接任务�
 
 ```mermaid
 flowchart TB
-    UI[React 工作台 / 编辑器 / Diff / 调试界面] --> Preload[类型化 preload API]
-    Preload --> Main[Electron 主进程 / 窗口与系统入口]
-    Main --> Service[后台工作区服务 / 会话与任务协调]
+    UI[React 工作台 / 编辑器 / Diff / 调试界面] --> Bridge[Tauri类型化invoke/event桥]
+    Bridge --> Shell[最小Tauri Rust壳 / 窗口能力与OS生命周期]
+    Shell --> Service[后台工作区服务 / 会话与任务协调]
     Service --> Runtime[自有 Agent Runtime / Pi 源码派生]
     Runtime --> Models[模型路由 / Provider 能力]
     Models --> API[用户配置的官方或兼容模型 API]
@@ -125,8 +125,10 @@ flowchart TB
     Service --> Store[工作区状态 / 会话索引 / 操作证据]
 ```
 
+图中属于历史Electron草案的preload/main节点已由本节后述Tauri选型覆盖；实际生产桥接只按Tauri typed command/capability合同实施。
+
 - **Renderer**：视图与交互，不读凭据、不直接运行命令、不拥有硬件/Agent 生命周期。
-- **Electron main**：窗口、菜单、托盘、文件选择和窄 IPC 转发，不执行长任务和模型循环。
+- **Tauri Rust shell**：只承载窗口/菜单/托盘/文件选择、受限命令桥和产品进程生命周期；业务协调留在TypeScript workspace-service，shell不执行模型循环或拥有第二份会话/任务状态。
 - **后台工作区服务**：项目、任务、会话索引、事件订阅、冻结操作与恢复协调；UI 关闭进入后台仍可连接回原任务。
 - **Pi runtime**：模型循环、会话树、压缩、资源、工程上下文和工具定义；单次运行冻结模型配置及初始授权上限，每次dispatch仍校验当前权限epoch，撤权立即限制后续操作。
 - **模型接入层**：为ChipDeck自身解析模型标识、协议、能力、项目与角色绑定。按单次模型请求记录健康、用量与预算。
@@ -138,7 +140,7 @@ Windows Host负责持有本地后台服务、runtime与工具进程的Job/claim�
 ### 2.2 目录与依赖
 
 ```text
-apps/desktop/                 Electron main/preload/React
+apps/desktop/                 Tauri 2 Rust shell / typed command bridge / React
 apps/cli/                     同内核命令行入口、交互/无界面与 JSON 输出
 packages/contracts/           版本化命令、事件、DTO、校验
 packages/workspace-service/   项目、任务、会话与事件协调
@@ -180,9 +182,9 @@ Rust候选默认通过Host管理的独立辅助进程接入，复用原CommandEn
 
 落地须固定rust-toolchain/Cargo.lock，纳入SBOM、目标二进制hash及版本握手，验收正常/畸形输入、限流、取消、进程崩溃、断线恢复；未验证目标明确标未验证。责任留在发生变化的F/E/S包，S18提供选型方法，不新增它作为P0的前置，不创建平行runtime重构项目。没有Rust模块准入时，不添加Cargo工具链、空crate或重复Host实现。
 
-若重新评估Tauri，必须比较完整产品（含Pi的Node、Host与工具）冷启动、任务/空闲内存、安装/升级成本和编辑器/终端/IME/多窗口交互。Tauri官方提供[Node sidecar](https://v2.tauri.app/learn/sidecar-nodejs/)及[外部二进制打包](https://v2.tauri.app/develop/sidecar/)机制，仍需按目标平台准备并管理Node辅助程序；换桌面壳不会自动移除Node、.NET或硬件适配依赖。2026-12-05通过官方文档核对该机制，未做两种壳的产品基准或迁移试验。
+桌面壳选择前的Electron/Tauri研究仅为历史决策材料。当前选型为Tauri 2；完整产品冷启动、任务/空闲内存、安装/升级成本、编辑器/终端/IME/多窗口交互尚未实测，按未验证记录，不再把Electron作为可执行备选实现。Tauri官方提供Node sidecar及外部二进制打包机制，仍需为目标平台固定并管理Pi的Node运行时；本机shell也不自动移除.NET Host或领域工具依赖。
 
-**2026-12-07 选型决定：桌面壳改为 Tauri 2 + React/TypeScript。** 前端栈不变；依据是复用另一产品 Clasho 的同栈工程与构建链、壳层常驻内存与包体更小，Rust 仅限壳层样板、不进入业务逻辑，接受系统 WebView2 依赖。Pi 派生运行时仍为独立 Node sidecar，Windows Host 仍 .NET 10 LTS。上文要求的完整产品两壳对比（冷启动、任务/空闲内存、安装升级成本、编辑器/终端/IME/多窗口交互）尚未执行，按未验证记录，后续以实测补证。
+**2026-12-07 选型决定：桌面壳为 Tauri 2 + React/TypeScript。** 前端栈不变；依据是复用另一产品 Clasho 的同栈工程与构建链，Rust仅限薄壳，不进入业务逻辑。用户选定时的系统WebView2依赖后来经发行合同收敛为随包固定WebView2 runtime，因首发离线安装不得要求用户另装或联网。Pi派生runtime仍为独立Node sidecar，Windows Host仍为.NET10 LTS。选择理由不是实测性能结论；完整产品性能、安装成本和IME/多窗实测仍开放。系统实现与发行/runtime合同见本节、UI专项和发行专项。
 
 错误示例：因为“Rust快”把Pi/Host全改写，直接宣称更省内存或模型更强。正确示例：固定一组波形输入，发现解码延迟超预算；对比现有实现与隔离Rust模块，性能与取消/恢复均达标后仅替换解码器。
 
@@ -214,7 +216,11 @@ Rust候选默认通过Host管理的独立辅助进程接入，复用原CommandEn
 
 ### 4.2 进程协议与存储
 
-Renderer 只通过 contextIsolation、sandbox、nodeIntegration=false 的 preload 窄 API 调用；不暴露任意 IPC、shell、路径读取。main 校验 sender/frame 来源与 DTO；模型 Markdown/工具输出当数据渲染，不可执行 HTML。外链/资源加载受控。
+Tauri WebView只在应用自有、打包资源协议下加载工作台；禁止远程页面导航、任意外部frame和远程脚本，深链/外链只交统一外部链接处理器。Rust shell按窗口/label分配最小Tauri capability；只有声明的工作台窗口允许调用具名命令，窗口/事件调用均校验当前webview label、调用范围、严格DTO及当前用户/operation权限。命令只转发到原workspace-service/Host authority，不新增shell、路径读写、进程启动或文件任意访问命令；原生文件对话框只返回一次性授权的受限引用。命令返回不授予后续业务或外发权限。
+
+Pi运行时是受同一HostAuthority/RootOwner管理的独立Node sidecar，安装清单固定其入口、摘要和协议；Tauri shell只能按固定配置启动/连接该sidecar，不读任意PATH，不直接占有第二套任务/设备/进程账本。启动握手核产品/Host/运行清单、根与协议协商；authority失效即关闭新命令并保留原操作查询入口。窗口关闭、托盘、系统退出和sidecar停止沿现有生命周期与权威回执，UI断开不停止任务。
+
+所有动态正文仍用安全组件渲染：Markdown/HTML/SVG/图片不执行脚本、事件处理器、iframe或远程资源；终端文本和不可信内容不得触发clipboard、外链或OS命令。应用内部bridge不暴露通用invoke入口；Rust命令表与每个窗口capability均有allowlist，未知命令拒绝。Tauri的隔离/权限配置与Linux/Windows打包清单绑定产品版本，不能把旧Electron contextIsolation/nodeIntegration测试投影为新壳通过。
 
 本机后台连接使用当前用户访问限制的命名管道及每连接鉴权；校验实际进程身份，不信任自报 PID。runtime 的 UTF-8 JSONL 是自有版本化协议；stderr 独立诊断。初始上限：单帧 1 MiB、待答控制请求 32、UI 活跃文本缓冲 256 KiB；超限显式失败，工具结束/批准事件不能被静默丢弃。日志分段/分页，有截断标记与保留策略。
 

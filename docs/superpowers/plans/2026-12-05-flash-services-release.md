@@ -73,7 +73,7 @@
 **dependsOn:** F13、S01。
 **必读:** 契约§3/4/10.1/12/13.3/16；[模型配置专项](../specs/2026-12-05-model-configuration.md)§4–9；数据§2恢复凭据；UI§13/17。
 **文件:** 新增`packages/model-router/src/credentials.ts`、`egress-adapter.ts`、`config/network-profile.ts`；增量修改F04的`packages/contracts/src/egress.ts`、F08的`packages/workspace-service/src/policies/egress.ts`及`packages/agent-runtime/src/context/{prepare,manifest}.ts`，接入同一Host凭据服务；新增`apps/desktop/src/features/models/CredentialEditor.tsx`、`EgressPolicyEditor.tsx`、`tests/platform/model-router/{egress,network-profile}.test.ts`、`tests/platform/services/S02.test.ts`。
-**边界/字段:** CredentialRef固定id/provider/principalIdentity/bindingRevision/scope/storeKind；secretVersion由凭据层管理。EgressPolicy为local-only或allowed-destinations，绑定chat/embedding/ocr/rerank/evaluation/research/model-auth/model-catalog/model-health/mcp-auth、来源范围与permissionEpoch；旧策略不默认授新增用途。NetworkProfile固定代理/信任库/允许目标及header引用，Renderer只持有引用和脱敏状态。F08的policy服务/存储/epoch协调是唯一权威，router adapter只通过注入接口提交实际目的地/用途/manifest并消费原Decision，不保存另一份policy或自行授权。模型控制面仅所选adapter的认证/刷新或目录/非生成健康请求；MCP认证控制面使用独立mcp-auth及公共§16/§23的server/resource/issuer/metadata/端点角色binding，由S05消费，不复用模型授权。元数据成功不授chat；Host认证材料不写普通content manifest。原egress/network-profile测试覆盖旧策略迁移、缺model-auth拒绝、允许catalog不许生成及零隐式健康请求。
+**边界/字段:** CredentialRef固定id/provider/principalIdentity/bindingRevision/scope/storeKind；secretVersion由凭据层管理。EgressPolicy为local-only或allowed-destinations，绑定chat/embedding/ocr/rerank/evaluation/research/model-auth/model-catalog/model-health/mcp-auth/mcp-operation、来源范围与permissionEpoch；旧策略不默认授新增用途。NetworkProfile固定代理/信任库/允许目标及header引用，Renderer只持有引用和脱敏状态。F08的policy服务/存储/epoch协调是唯一权威，router adapter只通过注入接口提交实际目的地/用途/manifest并消费原Decision，不保存另一份policy或自行授权。模型控制面仅所选adapter的认证/刷新或目录/非生成健康请求；MCP认证控制面使用独立mcp-auth及公共§16/§23的server/resource/issuer/metadata/端点角色binding，由S05消费，不复用模型授权。mcp-operation只允许用户/模式明确授权的远程MCP业务传输，必须冻结server/resource/catalog/tool/操作/内容manifest及当前epoch；认证成功和ToolBroker能力都不单独产生出站许可。元数据成功不授chat；Host认证材料不写普通content manifest。原egress/network-profile测试覆盖旧策略迁移、缺model-auth/mcp-operation拒绝、允许catalog不许生成及零隐式健康请求。
 
 1. 读取 Host 凭据服务和版本化存储，明确ChipDeck自身凭据的命名空间、使用范围与更新机制。
 2. 写测试：同身份token刷新不改requestDigest，换账号/binding变化拒绝旧未派发请求；已执行同op返回原回执，读取权限撤销则不返回正文。
@@ -147,7 +147,7 @@
 
 ## S05：MCP连接、能力与实际工具调用
 
-**Egress接线:** S05按公共§16/§23与模型配置§10.7消费mcp-auth及严格认证binding：serverId/revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。S02/F08保持唯一policy/Decision/epoch权威；初次只读已授权server的精确metadata端点，跨源authorization server先独立预览批准，再交换/刷新/撤销。mcp-auth不授chat、工具调用或资源正文。原mcp测试须覆盖仅认证授权不授chat/工具、未批准跨issuer零派发、派发前撤权零网络、旧策略迁移不授mcp-auth及严格schema协商拒绝；不在Renderer/adapter旁建策略副本。
+**Egress接线:** S05分别消费公共§16/§23的mcp-auth与mcp-operation。前者限已登记server的精确metadata端点和获批issuer的registration/authorize/token/refresh/revoke控制请求；后者绑定server revision/origin、resource、catalogRevision/toolDefinitionDigest或protocol operation、实际content manifest及source scope。S02/F08保持唯一policy/Decision/epoch权威；ToolBroker grant允许调用工具本身，Egress Decision另行允许请求正文前往该目的地，两者缺一均零派发。status/cancel仅查询/停止原OperationId并绑定原server/operation，不重放业务请求；工具结果回传沿原Context/数据访问权，不因server可读而越权写本地。初次只读已授权server精确metadata端点，跨源authorization server先独立预览，再交换/刷新/撤销；系统浏览器只保证批准URL启动前当前策略有效，外部浏览器后续IdP流量不由应用逐跳控制，撤权后作废pending login/state/callback并禁止token exchange。原mcp测试覆盖仅mcp-auth登录但业务零派发、仅ToolBroker grant而缺mcp-operation零发送、错server/resource/catalog/私有内容范围、未批准跨issuer、派发前撤权/登录撤权、旧策略默认拒绝及unknown status/cancel不重放；不在Renderer/adapter旁建策略副本。
 
 **dependsOn:** F11、F13、S02。
 **必读:** 总spec§7.1；契约§4/5/12/16；命令专项§2；参考MCP SDK；UI§13。
@@ -449,6 +449,7 @@
 7. 给原GC增加新域pin/reader revision/依赖闭包，不另设可删目录捷径；只清平台可再生缓存/临时数据，删除前核对真实路径，不删用户源文/证据/备份。
 8. UI完成创建备份→新根恢复→引用/历史核对→模拟容量受阻→取消→清理；保存每个故障点和恢复回执。
 9. 以设置页和有TTY bootstrap维护入口各执行同一DataErasePlan；预览摘要/root identity变化、活动writer/RetentionPin/unknown操作均拒绝删除；逐文件删除中断按原OperationId恢复，旧备份与外部工程/备份不被触碰；无TTY、root被替换或已删除文件出现未知内容时拒绝扩大范围。保留卸载后可访问的恢复入口。验证删除原根Journal前恢复记录已在同一authority根外持久化，删除意图与回执之间崩溃、对象被替换、首项删除后的取消及expectedAbsent/retained终态；共享凭据只解除本根引用。擦除tombstone保存各域删除水位供机器退役及重装消费。
+10. F06服务退役基础用例与本包真实DataErasePlan→退役集成用例分开。S13仅在F06原authority/decommission接口交接完成后才运行后置集成，不把真实擦除回执要求回写成F06包前置。选择已批准的实际擦除操作先取得稳定DataEraseReceipt/根外水位，再用原身份执行decommission，核expectedAbsent祖先/路径、原root claim tombstone和单调删除水位；擦除/退役各自保留原OperationId及中断结果，不接受synthetic receipt或只删目录凑空根。
 
 | 场景 | 明确断言 |
 |---|---|

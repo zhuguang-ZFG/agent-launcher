@@ -302,7 +302,7 @@ E22命令贡献的权威字段见[四项目专项§3–6](2026-12-05-local-proje
 
 ## 3. 编译环境与语言适配
 
-下列EnvironmentProfile/BuildPlan专用于所声明的固件/语言适配。Python分析、Node检查、宿主C用例和HTML/PDF/EPUB出版走[四项目专项§4.1](2026-12-05-local-project-integration.md)的HostTaskProfile/HostTaskPlan；它们是同一BuildService/Host的受管分支，不用假芯片target塞进此处枚举，不另起执行账本。
+下列EnvironmentProfile/BuildPlan用于已声明的MCU、FPGA/CPLD和PLC目标构建，领域以严格判别联合区分。Python分析、Node检查、宿主C用例和HTML/PDF/EPUB出版走[四项目专项§4.1](2026-12-05-local-project-integration.md)的HostTaskProfile/HostTaskPlan；它们是同一BuildService/Host的受管分支，不用假芯片target塞进此处枚举，不另起执行账本。E15的产品Host基准直接消费F13已验证产品包及固定runner，按§5.2的host-workload分支运行，不等待E22主机工程任务或借用固件BuildPlan。
 
 ### 3.1 EnvironmentProfile与能力
 
@@ -314,13 +314,12 @@ interface ToolIdentity {
   digest: string;
   hostPlatform: string;
 }
-interface EnvironmentProfile {
+interface EnvironmentProfileBase {
   id: string;
   revision: number;
   name: string;
   adapterId: string;
   adapterVersion: string;
-  language: "c-cpp" | "rust" | "micropython";
   targetIdentityRef: ImmutableReference;
   boardIdentityRef?: ImmutableReference;
   catalogSnapshotRefs: ImmutableReference[];
@@ -333,22 +332,36 @@ interface EnvironmentProfile {
   projectFormat: { kind: string; version?: string };
   dependencyLocks: { path: string; digest: string }[];
   license: { required: boolean; status: "not-required" | "available" | "unknown" | "unavailable" };
-  capabilities: EnvironmentCapabilities;
   probeEvidenceId?: string;
 }
-interface EnvironmentCapabilities {
+interface EnvironmentCapabilitiesBase {
   configure: boolean;
   build: boolean;
   clean: boolean;
   test: ("host" | "simulation" | "hardware")[];
-  artifactFormats: ("elf" | "bin" | "hex" | "map" | "mpy" | "python-source")[];
   compileDatabase: "native" | "verified-extraction" | "unavailable";
   lsp: { server?: string; supported: string[]; limitations: string[] };
   debug: { symbols: string[]; adapterIds: string[]; limitations: string[] };
   measuredVersions: string[];
   limitations: string[];
 }
+type EnvironmentProfile = EnvironmentProfileBase & (
+  | { domain: "mcu"; language: "c-cpp" | "rust" | "micropython";
+      capabilities: EnvironmentCapabilitiesBase & { domain: "mcu";
+        artifactFormats: ("elf" | "bin" | "hex" | "map" | "mpy" | "python-source")[] } }
+  | { domain: "fpga"; languages: ("verilog" | "systemverilog" | "vhdl")[];
+      dialectRefs: ImmutableReference[];
+      capabilities: EnvironmentCapabilitiesBase & { domain: "fpga";
+        artifactFormats: ("netlist" | "bitstream" | "timing-report" | "resource-report" | "cdc-report" | "probe-map")[] } }
+  | { domain: "plc"; languages: ("st" | "ld" | "fbd" | "sfc")[];
+      dialectRefs: ImmutableReference[];
+      capabilities: EnvironmentCapabilitiesBase & { domain: "plc";
+        artifactFormats: ("vendor-program" | "symbol-map" | "io-map" | "compile-report")[] } }
+);
+type EnvironmentCapabilities = EnvironmentProfile["capabilities"];
 ```
+
+E03原owner先发布新的精确EnvironmentProfile/EnvironmentCapabilities合同及跨域拒绝样本，E23/E24通过该交接接入原BuildService；不反向等待领域adapter已实现才发布结构。domain与capabilities.domain必须一致，FPGA/PLC的languages非空且去重，dialectRefs逐语言覆盖实际工具支持的方言/版本。FPGA的domain同时服务FPGA/CPLD，但精确器件身份仍区分两者；PLC厂商中间产物的具体格式/版本固定在ArtifactManifest，不把vendor-program视为任意二进制。MCU既有六类adapter ID和旧严格Schema/测试原字节保留，新领域不修改旧枚举；新消费者显式协商新合同，不识别领域时返回unsupported。跨域语言/产物、缺方言和与BuildPlan目标域不一致均在创建进程前拒绝。
 
 可执行文件探测是受管短进程，以结构化参数读取版本/能力；不是搜索任意目录后直接运行同名文件。解析工程元数据默认为只读，任何执行配置脚本、构建钩子或依赖获取需进入工具操作。环境在每次任务中冻结，子进程用单独环境块，不修改全局PATH或永久改变用户SDK选择。秘密经CredentialRef按需注入，不进入profile正文、参数、诊断包或环境全文日志。
 
@@ -868,12 +881,15 @@ interface PerformancePlan {
   evidenceKind: "real-hardware" | "simulation" | "host-benchmark" | "static-analysis";
   baseline: BaselineFingerprint;
   candidate: {
-    sourceSnapshot: ImmutableReference;
-    buildPlan: ImmutableReference;
     patchDigest?: string;
     configurationDigest: string;
     displaySourceRef?: string;
-  };
+  } & (
+    | { kind: "build"; sourceSnapshot: ImmutableReference; buildPlan: ImmutableReference }
+    | { kind: "host-workload"; productManifestRef: ImmutableReference;
+        runtimeClosureRef: ImmutableReference; runnerRef: ImmutableReference;
+        workloadRef: ImmutableReference; sourceSnapshot?: ImmutableReference }
+  );
   hypothesis: string;
   allowedChangeScope: string[];
   experimentalVariables: {
@@ -906,9 +922,11 @@ interface PerformancePlan {
 
 `minimumEffect`单位和绝对/相对含义由comparison的版本化schema规定；禁止含糊百分比。`correctnessGates`应包含功能/边界/错误路径和项目已有要求，不能只有“编译成功”。对严格时限系统保留deadline/最坏情况目标，不能靠平均值改善放过最坏延迟退化。测量方法、允许变动字段和回归门槛在看到candidate结果前冻结。
 
-计划不可变引用（AP27.06）：freeze将源快照、BuildPlan、门禁定义/runner/夹具、刺激、reset/cache/统计方法及其参数解析为封存内容，按实际摘要验证完整依赖闭包后写入只读版本；displaySourceRef仅供显示，不在执行时重新解析分支。对象同ID/version却摘要不同返回`FrozenDependencyChanged`，缺失返回DependencyUnavailable，不能自动使用当前最新版。方法实现/runner二进制变更同样使旧计划不可执行，保存旧计划供查看。
+host-benchmark必须使用candidate.kind=host-workload，冻结F13已验证产品manifest、实际runtime闭包、受管runner及workload；baseline的产品/runtime引用与源/产物摘要同样来自其已验证manifest。该分支不提供BuildPlan、不依赖E22 HostTaskPlan、不合成BuildResult；产品需要重新构建时先取得新的已验证包，不能在测量阶段隐式构建。其他证据域保持candidate.kind=build与原BuildPlan/输入证明要求。严格Schema拒绝两分支字段混填，两个产品、runner或负载的实际身份不符均在派发前拒绝；源变更比较另需两方封存源码，不能用可选sourceSnapshot支持无来源的代码优化结论。
 
-每轮`ExperimentIterationPlan`固定id/digest、parentPlanRef、iteration、baseline/candidate源快照和BuildPlan、完整门禁/方法引用、允许变量及批准绑定。可在原任务授权范围内提出新候选，但必须生成新轮次计划；不得原位更新已批准候选。构建完成后另生成不可变`MeasurementRunPlan`，绑定iterationPlanRef、两方BuildResult/Artifact摘要及功能门禁回执，再接受测量批准；构建产物未证明输入来源或门禁失败时不能进入测量执行。以上两阶段均使用原有OperationJournal和授权，不创造并行批准真相。
+计划不可变引用（AP27.06）：freeze按分支将源快照/BuildPlan或产品manifest/runtime闭包/workload，以及门禁定义/runner/夹具、刺激、reset/cache/统计方法及其参数解析为封存内容，按实际摘要验证完整依赖闭包后写入只读版本；displaySourceRef仅供显示，不在执行时重新解析分支。对象同ID/version却摘要不同返回`FrozenDependencyChanged`，缺失返回DependencyUnavailable，不能自动使用当前最新版。方法实现/runner二进制变更同样使旧计划不可执行，保存旧计划供查看。
+
+每轮`ExperimentIterationPlan`固定id/digest、parentPlanRef、iteration、baseline/candidate的分支输入、完整门禁/方法引用、允许变量及批准绑定。可在原任务授权范围内提出新候选，但必须生成新轮次计划；不得原位更新已批准候选。build分支在构建完成后另生成不可变`MeasurementRunPlan`，绑定iterationPlanRef、两方BuildResult/Artifact摘要及功能门禁回执；host-workload分支直接绑定两方已验证产品manifest/runtime闭包、runner/workload摘要与功能门禁回执，然后接受测量批准，不要求固件产物或设备lease。构建输入来源未证明、产品闭包未验证或门禁失败均不能进入对应测量。以上两阶段均使用原有OperationJournal和授权，不创造并行批准真相。
 
 每次 `ExperimentRun`包含id、planDigest、角色baseline/candidate、run序号、实际fingerprint、OperationId、开始/结束单调时钟、执行阶段、原始样本Artifact、汇总值、有效样本数、异常/丢失数、uncertainty、正确性门禁结果、功耗/温度/时钟/缓存等适用条件。`PerformanceEvidence`包含所有run引用、比较方法版本、结果/理由和变更摘要；缺项明确为空及原因，不能用0代表未知指标。
 

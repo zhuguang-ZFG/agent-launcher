@@ -410,11 +410,13 @@ S04 按实际 provider、账号与模型记录健康、限流、Retry-After、�
 
 ### 10.7 MCP远程认证与工具目录版本
 
-远程MCP认证由S05 ExtensionService发起，凭据生命周期和秘密保护复用S02 CredentialService；模型API CredentialRef不能复用作MCP令牌，MCP CredentialRef也不能充当模型Egress授权。只在S05已验证并登记的MCP协议/认证版本内执行流程。接入、OAuth登录与重新授权是配置操作，触发必须来自用户针对具体server的动作，不能由模型提示、连接错误响应或目录内容自动启动。调用S02 Egress前先将用户明确登记的MCP server origin和其标准授权发现关系冻结在预览；授权server不同源时同时展示其host和跳转范围，逐跳校验scheme/host/TLS，不把server提供的redirect或metadata URL直接当作已授权目的地。
+远程MCP认证由S05 ExtensionService发起，凭据生命周期和秘密保护复用S02 CredentialService；模型API CredentialRef不能复用作MCP令牌，MCP CredentialRef也不能充当模型Egress授权。只在S05已验证并登记的MCP协议/认证版本内执行流程。接入、OAuth登录与重新授权是配置操作，触发必须来自用户针对具体server的动作，不能由模型提示、连接错误响应或目录内容自动启动。调用S02 Egress前先将用户明确登记的MCP server origin和其标准授权发现关系冻结在预览；应用自身请求按§10.7.1核实际scheme/host/TLS。系统浏览器授权后的联邦/IdP流量不由ChipDeck逐跳代理或判定，必须在确认页明确这一边界。
 
 #### 10.7.1 用户授权的远程登录
 
-认证网络请求使用公共§16/§23的`mcp-auth`，不借模型控制用途。S05经S02/F08唯一Egress权威提交`providerId=mcp:<serverId>`、真实endpointIdentity及认证binding，冻结server revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。初次发现只访问用户已登记server的精确metadata端点；发现不同源授权服务器后须先预览批准其关系/目的地再发布完整binding，不能自动追随metadata/redirect。authorize浏览器跳转、注册、token exchange/refresh/revoke逐跳核对当前policy/epoch、角色及原计划，撤权后未派发请求为零。mcp-auth不授权chat、MCP工具或资源正文；logout先本地关闭准入，Egress拒绝远端revoke时显示远端未确认撤销。旧策略迁移不默认增加mcp-auth或binding，旧strict消费者经精确schema协商拒绝未知用途。
+认证网络请求使用公共§16/§23的`mcp-auth`，不借模型控制用途。S05经S02/F08唯一Egress权威提交`providerId=mcp:<serverId>`、真实endpointIdentity及认证binding，冻结server revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。初次发现只访问用户已登记server的精确metadata端点；发现不同源授权服务器后须先预览批准其关系/目的地再发布完整binding，不能自动追随metadata/redirect。应用发出的metadata、registration、token exchange/refresh/revoke请求逐请求检查端点角色、原login计划及当前policy/epoch。用户批准并打开系统浏览器的authorize URL，是应用能执行Egress判定的最后一个边界：IdP/联邦登录后续浏览器流量由系统浏览器直接处理，ChipDeck不代理、不逐跳检查，也不声称撤权可停止已经打开的浏览器请求。撤权/取消会使本地loginOperation/state/callback失效，未完成登录不再启动token exchange；已抵达浏览器的外部请求无法由应用撤回。`mcp-auth`不授权chat、MCP工具或资源正文。logout先本地关闭新准入，Egress拒绝远端revoke时显示远端未确认撤销。旧策略迁移不默认增加mcp-auth/binding，旧strict消费者经精确schema协商拒绝未知用途。
+
+登录只建立服务器身份与CredentialRef，不授予业务协议流量。远程MCP目录/tools/list、工具、资源、prompt及原操作status/cancel另需公共§16/§23的`mcp-operation`，沿S02/F08同一Egress authority冻结serverId/revision/origin、endpointIdentity、operation kind、允许resource/tool definition摘要及字节上限；每次派发的EgressDecision记录实际contentManifestDigest、来源范围与permission epoch。该业务Egress许可与ToolBroker对精确工具/操作的grant取交集，缺任一即零派发。工具参数/资源引用的内容送模型仍另核chat或其他对应用途；操作不自动扩展到同server未列明的resource/tool。status/cancel只可引用原已派发OperationId，并同时通过该原操作的ToolBroker控制权与受保护recovery-custody，不得将此路径用于新业务调用。旧策略没有mcp-operation时默认拒绝远程业务流量。
 
 对一个无有效凭据且明确选择的HTTP远程server，S05先只读解析已登记传输的服务origin、MCP resource和符合所支持协议版本的受信授权元数据。授权端点或resource指示缺失/格式错误、origin关系不符、scope和协议要求不一致、受支持协议无法确认时返回McpAuthenticationUnsupported或McpAuthorizationMetadataInvalid；若标准允许不请求scope，预览明确记录空scope，不能静默请求更宽scope。不从任意401正文、工具描述或模型输出拼接授权URL。发现文档、服务、资源与authorization server的允许关系必须属于S05经核验的标准映射，并形成不可变AuthenticationMetadataSnapshot。
 
@@ -438,8 +440,13 @@ ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatal
 
 | 场景 | 必须结果 |
 |---|---|
-| 仅允许mcp-auth；旧策略迁移没有该purpose/binding | 前者只准精确认证控制请求，chat/工具调用仍拒绝；后者登录联网零派发，要求具体授权 |
-| server A/resource A的metadata指向未批准授权server B，或派发前撤权 | 不追随B、不交换/刷新token，当前epoch核验后网络请求为零，原凭据保持 |
+| 仅允许mcp-auth；旧策略迁移没有两种MCP purpose/binding | 前者可完成明确授权的认证，但`tools/list`、工具/资源/prompt业务请求零派发；后者认证和业务用途均默认拒绝 |
+| 仅允许mcp-operation、无CredentialRef；或已登录但无mcp-operation | 前者不交换/刷新token；后者不派发tools/list或业务请求，两用途不能互相推导 |
+| ToolBroker grant缺mcp-operation，或有mcp-operation但无匹配工具grant | 两者均dispatch前拒绝且远程业务派发计数为0 |
+| mcp-operation server/resource/tool digest不匹配、或content超限 | 网络前拒绝，不把新目录/其他resource自动纳入旧计划 |
+| 系统浏览器已打开后撤权 | 使本地待登录state/callback失效并拒绝token exchange；记录外部浏览器流量不受应用代理控制，不声称零浏览器请求 |
+| server A/resource A的metadata指向未批准授权server B | 不追随B、不交换/刷新token，当前epoch核验后请求计数为零，原凭据保持 |
+| 应用HTTP派发前撤权 | 未派发请求计数为0；待登录state/callback失效且token exchange拒绝，旧有效凭据保留 |
 | 两个server同时登录且互换回调，或旧回调重放 | state、SID、server、resource、nonce、redirect URI不全匹配时零CredentialRef写入；第二次消费拒绝 |
 | 用户登录后取消、token exchange已派发后超时，或授权服务器返回其他账号/resource/scope | 不覆盖原有效凭据；未知exchange不重发code，返回具名错误并清短期授权材料，待用户新建预览 |
 | refresh令牌轮换但principal/scope不变；之后用户切换账号 | 第一种仅更新原secretVersion并保binding；第二种撤销新派发旧批准且要求新的principal预览，不自动迁移任务。无法验证账号时使用新grant identity并标身份未确认 |
@@ -453,11 +460,11 @@ ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatal
 
 1. 固定并记录被实现的MCP authorization discovery、HTTP transport、OAuth回调/refresh/revoke和tools/list_changed协议版本、SDK版本、支持/不支持的grant；建立受控授权server和工具目录测试server。
 2. 在`packages/contracts/src/mcp.ts`登记严格schema的AuthenticationMetadataSnapshot/登录计划与OperationReceipt、McpToolCatalogSnapshot、tool definition摘要和状态错误；合并前由F04 contracts owner核对schema版本，不在Renderer保存秘密。
-3. S05通过用户明确计划调用S02/F08 Egress的mcp-auth，先读取已批准server精确metadata端点，再预览不同源authorization server关系；发布server/resource/issuer/metadata/端点角色完整binding后才执行其余控制请求。保存摘要和scope，派发前复验当前epoch；不取得授权即不打开浏览器/不创建回调监听。
+3. S05通过用户明确计划调用S02/F08 Egress的mcp-auth，先读取已批准server精确metadata端点，再预览不同源authorization server关系；发布server/resource/issuer/metadata/端点角色完整binding后才执行应用自身的其余认证HTTP请求。系统浏览器只打开用户批准的初始authorize URL；UI明确其后续IdP流量超出应用Egress控制。撤权/取消使待登录state/callback失效并阻止token exchange，不声称撤回浏览器已发流量。
 4. 实现单OperationId的login state/nonce/PKCE和单次loopback callback lease，处理过期、取消、重放、错SID/server/resource/redirect及端口占用；callback受信后才将code交给S02 CredentialService-backed token exchange。
 5. token交换成功后按principal/resource/scope绑定受保护CredentialRef并原子提交登录回执；失败保留原绑定，清除短期secret材料。沿同一凭据服务实现refresh、user logout/revoke、远端未确认撤销显示和principal变化重新预览。
 6. 建立MCP工具完整分页列表并规范化Schema digest/local catalogRevision；订阅支持的目录变化通知，通知只置stale，再重新列表/校验后CAS发布完整新snapshot。reconnect/显式refresh复用同一更新路径。
-7. 将catalogRevision/definitionDigest接入S05 ToolBroker preview/dispatch、F09 PromptSnapshot工具manifest及排队调用；未派发对象过期即拒绝/重预览，在途仅按原OperationId查询或取消，不用新Schema重释或重放。
+7. 将catalogRevision/definitionDigest接入S05 ToolBroker preview/dispatch、F09 PromptSnapshot工具manifest及排队调用；未派发对象过期即拒绝/重预览，在途仅按原OperationId查询或取消，不用新Schema重释或重放。HTTP目录/工具/资源/prompt/status/cancel请求同时核对对应mcp-operation binding、当前EgressDecision和ToolBroker原批准/操作控制权；登录成功不自动授权目录或其他业务网络请求，目录发现也不授权后续工具、资源或prompt调用。
 8. F11 UI/CLI消费相同login/refresh/remove/discover状态，展示server与authorization host、scope、有效principal、凭据状态、工具目录revision、stale原因和重试入口；token、code、PKCE、cookie始终隐藏。
 9. 正反例至少覆盖双server同时登录/回调互换、重复或过期callback、取消和超时、令牌轮换/换账号、issuer撤销失败、错resource/scope、通知重复/乱序/旧epoch、列表分页缺项或非法Schema、同名参数变更/工具删除、在途结果unknown和重连不重复调用。fixture协议成功和真实第三方OAuth/服务登录分别报告。
 

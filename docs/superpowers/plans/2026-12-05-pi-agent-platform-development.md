@@ -4,13 +4,15 @@
 
 **Goal:** 交付基于 Pi 源码派生的嵌入式 Agent 平台。Windows 优先，桌面与 CLI 共用内核，覆盖 MCU、嵌入式 Linux、FPGA 和 PLC。按实际工具与设备证据分别交付工程能力、ChipDeck模型直连、扩展、知识库与提示词系统。
 
-**Architecture:** Electron/React UI 与 CLI 共用后台工作区服务；Pi 派生 runtime 提供 Agent 核心；独立模型路由、扩展/知识库和 Windows Host 分别管理模型、插件/资料与实际执行。
+**Architecture:** Tauri 2/React UI 与 CLI 共用后台工作区服务；Pi 派生 Node sidecar 提供 Agent 核心；薄 Rust shell只代理具名窗口命令和OS生命周期；Windows Host为实际执行/权限权威，不复制业务账本。
 
-**Tech Stack:** TypeScript/npm、Electron/React、Pi 固定源码、.NET 10 LTS Windows Host（旧项目保持.NET8）；现有系统作为迁移来源和回退。
+**Tech Stack:** TypeScript/npm、Tauri 2/React、固定随包WebView2 runtime、Pi固定源码及Node sidecar、.NET 10 LTS Windows Host（旧项目保持.NET8）；现有系统作为迁移来源和回退。
 
 **Spec:** [总 spec](../specs/2026-12-05-embedded-agent-workbench-design.md)。这是完整交付图，P0/P1 的逐步代码/测试任务见 [底座计划](2026-12-05-embedded-agent-workbench-m1.md)。后续独立子项目进入开发前锁定细节 spec，不把未检查的第三方接口当既有实现。
 
 ## Global Constraints
+
+- 当前产品壳为Tauri 2 + React/TypeScript；引用Electron的旧F03 probe是历史兼容证据，不能作为新壳包/安全/AP验收。Windows x64应用包固定携带同版WebView2 Fixed Version runtime。
 
 面向Flash执行模型的逐步骤拆分见[执行规则与任务包](../../AGENT-PLATFORM-EXECUTION.md)。本文件保留阶段依赖和完整范围，F/S/E包细化文件/步骤/断言，不形成另一套规格或动态状态。当前下一步只在HANDOFF维护。
 

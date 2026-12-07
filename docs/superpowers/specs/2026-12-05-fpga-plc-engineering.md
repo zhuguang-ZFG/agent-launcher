@@ -92,6 +92,8 @@ IEC 61131-3的ST、LD/LAD、FBD、SFC按标准版次与厂商方言逐项登记�
 | FPGA片上调试 | DebugService的领域adapter | probe配置、触发、采集及信号映射；不伪造成CPU断点/寄存器 |
 | 任务/知识/经验 | 原S10任务树、KnowledgeService、MemoryService | 冻结验证方法、来源/版本核对、失败定位与经确认记忆候选；不自建审查或经验库 |
 
+构建合同分层沿同一BuildService/BuildPlan：MCU保留原`EnvironmentProfile`已发布语言/产物合同；FPGA/CPLD、PLC分别消费E03发布的新`EnvironmentProfile.domain`判别分支。该分支显式绑定语言/方言引用、目标/工具/许可和领域artifact capability，计划内BuildPlan引用对应profile/schema摘要与真实输入证明。新schema由E03作为Environment/Build原owner发布ApiContractRef并提供双端正反例；本专项不在fpga.ts/plc.ts嵌套对象里私自扩展或重定义通用EnvironmentProfile，也不要求E03反向依赖E23/E24实现。新消费者未协商该合同即unsupported，不改旧strict MCU字节。FPGA和PLC必须保持各自language/artifact语义：VHDL/SystemVerilog不能标成c-cpp，bitstream/timing/CDC和厂商PLC程序/符号也不能塞进ELF/BIN通用格式来表示能力。
+
 新领域合同放`packages/contracts/src/{fpga,plc}.ts`，导入已有ImmutableReference、ProjectRootBinding、ToolIdentity、Artifact引用、CommandEnvelope和EngineeringEvidenceSubject。以下是必须实现并由运行时Schema约束的字段；表中“引用”必须固定id/版本（该类型要求时）/digest，不能只用可变路径或当前选中对象。
 
 | 记录 | 必需字段及校验 |
@@ -99,9 +101,9 @@ IEC 61131-3的ST、LD/LAD、FBD、SFC按标准版次与厂商方言逐项登记�
 | FpgaProjectProfile | id/revision、domain=`fpga`或`cpld`、projectId/worktreeId/rootRevision/sourceManifestRef、adapterContractRef、vendor/projectFormat、工具/环境引用、公共`targetIdentityRef`、`catalogSnapshotRefs`及可选`boardIdentityRef`、RTL语言及版本/top、sourceSetRef、testbenchSetRef、constraintSetRef、IP清单引用、构建configuration；快照集合必须精确包含目标身份和可选板卡身份所引用的目录，不能遗漏或混入其他目标的目录；身份需区分可编程逻辑类别、完整order code、die/part、package/pinout、speed/temperature grade、stepping及板卡revision/BOM；缺字段显式unknown，不能猜pin或速度等级 |
 | PlcProjectProfile | id/revision、domain=`plc`、同一工程绑定/源码引用/adapter合同、vendor/projectFormat/schemaVersion、工具/环境引用、公共`targetIdentityRef`、`catalogSnapshotRefs`及可选`boardIdentityRef`、完整控制器CPU订货码/硬件revision/firmware/runtime、模块栈和各自槽位/订货码/硬件与固件revision/设备描述、POU/库/任务清单、语言能力、I/O映射引用、retained/persistent变量策略、目标configuration；快照集合必须精确包含目标身份和可选板卡身份所引用的目录，不能遗漏或混入其他目标的目录；语言ST/LD/FBD/SFC等逐种声明读/编辑/编译/仿真能力 |
 | DomainSimulationPlan | domain=`fpga`/`cpld`/`plc`、profileRef、sourceManifestRef、engine/adapter/model引用、top或POU入口、testbench或刺激/初态引用、seed/时间域/虚拟时限/墙钟时限、必需断言及预期发现数、最大日志/波形字节、输出根、ValidationPlan/subject引用；每种domain使用独立discriminated payload，不借旧MCU profile的空字符串过schema |
-| FpgaImplementationPlan | profileRef、原BuildPlan引用、准确target、RTL/约束/IP输入摘要、所需stages、固定实现seed/策略、timingRequirementsRef/resourceLimitsRef、expectedArtifacts；stages为synthesis/place-route/timing-report/resource-report/bitstream的能力白名单，各阶段DAG和原始报告分别留证 |
+| FpgaImplementationPlan | profileRef及同domain FPGA `EnvironmentProfile`引用、原BuildPlan引用、准确target、RTL/约束/IP输入摘要、所需stages、固定实现seed/策略、timingRequirementsRef/resourceLimitsRef、expectedArtifacts；stages为synthesis/place-route/timing-report/resource-report/bitstream的能力白名单，各阶段DAG和原始报告分别留证 |
 | FpgaImplementationResult | planRef、BuildResult/ArtifactManifest引用、逐阶段operation/结果/报告、约束覆盖与未约束路径清单、每时钟/时序角的单位化slack/需求、资源指标及预算、bitstreamRef或明确缺失、inputProof；工具exit0不能覆盖负裕量/未约束关键路径/资源超限/缺产物 |
-| PlcCompilePlan/Result | profileRef、BuildPlan及IO/POU/任务/库/控制器/firmware摘要、必需编译与逻辑检查、预期download artifact和symbol map；结果绑定BuildResult/原始报告、编译器/库版本、内存/任务周期约束、产物与符号摘要、实际断言/未覆盖项 |
+| PlcCompilePlan/Result | profileRef及同domain PLC `EnvironmentProfile`引用、BuildPlan及IO/POU/任务/库/控制器/firmware摘要、必需编译与逻辑检查、预期download artifact和symbol map；结果绑定BuildResult/原始报告、编译器/库版本、内存/任务周期约束、产物与符号摘要、实际断言/未覆盖项 |
 | DeviceDeploymentPlan | domain、source/BuildResult/artifact/符号或probe配置引用、精确目标选择/物理身份/当前generation、adapter/工具/许可版本、目标当前配置摘要、connection身份、原grantScope/批准绑定、步骤/超时/取消能力/验证方法/恢复策略、设备占用和容量需求；FPGA/PLC payload按§5/§6，不能从相同IP或chain位置推断同一设备 |
 | DomainSupportEntry | §1.1的精确组合和operation、`targetIdentityRef`/identity digest、可选`boardIdentityRef`及其所用`catalogSnapshotRefs`、状态/原因、来源与核验时间、当前环境前置、适用范围、正反例及原始Artifact引用。快照集合必须与目标/板卡身份引用一致。`verified`须绑定字段完备且精确命中的目标及工具/运行环境版本；catalog新版本不自动改写旧记录，需明确评估其适用性。许可证信息保存类别/功能和核验结果，凭据仍由原授权owner持有。 |
 | 需求与联合证据清单 | 原ValidationPlan.requirements与验收合同引用→method/subject/testbench或刺激/必需断言/单位阈值/仿真覆盖/实际硬件验证计划引用；联合证据固定各目标源码/配置/程序或bitstream/boot-run-generation、时间域/时钟校准与误差、日志/波形/协议帧/原回执引用及关联方法，缺时钟关联标不可比，不从时间接近推断因果 |
@@ -156,6 +158,8 @@ DeviceDeploymentPlan的FPGA payload固定器件IDCODE/可用唯一身份、chain
 下载前核对本次bitstream来源、目标兼容、工具/许可、连接/代际、批准范围与现场配置；板上输出可能在配置期间变化，预览必须说明实际支持的控制与不可保证项，不以软件构建成功作安全许可。编程前持久子操作，下载/verify分开记录；不支持读回校验时保留真实验证覆盖，不能只凭exit0声明完全一致。错误器件、旧bitstream、变更chain/断连、ACK丢失必须拒绝或保留effect-unknown；禁止自动重烧、reset或循环尝试恢复设备。
 
 DebugService片上逻辑分析adapter绑定当前已验证bitstream、probe配置/网表摘要、信号位宽/时钟域、采样深度/触发条件、实际arm回执与capture run。ILA/SignalTap等仅作为候选，逐版本实测。改bitstream或probe map使旧触发/信号映射失效；错位宽或未知时钟不猜。采集数据包含原始样本、时间域/采样时钟、丢失/截断与触发来源；不能将仿真VCD重标为板上采集。采集取消只释放已确认停止的自身claim，不停止无关设备。
+
+片上采集仍使用公共DebugService与DebugSession，但消费公共契约定义的`subject`判别联合中`kind=programmable-logic`分支，冻结bitstream、probe-map、信号网表、arm/capture run与原始Artifact身份；不提供ELF/firmware符号的伪值。CPU/软核断点只使用`kind=cpu-firmware`并校验ELF/firmware manifest。`targetKind=hardware|simulation`独立表示执行载体：实板逻辑采集仍需DeviceLease/DUT代际，仿真波形引用SimulationSession，不得用subject绕过目标/资源身份。新subject字段由公共Debug合同owner发布新ApiContractRef/Schema并给出两种合法及跨类型拒绝样本，E23作为消费者显式协商；旧CPU合同/历史事件保持原字节，旧消费者对FPGA capture显示unsupported，不降级成CPU Debug。
 
 Debug硬件路径只等待本领域实际所需Device/Debug契约及对应adapter，不以E12全部MCU Debug通过为前置。任何设备共享和未知取消仍遵守公共HostAuthority约束，不能为FPGA另起JTAG管理器绕过排他。
 
