@@ -21,7 +21,7 @@ internal static class WorkspaceReviewChecks
         WorkspacePreparer Preparer(string? destination=null)=>new(destination,_=>(100*ResourcePolicy.GiB,80*ResourcePolicy.GiB));
         Draft Isolated(string project,IReadOnlyList<int> positions,string? directDirectory=null,int directIndex=-1)
         {
-            var draft=new Draft{Project=project,DirectoryMode="isolated"};draft.Slots.ForEach(s=>s.Enabled=false);
+            var draft=new Draft{Project=project,DirectoryMode="isolated",Slots=[new(),new(),new()]};draft.Slots.ForEach(s=>s.Enabled=false);
             foreach(var index in positions)
             {
                 var slot=draft.Slots[index];slot.Enabled=true;if(index==directIndex){slot.Directory=directDirectory??"";if(!string.IsNullOrWhiteSpace(slot.Directory))Directory.CreateDirectory(slot.Directory);}

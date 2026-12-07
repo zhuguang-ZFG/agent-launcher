@@ -186,9 +186,9 @@ internal static class ResourcePolicyChecks
             if (ResourcePolicy.SoftCap(0) != 0) throw new Exception("zero total soft cap");
         });
 
-        Test("16-slot mixed draft persists and reloads through Accept", () =>
+        Test("16-slot draft persists and reloads through Accept", () =>
         {
-            var agents = new[] { "omp", "codex", "claude", "omp", "codex", "claude", "omp", "codex", "claude", "omp", "codex", "claude", "omp", "codex", "claude", "omp" };
+            var agents = Enumerable.Repeat("chipdeck", 16).ToArray();
             var config = new Configuration { SchemaVersion = 2 };
             config.Draft.SchemaVersion = 2;
             config.Draft.Project = Path.Combine(temp, "project");
@@ -430,7 +430,7 @@ internal static class ResourcePolicyChecks
         Test("ACC-S3A04 pool identity and limits are part of the launch digest and policy hash", () =>
         {
             var item = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "pooled", "C:\\p", new WorkspaceIdentity("k", "C:\\p"), false,
-                new("C:\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "codex", PoolId: poolId);
+                new("C:\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "chipdeck", PoolId: poolId);
             var other = item with { PoolId = Guid.NewGuid() };
             if (ResourcePolicy.PlanDigest([item]) == ResourcePolicy.PlanDigest([other])) throw new Exception("plan digest ignored the pool");
             if (ResourcePolicy.PolicyHash(shared) == ResourcePolicy.PolicyHash(shared with { PoolMemoryLimit = 2 * ResourcePolicy.GiB })) throw new Exception("policy hash ignored the pool limit");
@@ -440,7 +440,7 @@ internal static class ResourcePolicyChecks
         Test("ACC-S3A06 ledger migration reads version 1 as independent and rejects unknown pool references", () =>
         {
             var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "pooled", "C:\\p", new WorkspaceIdentity("k", "C:\\p"), false,
-                new("C:\\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "codex");
+                new("C:\\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "chipdeck");
             var legacy = new Ledger { SchemaVersion = 1 };
             legacy.Entries.Add(new() { Plan = plan });
             var migrated = LedgerMigration.Accept(legacy);
@@ -549,7 +549,7 @@ internal static class ResourcePolicyChecks
         Test("ACC-S3A07 boot rollover settles entries and retires pool records", () =>
         {
             var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "pooled", "C:\\p", new WorkspaceIdentity("k", "C:\\p"), false,
-                new("C:\\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "codex", PoolId: poolId);
+                new("C:\\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "chipdeck", PoolId: poolId);
             var ledger = new Ledger { SchemaVersion = 2, BootId = "old" };
             ledger.Pools.Add(new() { Id = poolId, MemoryLimit = jobLimit, PolicyHash = "h", BatchId = Guid.NewGuid() });
             ledger.Entries.Add(new() { Plan = plan, State = "Creating" });
@@ -576,7 +576,7 @@ internal static class ResourcePolicyChecks
             if (!rejected) throw new Exception("unknown pool mode accepted");
             draft.Resource.Pool = ResourcePolicy.PoolShared;
             var item = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "pooled", "C:\\p", new WorkspaceIdentity("k", "C:\\p"), false,
-                new("C:\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "codex");
+                new("C:\agent.exe", [], "exe"), jobLimit, "agent", AgentId: "chipdeck");
             rejected = false;
             try { ResourcePolicy.ValidateLaunchItem(item, shared, total); } catch (InvalidDataException) { rejected = true; }
             if (!rejected) throw new Exception("shared mode accepted an item without a pool id");
@@ -603,7 +603,7 @@ internal static class ResourcePolicyChecks
             var directory = cwd ?? planDir;
             return new(Guid.NewGuid(), Guid.NewGuid(), 1, name, directory, PhysicalDirectory.Workspace(directory), shared,
                 new CommandSpec("C:\\exe\\agent.exe", args, "exe"), cap ?? ResourcePolicy.DefaultJobMemoryLimit, "agent",
-                PlanningBytes: planning, ResourceMode: "practical", AgentId: "codex");
+                PlanningBytes: planning, ResourceMode: "practical", AgentId: "chipdeck");
         }
 
         Test("ACC-R01 PlanDigest is unambiguous and includes Shared and Workspace", () =>
@@ -619,10 +619,10 @@ internal static class ResourcePolicyChecks
             var relocated = shared with { Cwd = otherDir, Workspace = PhysicalDirectory.Workspace(otherDir) };
             if (ResourcePolicy.PlanDigest([shared]) == ResourcePolicy.PlanDigest([relocated]))
                 throw new Exception("Workspace/Cwd was omitted from digest");
-            var bound = shared with { SourceSlotId = Guid.NewGuid(), AgentId = "omp" };
+            var bound = shared with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck" };
             if (ResourcePolicy.PlanDigest([bound]) == ResourcePolicy.PlanDigest([bound with { SourceSlotId = Guid.NewGuid() }]))
                 throw new Exception("stable source slot was omitted from digest");
-            if (ResourcePolicy.PlanDigest([bound]) == ResourcePolicy.PlanDigest([bound with { AgentId = "codex" }]))
+            if (ResourcePolicy.PlanDigest([bound]) == ResourcePolicy.PlanDigest([bound with { AgentId = "omp" }]))
                 throw new Exception("AgentId was omitted from digest");
             if (ResourcePolicy.PlanDigest([bound]) == ResourcePolicy.PlanDigest([bound with { Position = 16 }]))
                 throw new Exception("slot position was omitted from digest");

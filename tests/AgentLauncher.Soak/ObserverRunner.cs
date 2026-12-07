@@ -512,7 +512,7 @@ internal static class ObserverRunner
                 Workspace: PhysicalDirectory.Workspace(directory), Shared: false,
                 Command: new CommandSpec(options.RunnerExecutable, arguments.ToArray(), "soak"),
                 Budget: 0, Kind: "agent",
-                PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, AgentId: "omp");
+                PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode, AgentId: "chipdeck");
             return new PlannedItem(item, stateDirectory, stopFile, resultFile);
         }
 

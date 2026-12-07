@@ -442,30 +442,13 @@ public static partial class Commands
                 command=new(path,[Path.GetFullPath(entryScript),..effectiveArguments.Skip(1)],"node-shim");
             }
             // Node-backed agents still need an explicit entry script; an arbitrary Node REPL is not the selected CLI.
-            if(agentId=="omp"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
+            if(agentId=="chipdeck"&&IsNodeExecutable(path)&&MemoryGuardInjectionOffset(command)==0)
                 throw new IOException("Node.exe 手动配置必须以入口脚本（.js/.cjs/.mjs）作为第一个参数。");
             return command;
         }
         if(!Path.GetExtension(path).Equals(".cmd",StringComparison.OrdinalIgnoreCase))throw new IOException("首版只支持 exe 和已识别的 Node 启动脚本。");
         if(new FileInfo(path).Length>8192)throw new IOException("启动脚本超出适配范围。");
         var text=File.ReadAllText(path).Replace("\r\n","\n").Trim();var folder=Path.GetDirectoryName(path)!;
-        const string claudeNativeShim="""
-@ECHO off
-GOTO start
-:find_dp0
-SET dp0=%~dp0
-EXIT /b
-:start
-SETLOCAL
-CALL :find_dp0
-"%dp0%\node_modules\@anthropic-ai\claude-code\bin\claude.exe"   %*
-""";
-        if(text==claudeNativeShim.Replace("\r\n","\n"))
-        {
-            var native=Path.Combine(folder,"node_modules","@anthropic-ai","claude-code","bin","claude.exe");
-            if(!File.Exists(native))throw new FileNotFoundException("Claude 原生入口不存在，请修复该 CLI 安装。");
-            return new(native,[..effectiveArguments],"exe");
-        }
         string? script=null;
 
         const string npmShim="""
@@ -495,8 +478,6 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             var siblingNode=File.Exists(Path.Combine(folder,"node.exe"))?Path.Combine(folder,"node.exe"):FindExe("node.exe")??throw new FileNotFoundException("未找到 Node.js。");
             return new(siblingNode,[script,..effectiveArguments],"node-shim");
         }
-        if(ResolveInstallerShim(agentId,text,folder,effectiveArguments) is {} installerResolved)
-            return installerResolved;
         if(TryResolveSafeCmdWrapper(text,folder,effectiveArguments,out var genericResolved))
             return genericResolved;
         throw new IOException("脚本适配未识别。请选择实际 exe，或选择 Node.exe 并以入口脚本（.js/.cjs/.mjs）作为第一个参数。");

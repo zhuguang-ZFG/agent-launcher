@@ -33,7 +33,11 @@ public sealed class CustomAgentTemplate
 }
 public static class Agents
 {
-    public static readonly AgentDefinition[] All =
+    public static readonly AgentDefinition[] All = [new("chipdeck", "ChipDeck", "chipdeck")];
+    // The former third-party CLI aliases are retired identities now; keep the array so old callers still compile.
+    public static readonly AgentDefinition[] Aliases = [];
+    // Retired identities remain readable for old configuration and task history; they are never launchable.
+    public static readonly AgentDefinition[] Retired =
     [
         new("omp", "Omp", "omp"),
         new("codex", "Codex", "codex"),
@@ -48,23 +52,22 @@ public static class Agents
         new("opencode", "OpenCode", "opencode"),
         new("aider", "Aider", "aider"),
         new("kiro", "Kiro", "kiro-cli"),
-        new("copilot", "Copilot", "copilot")
+        new("copilot", "Copilot", "copilot"),
+        new("hermes", "Hermes", "hermes"),
+        new("qodercli", "Qoder", "qodercli"),
+        new("custom", "自定义", "")
     ];
-    public static readonly AgentDefinition[] Aliases = [new("qodercli", "Qoder", "qodercli"), new("custom", "自定义", "")];
-    // Retired identities remain readable for old configuration and task history; they are never launchable.
-    public static readonly AgentDefinition[] Retired = [new("hermes", "Hermes", "hermes")];
     public static bool IsCustomId(string? id) => !string.IsNullOrEmpty(id) && Regex.IsMatch(id, @"^user-[a-z0-9][a-z0-9-]{0,30}$", RegexOptions.CultureInvariant);
-    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
-        All.Any(agent => agent.Id == id) || Aliases.Any(agent => agent.Id == id) || (IsCustomId(id) && (customAgents is null || customAgents.Any(c => c.Id == id)));
-    public static bool IsKnown(string? id) => IsSupported(id) || Retired.Any(agent => agent.Id == id);
+    // ChipDeck is the only launchable agent. Custom templates and former third-party ids stay readable but unsupported.
+    public static bool IsSupported(string? id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) => All.Any(agent => agent.Id == id);
+    public static bool IsKnown(string? id) => IsSupported(id) || IsCustomId(id) || Retired.Any(agent => agent.Id == id);
     public static AgentDefinition Get(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
         All.FirstOrDefault(agent => agent.Id == id)
         ?? Aliases.FirstOrDefault(agent => agent.Id == id)
         ?? customAgents?.FirstOrDefault(agent => agent.Id == id)?.ToDefinition()
         ?? Retired.FirstOrDefault(agent => agent.Id == id)
         ?? (IsCustomId(id) ? new AgentDefinition(id, id[5..], "") : throw new InvalidDataException("未知 Agent。"));
-    public static IReadOnlyList<AgentDefinition> Catalog(IReadOnlyList<CustomAgentTemplate>? customAgents = null) =>
-        customAgents is { Count: > 0 } ? [.. All, .. customAgents.Select(c => c.ToDefinition())] : All;
+    public static IReadOnlyList<AgentDefinition> Catalog(IReadOnlyList<CustomAgentTemplate>? customAgents = null) => All;
     public static string[] CommandCandidates(string id, IReadOnlyList<CustomAgentTemplate>? customAgents = null)
     {
         if (IsCustomId(id))
@@ -72,13 +75,9 @@ public static class Agents
             var custom = customAgents?.FirstOrDefault(a => a.Id == id)?.Executable;
             return string.IsNullOrWhiteSpace(custom) ? [] : [custom];
         }
-        return id switch
-        {
-            "qoder" or "qodercli" => ["qoder", "qodercli"],
-            "cursor" => ["cursor-agent"],
-            "kiro" => ["kiro-cli", "kiro"],
-            _ => Get(id).Command is { Length: > 0 } cmd ? [cmd] : []
-        };
+        // Retired identities never resolve a launch command, so install discovery cannot surface them again.
+        if (!IsSupported(id)) return [];
+        return Get(id).Command is { Length: > 0 } cmd ? [cmd] : [];
     }
     public static int RetiredCount(Draft draft) => draft?.Slots?.Count(slot => slot != null && !IsSupported(slot.AgentId)) ?? 0;
 }
@@ -92,7 +91,7 @@ public sealed class Slot
 {
     [JsonRequired] public Guid Id { get; set; } = Guid.NewGuid();
     [JsonRequired] public bool Enabled { get; set; }
-    [JsonRequired] public string AgentId { get; set; } = "omp";
+    [JsonRequired] public string AgentId { get; set; } = "chipdeck";
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] public string? CustomName { get; set; }
     [JsonIgnore] public string DisplayName=>!string.IsNullOrWhiteSpace(CustomName)?CustomName:Agents.Get(AgentId).Name;
     [JsonRequired] public string Directory { get; set; } = "";
@@ -121,7 +120,7 @@ public sealed class Draft
     [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool IsPortableTemplate { get; set; }
     [JsonRequired] public string DirectoryMode { get; set; } = "isolated";
     [JsonRequired] public string Layout { get; set; } = "vertical";
-    [JsonRequired] public List<Slot> Slots { get; set; } = [new() { Enabled = true }, new() { AgentId = "codex" }, new() { AgentId = "claude" }, new()];
+    [JsonRequired] public List<Slot> Slots { get; set; } = [new() { Enabled = true }];
     public ResourceSettings Resource { get; set; } = new();
     public Draft Copy() => new() { SchemaVersion = SchemaVersion, Revision = Revision, Project = Project, IsPortableTemplate = IsPortableTemplate, DirectoryMode = DirectoryMode, Layout = Layout, Slots = Slots.Select(s => s.Copy()).ToList(), Resource = (Resource ?? new ResourceSettings()).Copy() };
     public void Validate()

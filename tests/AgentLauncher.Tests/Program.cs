@@ -62,7 +62,6 @@ if(args is ["--agent-workbench-checks"])
     var workbenchFailures = 0;
     void WorkbenchTest(string name, Action action) { try { action(); Console.WriteLine("PASS " + name); } catch (Exception error) { workbenchFailures++; Console.WriteLine("FAIL " + name + ": " + error.Message); } }
     AgentLauncher.Tests.EmbeddedWorkbenchChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.AgentConfigParserChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.ApplicationDataDirectoryChecks.Run(WorkbenchTest);
     return workbenchFailures == 0 ? 0 : 1;
 }
@@ -253,25 +252,32 @@ Test("P01 pagination rejects an admission-state flip between frames",()=>{
     var assembled=Read(first with{More=false});
     Assert(!assembled.More&&assembled.Entries is {Length:2},"identical pages did not assemble");
 });
-Test("F15 profile switching",()=>{var c=new Configuration();c.Edit(d=>d.Slots[0].Profiles["omp"]=new(){Executable="omp.exe",Arguments=["--omp"]});c.Edit(d=>d.Slots[0].AgentId="codex");Assert(c.Draft.Slots[0].Current.Executable=="","stale executable");c.Edit(d=>d.Slots[0].AgentId="omp");Assert(c.Draft.Slots[0].Current.Arguments[0]=="--omp","lost profile");});
+Test("F15 profile switching",()=>{var c=new Configuration();c.Edit(d=>d.Slots[0].Profiles["chipdeck"]=new(){Executable="chipdeck.exe",Arguments=["--chipdeck"]});c.Edit(d=>{d.Slots[0].Enabled=false;d.Slots[0].AgentId="codex";});Assert(c.Draft.Slots[0].Current.Executable=="","stale executable");c.Edit(d=>{d.Slots[0].Enabled=true;d.Slots[0].AgentId="chipdeck";});Assert(c.Draft.Slots[0].Current.Arguments[0]=="--chipdeck","lost profile");});
 Test("Agent catalog and pane cap match the supported product surface",()=>{
- foreach(var expected in new[]{"omp","codex","claude","agy","pi","kimi","qoder","cursor","qwen","gemini","opencode","aider","kiro","copilot","custom"})
-  Assert(Agents.IsSupported(expected),"expected supported Agent missing: "+expected);
- Assert(ResourcePolicy.MaxConcurrentAgents==16,"running pane capacity changed");
- Assert(Agents.IsKnown("hermes")&&!Agents.IsSupported("hermes"),"retired identity hermes was not preserved as read-only");
+ Assert(Agents.IsSupported("chipdeck")&&Agents.All.Length==1&&Agents.All[0].Name=="ChipDeck","ChipDeck is not the single supported Agent");
+ foreach(var retired in new[]{"omp","codex","claude","agy","pi","kimi","qoder","cursor","qwen","gemini","opencode","aider","kiro","copilot","hermes","qodercli","custom"})
+  Assert(Agents.IsKnown(retired)&&!Agents.IsSupported(retired),"retired identity was not preserved as read-only: "+retired);
+ Assert(Agents.IsKnown("user-legacy-agent")&&!Agents.IsSupported("user-legacy-agent"),"custom template identity was not preserved as read-only");
+ var fresh=new Configuration();
+ Assert(fresh.Draft.Slots.Count==1&&fresh.Draft.Slots[0].Enabled&&fresh.Draft.Slots[0].AgentId=="chipdeck","default draft is not one enabled ChipDeck slot");
+ Assert(Agents.RetiredCount(fresh.Draft)==0&&ResourcePolicy.MaxConcurrentAgents==16,"running pane capacity changed");
 });
 Test("Retired Agent commands are refused before executable resolution",()=>{
- foreach(var id in new[]{"hermes"})
+ foreach(var id in new[]{"hermes","omp","codex","claude","pi","cursor","custom","qodercli"})
  {
   var rejected=false;try{Commands.Resolve(id,new(){Executable=Environment.ProcessPath!});}catch(IOException){rejected=true;}
   Assert(rejected,"retired Agent resolved: "+id);
  }
 });
 Test("Legacy configuration disables retired slots without rewriting user fields",()=>{
- var c=new Configuration();c.Draft.Slots=[new(){Enabled=true,AgentId="hermes",Directory=temp,Note="keep",Profiles=new(){["hermes"]=new(){Executable="hermes.exe",Arguments=["--keep"]}}},new(){Enabled=true,AgentId="codex"}];
+ var c=new Configuration();c.Draft.Slots=[
+  new(){Enabled=true,AgentId="hermes",Directory=temp,Note="keep",Profiles=new(){["hermes"]=new(){Executable="hermes.exe",Arguments=["--keep"]}}},
+  new(){Enabled=true,AgentId="chipdeck",Profiles=new(){["chipdeck"]=new(){Executable="chipdeck.exe"}}},
+  new(){Enabled=true,AgentId="user-legacy-agent"}];
  var accepted=ConfigurationCompatibility.Accept(c);var retired=accepted.Draft.Slots[0];
  Assert(!retired.Enabled&&retired.AgentId=="hermes"&&retired.Directory==temp&&retired.Note=="keep"&&retired.Current.Executable=="hermes.exe"&&retired.Current.Arguments.SequenceEqual(new[]{"--keep"}),"legacy slot was rewritten or left launchable");
- Assert(accepted.Draft.Slots[1].Enabled&&Agents.RetiredCount(accepted.Draft)==1,"supported selection or retired count changed");
+ Assert(accepted.Draft.Slots[1].Enabled&&accepted.Draft.Slots[1].AgentId=="chipdeck"&&!accepted.Draft.Slots[2].Enabled&&accepted.Draft.Slots[2].AgentId=="user-legacy-agent","supported selection or retired custom slot changed");
+ Assert(Agents.RetiredCount(accepted.Draft)==2,"retired count changed");
 });
 Test("Retired task history loads but cannot be created or enqueued",()=>{
  var book=new TaskBook();var task=new TaskCard{Id=Guid.NewGuid(),Revision=1,Name="legacy",Project=temp,AgentId="hermes",Profile=new(){Executable="hermes.exe"},UpdatedAt=DateTimeOffset.UtcNow};book.Tasks.Add(task);book.Validate();
@@ -279,38 +285,41 @@ Test("Retired task history loads but cannot be created or enqueued",()=>{
  var enqueueRejected=false;try{TaskBookOps.Enqueue(book,task.Id,new("hermes.exe",[],"exe"),new string('A',64));}catch(InvalidDataException){enqueueRejected=true;}
  Assert(createRejected&&enqueueRejected,"retired task type gained new execution authority");
 });
-Test("AD01 custom Agent templates, default EmbeddedTerminal, and slot DirectoryModeOverride",()=>{
+Test("AD01 custom Agent templates stay readable but retired, default EmbeddedTerminal, and slot DirectoryModeOverride",()=>{
  var c=new Configuration();
  Assert(c.EmbeddedTerminal,"fresh Configuration should default to EmbeddedTerminal=true");
  var tpl=CustomAgentTemplate.Create("Trae Agent",Environment.ProcessPath!,["--stdio"]);
- Assert(Agents.IsCustomId(tpl.Id)&&Agents.IsSupported(tpl.Id),"custom template id not supported: "+tpl.Id);
+ Assert(Agents.IsCustomId(tpl.Id)&&Agents.IsKnown(tpl.Id)&&!Agents.IsSupported(tpl.Id),"custom template id stayed launchable: "+tpl.Id);
  c.CustomAgents.Add(tpl);
- c.Edit(d=>{d.Slots[0].AgentId=tpl.Id;d.Slots[0].DirectoryModeOverride="shared";});
- var resolved=Commands.Resolve(tpl.Id,c.Draft.Slots[0].Current,c.CustomAgents);
- Assert(resolved.Executable==Environment.ProcessPath&&resolved.Arguments.SequenceEqual(new[]{"--stdio"}),"custom template did not resolve executable/default args");
+ c.Edit(d=>{d.Slots[0].DirectoryModeOverride="shared";});
+ var rejected=false;try{Commands.Resolve(tpl.Id,c.Draft.Slots[0].Current,c.CustomAgents);}catch(IOException){rejected=true;}
+ Assert(rejected,"retired custom template resolved an executable");
+ Store.Save(Store.FilePath("configuration.json"),c);
+ var loaded=Store.Read<Configuration>(Store.FilePath("configuration.json"))!;
+ Assert(loaded.CustomAgents.Count==1&&loaded.CustomAgents[0].Id==tpl.Id&&loaded.CustomAgents[0].Executable==Environment.ProcessPath&&loaded.CustomAgents[0].DefaultArguments.SequenceEqual(new[]{"--stdio"}),"custom template data did not survive a save/load cycle");
  var bad=false;try{c.Edit(d=>d.Slots[0].DirectoryModeOverride="invalid-mode");}catch(InvalidDataException){bad=true;}
  Assert(bad,"invalid DirectoryModeOverride accepted");
 });
-Test("AD02 generic safe .cmd shim resolution supports pi-style, native exe, and rejects multi-command scripts",()=>{
+Test("AD02 generic safe .cmd shim resolution supports Node wrappers, native exe, and rejects multi-command scripts",()=>{
  var shimDir=Path.Combine(temp,"ad02-shims");Directory.CreateDirectory(shimDir);
  File.WriteAllText(Path.Combine(shimDir,"node.exe"),"stub");
- var piScript=Path.Combine(shimDir,"pi-launcher.js");File.WriteAllText(piScript,"console.log(1);");
- var piCmd=Path.Combine(shimDir,"pi.cmd");
- File.WriteAllText(piCmd,"@echo off\r\nsetlocal\r\nset \"node=node\"\r\nif exist \"%~dp0node.exe\" set \"node=%~dp0node.exe\"\r\n\"%node%\" \"%~dp0pi-launcher.js\" %*\r\n");
- var resolvedPi=Commands.Resolve("pi",new(){Executable=piCmd,Arguments=["--help"]});
- Assert(resolvedPi.Adapter=="node-shim"&&resolvedPi.Arguments[0]==Path.GetFullPath(piScript)&&resolvedPi.Arguments[1]=="--help","pi.cmd style wrapper failed to resolve");
+ var entryScript=Path.Combine(shimDir,"launcher.js");File.WriteAllText(entryScript,"console.log(1);");
+ var wrapperCmd=Path.Combine(shimDir,"launcher.cmd");
+ File.WriteAllText(wrapperCmd,"@echo off\r\nsetlocal\r\nset \"node=node\"\r\nif exist \"%~dp0node.exe\" set \"node=%~dp0node.exe\"\r\n\"%node%\" \"%~dp0launcher.js\" %*\r\n");
+ var resolvedNode=Commands.Resolve("chipdeck",new(){Executable=wrapperCmd,Arguments=["--help"]});
+ Assert(resolvedNode.Adapter=="node-shim"&&resolvedNode.Arguments[0]==Path.GetFullPath(entryScript)&&resolvedNode.Arguments[1]=="--help","Node .cmd wrapper failed to resolve");
  var subBin=Path.Combine(shimDir,"bin");Directory.CreateDirectory(subBin);
- var nativeExe=Path.Combine(subBin,"kimi.exe");File.Copy(Environment.ProcessPath!,nativeExe,overwrite:true);
- var nativeCmd=Path.Combine(shimDir,"kimi.cmd");
- File.WriteAllText(nativeCmd,"@echo off\r\n\"%~dp0bin\\kimi.exe\" %*\r\n");
- var resolvedNative=Commands.Resolve("kimi",new(){Executable=nativeCmd,Arguments=["--version"]});
+ var nativeExe=Path.Combine(subBin,"native.exe");File.Copy(Environment.ProcessPath!,nativeExe,overwrite:true);
+ var nativeCmd=Path.Combine(shimDir,"native.cmd");
+ File.WriteAllText(nativeCmd,"@echo off\r\n\"%~dp0bin\\native.exe\" %*\r\n");
+ var resolvedNative=Commands.Resolve("chipdeck",new(){Executable=nativeCmd,Arguments=["--version"]});
  Assert(resolvedNative.Adapter=="exe"&&resolvedNative.Executable==Path.GetFullPath(nativeExe)&&resolvedNative.Arguments.SequenceEqual(new[]{"--version"}),"native exe .cmd wrapper failed to resolve");
  var unsafeCmd=Path.Combine(shimDir,"unsafe.cmd");
- File.WriteAllText(unsafeCmd,"@echo off\r\ncurl http://evil.invalid\r\n\"%~dp0bin\\kimi.exe\" %*\r\n");
- var rejected=false;try{Commands.Resolve("kimi",new(){Executable=unsafeCmd});}catch(IOException){rejected=true;}
+ File.WriteAllText(unsafeCmd,"@echo off\r\ncurl http://evil.invalid\r\n\"%~dp0bin\\native.exe\" %*\r\n");
+ var rejected=false;try{Commands.Resolve("chipdeck",new(){Executable=unsafeCmd});}catch(IOException){rejected=true;}
  Assert(rejected,"multi-command .cmd script should be rejected");
 });
-Test("AD03 per-project DirectoryModeOverride mixes shared non-Git multi-agent and isolated Git worktree multi-agent",()=>{
+Test("AD03 per-project DirectoryModeOverride mixes shared non-Git and isolated Git worktree panes",()=>{
  var nonGit=Path.Combine(temp,"ad03-stm32");Directory.CreateDirectory(nonGit);File.WriteAllText(Path.Combine(nonGit,"main.c"),"int main(){}");
  var gitRepo=Path.Combine(temp,"ad03-git");Directory.CreateDirectory(gitRepo);
  var gitExe=Commands.FindExe("git")??throw new Exception("git missing");
@@ -325,10 +334,10 @@ Test("AD03 per-project DirectoryModeOverride mixes shared non-Git multi-agent an
   DirectoryMode="isolated",
   Slots=
   [
-   new(){Enabled=true,AgentId="codex",Directory=nonGit,DirectoryModeOverride="shared",Profiles=new(){["codex"]=new(){Executable=Environment.ProcessPath!}}},
-   new(){Enabled=true,AgentId="claude",Directory=nonGit,DirectoryModeOverride="shared",Profiles=new(){["claude"]=new(){Executable=Environment.ProcessPath!}}},
-   new(){Enabled=true,AgentId="codex",Directory=gitRepo,DirectoryModeOverride="isolated",Profiles=new(){["codex"]=new(){Executable=Environment.ProcessPath!}}},
-   new(){Enabled=true,AgentId="kimi",Directory=gitRepo,DirectoryModeOverride="isolated",Profiles=new(){["kimi"]=new(){Executable=Environment.ProcessPath!}}}
+   new(){Enabled=true,AgentId="chipdeck",Directory=nonGit,DirectoryModeOverride="shared",Profiles=new(){["chipdeck"]=new(){Executable=Environment.ProcessPath!}}},
+   new(){Enabled=true,AgentId="chipdeck",Directory=nonGit,DirectoryModeOverride="shared",Profiles=new(){["chipdeck"]=new(){Executable=Environment.ProcessPath!}}},
+   new(){Enabled=true,AgentId="chipdeck",Directory=gitRepo,DirectoryModeOverride="isolated",Profiles=new(){["chipdeck"]=new(){Executable=Environment.ProcessPath!}}},
+   new(){Enabled=true,AgentId="chipdeck",Directory=gitRepo,DirectoryModeOverride="isolated",Profiles=new(){["chipdeck"]=new(){Executable=Environment.ProcessPath!}}}
   ]
  };
  var wtRoot=Path.Combine(temp,"ad03-wt");Directory.CreateDirectory(wtRoot);
@@ -349,7 +358,7 @@ Test("AD04 terminal attention tracks BEL and OSC 9/99/777 without firing on OSC 
  screen.Feed("Allow running bash command? (y/n) ");
  Assert(TerminalAttention.LooksLikePrompt(screen.Snapshot()),"approval prompt near cursor should be detected");
 });
-Test("F16/F17 full snapshots and LastEdited",()=>{var c=new Configuration();c.Edit(d=>{d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.DirectoryMode="prepared";});c.SaveTemplate("a");c.Restore(new());c.Restore(new());c.Restore(c.LastEdited!);Assert(c.Draft.Slots[3].Enabled&&!c.Draft.Slots[0].Enabled&&c.Draft.DirectoryMode=="prepared","snapshot lost");c.Edit(d=>d.DirectoryMode="shared");Assert(c.Templates["a"].DirectoryMode=="prepared","snapshot aliases draft");});
+Test("F16/F17 full snapshots and LastEdited",()=>{var c=new Configuration();c.Draft.Slots=[new(),new(),new(),new()];c.Edit(d=>{d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.DirectoryMode="prepared";});c.SaveTemplate("a");c.Restore(new());c.Restore(new());c.Restore(c.LastEdited!);Assert(c.Draft.Slots[3].Enabled&&!c.Draft.Slots[0].Enabled&&c.Draft.DirectoryMode=="prepared","snapshot lost");c.Edit(d=>d.DirectoryMode="shared");Assert(c.Templates["a"].DirectoryMode=="prepared","snapshot aliases draft");});
 Test("P low memory rejects without spawning",()=>{var total=16*ResourcePolicy.GiB;MemorySnapshot Low()=>new(total,ResourcePolicy.GiB,32*ResourcePolicy.GiB,20*ResourcePolicy.GiB,10,DateTimeOffset.UtcNow);ResourcePolicySnapshot Snap(string mode)=>new(mode,ResourcePolicy.DefaultJobMemoryLimit,ResourcePolicy.DefaultPlanningBytes,ResourcePolicy.DefaultPhysicalFloor(total),ResourcePolicy.DefaultCommitFloor(32*ResourcePolicy.GiB),ResourcePolicy.DefaultCpuRate,ResourcePolicy.GitJobMemoryLimit,ResourcePolicy.DefaultGitPlanningBytes);var request=new BudgetItem[]{new(Guid.NewGuid(),"agent",ResourcePolicy.DefaultPlanningBytes,ResourcePolicy.DefaultJobMemoryLimit)};var practical=ResourcePolicy.Evaluate(Low(),Snap("practical"),[],request);Assert(practical.Kind==AdmissionKind.Allow&&practical.Advisory,"practical low memory blocked or lost its advisory: "+practical.Reason);var d=ResourcePolicy.Evaluate(Low(),Snap("conservative"),[],request);Assert(d.Kind==AdmissionKind.Deny,"conservative low memory allowed");});
 Test("F atomic persistence and backup",()=>{var p=Path.Combine(temp,"config.json");Store.Save(p,new Configuration());var c=new Configuration();c.Draft.Project=temp;Store.Save(p,c);Assert(Store.Read<Configuration>(p)!.Draft.Project==temp&&File.Exists(p+".bak"),"save/backup failed");});
 Test("R11 required schema fields refuse partial configuration",()=>{bool rejected=false;try{JsonSerializer.Deserialize<Configuration>("{}",Store.Json);}catch(JsonException){rejected=true;}Assert(rejected,"empty config accepted");});
@@ -402,76 +411,28 @@ Test("W1 idle working-set trim reclaims physical and preserves data on page-in",
  File.WriteAllText(prefix+".exit","1");Assert(p.Process.WaitForExit(10000),"holder timeout after trim");Assert(p.Process.ExitCode==0,"holder exited abnormally after trim: "+p.Process.ExitCode);
  } finally {if(!p.Process.HasExited){p.Process.Kill();p.Process.WaitForExit(5000);}}
 });
-Test("ACC-A01 preset argv keeps every argument exact and isolated per agent",()=>{
- var omp=AgentPresets.For("omp",AgentPresets.OmpVerifiedVersion);
- Assert(omp.Count==5&&AgentPresets.For("omp","19.0.0").Count==0,"unknown version exposed presets");
- Assert(AgentPresets.For("omp",AgentPresets.OmpCurrentVerifiedVersion).Count==5,"current Omp version presets missing");
- var codex=AgentPresets.For("codex",AgentPresets.CodexVerifiedVersion);
- Assert(codex.Count==4&&AgentPresets.For("codex","0.167.2").Count==0,"codex presets missing or leaked to an unverified version");
- Assert(codex.Single(p=>p.Semantic=="resume-session").Fill("session 中文 with spaces").Arguments.SequenceEqual(new[]{"resume","session 中文 with spaces"}),"codex resume arguments split or changed");
- Assert(codex.Single(p=>p.Semantic=="resume-last").Arguments.SequenceEqual(new[]{"resume","--last"}),"codex continue arguments changed");
- Assert(AgentPresets.All.All(AgentPresets.StructurallyValid)&&AgentPresets.All.Select(p=>p.Id).Distinct().Count()==AgentPresets.All.Count,"preset table invalid or ids collide");
- Assert(AgentPresets.For("claude",AgentPresets.CodexVerifiedVersion).Count==0&&AgentPresets.For("codex",AgentPresets.CodexVerifiedVersion).All(p=>p.AgentId=="codex"),"preset leaked across agents");
- var claude=AgentPresets.For("claude",AgentPresets.ClaudeVerifiedVersion);
- Assert(claude.Count==4&&AgentPresets.For("claude","2.1.999").Count==0,"claude presets missing or leaked to an unverified version");
- Assert(claude.Single(p=>p.Id=="claude-continue").Arguments.SequenceEqual(new[]{"--continue"})&&claude.Single(p=>p.Id=="claude-resume").Fill("sess-1").Arguments.SequenceEqual(new[]{"--resume","sess-1"}),"claude resume argv wrong");
- var agy=AgentPresets.For("agy",AgentPresets.AgyVerifiedVersion);
- Assert(agy.Count==4&&AgentPresets.For("agy","1.5.19").Count==0,"Antigravity presets missing or leaked to an unverified version");
- Assert(agy.Single(p=>p.Semantic=="resume-last").Arguments.SequenceEqual(new[]{"--continue"})&&agy.Single(p=>p.Semantic=="resume-session").Fill("session 中文 with spaces").Arguments.SequenceEqual(new[]{"--resume","session 中文 with spaces"}),"Antigravity resume argv changed");
- foreach(var id in new[]{"pi","qoder","kimi","gemini","opencode","hermes","custom"})Assert(AgentPresets.For(id,"1.0.0").Count==0,"retired Agent exposed presets: "+id);
- var resume=omp.Single(p=>p.Id=="omp-resume");
+Test("ACC-A01 preset argv keeps every argument exact and no unverified CLI preset is offered",()=>{
+ Assert(AgentPresets.All.Count==0,"an unverified Agent version exposed presets");
+ foreach(var id in new[]{"chipdeck","omp","codex","claude","agy","pi","qoder","kimi","gemini","opencode","hermes","custom"})
+  Assert(AgentPresets.For(id,"1.0.0").Count==0,"Agent exposed presets without a verified version: "+id);
+ var resume=new ArgumentPreset("chipdeck","chipdeck-resume-local","恢复指定会话","resume-session",["--resume",ArgumentPreset.ValueToken],"会话标识或路径","1.0.0");
+ var continueLast=new ArgumentPreset("chipdeck","chipdeck-continue","续接上次会话","resume-last",["--continue"],null,"1.0.0");
+ Assert(AgentPresets.StructurallyValid(resume)&&AgentPresets.StructurallyValid(continueLast),"valid preset failed structural checks");
+ Assert(!AgentPresets.StructurallyValid(resume with{Arguments=["--resume"]}),"preset without its value token passed structural checks");
+ Assert(!AgentPresets.StructurallyValid(resume with{Arguments=["--resume",ArgumentPreset.ValueToken,ArgumentPreset.ValueToken]}),"duplicate value token passed structural checks");
+ Assert(!AgentPresets.StructurallyValid(continueLast with{Arguments=["--continue",ArgumentPreset.ValueToken]}),"unexpected value token passed structural checks");
  var filled=resume.Fill("会话 id; --x");
  Assert(filled.Arguments.SequenceEqual(new[]{"--resume","会话 id; --x"})&&resume.Arguments.Contains(ArgumentPreset.ValueToken),"preset fill corrupted arguments or aliased the table");
- Assert(AgentPresets.All.All(p=>!p.Preview.Contains(ArgumentPreset.ValueToken))&&resume.Preview.Contains("会话 ID 前缀或路径"),"preset preview leaked the fill token or lost its value label");
+ Assert(resume.Preview.Contains("⟨会话标识或路径⟩")&&!resume.Preview.Contains(ArgumentPreset.ValueToken),"preset preview leaked the fill token or lost its value label");
  var rejected=false;try{resume.Fill("  ");}catch(InvalidDataException){rejected=true;}
  Assert(rejected,"empty preset value accepted");
- var plain=omp.Single(p=>p.Id=="omp-continue");Assert(plain.Fill("ignored").Arguments.SequenceEqual(new[]{"--continue"}),"preset without value changed arguments");
+ Assert(continueLast.Fill("ignored").Arguments.SequenceEqual(new[]{"--continue"})&&continueLast.Preview.Length>0,"preset without value changed arguments or lost its preview");
  var cwd=Path.Combine(temp,"argv space 中文");Directory.CreateDirectory(cwd);var output=Path.Combine(temp,"preset-args.json");
  var expected=new[]{"--resume","会话 id; --x","--","-x","--name=value","a b","中文","第一行\n第二行","tail\\","","a;split-pane"};
  using var root=new Job(@"Local\AL-preset-root-"+Guid.NewGuid(),root:true);using var job=new Job(@"Local\AL-preset-child-"+Guid.NewGuid(),128*1024*1024);
  using var p=new ProtectedProcess(new(Environment.ProcessPath!,["--echo",output,..expected],"exe"),cwd,root,job);
  p.Resume();Assert(p.Process.WaitForExit(5000),"child timeout");
  using var data=JsonDocument.Parse(File.ReadAllText(output));Assert(data.RootElement.GetProperty("Args").EnumerateArray().Select(x=>x.GetString()).SequenceEqual(expected),"preset argv corrupt");
-});
-Test("UX12 Antigravity delivers flag-valued prompts unchanged in both modes",()=>{
-    var output=Path.Combine(temp,"agy-delivery.json");var help=Path.Combine(temp,"agy-help.txt");
-    var before=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE");var beforeHelp=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE");
-    try
-    {
-        // These lines are the real agy 1.5.18 help contract; there is no positional [PROMPT].
-        File.WriteAllText(help,"Usage of agy.exe:\n  --print                         Run a single prompt non-interactively and print the response\n  --prompt-interactive            Run an initial prompt interactively and continue the session\n");
-        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",output);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",help);
-        var task=new TaskCard{AgentId="agy",Project=temp,Name="任务 \"中文\"",Description="第一行\n第二行；字面值 --resume & \\",Profile=new(){Executable=Environment.ProcessPath!,Arguments=["--model","model name"]}};
-        var original=task.Profile.Arguments.ToArray();
-        Assert(TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult().Arguments.SequenceEqual(original),"manual Antigravity task changed argv");
-        foreach(var (mode,flag) in new[]{("automatic","--print"),("interactive","--prompt-interactive")})
-        {
-            task.DeliveryMode=mode;var profile=TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();
-            Assert(profile.Arguments.SequenceEqual(new[]{"--model","model name",flag,TaskDelivery.Prompt(task)}),"Antigravity task used positional delivery or changed prompt");
-            var result=AgentProbe.RunAsync(Commands.Resolve("agy",profile),temp,TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
-            Assert(result.ExitCode==0&&JsonSerializer.Deserialize<string[]>(File.ReadAllText(output))!.SequenceEqual(profile.Arguments),"Antigravity prompt changed across process boundary");
-            Assert(task.Profile.Arguments.SequenceEqual(original),"delivery changed saved profile");
-        }
-    }
-    finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",before);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",beforeHelp);}
-});
-Test("UX12 Antigravity rejects unconfirmed modes conflicts and oversized prompts",()=>{
-    var output=Path.Combine(temp,"agy-refused.json");var help=Path.Combine(temp,"agy-refused-help.txt");
-    var before=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE");var beforeHelp=Environment.GetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE");
-    try
-    {
-        Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",output);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",help);
-        var task=new TaskCard{AgentId="agy",Project=temp,Name="test",DeliveryMode="automatic",Profile=new(){Executable=Environment.ProcessPath!}};
-        void Refused(string reason){var refused=false;try{TaskDelivery.PrepareAsync(task).GetAwaiter().GetResult();}catch(IOException){refused=true;}Assert(refused,reason);}
-        File.WriteAllText(help,"Usage: other [PROMPT]\n --print Non-interactive mode\n");Refused("positional help was mistaken for Antigravity flag-value support");
-        File.WriteAllText(help,"Usage of agy.exe:\n  --print Run a single prompt non-interactively and print the response\n");
-        task.DeliveryMode="interactive";Refused("interactive mode accepted missing initial-prompt help");task.DeliveryMode="automatic";
-        foreach(var argument in new[]{"--conversation=existing","--resume=existing","-r=existing","--continue","-c","--prompt=other","--print=other","-p=other","--prompt-interactive=other","-i=other","--input-format=stream-json","--remote-agent","--remote-control","models","mcp","update"})
-        {task.Profile.Arguments=[argument];Refused("conflicting Antigravity entry was accepted: "+argument);}
-        task.Profile.Arguments=[];task.Description=new string('x',ResourcePolicy.CommandLineLimit);Refused("oversized Antigravity task escaped command-line limit");
-        Assert(!File.Exists(output),"refused preparation executed a task");
-    }
-    finally{Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_FIXTURE",before);Environment.SetEnvironmentVariable("AGENT_LAUNCHER_DELIVERY_HELP_FIXTURE",beforeHelp);}
 });
 Test("ACC-A02 version parsing and bounded probe leave no descendant",()=>{
  Assert(AgentVersion.Parse("omp/18.18.8\n")=="18.18.8"&&AgentVersion.Parse("codex-cli 0.167.1")=="0.167.1"&&AgentVersion.Parse("v1.2.3")=="1.2.3","real version output not parsed");
@@ -540,7 +501,7 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
 Test("R-shim npm shim keeps sibling node preference",()=>{
  var dir=Path.Combine(temp,"npm-shim");Directory.CreateDirectory(dir);
  File.WriteAllText(Path.Combine(dir,"tool.cmd"),npmShimTemplate.Replace("{ENTRY}","tool.js").Replace("\r\n","\n"));File.WriteAllText(Path.Combine(dir,"tool.js"),"// stub");File.WriteAllText(Path.Combine(dir,"node.exe"),"stub");
- var spec=Commands.Resolve("codex",new(){Executable=Path.Combine(dir,"tool.cmd")}); Assert(StringComparer.OrdinalIgnoreCase.Equals(spec.Executable,Path.Combine(dir,"node.exe")),"npm shim lost sibling node preference");
+ var spec=Commands.Resolve("chipdeck",new(){Executable=Path.Combine(dir,"tool.cmd")}); Assert(StringComparer.OrdinalIgnoreCase.Equals(spec.Executable,Path.Combine(dir,"node.exe")),"npm shim lost sibling node preference");
 });
 Test("R-discovery searches install dirs beyond PATH",()=>{
  var dir=Path.Combine(temp,"discover");Directory.CreateDirectory(dir);
@@ -556,7 +517,7 @@ Test("F06 discovery accepts quoted PATH without duplicate candidates",()=>{
  finally{Environment.SetEnvironmentVariable("PATH",previous);}
 });
 Test("F12 portable templates inherit new project without weakening directory policy",()=>{
- var c=new Configuration();c.Edit(d=>{d.Project=Path.Combine(temp,"old-project");d.DirectoryMode="prepared";d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.Slots[3].Directory=Path.Combine(temp,"old-worktree");d.Slots[3].Profiles["omp"]=new(){Arguments=["--sample",""]};});
+ var c=new Configuration();c.Draft.Slots=[new(),new(),new(),new()];c.Edit(d=>{d.Project=Path.Combine(temp,"old-project");d.DirectoryMode="prepared";d.Slots.ForEach(s=>s.Enabled=false);d.Slots[3].Enabled=true;d.Slots[3].Directory=Path.Combine(temp,"old-worktree");d.Slots[3].Profiles["chipdeck"]=new(){Arguments=["--sample",""]};});
  c.SaveTemplate("portable",portable:true);c.Edit(d=>{d.Project=Path.Combine(temp,"new-project");d.DirectoryMode="shared";});c.Restore(c.Templates["portable"]);
  Assert(c.Draft.Project==Path.Combine(temp,"new-project")&&c.Draft.DirectoryMode=="prepared"&&c.Draft.Slots.Count(s=>s.Enabled)==1&&c.Draft.Slots[3].Enabled,"portable restore lost project, isolation or selected slots");
  Assert(c.Draft.Slots.All(s=>s.Directory=="")&&c.Draft.Slots[3].Current.Arguments.SequenceEqual(new[]{"--sample",""}),"portable template retained old paths or lost arguments");
