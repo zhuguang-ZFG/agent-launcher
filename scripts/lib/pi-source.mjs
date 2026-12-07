@@ -32,8 +32,11 @@ function verifyDigest(bytes, expected, description) {
 function sourcePaths(root, paths, path = '') {
     for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
         const relative = path + entry.name;
-        if (entry.isDirectory()) sourcePaths(root, paths, relative + '/');
-        else if (entry.isFile()) paths.push(relative);
+        if (entry.isDirectory()) {
+            // The vendored tree is built in place; npm and tsc outputs are not part of the frozen release archive.
+            if (entry.name === 'node_modules' || entry.name === 'dist' || relative === 'packages/ai/src/providers/data') continue;
+            sourcePaths(root, paths, relative + '/');
+        } else if (entry.isFile()) paths.push(relative);
         else throw new Error(`Non-regular Pi source entry: ${relative}`);
     }
 }

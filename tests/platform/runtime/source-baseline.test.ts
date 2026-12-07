@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -31,6 +31,26 @@ function changeJson(root: string, path: string, fields: Record<string, string>) 
 
 test('AP20.01 admits the imported release bytes and untouched dependency lock', () => {
     assert.equal(verifyPiSource(repository).pin.tag, 'v1.7.0');
+});
+
+test('AP20.01 ignores in-place build outputs when hashing the frozen source tree', (t) => {
+    const root = fixture(t);
+    const pi = join(root, 'vendor/pi');
+    mkdirSync(join(pi, 'node_modules'), { recursive: true });
+    symlinkSync(join(pi, 'packages/coding-agent'), join(pi, 'node_modules/linked-sdk'), 'junction');
+    mkdirSync(join(pi, 'packages/tui/dist'), { recursive: true });
+    writeFileSync(join(pi, 'packages/tui/dist/index.js'), '');
+    mkdirSync(join(pi, 'packages/ai/src/providers/data'), { recursive: true });
+    writeFileSync(join(pi, 'packages/ai/src/providers/data/catalog.json'), '{}');
+    assert.throws(() => verifyPiSource(root), /file count mismatch/);
+});
+
+test('AP20.01 still rejects linked source outside generated outputs', (t) => {
+    const root = fixture(t);
+    const pi = join(root, 'vendor/pi');
+    mkdirSync(join(pi, 'packages/schema'), { recursive: true });
+    symlinkSync(join(pi, 'packages/coding-agent'), join(pi, 'packages/schema/linked'), 'junction');
+    assert.throws(() => verifyPiSource(root), /Non-regular Pi source entry/);
 });
 
 test('AP20.01 rejects an otherwise plausible upstream pin naming a different commit', (t) => {
