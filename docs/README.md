@@ -6,6 +6,7 @@
 |---|---|---|
 | 当前主线入口 | [HANDOFF](AGENT-PLATFORM-HANDOFF.md) | 每轮开始；下一步和待确认输入只有此处维护 |
 | 产品范围 | [平台总 spec](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md) | 首次接手读决定/架构/阶段，后续按相关模块 |
+| 现行 UI | [芯舟 UI 规范](superpowers/specs/2026-12-05-agent-platform-ui.md) | ChipDeck/芯舟图形工作台现行合同；不要把下方旧 UI-DESIGN 当现行主窗口 |
 | 当前验收 | [AP 验收](AGENT-PLATFORM-ACCEPTANCE.md)、[LEG 责任账](AGENT-PLATFORM-LEGACY-GAPS.md) | 选择本轮 ID；范围内旧责任继续有效，用户移出项保留决定、不计通过 |
 | 平台实现计划 | [完整阶段计划](superpowers/plans/2026-12-05-pi-agent-platform-development.md)、[P0/P1](superpowers/plans/2026-12-05-embedded-agent-workbench-m1.md) | 按当前阶段执行，不加载全部后续实现细节 |
 | Flash详细执行 | [执行规则与F/S/E任务导航](AGENT-PLATFORM-EXECUTION.md)、[subagent并行编排](AGENT-PLATFORM-PARALLEL.md) | 主Agent并行派单，每子Agent一个包；文件所有权、依赖、反例和验收明确 |
@@ -29,7 +30,8 @@
 | 现有产品开发 | [旧模块细则](development/legacy-wpf.md)、[ARCHITECTURE](ARCHITECTURE.md)、[CONTRACTS](CONTRACTS.md)、[旧验收](ACCEPTANCE.md) | 改已有 C#/WPF/Worker/脚本时；不作为新平台最终范围 |
 | 实测证据 | [IMPLEMENTATION](IMPLEMENTATION.md) | 用日期、AP/LEG 或功能词定位对应章节；不默认整份加载 |
 | 旧 WPF 历史规格 | [SPEC.md](SPEC.md) | 回溯旧版目标、退役范围与原验收编号。当前产品范围见平台总规格，需延续的旧责任见 LEG |
-| 旧产品专项和历史规划 | 其余 docs、较早日期的 superpowers/specs 与 plans、旧 UI-DESIGN/REVIEW/完成记录 | 追溯旧实现、迁移或故障时按需读取；未勾选不等于当前待办 |
+| 旧 WPF 历史 UI 合同 | [UI-DESIGN.md](UI-DESIGN.md) | 仅旧 WPF 启动器界面；标题已标明历史。现行 UI 见上表「现行 UI」行 |
+| 旧产品专项和历史规划 | 其余 docs、较早日期的 superpowers/specs 与 plans、旧 REVIEW/完成记录 | 追溯旧实现、迁移或故障时按需读取；未勾选不等于当前待办 |
 
 历史文档与证据保留原路径。当前规格延续旧进程保护、在范围内的工作区兼容和迁移责任。New API 与 CCS 管理、迁移接管和模型反代材料用于历史追溯。规格与实际代码冲突时，依据当前用户决定和已有证据核对。详见[旧功能责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。
 
