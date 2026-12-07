@@ -24,3 +24,10 @@ docs/prototypes/chipdeck-workbench/.finesse/
 
 # NuGet restore migration caches
 NuGet/
+
+# Desktop shell build output (Vite renderer and Cargo target)
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+/apps/desktop/src-tauri/target/
+/apps/desktop/src-tauri/gen/
+/apps/desktop/src-tauri/gen/
