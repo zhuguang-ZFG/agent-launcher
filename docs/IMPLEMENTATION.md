@@ -3092,3 +3092,10 @@ F12 step 4a 帮助目录（`apps/desktop/src/features/commands/command-help.ts`�
 F12 step 4a 模式夹具（`apps/desktop/src/features/agent/mode-state.ts`）：ModeSession 以 ask/plan/build 与策略/环境/模型/布局五轴独立建模。`previewChange()` 携带 from/to、`appliesTo:"subsequent"` 与原在途 prompt 的实际模式（切换不把在途轮画成功）；revision 不匹配返回 conflict 且不改状态；服务未接入返回 unavailable 原因，不假装切换成功。`apply()` 仅改模式轴并把 revision+1；过期 preview 返回 stale、未知 preview 拒绝；`submitPrompt()/finishPrompt()` 记录与清理在途模式。
 
 验证：`tests/platform/desktop/{brand-help,modes}.test.ts` 12 条探针（6+6）全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-4a-20261208）state=passed，十文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6+6/6 共 59；tsc base/desktop/ui 退出 0；全量门禁 plan-full10（artifacts/plan-full10-20261208，树 c1baccc）GATE_EXIT=0、37 项检查全过。CI 留档：e326e60/3571faa 的运行在撰写时仍在进行，结论另批记录。限制：帮助与模式均为 UI 边界夹具，CommandHelp/CommandPalette/ModeSelector 组件与真实 CLI 同名服务调用未接线；缺 E 能力以 serviceAvailable 模拟；本批不关闭 F12 或任何 AP。
+
+
+## 2026-12-08：F12 工程检查只读边界（step 3a）
+
+F12 step 3a 只读工程检查（`apps/desktop/src/features/workbench/project-check.ts`）：`ProjectCheck.check(profile)` 对合成工程画像逐目标给出带 id 的结论——可识别且适配器就绪为 checked，未知格式为 format-unknown（详情「无法识别」类文案），缺适配器为 adapter-missing（详情明示「不安装工具」），不猜格式、不代装工具；返回的 scope 行显式声明「未写入工程文件」「未访问设备」等只读边界。工程画像服务未接入时返回 unavailable 并写明原因（「工程画像服务未接入…不以空的通过报告代替」），空目标画像仍报告只读范围而非空通过；不可读画像（空、formatVersion 非法）一律拒绝。`skip()` 为显式跳过，重进时重新执行只读检查。ForbiddenPorts（runHook/vendorTool/install/model/device/egress/writeFile）由调用方注入，测试以抛错间谍断言整个检查路径零副作用。
+
+验证：`tests/platform/desktop/workbench-journeys.test.ts` 6 条探针全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-3a-20261208）state=passed，十一文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6 共 65；tsc base/desktop/ui 退出 0。全量门禁：plan-full11（artifacts/plan-full11-20261208，树 f17960f）GATE_EXIT=0、38 项检查全过（desktop 十一文件 65/65），pending 套件仍为 host/sessions/context-egress/runtime/data-lifecycle/commands-cli/package。CI 收尾：e326e60 run 47881684769 success、3571faa run 47882769534 success，确认 3a4a3b5 的 R13 fixture 就绪失败为既有测试的 CI 时序抖动（详见 step 5 批次留档）；b9dd420/74d7978 的运行在撰写时仍在进行，结论另批记录。限制：工程画像与 UI 组件均为夹具边界，真实工程画像服务与 Workbench 组件未接线；缺能力以 serviceAvailable 模拟；本批不关闭 F12 或任何 AP。
