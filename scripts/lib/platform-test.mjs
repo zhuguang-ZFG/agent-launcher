@@ -15,7 +15,16 @@ const compatibility = 'tests/platform/runtime/runtime-compatibility.test.ts';
 const buildEvidence = 'build-evidence';
 const buildSteps = `${buildEvidence}/build-steps.json`;
 const sdkTap = `${buildEvidence}/sdk-compatibility.tap`;
-const suites = new Map([['source', [baseline, publishedCatalog, compatibility]], ['contracts', []], ['operations', []]]);
+const suites = new Map([
+    ['source', [baseline, publishedCatalog, compatibility]],
+    ['contracts', []],
+    ['operations', []],
+    ['desktop', [
+        'tests/platform/desktop/dependency-lock.test.ts',
+        'tests/platform/desktop/runtime-pins.test.ts',
+        'tests/platform/desktop/bridge-isolation.test.ts',
+    ]],
+]);
 
 function verifyProduct(path, expected) {
     if (!path || !digestPattern.test(expected ?? '')) throw new Error('Supply explicit package directory and manifest SHA-256');
@@ -167,6 +176,24 @@ try {
         const { runOperations } = await import('./platform-operations.mjs');
         report.operations = runOperations(root, join(artifactDir, 'operations'), report.checks);
         report.pending = report.pending.filter(({ suite }) => suite !== 'operations');
+    }
+    if (values.suite === 'desktop' || values.suite === 'all') {
+        for (const file of suites.get('desktop')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required desktop test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/desktop/dependency-lock.test.ts', 'desktop-dependency-lock.tap'],
+            ['tests/platform/desktop/runtime-pins.test.ts', 'desktop-runtime-pins.tap'],
+            ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Desktop bridge and pin probes', timeout: 30_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        const { evaluateWebView2 } = await import('./platform-desktop-pins.mjs');
+        const webview2 = evaluateWebView2(root);
+        report.desktop = { state: 'passed', webview2, openItems: webview2.state === 'ready' ? [] : [webview2.reason] };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'desktop');
     }
     report.state = 'passed';
     report.exitCode = 0;

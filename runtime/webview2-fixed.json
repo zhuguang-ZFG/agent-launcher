@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "directory": "apps/desktop/resources/webview2-fixed",
+  "runtime": {
+    "kind": "webview2-fixed-version",
+    "architecture": "x64",
+    "state": "unprovisioned",
+    "version": null,
+    "sha256": null,
+    "files": [],
+    "source": "https://developer.microsoft.com/microsoft-edge/webview2/"
+  }
+}

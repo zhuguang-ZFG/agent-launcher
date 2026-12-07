@@ -28,6 +28,12 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "fixedRuntime",
+        "path": "../resources/webview2-fixed"
+      }
+    },
     "icon": [
       "../resources/brand/chipdeck-32.png",
       "../resources/brand/chipdeck-128.png",
