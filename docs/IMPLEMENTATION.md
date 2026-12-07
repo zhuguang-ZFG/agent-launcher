@@ -3118,3 +3118,10 @@ F12 step 4b 轮次账本（`apps/desktop/src/features/agent/binding-outcomes.ts`
 F12 step 4a-i 工作台壳层（`apps/desktop/src/features/workbench/workbench-layout.ts`）：宽幅五区（左工程/目标、中央代码/拓扑/波形/I/O、侧区 Agent、底部任务证据）全部停靠，窄幅仅 Agent 收为浮层、证据仍在底部，键盘顺序 cover 全部区域；命令面板直接投影 CLI 注册表，未知查询拒绝而不猜命令。页面/主题/目标切换与打开原始证据后返回都保留草稿/焦点/布局（返回恢复打开前快照）；专业面板随当前对象展开，缺波形服务只给可解释缺项；混合工程故障→Diff 审查→复验在无真实服务与指针证据时如实受阻、不产出成功回执。入口迁移登记旧入口→新落点（编辑器/画像/设置/任务/连接/构建/存储）→原 commandId，`validateMigration()` 拒绝工具箱/运营中心落点与注册表外命令；未选目标时格式化/环境检查/端口诊断/受控构建缓存清理零运营调用（端口间谍零计数）。
 
 验证：探针并入 `tests/platform/desktop/workbench-journeys.test.ts`（该文件再 +7 条，13→20）；desktop 十二文件 85/85（artifacts/flash-F12-4b-4ai-20261208）；tsc 0/0/0；plan-full13（树 2b5517e）GATE_EXIT=0、39 项检查全过（desktop 十二文件 85/85）。CI 收尾：b9dd420（run 47884873224）与 74d7978（run 47885590692）均 completed success；1675e18 的运行在撰写时仍在进行，结论另批记录。限制：真实维护服务联调按计划留 S11，壳层为夹具边界不将入口合并算功能通过；不关闭 F12 或任何 AP。
+
+
+## 2026-12-08：F12 工作台交互记录（step 1）
+
+F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 对照与 ChipDeck token/字体/图标来源按实际文件登记（`workbench.css` 变量、Segoe UI/Cascadia 字体栈、`docs/assets/chipdeck/manifest.json` 四源图标与 wordmark、`preview.html` 核对）；三条交互原型均为合成夹具——首次工程检查（F12.3a 探针 + 原型 E-01 静态检查）、混合双目标证据导航（E-02/E-03 evidence 视图 + F12.6a）、并行待处理（F12.6a 16 条混合快照），失败/受阻/退出返回逐条对应 unavailable/gap/blocked/refused 与证据返回快照。记录任务脚本 A/B/C、对象/状态/下一步辨识；参与者求助点/误操作/耗时字段明确留空（未做参与者测试，不以自测代替），已知待修问题只列夹具走查发现（真实组件未接线、4a-i 间谍初稿缺陷已修、S11 联调）。
+
+验证：仅新增文档；全量门禁 plan-full14（artifacts/plan-full14-20261208，树 183afc4）GATE_EXIT=0、39 项检查全过（desktop 85/85）。CI 留档：1675e18（run 47886730097）completed success；6c54af2 与 183afc4 的运行在撰写时仍在进行或未触发，结论另批记录。限制：文档记录合成行为，不构成可用性验收；真实服务接入后按同脚本复验并补第 5 节数据；不关闭 F12 或任何 AP。
