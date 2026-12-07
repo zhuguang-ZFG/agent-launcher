@@ -24,6 +24,8 @@ const suites = new Map([
         'tests/platform/desktop/runtime-pins.test.ts',
         'tests/platform/desktop/bridge-isolation.test.ts',
         'tests/platform/desktop/untrusted-content.test.ts',
+        'tests/platform/desktop/selection-identity.test.ts',
+        'tests/platform/desktop/panel-compatibility.test.ts',
         'tests/platform/desktop/action-availability.test.ts',
     ]],
 ]);
@@ -188,6 +190,8 @@ try {
             ['tests/platform/desktop/runtime-pins.test.ts', 'desktop-runtime-pins.tap'],
             ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
             ['tests/platform/desktop/untrusted-content.test.ts', 'desktop-untrusted-content.tap'],
+            ['tests/platform/desktop/selection-identity.test.ts', 'desktop-selection-identity.tap'],
+            ['tests/platform/desktop/panel-compatibility.test.ts', 'desktop-panel-compatibility.tap'],
             ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Desktop bridge and pin probes', timeout: 30_000 });
