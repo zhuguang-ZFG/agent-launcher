@@ -147,9 +147,9 @@
 
 ## S05：MCP连接、能力与实际工具调用
 
-**dependsOn:** F13、S02。
+**dependsOn:** F11、F13、S02。
 **必读:** 总spec§7.1；契约§4/5/12/16；命令专项§2；参考MCP SDK；UI§13。
-**文件:** 新增`packages/extension-host/src/mcp/client.ts`、`servers.ts`、`capabilities.ts`、`calls.ts`；新增`packages/contracts/src/mcp.ts`、`apps/desktop/src/features/extensions/McpServers.tsx`、`tests/platform/extensions/mcp.test.ts`、`tests/platform/services/S05.test.ts`。
+**文件:** 新增`packages/extension-host/src/mcp/client.ts`、`servers.ts`、`capabilities.ts`、`calls.ts`；新增`packages/contracts/src/mcp.ts`、`apps/desktop/src/features/extensions/McpServers.tsx`、`tests/platform/extensions/mcp.test.ts`、`tests/platform/services/S05.test.ts`；向F11既有`extension.mcp` CommandRegistry注册typed action贡献及共享帮助，不新建CLI命令服务。
 **边界/字段:** serverId/version/digest/scope、stdio argv/envRef/cwd或HTTP端点、credentialRef、negotiatedProtocol/capabilities；工具命名空间`serverId/toolName`，调用绑定SessionId/AttemptId/ToolCallId/OperationId和当前权限。
 
 1. 核对参考固定SDK及可安装包的版本、导出API、许可，选与P0 Node/包兼容的已验证稳定版本并写锁文件；不混用v1/v2样例。
@@ -159,13 +159,20 @@
 5. 实现资源读取与prompt展开为ContentRef预览；不能展开即执行提示中的工具，外发遵守S02。
 6. 实现逐server/tool启停、超时/取消、失联与撤权；重连先查原op，不重放未知副作用的MCP调用。
 7. 采样/elicitation/订阅只在声明支持并授权时开放；unsupported明确拒绝，不能由模型代替用户确认服务请求。
-8. 在实际扩展页面用系统指针完成配置→连接→发现→预览→调用→取消/诊断；保存两个transport真实进程/网络证据。
+8. OAuth仅在锁定协议/SDK明确支持的远程HTTP transport实现。创建登录计划绑定serverId、origin/resource、scope、当前SID、一次性state/PKCE verifier及callback；启动系统浏览器和一次性loopback callback，核对state/issuer/resource/audience后exchange。token/refresh token只写原S02 CredentialVault；配置与日志只存CredentialRef，URL/query/argv/model context不出现secret。取消/超时清理待登录状态，refresh须同principal/scope/binding，账号变化使旧预览和旧工具授权stale；logout能否撤销远端token如实区分本地删除/远端成功/远端未知。
+9. 监听tools/list_changed和transport重连通知。通知只使原catalog stale，不以通知payload替代完整tools/list；分页清单全部验证后按server session revision CAS发布catalogRevision及digest。重复event去重，断线重连查原call后再发现。变化后旧未派发preview/排队tool call拒绝并重新生成ContextSnapshot/preview；已派发调用固定原definition/revision并沿原ToolCallId status/cancel/settlement收尾，未知不重放。
+10. 向F11 `extension.mcp`贡献login/reauthenticate/logout/discover typed actions，命令帮助、UI和CLI均消费S05相同的冻结Plan/OperationReceipt；preview只产生有界计划，只有用户明确执行原plan时才打开浏览器、进行凭据变更或通过S02 Egress联网。F11不持有token、不执行授权码交换、不提供空handler；从各入口重连或恢复均以原OperationId查询。
+11. 在实际扩展页面用系统指针完成配置→OAuth/credential binding→连接→发现→目录变化→预览→调用→取消/撤权诊断；保存GUI、slash、CLI三入口共享plan/receipt的实际回执，以及两个transport真实进程/网络证据和localhost OAuth receiver事件。
 
 | 场景 | 明确断言 |
 |---|---|
 | 两server同名工具 | 注册成不同来源，调用结果与正确server/ToolCallId绑定 |
 | server调用后失联 | 返回未知/中断并保留日志，不因重连再次执行 |
 | prompt含“执行脚本” | 只生成待核对上下文，执行次数0 |
+| OAuth state/callback/server不匹配、重复回调、取消或过期 | 不交换token、不写CredentialRef；并行登录不串扰 |
+| refresh更换账号/scope/resource，或remote revoke结果未知 | 不覆盖原绑定或放行新派发；区分本地关闭和远端撤销状态 |
+| server维持连接时更改/删除工具Schema | 目录置stale，完整刷新后revision递增；旧排队preview零派发，在途调用按冻结Schema只核对一次 |
+| 重复/乱序list_changed与断线通知 | 目录revision单调、event去重，未知目录状态关闭新调用，不重放tool call |
 
 **验证/证据:** S05入口跑真实测试server；端到端记source-runtime/system-pointer，非外部第三方服务实测。保存发现与实际调用manifest。
 **AP/LEG:** AP19.01、AP19.05、AP19.06、AP25.04、AP21.02；不关闭与MCP无关的LEG项。
@@ -205,11 +212,11 @@
 
 **dependsOn:** F13、S02。
 **必读:** 总spec§7.2/7.4；契约§3/13.3/16；数据§3；参考AnythingLLM边界；UI知识库页。资料来源与提取引擎的候选（CMSIS-Pack包索引与cpackget、EasyEDA Pro官方CLI格式文档、docling、PaddleOCR、MinerU）见[开源参考记录](../specs/2026-12-05-agent-platform-references.md#engineering-resource-candidates)。
-**文件:** 新增`packages/knowledge/src/sources/store.ts`、`ingest/jobs.ts`、`extract/text.ts`、`extract/pdf.ts`、`extract/ocr.ts`、`packs/manifest.ts`、`packs/install.ts`；新增`packages/contracts/src/knowledge.ts`、`apps/desktop/src/features/knowledge/SourcesPanel.tsx`、`tests/platform/knowledge/ingest.test.ts`、`tests/platform/services/S07.test.ts`。
+**文件:** 新增`packages/knowledge/src/sources/store.ts`、`ingest/jobs.ts`、`extract/text.ts`、`extract/pdf.ts`、`extract/ocr.ts`、`packs/manifest.ts`、`packs/install.ts`；新增`packages/contracts/src/knowledge.ts`、`apps/desktop/src/features/knowledge/SourcesPanel.tsx`、`tests/platform/knowledge/{ingest,pdf-extraction,ocr-quality,extraction-recovery}.test.ts`、`tests/platform/services/S07.test.ts`。PDF/OCR结果及区域/人工修订的版本化合同由本包knowledge owner沿公共§23发布，复用ContentRef/Citation/ParameterEvidence，不向已冻结F04 strict v1暗加字段。
 **边界/字段:** KnowledgeSource含id/uri/hash/version/scope/license/extractorStatus；资料包区分part/board/revision及datasheet/reference/errata/SDK/SVD。摄取阶段selected/validated/extracted/chunked/indexed，文件级失败不伪装整批成功。
 
 1. 建立小型确定夹具集：UTF-8/GBK代码、MD、文本PDF、扫描PDF/图像、同名不同版本资料、损坏文件及根外联接点；记录人工期望页/行。
-2. 按P0已验证解析/OCR依赖实现adapter，先运行CLI/源码最小样本确认实际API；未批准依赖先用S12同一DependencyPlan路径，不临时随意安装。
+2. 由S07选择并固定PDF提取/OCR adapter，先以候选的精确版本、运行时/语言与模型资源、CPU支持、来源和许可核对CLI/源码最小样本及实际API，不假定P0已完成知识依赖选型。未批准依赖先用S12同一DependencyPlan路径，不临时随意安装；至少一条本地CPU路径在Windows x64独立目录、无开发运行时/云账号、资源已核验且断网时通过，再交S16核对发行闭包。
 3. 实现来源预览/排除规则/权限检查，默认拒绝凭据目录与私钥，资料包下载核对来源、hash、许可和目标容量。
 4. 提取输出保留页码/章节/字符范围与OCR置信，不把图片推测写成确定电气连接；文件编码失败保留原字节并报错。
 5. 分块引用原文hash与版本，记录extractor/chunker版本；重复导入同身份不新增重复全文，内容变化生成新版本。
@@ -217,13 +224,22 @@
 7. 实现来源/任务/资料包管理UI，展示成功/失败/过期、许可与离线可用；同MCU不同板卡资料不能自动合并。
 8. 实际导入夹具与明确可用官方资料样本，打开原文核对页码；缺可再分发许可只提供来源索引，不把整本手册塞发行包。
 
+**Datasheet/PDF必需子交付（沿AP15.01–.04与AP23.01/.02）：**
+
+- `pdf-extraction`覆盖文本层、纯扫描、同页/跨页混合、乱码文本层、多栏和旋转页；按页/区域选择原生提取或OCR并去重。每页明确extracted/partial/failed/unsupported及原因，不将部分成功投影为整本已识别。
+- 提取manifest冻结source/version/hash、PDF物理页序和可选印刷页码、页面尺寸/旋转与区域坐标系、原区域ContentRef、文本/表格/图形对象、原生或OCR方式、引擎/语言模型/配置摘要及置信。表格保留行列、合并表头、跨页续表和脚注；原值/单位/min/typ/max/额定类别及目标条件沿原ParameterEvidence闭包，不在纯文本分块中丢掉限定。图形/曲线/公式无法结构化时保留原图与可读标注及限制，不制造数值、公式或引脚连接。
+- `ocr-quality`在选型前冻结有许可的中英文手册/扫描/截图样本、逐页区域/表格/关键参数人工真值、归一化规则和逐类最低门槛；报告文本、定位、表格结构、参数值/单位/条件的独立结果。纳入µ/m、0/O、1/l、负号/小数点/上下标、封装pin和跨页脚注反例；全部必需样本满足冻结门槛，关键参数要么与真值/完整条件相符、要么明确未核实且零确定参数使用，不能只看平均字符分数或宣称全手册无误。
+- 原文不因人工纠正被覆盖；纠正层保存原source/region、前后内容摘要、操作者及revision。纠正/换引擎/语言模型/配置产生新提取版本，S08建立新索引代并标明旧引用，不能就地改写历史引用或把手工改字自动升级为厂商核证。
+- `extraction-recovery`覆盖按页检查点、取消/崩溃、源hash变化、缓存失配、密码保护/损坏PDF及页数/字节/渲染像素/时限超限。PDF渲染/OCR由Host托管子进程执行，分段配额与实际停止沿原Job/容量/Journal，UI不阻塞，未知结果不重复派发。缓存绑定完整源摘要、页/区域、引擎/模型/配置摘要；缺资源明确受阻，不下载兜底。远程OCR仅在用户明确选择且S02目的地/用途授权后发送批准页/区域，不自动上传整本资料。
+- S08 CitationViewer及Agent引用使用同一不可变提取/区域身份定位原页，显示OCR与原图、条件及未识别区域；固定资料问题集验证能定位并引用参数的完整证据，而非仅证明命令能启动或正文非空。S07先验证提取/区域交接，S08再验索引/实际引用，不能让S07反向等待S08。
+
 | 场景 | 明确断言 |
 |---|---|
 | 同名不同revision手册 | 两来源身份独立，检索适用范围不混合 |
 | OCR低置信寄存器值 | 标低置信和原页，不能当确定硬件参数 |
 | 中断后源hash变化 | 原检查点不继续写新源索引，SourceChanged可定位 |
 
-**验证/证据:** S07入口、解析器真实样本、固定人工页码表；保存source/extractor/pack manifest及逐文件结果。
+**验证/证据:** S07入口实际登记并发现ingest/pdf-extraction/ocr-quality/extraction-recovery和parameter-conditions五个行为测试文件；保留固定人工页/区域/表格/参数真值、预先冻结质量门槛、逐类原始结果、本地CPU离线与独立目录运行记录、零未授权网络/确定参数使用计数、source/extractor/model/config/pack manifest及逐页/逐文件结果。无真实手册或本地OCR运行证据不能用synthetic夹具关闭该必需子交付；资料许可仅允许本机使用时不将原PDF或裁剪样本上传公共报告。
 **AP/LEG:** AP15.01、AP15.02、AP23.01、AP23.02、AP08.03（仅资料上下文部分）。
 **停/受阻:** 硬件格式解析由E任务负责；未知格式明确unsupported；不得猜原理图引脚或手册再分发许可。
 
@@ -294,21 +310,22 @@
 
 ## S10：任务执行树、运行中输入与审查接力
 
-**dependsOn:** F13、S06、S09。
+**dependsOn:** F07、F09、F12、F13、S06、S09。
 
-**依赖说明:** 核对 S04-A 直连冻结绑定、预算接口与本轮实际使用的模型证据。应用补丁另需 E02，构建另需 E03，其他专业流程按 S10-B 核对。
+**依赖说明:** F07 SessionService/Journal事件与快照恢复、F09原Session/Pi模式接口、F12既有输入与Task UI是本包修改文件的owner handoff；F13保留整包底座准入。核对 S04-A 直连冻结绑定、预算接口与本轮实际使用的模型证据。应用补丁另需 E02，构建另需 E03，其他专业流程按 S10-B 核对。F07/F09/F12条件已由F13实现链覆盖，仍在dependsOn显式列出以阻止绕过各接口交接单独派发S10。
 
 | 子交付 | 最小前置与冻结输入 | 本轮文件 | 必需测试与交接证据 | 明确排除及整包状态 |
 |---|---|---|---|---|
 | S10-A：任务与工具接力核心 | F13/S06/S09 及 S04-A 已验证接口。原 Host/Journal/Session/ToolBroker、模式、PromptSnapshot、祖先预算和只读工具 | 原 orchestration、sessions/input-queue、模式与任务 UI | 原 orchestration、input-queue、mode-transitions 入口。真实 Host claim/16槽位、父子取消/unknown、工具配对/恢复、原 op 不重放及授权预算交集 | 专业模式按 S10-B 验证 |
 | S10-B：专业任务与自动验证联调 | S10-A。工程隔离/补丁/构建分别需 E01/E02/E03，研究需 S18/S02，Debug/测量/仿真/优化/系统按实际 E 包。冻结 subject、ValidationPlan、来源与限额 | 原 handoff/roles 与 tasks/{completion-loop,review-provenance}.ts、模式/UI | completion-loop、review-independence 与相应领域测试。实际开发→独立审查→验证→新 subject 核验及各模式取消与预算 | 未满足专业前置阻对应分支。A/B 及必需真实证据齐备后关闭 S10 |
 **必读:** 总spec§7.1；契约§2.1/10/11/12/16.5/18；[模式专项](../specs/2026-12-05-agent-modes.md)全部，提示词专项§3/11；工程生命周期§3.5 WorktreePlan与§3.6 EngineeringEvidenceSubject；数据§4公共Host；UI任务/批准/输入工作区。
-**文件:** 新增`packages/workspace-service/src/orchestration/tasks.ts`、`run-tree.ts`、`dependencies.ts`、`roles.ts`、`checkpoints.ts`、`handoff.ts`及内部`mode-policies.ts`；修改F07的`packages/workspace-service/src/{sessions,events}.ts`及既有snapshot/取消入口，扩F09的`packages/workspace-service/src/sessions/modes.ts`与`packages/agent-runtime/src/modes.ts`，新增同一SessionService的`packages/workspace-service/src/sessions/input-queue.ts`；新增`apps/desktop/src/features/tasks/{TaskBoard,HandoffPanel}.tsx`、`apps/desktop/src/features/agent/InputQueue.tsx`并扩F12的`apps/desktop/src/features/agent/ModeSelector.tsx`，新增`tests/platform/orchestration/{tasks,run-tree,modes}.test.ts`、`tests/platform/sessions/{input-queue,mode-transitions}.test.ts`与`tests/platform/services/S10.test.ts`。公共类型增量修改F04既有session/task契约，预算只扩展F08同一ledger；命令只扩F11同一session.mode贡献，不能另建服务/注册表。委派工具面、上限与结果回传（契约§18.1–18.3）另新增`packages/workspace-service/src/orchestration/delegation.ts`；AgentDefinition（契约§18.4）另新增`packages/prompt-system/src/agent-definitions.ts`并由PromptService拥有，桌面端新增`apps/desktop/src/features/agent/AgentDefinitionsPanel.tsx`；对应测试`tests/platform/orchestration/{delegation,agent-definitions}.test.ts`登记同一S10套件。公共schema增量由F04原owner按契约§23发布新版本后接入，F11贡献`task.*`与`agent.*`命令。
+**文件:** 新增`packages/workspace-service/src/orchestration/tasks.ts`、`run-tree.ts`、`dependencies.ts`、`roles.ts`、`checkpoints.ts`、`handoff.ts`及内部`mode-policies.ts`；修改F07的`packages/workspace-service/src/{sessions,events}.ts`及既有snapshot/取消入口，扩F09的`packages/workspace-service/src/sessions/modes.ts`与`packages/agent-runtime/src/modes.ts`，新增同一SessionService的`packages/workspace-service/src/sessions/input-queue.ts`及questions handler；新增`apps/desktop/src/features/tasks/{TaskBoard,HandoffPanel}.tsx`、`apps/desktop/src/features/agent/{InputQueue,QuestionCard}.tsx`并扩F12的`apps/desktop/src/features/agent/ModeSelector.tsx`，新增`tests/platform/orchestration/{tasks,run-tree,modes}.test.ts`、`tests/platform/sessions/{input-queue,mode-transitions,questions}.test.ts`与`tests/platform/services/S10.test.ts`。公共类型增量修改F04既有session/task契约，预算只扩展F08同一ledger；命令只扩F11同一session.mode及问题答复action，不另建服务/注册表。委派工具面、上限与结果回传（契约§18.1–18.3）另新增`packages/workspace-service/src/orchestration/delegation.ts`；AgentDefinition（契约§18.4）另新增`packages/prompt-system/src/agent-definitions.ts`并由PromptService拥有，桌面端新增`apps/desktop/src/features/agent/AgentDefinitionsPanel.tsx`；对应测试`tests/platform/orchestration/{delegation,agent-definitions}.test.ts`登记同一S10套件。公共schema增量由F04原owner按契约§23发布新版本后接入，F11贡献`task.*`与`agent.*`命令。
 **边界/字段:** Task依赖绑定requiredSubjectDigest及requiredMode/完成判据；TaskRunTree/node保存tree/rootRun/parentRun/spawnOperation/session/attempt/claim、admission/cancelEpoch、modeBindingRef及权利/预算引用，严格沿公共§18。SessionInputEntry原mode仍为queue/steer，另存workMode/modeBindingRef；其entry/enqueueOperation/admissionEpoch/acceptedSequence/payload/draftRef/submittedContentDigest及唯一promptOperation关联不改释。SessionModeSnapshot/queryMode、SessionModeChangeRequest、SessionModeChangePlan及previewModeChange/applyModeChange按专项§5扩展全部模式，session/mode revision同水位，旧历史null绑定不猜权限。ReviewEvidence/ValidationEvidence直接引用EngineeringEvidenceSubject，不另造通过布尔值；任务、输入、预算、模式和操作各复用既有唯一写者。
 
 1. 在F04/F05/F07及F09模式接口上写任务DAG、执行树、输入/模式状态迁移用例；覆盖父cancel与子/孙spawn竞争、spawn回执丢失、后代停止未知、最后槽位竞争、两窗口新prompt/模式CAS、旧模型回复工具、迟到accepted与新草稿。九模式逐项登记目标/候选工具/完成出口及S09发布的唯一role变体；learn只提供嵌入式/项目开发知识。先确认缺行为导致失败，不能仅测实体可序列化。
 2. 实现TaskRunTree持久登记→同域祖先准入/当前权限/预算检查→Host claim→启动；绑定ModeBinding/PromptSnapshot，模式上限∩策略∩祖先grants∩资源/Egress/预算决定实际工具，审查只读不自动修/提交，plan仅存受控Artifact。实现三执行策略及有限AutoRunLimits，model/tool/修复轮数/时间/无进展均计父/root额度；子session不能重置。随后复用S09既有runner/builder，以真实模式接口生成自动build+真实限额和其余模式合法绑定，发布新的suite版本并执行相应V2组合/行为组；S09阶段的schema-only不能替代本包service-bound证据。取消关闭节点准入并涵盖已登记后代，父成功/取消等待真实收尾；无槽委派不无限占槽等待。
 3. 实现P1之后的enqueueInput/withdrawInput和同投递mode接收序；冻结文本/附件/来源/目标与modeBindingRef，取消/模式apply/入队/消费同域排序。工作模式与queue/steer分栏；切换后不兼容旧条目needs-review，不按新模式重释或自动补发。P1 busy拒绝保留，只有本包通过才开启队列能力；旧accepted只在draftId/revision/submittedContentDigest仍匹配时清原稿，不清新稿。
+3a. 实现SessionService内部`proposeQuestion(CommandEnvelope<UserQuestionDraft>)`、`answerQuestion(CommandEnvelope<UserAnswer>)`和`cancelQuestion`，Question/Answer落原Journal/Event及受控Artifact，不建立待办数据库。将required问题映射到原TaskRun的`waitReason=waiting-user`，optional不阻塞；完整输入校验后才原子改变question state。若问题挂起原工具回合，只在答案成功CAS后向原adapter完成一次tool-result/继续唤醒，不派发旧工具或生成新重复toolCall；纯TaskRun问题创建显式新continue operation。取消与回答在原task admission域排序。
 4. 实现queue于上一轮真实settled后消费、steer于原attempt合法模型边界消费；每条生成唯一新prompt Operation及child ContextSnapshot/inputOrigin，不改原enqueue摘要、不并发第二runtime。扩SessionModeApi到九模式/策略/显式多目标，query→preview→apply沿原CAS/Journal：先dispatch者保留原模式/模型/目标，旧未派发工具按模式专项§5.1持久ModeBindingStale配对并关闭旧Attempt后续模型准入；既有派发收尾后旧prompt failed/settled，再允许显式新prepare，实际unknown保留待核对。模式配置成功不等于旧prompt成功，切换不自动发下一模型或消费旧队列。撤回竞争返回真实消费Operation，cancel处理队列后abort；恢复先查原op，不重放unknown。
 4a. steer严格执行公共§16.5的steer-contribution规则：根prompt继续拥有唯一模型链/ordinal，贡献子操作以rootPromptOperationId及Context来源绑定；派发前可撤回，派发后取消明确作用原根及在途子项，未知保持未结。多条steer和工具回合后模型/工具/usage均归原冻结身份，费用只有一份ledger结算。保存根成功/失败/取消与贡献终态、零请求贡献不得报成功、收紧预算及恢复重建反例；新增/撤回/消费条目同提交发布input-invalidated，两窗口不断线也刷新输入状态。
 5. 子任务工程隔离调用E01的WorktreePlan，明确HEAD/index/选定修改/dirty buffer基线；使用project/worktree协调权与DUT lease。调用E02的prepareEvidenceSubject/checkEngineeringEvidence，每项依赖的requiredSubjectDigest对应其EngineeringEvidenceSubject.subjectDigest及methodRef，不要求不同方法摘要相同；合并冲突或后续修改后旧审查/测试标过期并重新排必需验证，不能只检查任务completed。
@@ -338,12 +355,15 @@
 | 深度/并发/累计超限与换定义重开 | 孙再委派曾孙、第5个并发子run、第33个run均在登记前返回DelegationLimitExceeded；子session、槽位与预算预留计数不变，取消重开不重置累计 |
 | settle/registered等待、重复await与pending | settle未配对直到子树收尾；registered立即返回句柄且仍受cancelTaskRun；await按runId/spawnOperationId幂等，超时返回pending不重派发，重复等待不重复计toolOperations |
 | 父结束回复而子结果未处理 | 父attempt settle但Task不进入completing，需我处理出现入口；显式处理才发新prompt，自动续问模型请求0；autoClose经用户确认或冻结条目声明时由收尾流水线消费 |
+| 两个子Agent同时询问器件封装与串口参数 | questionId绑定requester/parentTask/childRun与questionRevision，窗口重排或重启仍显示归属；答复只能消费至匹配pending question，旧revision零派发 |
+| 必答硬件前置未答、可选背景未答且有无关可运行任务 | required question阻断依赖节点，independent DAG节点继续；optional无答复保持未提供，并在TaskRun终态后只允许历史注记，绝不填推测事实 |
+| 问题已取消/修改后收到浏览器或另一窗口旧答复 | 按旧questionId返回QuestionRevisionStale或QuestionClosed，不建新Attempt、不自动消费、不更改更新后的草稿 |
 | 16个父runtime分别等待waiting-slot子任务 | settle与registered后task.await两条真实路径分别覆盖；仅持久纯调度等待可让槽，其他工具/unknown仍禁止。Host确认父进程退出后运行槽才释放，子任务能推进且总数≤16；项目/设备claim不隐式释放。父恢复经同一队列重新准入，保留原attempt/toolCallId/目标与时限，不重委派，结果只配对一次 |
 | 等待转交、父退出确认、结果提交与配对边界崩溃/取消/到期/切模式 | 查原TaskWaitBinding/Journal/Host恢复；未确认退出不释放槽，已提交结果不重算、不重派发；取消与模式失效关闭后续模型准入并按原规则收尾，pending不冒充子任务完成，重复恢复不重置限额 |
 | reviewer类AgentDefinition被有写权限的父委派 | 写文件、提交与启动进程类工具PermissionDenied且文件hash不变；定义禁用后未派发委派失效，在途run按实际结果收尾 |
 | 导入Pi/Claude Code frontmatter定义与工程内候选 | 逐字段映射预览，未知字段保留并说明，导入零执行；model无对应来源标未绑定不可委派；工程内定义未显式启用时委派拒绝 |
 
-**验证/证据:** S10入口聚合任务/执行树/输入队列/模式策略/切换五类行为测试；保存DAG/tree/claim、队列原摘要与新prompt关联、modeRevision/原与新绑定、自动限额、draft回执、Review/Validation subject、恢复/取消轨迹与拒绝后零派发计数；真实链单列source-runtime/real-model/专业环境，UI保存system-pointer证据。
+**验证/证据:** S10入口聚合任务/执行树/输入队列/模式策略/切换/结构化提问六类行为测试；保存DAG/tree/claim、队列原摘要与新prompt关联、modeRevision/原与新绑定、Question/Answer revision与wait condition、自动限额、draft回执、Review/Validation subject、恢复/取消轨迹与拒绝后零派发计数；真实链单列source-runtime/real-model/专业环境，UI保存system-pointer证据。
 **AP/LEG:** AP16.01、AP16.02、AP16.03、AP16.04、AP16.05、AP16.06、AP19.04、AP02.02、AP02.03、AP02.05、AP02.06、AP02.07、AP02.08、AP09.06、AP12.07、AP12.08；工作树分支关联AP01.03、AP03.04。
 **停/受阻:** E写入/构建未交付时只验证只读/fixture分支，不能临时直写磁盘补齐演示。
 

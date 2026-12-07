@@ -228,3 +228,8 @@ Context7 `/earendil-works/pi`用于核对SDK资源覆盖/系统sections机制，
 建议研究顺序：E17先以固定工程样例核对EasyEDA Pro命令行的`doc format`与`format validate`；S07先核对cpackget的取包边界和docling在手册夹具上的表格提取；E23与E24在各自B阶段先核对cocotb、slang与OpenPLC Runtime v4的可调用边界，E23的D阶段再核对openFPGALoader；S08按其步骤1的候选矩阵评估本地embedding与向量索引。Agent侧各项只作设计对照，不改当前契约、会话协议或ExecutionPolicy。全部是原F/S/E包的候选输入，不新增任务包、AP编号、默认依赖或自动安装，不改变当前F06执行顺序；真正接入前补齐逐文件、依赖与资源许可、固定发行版、Windows及实际目标的正常、失败与取消证据。
 
 既有条目复核：PlatformIO Core（已登记提交`d8c21353ee2eccae6ecb5a3a95f8e75612e8887a`）的上游仓库2026-11-09仍有提交，本轮检索到社区公告Core 6.2.0于2026-09发布，未见停止维护的声明，原登记不变。OpenPLC在[FPGA/PLC专项](2026-12-05-fpga-plc-engineering.md)§1.3的候选表已按本节改为v4。
+
+
+## 2026-12-07 常用Agent工作流与README参考
+
+本轮新增公开产品文档对照，包括Kiro Specs/Hooks、Claude Code检查点/MCP、Cline检查点、Aider Git、OpenCode TUI和Codex worktree。逐项机制、访问来源与ChipDeck现有覆盖见[审查报告](../../research/agent-tools-gap-review-20261207.md)。README信息结构参考GitHub官方README说明及Codex/Aider/Cline官方项目首页，品牌资源与产品文案使用ChipDeck现有内容。此次只读资料并编辑文档，源码复用和运行效果均未在本轮验证。

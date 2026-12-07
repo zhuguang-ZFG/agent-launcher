@@ -3,3 +3,7 @@ Copyright 2026 Agent Launcher contributors
 
 Licensed under the Apache License, Version 2.0.
 See LICENSE for the complete license text.
+
+This repository includes Pi v1.7.0 source in vendor/pi/ under the MIT license.
+Copyright (c) 2026 Earendil Inc.
+See vendor/pi/LICENSE and the notices retained with third-party source and assets.

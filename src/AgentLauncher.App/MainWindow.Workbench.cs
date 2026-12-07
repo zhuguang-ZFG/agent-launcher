@@ -701,6 +701,10 @@ public partial class MainWindow
 
     private void FocusWorkbenchPane(WorkbenchPaneView pane)
     {
+        if (!WorkbenchResultsIsWide && workbenchResultsDrawer)
+        {
+            workbenchResultsDrawer = false;ArrangeWorkbenchResults();
+        }
         if (!WorkbenchNavigationIsWide && workbenchNavigationDrawer)
         {
             workbenchNavigationDrawer = false;

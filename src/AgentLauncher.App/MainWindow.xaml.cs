@@ -95,6 +95,9 @@ public partial class MainWindow : Window
 #if INTEGRATION_TESTS
         if(backgroundFixtureForChecks)return;
 #endif
+        workbenchNavigationReady = LoadWorkbenchNavigationLayoutAsync();
+        workbenchResultsReady = LoadWorkbenchResultsLayoutAsync();
+        await Task.WhenAll(workbenchNavigationReady, workbenchResultsReady);
         var configMissing=!File.Exists(configPath)&&File.Exists(configPath+".bak");
         try
         {

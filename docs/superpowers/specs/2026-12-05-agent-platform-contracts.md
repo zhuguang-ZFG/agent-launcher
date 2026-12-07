@@ -54,7 +54,7 @@ F04首次冻结说明：平台v1尚未发布；首版控制信封固定包含`ne
 | 服务 | 方法/输入 | 输出/关键规则 |
 |---|---|---|
 | WorkspaceService | openProject(path)、listTargets(projectId)、saveTarget(id, revision, config)、delegateTask/awaitTaskRuns/cancelTaskRun/taskRunStatus | 稳定ProjectId/TargetId、来源；revision冲突拒绝；任务执行树见第18节 |
-| SessionService | create(project,target,model,prompt)、prompt(CommandEnvelope<PromptSubmission>)、enqueueInput/withdrawInput、cancel/status/resume/fork | PromptRequest/Submission及分阶段输入能力见第16节；运行manifest、回执、事件；fork有新session身份，不复用活动attempt |
+| SessionService | create(project,target,model,prompt)、prompt(CommandEnvelope<PromptSubmission>)、enqueueInput/withdrawInput、proposeQuestion/answerQuestion/cancelQuestion、listSessions/searchSessionHistory、rename/archive/unarchive/fork、cancel/status/resume | PromptRequest/Submission及分阶段输入能力见第16节；问题有独立revision和同操作回执，历史写入受授权且不改Journal原文；fork有新session身份，不复用活动attempt |
 | ToolBroker | preview(tool,args)、approve(previewId,hash)、execute(approvalId,op)、status/cancel | 冻结参数/资源/许可、工具结果与产物；批准不能扩大范围 |
 | ModelRouter | listModels(source)、capabilities(model)、stream(frozenRequest)、cancel(op) | 结构化流/工具/usage/error；禁止提交后重放 |
 | ExtensionService | previewInstall、install、enable(scope)、disable、update、rollback、diagnose | manifest/权限/版本/进程；不执行导入的未知脚本 |
@@ -121,11 +121,12 @@ F06/F07/F12实现并验证实际PTY→屏幕快照→重连、双窗口writer移
 | Project | id/root/realPathIdentity/rootRevision/name/revision、worktree绑定、文件排除规则 | WorkspaceService；各worktree的root/source revision按工程生命周期专项协调 |
 | DocumentSnapshot | projectId/worktreeId/rootRevision/path/diskHash/bufferId/bufferRevision/bindingRevision/bindingState/dirty/contentHash/byteFormat | DocumentService；bindingState为bound/deleted，bindingRevision跟随已持久路径变更，deleted的path仅最后位置；字节摘要/编码与文本摘要分开，缓冲区和绑定有唯一协调者 |
 | Target | id/schemaVersion=2/projectId/identityRef/boardIdentityRef?/toolchainRef/buildProfile/deviceBinding/revision | WorkspaceService；领域身份见下方统一HardwareTargetIdentity |
-| SessionIndex | id/projectId/targetId/piSessionFile/runtimeVersion/modelBinding/promptSnapshot/cursor{streamId,streamEpoch,sequence} | SessionService；不存密钥，禁止只存lastSequence失去代际 |
+| SessionIndex | id/projectId/targetId/piSessionFile/runtimeVersion/modelBinding/promptSnapshot/title/createdAt/updatedAt/archivedAt?/parentSessionId?/forkPoint?/revision/historyIndexRevision/cursor{streamId,streamEpoch,sequence} | SessionService；不存密钥；title/归档/分支来源由Journal事件投影，历史搜索索引是可重建投影，禁止只存lastSequence失去代际 |
 | Attempt | id/sessionId/frozenManifest/hostClaim/state/startedAt/finishedAt | Host执行权+Service投影，以Host回执为准 |
 | Task | id/acceptanceItems/dependencies/checkpoints/budget/state；依赖含requiredSubjectDigest | WorkspaceService；Agent只能提出变更，审查/验证subject见工程生命周期专项 |
-| TaskRunTree | treeId/rootTaskId/rootRunId/rootOperationId/revision、按第18节保存的父子节点/准入/权利与预算引用 | WorkspaceService；引用原Journal/Host claims，不建立第二执行账本 |
+| TaskRunTree | treeId/rootTaskId/rootRunId/rootOperationId/revision、按第18节保存的父子节点/准入/权利/预算引用及waitReason? | WorkspaceService；引用原Journal/Host claims，不建立第二执行账本 |
 | SessionInputEntry | entryId/enqueueOperationId/sessionId/admissionEpoch/acceptedSequence/mode/payloadRef/submittedContentDigest/state及消费操作引用 | SessionService；第16.5节的持久队列，同一服务准入排序 |
+| UserQuestion / UserAnswer | questionId/questionRevision/treeId/taskRunId/sessionId/sourceOperationId/suspendedToolCallId?/promptRef/inputSchema/options?/required/state; answerId/questionId/questionRevision/answerOperationId/actorSid/answerPayloadRef/payloadDigest | SessionService；WorkspaceService只投影TaskRun等待态，问题/答复是原Journal/Event的不可变记录，不另建待办账本 |
 | Approval | id/op/intentDigest/resources/permissionSnapshot/expiresAt/actor/state | ToolBroker；intentDigest不含Approval自身ID，撤权另查当前epoch |
 | ArtifactManifest | id/type/path/hash/size/sourceRevision/toolVersions/targetId/op | ArtifactStore，内容不可变 |
 | CredentialRef | id/provider/principalIdentity/bindingRevision/scope/storeKind | 凭据服务；secretVersion单独维护，Renderer仅看状态和脱敏名称 |
@@ -143,9 +144,12 @@ F06/F07/F12实现并验证实际PTY→屏幕快照→重连、双窗口writer移
 ```typescript
 type HardwareDomain = "mcu" | "fpga" | "cpld" | "plc" | "custom";
 type HardwareCatalogDomain = HardwareDomain | "board";
+type CatalogSourceScope = { kind: "public" }
+  | { kind: "root-local"; rootId: string; principalIdentity: string };
 interface CatalogSourceRef {
   id: string; revision: number; digest: string;
   sourceId: string; sourceVersion: string; sourceDigest: string;
+  scope: CatalogSourceScope;
   location: { kind: "public-uri"; uri: string }
     | { kind: "content"; contentRef: ContentRef };
   editionOrRevision?: string;
@@ -228,7 +232,7 @@ interface HardwareCatalogEntry {
 }
 ```
 
-`entriesManifestRef`指向ArtifactStore中的不可变有界分段目录，完整列出entry ID/摘要、源记录定位及覆盖结果；每个`catalogEntryRef`及`candidateEntryRefs`均须属于所引用快照的manifest。快照`domain`为单一领域时，其manifest只可含该领域entry；为`mixed`时逐entry保留领域，不得把混合快照误当成某一领域的完整覆盖。entry不反向引用包含它的snapshot，HardwareTargetIdentity不引用board，HardwareBoardIdentity只引用其元件HardwareTargetIdentity，Target同时引用芯片身份与可选板卡身份，保证来源→entry→snapshot、芯片身份→board→Target与SystemGraph的摘要依赖无环。`HardwareBoardIdentity.catalogEntryRef`与候选引用仅用于`domain=board`目录项。目录entry的`fieldSources`必须引用同快照中的一个或多个不可变`CatalogSourceRef`；目标身份和板卡身份的`fieldSources`可引用此类目录来源，或其`sourceRefs`中列出的独立核验Artifact。`CatalogSourceRef`自身以id/revision/digest被引用，`location=content`只接受经授权选定的ContentRef。目录entry与解析身份共用`HardwareCatalogEntryFields`表示silicon、MCU、FPGA/CPLD、PLC及board字段。entry的`domain=mcu/fpga/cpld/plc/board`必须分别含唯一对应的mcu/fpga/plc/board payload组，其中`fpga.programmableLogicKind`还须与`domain=fpga|cpld`一致；`silicon`是与领域无关的共有字段，不能替代领域payload。芯片目标的`domain=mcu/fpga/cpld/plc`必须分别含唯一对应的mcu/fpga/plc payload，FPGA/CPLD `programmableLogicKind`须与domain一致；Target身份不能使用`domain=board`。`domain=custom`允许仅保留原始标识与未知字段，不得伪填已知领域payload。Board entry只用board payload表达板卡目录属性，其组件由独立HardwareBoardIdentity引用；不能把板上器件字段复用为板卡身份。缺字段可列入`unknownFields`，Schema拒绝跨领域、多领域或不匹配payload。每个entry至少有一个同快照来源，所有已填字段、别名及板卡字段都须在`fieldSources`/对应来源中可追溯。必要身份投影公开`chipModel=canonicalModel`、`orderCode=canonicalOrderCode`、`packageId=silicon.package`、`siliconRevision=silicon.revision`及独立board revision；旧字段缺失保留unknown。目录entry的型号字段与目标投影相符，解析/设备核对取得的新属性须保留各自来源，不能借目录记录的存在覆盖原始读值。
+`entriesManifestRef`指向ArtifactStore中的不可变有界分段目录，完整列出entry ID/摘要、源记录定位及覆盖结果；每个`catalogEntryRef`及`candidateEntryRefs`均须属于所引用快照的manifest。快照`domain`为单一领域时，其manifest只可含该领域entry；为`mixed`时逐entry保留领域，不得把混合快照误当成某一领域的完整覆盖。entry不反向引用包含它的snapshot，HardwareTargetIdentity不引用board，HardwareBoardIdentity只引用其元件HardwareTargetIdentity，Target同时引用芯片身份与可选板卡身份，保证来源→entry→snapshot、芯片身份→board→Target与SystemGraph的摘要依赖无环。`HardwareBoardIdentity.catalogEntryRef`与候选引用仅用于`domain=board`目录项。目录entry的`fieldSources`必须引用同快照中的一个或多个不可变`CatalogSourceRef`；目标身份和板卡身份的`fieldSources`可引用此类目录来源，或其`sourceRefs`中列出的独立核验Artifact。每个声明事实字段、别名及板卡字段均须有匹配`fieldSources`，其`sourceRef`必须属于身份的`sourceRefs`；精确身份还须保留非空原始型号/订货码及其来源。`CatalogSourceRef.scope=public`表示可跨根复用的来源；`root-local`必须绑定`rootId`与`principalIdentity`。`origin=user-local`必须包含本地来源并匹配`localOwner`；`origin=mixed`只要含任何本地来源也必须匹配`localOwner`。`CatalogSourceRef`自身以id/revision/digest被引用，`location=content`只接受经授权选定的ContentRef。目录entry与解析身份共用`HardwareCatalogEntryFields`表示silicon、MCU、FPGA/CPLD、PLC及board字段。entry的`domain=mcu/fpga/cpld/plc/board`必须分别含唯一对应的mcu/fpga/plc/board payload组，其中`fpga.programmableLogicKind`还须与`domain=fpga|cpld`一致；`silicon`是与领域无关的共有字段，不能替代领域payload。芯片目标的`domain=mcu/fpga/cpld/plc`必须分别含唯一对应的mcu/fpga/plc payload，FPGA/CPLD `programmableLogicKind`须与domain一致；Target身份不能使用`domain=board`。`domain=custom`允许仅保留原始标识与未知字段，不得伪填已知领域payload。Board entry只用board payload表达板卡目录属性，其组件由独立HardwareBoardIdentity引用；不能把板上器件字段复用为板卡身份。缺字段可列入`unknownFields`，Schema拒绝跨领域、多领域或不匹配payload。每个entry至少有一个同快照来源，所有已填字段、别名及板卡字段都须在`fieldSources`/对应来源中可追溯。必要身份投影公开`chipModel=canonicalModel`、`orderCode=canonicalOrderCode`、`packageId=silicon.package`、`siliconRevision=silicon.revision`及独立board revision；旧字段缺失保留unknown。目录entry的型号字段与目标投影相符，解析/设备核对取得的新属性须保留各自来源，不能借目录记录的存在覆盖原始读值。
 
 目录快照是可追溯的来源数据版本，不以“已收录所有型号”作无边界承诺。`coverage`必须点明所覆盖的厂商、产品线、发布日期/版次、来源文件和明确排除/未解析范围；验收完整性是该冻结范围内记录数、冲突数、未知数均可复算且没有静默丢弃，不是对全球SKU穷举。原始拼写、完整订货码及后缀、来源页/行或产品记录ID一并保留；别名只增加映射，不改写原值。目录源更新生成新快照，旧工程、证据和知识引用继续指向旧摘要。来源不可核验、同名冲突或字段不足时状态为ambiguous/unresolved，并列出缺字段，不通过字符串相似度自动选取。所有新Target身份与板卡身份均绑定不可变目录快照，包括用户本地导入和没有命中的unresolved查询；目标身份快照域必须为对应领域或`mixed`，板卡身份快照域必须为`board`或`mixed`。`identityState=exact`表示原始型号/订货码在指定快照及其来源范围内唯一匹配，不表示step/package/firmware等所有属性均已知；此时须有唯一`catalogEntryRef`且`candidateEntryRefs`为空。`ambiguous`不设置`catalogEntryRef`且须列出至少两个候选entry，`unresolved`须说明已查验的来源范围且无候选，`custom-unverified`保留用户确认和缺项、不自动宣称厂商事实，并引用`origin=user-local`快照及其唯一entry。凡操作合同声明为required的身份字段必须有来源支持，否则该操作保持unverified或blocked。运行时Schema还必须拒绝domain与MCU/FPGA/CPLD/PLC payload不匹配、以及同一身份携带多个领域payload的对象。
 
@@ -382,9 +386,9 @@ F04统一快照边界：首次prepare之前`contextSnapshotRef`可缺省；一�
 服务提供 `snapshotAndCursor(resource)`：原子返回状态及 `{streamId,streamEpoch,sequence}` 水位。客户端从该水位之后回放，再转实时流；不能先查状态再无游标订阅。设备/插件/索引等非会话资源也有明确stream；服务重启保持已持久stream，丢失历史或更换序列域必须更换epoch。
 
 
-日志回放可分页，游标已过保留期返回`CursorExpired`并重新取快照；epoch不符返回`StreamReset`，序号缺口返回`EventGap`。SessionSnapshot必须有revision、currentOperations、pendingApprovals、terminalReceipts、cursor及上述输入投影字段；contextSnapshotRef首次prepare前可缺，此后保留真实封存引用。待批准摘要绑定approvalId/operationId/intentDigest/到期与当前状态，不能仅凭phase=awaiting-approval重画无对象按钮。currentOperations包含仍在取消/核对的操作身份及回执，大结果沿同水位分页/Artifact引用，不突破1MiB帧；快照/历史读取仍检查当前访问权限。
+日志回放可分页，游标已过保留期返回`CursorExpired`并重新取快照；epoch不符返回`StreamReset`，序号缺口返回`EventGap`。SessionSnapshot必须有revision、currentOperations、pendingApprovals、pendingQuestions、terminalReceipts、cursor及上述输入投影字段；contextSnapshotRef首次prepare前可缺，此后保留真实封存引用。待批准摘要绑定approvalId/operationId/intentDigest/到期与当前状态，待回答问题绑定questionId/questionRevision/taskRunId/sourceOperationId/state。不能仅凭phase重画无对象卡片。currentOperations包含仍在取消/核对的操作身份及回执，大结果沿同水位分页/Artifact引用，不突破1MiB帧；快照/历史读取仍检查当前访问权限。
 
-SessionEvent 按 kind 校验 typed payload。操作相关 accepted、text、tool-candidate、model-terminal、model-usage、tool-start、tool-update、tool-result、settled、error 均带 operationId。模型和工具事件的归属沿 §10.1.1，实际工具另有 toolCallId，批准和回执事件带可恢复摘要。纯会话 state 事件可无单操作绑定。无实际会话的领域事件走其领域流。settled 必须携带已持久 OperationReceipt 并只结算匹配操作。Session.phase 由权威 state 事件更新。待核对的 interrupted 保留于 currentOperations。客户端断开时通过快照和 cursor 恢复，回放只读。慢客户端在有界队列断开并返回恢复游标，控制、批准和终态事件须可恢复。
+SessionEvent按kind校验typed payload。操作相关accepted、text、tool-candidate、model-terminal、model-usage、tool-start、tool-update、tool-result、settled、error均带operationId。模型和工具事件的归属沿§10.1.1，实际工具另有toolCallId，批准和回执事件带可恢复摘要。会话索引更新、问题提出/答复/作废和归档变化使用同一SessionService事件流，可没有新的模型操作但必须有稳定eventId及会话revision。settled必须携带已持久OperationReceipt并只结算匹配操作。Session.phase由权威state事件更新。待核对的interrupted保留于currentOperations。客户端断开时通过快照和cursor恢复，回放只读。慢客户端在有界队列断开并返回恢复游标，控制、批准、问题和终态事件须可恢复。
 
 ### 10.3 预算预留与未结用量
 
@@ -619,13 +623,45 @@ UI每次提交保存`{sessionId,draftId,draftRevision,submittedContentDigest,ope
 
 SessionSnapshot按同水位分页补充inputCapabilities、输入接收开关/admissionEpoch、待消费/待核对条目摘要及promptOperationId；恢复不能靠一条phase猜队列内容。P1验证两个不同ID并发发送只有一轮、新稿不被迟到accepted清除；S10验证queue/steer边界、撤回与消费竞争、cancel与新输入竞争、重启不派发、旧attempt不消费steer。细化AP02.02、AP02.03、AP02.06、AP12.07、AP12.08；附件/撤权仍归AP02.08、AP09.06。
 
+
+### 16.6 结构化用户问题与答复
+
+Agent需要用户补充输入时，必须经原SessionService提出UserQuestion，不能从普通assistant正文推测问题状态，也不能将问题按钮等同于工具批准。问题绑定tree/run/session及产生它的原operation；由Agent工具发起时还绑定准确suspendedToolCallId。字段为questionId/questionRevision/treeId/taskRunId/sessionId/sourceOperationId/suspendedToolCallId?/promptRef/inputSchema/options?/required/state/createdAt。inputSchema限平台版本化的text(maxLength)、single-choice(options)、multi-choice(options,maxSelections)或record(definitionRef)四类；record只引用平台随包注册且有版本/digest的字段Schema，不接受远端schema或可执行验证代码。options有稳定ID、显示文本及可选说明。带suspendedToolCallId的问题必须required=true；optional问题是非阻塞建议，不伪装已挂起runtime。state为open/answered/cancelled/superseded。
+
+required问题只暂停对应TaskRun在问题边界之后的新模型/工具派发，TaskRun状态投影为waiting-user；同一执行树的兄弟任务和其他工程不受阻。optional问题不阻止当前TaskRun正常收尾，不能仅靠通知未读状态维持运行。其回答在Session仍可写时作为独立SessionInputEntry/新PromptSubmission于下一允许边界进入原Session，不修改已经冻结或dispatch的请求；来源TaskRun已结束时允许提交Answer并保留为注记，但不重开run或自动派发模型。已取消/superseded的问题一律拒答。Agent/Task需要实际答案时不得把默认值或模型推测写成用户答复。父任务展示子run问题时必须保留原taskRunId和授权接收者；答案发送到另一个问题或代答者不匹配时拒绝。
+
+answerQuestion冻结questionId/expectedQuestionRevision/answerPayloadRef，payload依Schema验证且保存在原受访问控制ArtifactStore；answer记录绑定answerId/questionId/questionRevision/answerOperationId/actorSid/payloadDigest。answerQuestion只允许当前authorized user回答仍open且revision精确匹配的问题，原子提交Answer及状态answered。同一answerOperationId重试返回原回执；重复回答、问题已取消/替换、必答问题的来源TaskRun已终态、权限撤销或版本变化返回稳定QuestionRevisionStale、QuestionClosed、QuestionUnauthorized或QuestionPayloadInvalid错误，不更改旧答复。修改旧答案须先由新TaskRun提出新question revision，不能覆盖已答记录。
+
+有suspendedToolCallId的问题，submit后生成绑定原attempt与toolCallId的唯一typed tool-result并进入原Agent adapter的等待恢复边界；原PromptOperationReceipt保持其既有合法state，不添加awaiting-user终态，TaskRun的waitReason单独显示暂停；不能重做之前成功的工具。没有工具调用来源的required问题只在原TaskRun内以新PromptOperation继续，引用question/answer身份和原Context血缘。派发前重新核对会话/树准入、父级撤权、数据来源撤权、预算及原执行权限；问答本身不能批准写入、外发、设备或安装动作。取消、TaskRun终态和问题答复在同一协调域排序；cancel先提交则迟到答复拒绝，answer先提交则按原操作的stop/settle规则结束，不隐式撤销已答问题产生的副作用。
+
+SessionSnapshot.pendingQuestions与同一stream/epoch/sequence分页，question-opened/answered/cancelled/superseded事件携稳定ID、revision、TaskRun及来源操作，Answer正文使用访问控制的payloadRef，不广播给无权的子任务或其他数据根。恢复先取快照并查询原answerOperationId；已回答的tool-call只补发未完成的adapter唤醒，不再生成第二个answer/tool-result或重复旧请求。权限/来源变化使问题内容不可读时仍展示脱敏待处理状态并阻止继续。
+
+F04提供严格schema/事件夹具，F07承载持久化、快照、查询与同操作恢复，S10接TaskRun的独立waitReason=waiting-user投影和原runtime恢复，F12提供结构化提问卡片和多窗口接续。AP16.02/AP16.03/AP02.06/AP12.07覆盖同一问题；验证双子Agent同问、错题答复、双窗口抢答、撤权/取消竞争、重启后迟到答案、无工具来源问答以及模型不能伪造答案/批准。fixture通过不代表Pi的真实ask-user能力已接入。
+
+### 16.7 会话历史、重命名、归档与分支
+
+SessionHistoryQuery包含可选projectId/targetId/text、includeArchived、cursor与有界limit。SessionHistoryPage返回SessionIndex摘要、可选nextCursor和historyIndexRevision。SessionForkPoint绑定sourceSessionId/sourceRevision、boundary(session-start或after-prompt)、throughSequence、includedManifestDigest及可选lastSettledPromptOperationId（session-start时缺省）。SessionForkRequest绑定sourceSessionId/expectedSourceRevision/forkPoint及可选editedUserMessageId/editedUserPayloadRef/title；编辑消息时两项必须成对提供，引用仍存在于原会话的user entry。预览固定分支会保留的消息前缀和从分叉点移除的后缀。
+
+SessionService提供listSessions与searchSessionHistory分页读取、renameSession及setSessionArchived的revision CAS操作、previewSessionFork和applySessionFork。apply沿既有CommandPreview与OperationJournal，不接受客户端自报索引revision替代权威核对。cursor绑定过滤器、historyIndexRevision与sort水位，有界且有期限。搜索受当前principal/project/target授权，默认范围为本地已持久session内容；索引更新落后时返回索引revision及stale状态，不保证搜索命中包含最新事件。打开结果前按当前会话权限/source revocation再次核对，搜索缓存不产生读取授权。重建索引从session event/journal恢复，不能重写session历史或改event sequence。
+
+
+SessionIndex为同一SessionService事件/Journal的可重建投影，不创建另一会话库。title/createdAt/updatedAt/archivedAt/parentSessionId/forkPoint/revision与原session id和project/target绑定；索引损坏从原Journal恢复，不能因展示索引缺行而删除对话。重命名、归档、取消归档均用expectedRevision及OperationId提交事件；归档只影响默认列表筛选，不删除消息、工具回执、Artifact、记忆引用或未结恢复记录。存在活动/unknown TaskRun时可归档浏览入口，但列表仍在“运行中/需我处理”中提供可达恢复入口，不得隐藏运行或取消能力。
+
+listSessions按当前用户/工程/target权限过滤，使用稳定sort (updatedAt desc, sessionId)和不透明分页cursor；每页结果返回index revision及摘要，不在摘要夹带未授权消息。searchSessionHistory默认仅本机已存会话标题与正文索引，不启动模型、embedding、网络或MCP，不读取排除文件；过滤器绑定当前project/target、归档状态和index generation，cursor过期返回CursorExpired。每个命中在打开时重新核对会话权限、ScopeRevocation与来源血缘；失权来源正文显示受限占位且不返回snippet，撤权内容不能用于新分支的ContextSnapshot。索引是可重建搜索投影，用户可关闭正文索引而保留标题/metadata搜索。
+
+forkSession创建全新sessionId、rootPromptOperationId及独立ModelBinding/运行manifest，保存parentSessionId/forkPoint指向不可变来源历史。不接受活动工具调用/结果配对之间、未知副作用中间或未完成prompt中的任意游标。forkPoint为session-start或最后一个已settled、工具调用/结果完整配对的prompt边界；lastSettledPromptOperationId、throughSequence、来源message manifest须相互匹配。工具失败/取消可作为已配对结果保留，interrupted/unknown或未配对调用不得分支。冻结来源operation/message摘要和实际纳入的消息序列。新分支只复制/引用历史内容用于上下文，不重放任何工具、浏览器/HTTP请求、构建、烧录或设备命令，不复制Approval、TaskRun claim、未决队列、运行槽位或已消费批准；未结operation必须先在原会话核对，分支不继承其执行权。来源Artifact与Memory引用重新验证当前访问权限/撤权，无法读取的内容不得静默带入模型上下文。
+
+编辑历史用户消息采用fork而非改写原Session。用户可选择历史user message并创建其前一完整settled边界的分支，将编辑内容作为新的user submission；原消息及其后代保持原摘要和回执可查。编辑历史assistant/tool消息不把它重写成用户输入，也不允许修补旧tool-result；需要另起分支时从最近可选的完整prompt边界开始，并在预览中显示会保留/舍弃的消息摘要。fork apply以新OperationId提交，source session无字节变化，branch的首次PromptSubmission为新的请求并重新过当前权限、模型与Egress检查。两个窗口同时重命名/归档/fork时按revision CAS拒绝过期写，不覆盖新状态。
+
+F07交付SessionIndex投影修复、分页查询、原Journal历史读取与同op事件恢复；F09提供可选完整消息边界及Pi历史映射；F12实现工程/目标下的历史列表、搜索、rename/archive、时间线fork点和编辑旧用户消息分支预览。AP16.02、AP02.06、AP12.06/AP12.07验证跨项目过滤、游标过期、索引重建、引用撤权、旧tool-call不重放、编辑产生新分支、未知operation禁止分支及旧会话字节不变。CLI使用相同SessionService接口；此契约不提供云同步、远程共享、PR或通用删除会话功能。
+
 ## 17. 数据和工程生命周期专项
 
 [数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)约束唯一后台所有者、跨服务一致备份、恢复代际、凭据可移植性、空间预算和证据保留；[工程生命周期](2026-12-05-agent-platform-project-lifecycle.md)约束干净系统首启、多文件ChangeSet、编码字节保真和工程重新关联。它们补充第3/5/11节，不创建第二套Job/批准/操作账本。接口/schema、错误和验收在P0同步固定；数据与工程方案未经实际恢复测试不能标可用。
 
 ## 18. 产品内父子Agent执行树
 
-任务依赖DAG说明哪些结果是前置条件，父子执行树说明谁拥有正在运行的工作，两者不能互相代替。`TaskRunTree`由WorkspaceService持久维护treeId、rootTaskId、rootRunId、rootOperationId、revision；每个节点固定taskId/runId、parentRunId（根为空）、spawnOperationId、sessionId/attemptId/runtimeClaimId引用、子runId集合、关联操作/检查点、permissionScopeRefs与budgetScopeRefs，以及admissionState（open/closed）和cancelEpoch。runId区分同任务的不同执行，后代必须唯一归属一个父run；跨任务依赖只引用证据，不隐式把另一执行树纳入取消范围。记录沿原Task存储/OperationJournal持久化，运行与资源事实仍由HostAuthority及既有回执决定，不新建任务执行账本。
+任务依赖DAG说明哪些结果是前置条件，父子执行树说明谁拥有正在运行的工作，两者不能互相代替。`TaskRunTree`由WorkspaceService持久维护treeId、rootTaskId、rootRunId、rootOperationId、revision；每个节点固定taskId/runId、parentRunId（根为空）、spawnOperationId、sessionId/attemptId/runtimeClaimId引用、子runId集合、关联操作/检查点、permissionScopeRefs与budgetScopeRefs，以及admissionState（open/closed）、cancelEpoch和可选waitReason（仅投影当前持久等待身份，不覆盖运行回执state）。required UserQuestion打开时写入{kind:user-question,questionId,questionRevision,sourceOperationId}，答复/取消在原TaskRun协调域清除此投影。取消TaskRun须在同一关闭准入事务中将其开放问题标为cancelled；不可回答或迟到提交不能复活被取消的run。runId区分同任务的不同执行，后代必须唯一归属一个父run；跨任务依赖只引用证据，不隐式把另一执行树纳入取消范围。记录沿原Task存储/OperationJournal持久化，运行与资源事实仍由HostAuthority及既有回执决定，不新建任务执行账本。
 
 `delegateTask(CommandEnvelope<DelegationRequest>)`冻结父tree/run、任务目标、角色、ContextSnapshot、project/worktree/target、允许工具与预算范围。服务在同一任务协调域检查所有祖先准入仍开、当前授权与依赖subject有效，并持久登记子节点及spawnOperation关联，然后才可取得Host claim并启动runtime。新子任务权限取父授权上限、角色限制和当前权限交集；每次dispatch仍查当前撤权，角色/提示词/子模型不能提升权限。子请求沿F08同一预算ledger核对项目/账号/会话及root任务适用上限，同一预留计入各上限但不重复扣费；创建新session不能重置父任务预算。槽位仍共用16上限；无槽时委派明确ResourceBusy/等待原因，不能让占满槽位的父runtime无限等待未获槽子runtime，只有确认暂停退出的runtime才可让出槽位。
 
@@ -777,6 +813,8 @@ ExtensionService的previewInstall/update/rollback复用原DependencyPlan、Opera
 回退包与回退数据分开预览。存在经过验证的逆向迁移才可原地回退；否则恢复兼容备份至隔离根，保留升级后新增数据供明确导出/处理，不能静默丢弃。任一阶段崩溃从原Journal查询已提交状态，CAS冲突重新预览，不能重复跑可能有副作用的migration；unknown仍沿公共恢复语义。
 
 ### 23.4 支持窗口、开发文档与验收
+
+历史schema兼容证据须包含冻结时的完整闭包原字节、摘要及可追溯来源。只有旧摘要而缺原件时，记录缺失文件、预期摘要、已核查来源与受影响合同，将该历史兼容子场景保持受阻；不得从当前类型/样例重建后声称是原件，也不得改旧门禁输入摘要以取得通过。找回原件后先核摘要，再运行双端旧新schema与协商反例。确需另发合同，按§23.2发布新的精确版本并登记不支持的旧组合；新版本通过不补证历史原字节保持性。涉及未决操作时仍按§23.2保留可验证的status/cancel路径，无法兼容则阻止相关升级激活。仅受影响的兼容声明与依赖该声明的激活受阻，其他独立验证可继续。
 
 每个发布版附机器可读`api-compatibility.json`和同版开发文档，列UI/CLI/service/Host/Pi/扩展合同、支持OS、配置schema读写范围、迁移路径、deprecated版本/替代入口及停止支持版本。默认覆盖当前与前一个已发布稳定产品版本的明确组合；未有前版不虚构兼容测试，破坏性变化须在激活前明确阻断不支持组合。正常弃用至少经过一个稳定版的提醒和迁移窗口；已撤销/有明确安全问题的扩展可立即禁用，但保留诊断、数据和必要停止恢复通道。没有承诺无限历史版本兼容。
 

@@ -16,6 +16,9 @@ internal static class Program
             Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             if(args is ["mcp"])return WorkbenchAgentBridge.RunMcpStdioServer();
             if(args.Length>=1&&args[0]=="tool")return WorkbenchAgentBridge.RunCliToolCommand(args);
+            if(args is ["monitor-bridged"] or ["host-monitor"])return LegacyAdmissionBridge.RunMonitor();
+            if(args.Length>0&&args[0] is "monitor" or "run" or "pane" or "embedded-pane" or "terminal-host" or "pool-host" or "pool-items" or "job-custody" or "root-anchor")
+                LegacyAdmissionBridge.RefuseOrdinaryExecution();
             if(args is ["terminal-host",_,"reattach"] or ["pane",_,"reattach"])throw new IOException(ExecutionSupport.LocalOnlyMessage);
             if(args is ["terminal-host",var hostId,var mode] && Guid.TryParse(hostId,out var hosted) && mode is "start" or "reattach")
                 return new EmbeddedTerminalHost().Run(hosted,mode=="reattach");
@@ -31,13 +34,21 @@ internal static class Program
         }
         catch(Exception e)when(e is not OutOfMemoryException)
         {
-            if(args is ["monitor"])
+            if(args is ["monitor"]&&!LegacyAdmissionBridge.OrdinaryRefused)
                 try{Store.Save(Store.FilePath("monitor-error.json"),new{At=DateTimeOffset.UtcNow,Type=e.GetType().FullName,e.HResult,Error=e.ToString()});}catch(Exception writeError)when(writeError is not OutOfMemoryException){}
-            if((args.Length==2&&args[0] is "pane" or "run"||args is ["pane",_,"reattach"])&&Guid.TryParse(args[1],out var failedAttempt))
+            if(!LegacyAdmissionBridge.OrdinaryRefused&&(args.Length==2&&args[0] is "pane" or "run"||args is ["pane",_,"reattach"])&&Guid.TryParse(args[1],out var failedAttempt))
                 try{Store.Save(Store.FilePath(Path.Combine("attempts",failedAttempt.ToString("N"),"runner-error.json")),new{At=DateTimeOffset.UtcNow,Pid=Environment.ProcessId,Type=e.GetType().FullName,e.HResult,Error=e.ToString()});}catch(Exception writeError)when(writeError is not OutOfMemoryException){}
-            Console.Error.WriteLine("启动器: "+e.Message);HoldPane(args is ["pane",_] or ["pane",_,"reattach"],1,false);return 1;
+            Console.Error.WriteLine("启动器: "+e.Message);HoldPane(!LegacyAdmissionBridge.OrdinaryRefused&&args is ["pane",_] or ["pane",_,"reattach"],1,false);return 1;
         }
     }
+#if INTEGRATION_TESTS
+    internal static void WaitAtFixtureBarrier(string? barrier)
+    {
+        if(string.IsNullOrEmpty(barrier))return;
+        File.WriteAllText(barrier+".ready","ready");var wait=Stopwatch.StartNew();
+        while(!File.Exists(barrier+".release")&&wait.Elapsed<TimeSpan.FromSeconds(15))Thread.Sleep(20);
+    }
+#endif
     private static void HoldPane(bool interactive,int exit,bool limited)
     {
 #if !INTEGRATION_TESTS
@@ -146,6 +157,7 @@ internal static class Program
     }
     private static int RunPane(Guid id,bool interactive,bool holdOnExit=true)
     {
+        LegacyAdmissionBridge.RefuseOrdinaryExecution();
         using var mutex=new Mutex(false,Store.AttemptLock(id));bool owned;
         try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}
         if(!owned)throw new IOException("该启动请求正在处理。");
@@ -279,25 +291,26 @@ internal static class Program
             {
                 if(root is null||job is null)throw new InvalidOperationException("本地执行需要 root/job（逻辑错误）");
                 var launchEnvironment=guardEnvironment;if(plan.Kind=="git"){var gitEnvironment=GitLaunchEnvironment();if(guardEnvironment!=null)foreach(var pair in guardEnvironment)gitEnvironment[pair.Key]=pair.Value;launchEnvironment=gitEnvironment;}
+                LegacyAdmissionBridge.RefuseOrdinaryExecution();
                 child=pool==null?new ProtectedProcess(plan.Command,plan.Cwd,root,job,redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment):new ProtectedProcess(plan.Command,plan.Cwd,[root,pool,job],redirected:!interactive,createNoWindow:plan.Kind=="git",environment:launchEnvironment);
                 Write("CreatedSuspended",child.Process.Id,child.CreationTime,null,"已创建，尚未运行");
             }
             
 #if INTEGRATION_TESTS
-            if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_STOP_BARRIER") is {Length:>0} stopBarrier)
-            {
-                File.WriteAllText(stopBarrier+".ready","ready");var barrierWait=Stopwatch.StartNew();
-                while(!File.Exists(stopBarrier+".release")&&barrierWait.Elapsed<TimeSpan.FromSeconds(15))Thread.Sleep(20);
-            }
+            WaitAtFixtureBarrier(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_STOP_BARRIER"));
 #endif
             var resume=Ipc.SendAsync(new("resume",Guid.NewGuid(),Attempt:id,Epoch:grant.Epoch,Digest:entry.Digest)).GetAwaiter().GetResult();
             if(!resume.Ok)throw new IOException(resume.Message);
+#if INTEGRATION_TESTS
+            WaitAtFixtureBarrier(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_CUTOVER_RESUME_BARRIER"));
+#endif
             if(child is not null)Write("ResumeIntent",child.Process.Id,child.CreationTime,null,"准备恢复初始线程");else Write("ResumeIntent",0,0,null,"准备启动 SSH 远程会话");
             try
             {
 #if INTEGRATION_TESTS
                 if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAIL_AT")=="ResumeRejected")throw new System.ComponentModel.Win32Exception(6,"Controlled ResumeThread rejection");
 #endif
+                LegacyAdmissionBridge.RefuseOrdinaryExecution();
                 if(child is not null)child.Resume();else sshChild!.Start(keepStandardInput:interactive);
                 resumeIntent=true;  // Start 成功后才设置（任何异常都跳过 FailedBeforeStart）
             }
@@ -542,6 +555,13 @@ internal static class Program
 }
 internal sealed partial class Monitor : IDisposable
 {
+    private readonly LegacyAdmissionBridge? admissionBridge;
+    public Monitor():this(null) { }
+    internal Monitor(LegacyAdmissionBridge? admissionBridge)
+    {
+        this.admissionBridge=admissionBridge;
+        if(admissionBridge is not null)epoch=admissionBridge.Epoch;
+    }
     private readonly Sampler sampler=new();
     private readonly Dictionary<Guid,Job> jobs=[];
     private readonly Dictionary<Guid,Job> pools=[];
@@ -575,6 +595,8 @@ internal sealed partial class Monitor : IDisposable
     private string? blocked;
     private bool reconcileOffered;
     private bool retireRequested;
+    private bool dispatchFencePersisted;
+    private const string DispatchFencedReason="旧执行入口已暂停新增派发；已有任务仍可核对和停止。";
     private bool ledgerBroken;
     private string ledgerBrokenDetail="控制账本损坏或版本不支持，已停止启动与回收。请人工核对 control.json，必要时用 .bak 备份恢复。";
     private readonly PressureTracker pressureTracker=new();
@@ -588,21 +610,26 @@ internal sealed partial class Monitor : IDisposable
     private const ulong TrimReportFloor=32UL*1024*1024;
     public int Run()
     {
+        if(admissionBridge is null)LegacyAdmissionBridge.RefuseOrdinaryExecution();else admissionBridge.VerifyRoot();
         using var single=new Mutex(false,@"Local\"+Store.Pipe+"-monitor");bool own;
         try{own=single.WaitOne(0);}catch(AbandonedMutexException){own=true;}
         if(!own)return 0;
         try
         {
-            Directory.CreateDirectory(Store.Root);Store.Save(Store.FilePath("monitor-pid.json"),Environment.ProcessId);
+            if(admissionBridge is null)LegacyAdmissionBridge.RefuseOrdinaryExecution();else admissionBridge.VerifyRoot();
+            Directory.CreateDirectory(Store.Root);
             LoadLedger();
+            if(admissionBridge is not null)ValidateHostedStartup();
+            else if(!LegacyAdmissionBridge.AssumeUnawarePackage&&ledger.HostEnrollment is not null)throw new IOException("OwnerRecoveryRequired");
+            Store.Save(Store.FilePath("monitor-pid.json"),Environment.ProcessId);
             var boot=Store.BootId();
-            if(!ledgerBroken&&LedgerMigration.Rollover(ledger,boot))
+            if(admissionBridge?.Enrollment is null&&!ledgerBroken&&LedgerMigration.Rollover(ledger,boot))
             {
                 // Retention must never kill the monitor at startup: fail closed with a reason the user can act on instead.
                 try{Save();}catch(Exception e)when(e is InvalidDataException or IOException){ledgerBroken=true;ledgerBrokenDetail="控制账本无法安全写入，已停止启动与回收："+e.Message;blocked=ledgerBrokenDetail;}
             }
-            root=new Job(Store.RootJob,root:true,cpuRate:RootCpuRate());
-            if(root.CreatedNew)
+            root=admissionBridge is null?new Job(Store.RootJob,root:true,cpuRate:RootCpuRate()):new Job(Store.RootJob,openOnly:true);
+            if(root.CreatedNew&&admissionBridge is null)
             {
                 // Fix the root's ancestor chain from the monitor before a Terminal-owned Worker can be its first member.
                 // Otherwise an empty root first used by Terminal can inherit a different outer Job and reject later pool helpers.
@@ -610,8 +637,16 @@ internal sealed partial class Monitor : IDisposable
                 anchor.Resume();
                 if(!anchor.Process.WaitForExit(5000)||anchor.Process.ExitCode!=0)throw new IOException("资源保护根初始化未完成，已停止启动；请核对监控器记录。");
             }
-            RefreshRootCpu();
-            SampleResources();Thread.Sleep(250);Refresh(forceSample:true);
+            if(admissionBridge is null)
+            {
+                RefreshRootCpu();
+                SampleResources();Thread.Sleep(250);Refresh(forceSample:true);
+            }
+            else
+            {
+                if(!root.Members().Contains(Environment.ProcessId))throw new IOException("OwnerIdentityMismatch");
+                admissionBridge.Acknowledge();
+            }
             while(true)
             {
                 NamedPipeServerStream pipe;
@@ -642,22 +677,49 @@ internal sealed partial class Monitor : IDisposable
                         // Observe that outcome before reading; otherwise PipeStream can throw "not connected" and exit the monitor.
                         accept.GetAwaiter().GetResult();
                         if(!pipe.IsConnected)continue;
-                        var request=Ipc.ReadAsync<Request>(pipe,readDeadline.Token).GetAwaiter().GetResult();Refresh(forceSample:!ledger.Entries.Any(e=>!Store.IsTerminal(e)));
+                        var request=Ipc.ReadAsync<Request>(pipe,readDeadline.Token).GetAwaiter().GetResult();
+                        var observingDrain=request.Operation is "observe-dispatch-drain" or "offer-drained-for-cutover" or "retire-drained-for-cutover"||admissionBridge is not null&&request.Operation=="bridge-query";
+                        var verifiedControl=observingDrain||request.Operation=="fence-dispatch-for-cutover"||admissionBridge is not null;
+#if INTEGRATION_TESTS
+                        if(observingDrain)
+                        {
+                            var barrier=Store.FilePath($"observe-{request.RequestId:N}");
+                            if(File.Exists(barrier+".arm"))Program.WaitAtFixtureBarrier(barrier);
+                        }
+#endif
+                        // Observation must not consume stop intent or settle work while producing evidence.
+                        if(!observingDrain)Refresh(forceSample:!ledger.Entries.Any(e=>!Store.IsTerminal(e)));
                         Response response;
-                        try{response=Handle(request);}
+                        try{response=request.Operation=="retire-drained-for-cutover"
+                            ?RetireDrainedForCutover(request,LegacyAdmissionIdentity.PipePeer(pipe,true)):Handle(request);}
                         catch(Exception e)when(e is not OutOfMemoryException)
                         {
-                            if(e is System.ComponentModel.Win32Exception)
+                            if(!observingDrain&&e is System.ComponentModel.Win32Exception)
                                 try{Store.Save(Store.FilePath("monitor-native-error.json"),new{At=DateTimeOffset.UtcNow,request.Operation,request.Attempt,Type=e.GetType().FullName,e.HResult,Error=e.ToString()});}catch(Exception writeError)when(writeError is not OutOfMemoryException){}
-                            response=new(false,e.Message);
+                            response=new(false,e.Message,Epoch:verifiedControl?epoch:null);
                         }
+#if INTEGRATION_TESTS
+                        if(admissionBridge is not null&&request.Operation=="reserve"&&response.Ok)
+                        {
+                            var barrier=Store.FilePath($"bridge-reply-{request.RequestId:N}");
+                            if(File.Exists(barrier+".arm"))Program.WaitAtFixtureBarrier(barrier);
+                        }
+                        if(request.Operation=="fence-dispatch-for-cutover"&&response.Ok)
+                        {
+                            var barrier=Store.FilePath($"fence-reply-{request.RequestId:N}");
+                            if(File.Exists(barrier+".arm"))Program.WaitAtFixtureBarrier(barrier);
+                        }
+#endif
                         // Completed authority work must not spend the time reserved for transmitting its outcome.
                         using var replyDeadline=new CancellationTokenSource(3000);
                         Ipc.WriteResponseAsync(pipe,response,replyDeadline.Token).GetAwaiter().GetResult();
+                        if(verifiedControl)
+                            _ = pipe.ReadAsync(new byte[1],replyDeadline.Token).AsTask().GetAwaiter().GetResult();
                         if(retireRequested){try{pipe.WaitForPipeDrain();}catch(IOException){}return 0;}
                     }
                     catch(InvalidOperationException)when(!pipe.IsConnected){/* A peer may disappear between accept and the first read. */}
                     catch(Exception e)when(e is IOException or OperationCanceledException or JsonException){/* Peer failure never grants additional authorization. */}
+                    if(retireRequested)return 0; // A lost acknowledgement cannot reopen an enrolled old Monitor.
                 }
             }
         }
@@ -676,6 +738,7 @@ internal sealed partial class Monitor : IDisposable
             ClaimArchive.RequireLedger(stored is not null);
             ledger=LedgerMigration.Accept(stored??new());
             ClaimArchive.Validate(ledger);
+            dispatchFencePersisted=ledger.DispatchFenceId is not null;
             return;
         }
         catch(Exception e)when(e is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
@@ -699,6 +762,7 @@ internal sealed partial class Monitor : IDisposable
     private void Save()
     {
         if(ledgerBroken)throw new IOException(ledgerBrokenDetail);
+        if(admissionBridge?.Enrollment is not null){SaveEnrolledLedger();return;}
         try
         {
             foreach(var entry in ledger.Entries)if(entry.Detail.Length>2048)entry.Detail=entry.Detail[..2048];
@@ -745,6 +809,8 @@ internal sealed partial class Monitor : IDisposable
     }
     private void Refresh(bool forceSample=false)
     {
+        // Host owns bridge occupancy. Legacy refresh must not revoke or settle a held mapping.
+        if(admissionBridge is not null){RefreshHostedAdmission();return;}
         foreach(var id in reattachProbes.Where(p=>p.Value.Expires<=DateTimeOffset.UtcNow).Select(p=>p.Key).ToArray())reattachProbes.Remove(id);
         var samplingNeeded=jobs.Count>0||ledgerBroken||blocked!=null||pressure||ledger.Entries.Any(e=>!Store.IsTerminal(e));
         if(forceSample||sample==null||(samplingNeeded&&DateTimeOffset.UtcNow-sample.At>=TimeSpan.FromSeconds(2)))
@@ -945,7 +1011,7 @@ internal sealed partial class Monitor : IDisposable
         try{Save();}
         catch(Exception e)when(e is IOException or InvalidDataException or UnauthorizedAccessException){ledgerBroken=true;blocked=ledgerBrokenDetail="控制账本未写入，已停止启动与回收："+e.Message;}
     }
-    private bool CanRetire()=>!ledgerBroken&&blocked==null&&jobs.Count==0&&pools.Count==0&&ledger.Entries.All(Store.IsTerminal);
+    private bool CanRetire()=>admissionBridge is null&&!ledgerBroken&&blocked==null&&jobs.Count==0&&pools.Count==0&&ledger.Entries.All(Store.IsTerminal);
     private sealed record ReceiptCacheEntry(DateTime Written,long Length,Receipt? Receipt);
     private sealed class PaneActivity
     {
@@ -1032,11 +1098,18 @@ internal sealed partial class Monitor : IDisposable
     }
     private Response HandleRequest(Request request)
     {
+        if(admissionBridge is not null)return HandleHostedAdmission(request);
+        if(request.SharedProjectJoin is not null)throw new IOException("InvalidInput");
+        if(request.Operation=="offer-drained-for-cutover")return OfferDrainedForCutover(request);
+        if(admissionBridge is null&&request.Operation is "reserve" or "reserve-task" or "begin" or "resume")LegacyAdmissionBridge.RefuseOrdinaryExecution();
         if(request.Operation is "release-remote" or "reattach-remote" or "reattach-poll" or "reattach-begin")throw new IOException(ExecutionSupport.LocalOnlyMessage);
         if(request.Operation=="stop-capability")return new(true,ManagedTaskStop.Capability,Epoch:epoch);
         if(request.Operation is "stop" or "stop-local")return RequestStop(request);
         if(request.Operation=="status")return StatusFor(request);
         if(request.Operation=="attempt")return Attempt(request);
+        if(request.Operation=="fence-dispatch-for-cutover")return FenceDispatch(request);
+        if(request.Operation=="observe-dispatch-drain")return ObserveDispatchDrain(request);
+        if(ledger.DispatchFenceId is not null&&request.Operation is "begin" or "resume")throw new IOException(DispatchFencedReason);
         if(request.Operation is "reserve" or "reserve-task")
         {
             var items=request.Items??[];
@@ -1269,6 +1342,44 @@ internal sealed partial class Monitor : IDisposable
         if(!ok&&refusals.Count==0&&snapshot.AdmissionBlockedReason!=null)message+="当前仍阻塞："+snapshot.AdmissionBlockedReason;
         return snapshot with{Ok=ok,Message=message};
     }
+    // This stops new grants in this ledger. A grant already returned to a runner is not proof of quiescence.
+    private Response FenceDispatch(Request request)
+    {
+        if(request.Epoch!=epoch||request.RequestId==Guid.Empty)throw new IOException("停派请求缺少当前监控器代次或切换身份。");
+        if(ledgerBroken)throw new IOException(ledgerBrokenDetail);
+        if(ledger.DispatchFenceId is {} owner&&owner!=request.RequestId)throw new IOException("已有不同的切换请求持有旧入口停派屏障。");
+        if(!dispatchFencePersisted)
+        {
+            ledger.DispatchFenceId=request.RequestId;
+            ledger.SchemaVersion=LedgerMigration.DispatchFencedSchemaVersion;
+            Save(); // Keep admission fenced in memory on failure; retry only the original request.
+            dispatchFencePersisted=true;
+        }
+        else ReadDispatchFence(request.RequestId);
+        return new(true,DispatchFencedReason,Epoch:epoch,AdmissionHardBlockedReason:DispatchFencedReason);
+    }
+
+    private Response ObserveDispatchDrain(Request request)
+    {
+        if(request.Epoch!=epoch||request.RequestId==Guid.Empty||ledger.DispatchFenceId!=request.RequestId||!dispatchFencePersisted)
+            return new(false,"无法核对原停派请求及当前监控器代次。",Epoch:epoch);
+        if(!CanRetire()||ledger.Pools.Count!=0||root is null||root.Members().Length!=0)
+            return new(false,"旧执行入口尚未确认排空。",Epoch:epoch);
+        // The retained Job is authoritative for current membership. A missing or replaced ledger cannot certify local drain.
+        var stored=ReadDispatchFence(request.RequestId);
+        if(stored.Pools.Count!=0||stored.Entries.Any(entry=>!Store.IsTerminal(entry)))
+            return new(false,"持久账本仍有未结算的尝试或资源池。",Epoch:epoch);
+        return new(true,"该旧根已确认排空；未移交机器执行权。",Epoch:epoch);
+    }
+
+    private Ledger ReadDispatchFence(Guid id)
+    {
+        var stored=Store.Read<Ledger>(ledgerPath);
+        if(stored is null||stored.SchemaVersion!=LedgerMigration.DispatchFencedSchemaVersion||stored.DispatchFenceId!=id||stored.BootId!=ledger.BootId)
+            throw new IOException("无法核对持久停派记录。");
+        return LedgerMigration.Accept(stored);
+    }
+
     private Response RetireForUpgrade()
     {
         if(ledgerBroken)return new(false,ledgerBrokenDetail);
@@ -1583,6 +1694,7 @@ internal sealed partial class Monitor : IDisposable
     private string? AdmissionHardReason()=>AdmissionReason(includePressure:false);
     private string? AdmissionReason(bool includePressure)
     {
+        if(ledger.DispatchFenceId is not null)return DispatchFencedReason;
         string? authority;bool conservative;
         try{var (settings,_)=LoadAuthority();authority=null;conservative=settings.Mode=="conservative";}
         // Pressure is a reading, not an authority: only conservative mode refuses on it, and an unreadable policy stays fail-closed.

@@ -109,6 +109,7 @@ public partial class MainWindow
                 RestoreBackground();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);
                 Check("UX16 restoring a minimized maximized window keeps its max state",WindowState==WindowState.Maximized);
                 EnterBackground();
+                if (IsVisible) RecordBackgroundIconFailureForChecks(folder);
                 Check("UX16 backgrounding a maximized window keeps it maximized",!IsVisible&&WindowState==WindowState.Maximized);
                 RestoreBackground();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.Render);SaveWindowPlacement();
                 Check("UX16 background restore and tray exit preserve maximized placement",IsVisible&&WindowState==WindowState.Maximized&&Store.Read<WindowPlacement>(path) is {Maximized:true});

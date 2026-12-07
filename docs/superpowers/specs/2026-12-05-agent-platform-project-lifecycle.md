@@ -66,6 +66,10 @@ interface ChangeSetEntry {
   expectedDocuments: { source: ActiveDocumentExpectation[];
     destination?: ActiveDocumentExpectation[] };
   bindingTransitions?: DocumentBindingTransition[];
+  hunkSelection?: { manifestRef: string; manifestDigest: string;
+    parserRef: { id: string; version: string; digest: string };
+    selectedHunkIds: string[]; composedAfterArtifactRef: string;
+    composedAfterByteHash: string };
   afterArtifactRef?: string;            // 已暂存的精确输出字节
   byteFormat?: DocumentByteFormat;
 }
@@ -141,6 +145,88 @@ interface WorktreeBinding extends ProjectRootBinding {
   sourceWorktreeId: string; creationOperationId: string;
   baselineManifestRef: string; baselineManifestDigest: string;
 }
+interface PendingWorktreeIdentity {
+  creationOperationId: string; revision: number; planDigest: string;
+  repoIdentity: string; gitCommonDirIdentity: string;
+  destination: WorktreePlan["destination"];
+  checkout: { state: "present"; identity: string } | { state: "absent" | "unknown" };
+  gitDir: { state: "present"; identity: string } | { state: "absent" | "unknown" };
+  registrationState: "present" | "absent" | "unknown";
+  ownedEntriesManifestRef: string; ownedEntriesManifestDigest: string;
+}
+interface ProjectSpecRevision {
+  specId: string; projectId: string; worktreeId: string; rootRevision: number;
+  revision: number; digest: string; parentRevisionRef?: string;
+  requirementSetRef: { id: string; digest: string };
+  designRef?: { id: string; digest: string };
+  taskMapRef?: { id: string; digest: string };
+  state: "needs-input" | "requirements-ready" | "design-review"
+    | "ready-for-tasks" | "superseded";
+  createdByOperationId: string;
+}
+interface SpecRequirement {
+  requirementId: string; statementArtifactRef: { id: string; digest: string };
+  sourceRef?: { id: string; digest: string };
+  targetRefs: Array<{ id: string; digest: string }>;
+  acceptanceContractRef?: { id: string; digest: string };
+  status: "draft" | "needs-input" | "confirmed" | "superseded";
+}
+interface SpecDecisionLink {
+  decisionId: string; requirementIds: string[]; alternativesRef: string;
+  decisionRef: string; confirmedBy: string; confirmedByOperationId: string;
+}
+interface SpecTaskLink {
+  draftTaskId: string; taskId?: string; requirementIds: string[]; decisionIds: string[];
+  validationPlanRef: { id: string; digest: string };
+}
+interface SpecImpactPlan {
+  id: string; digest: string; projectId: string; worktreeId: string;
+  beforeRevisionRef: { id: string; digest: string };
+  proposedRevisionRef: { id: string; digest: string };
+  changedRequirementIds: string[]; affectedDecisionIds: string[];
+  affectedTaskIds: string[]; staleEvidenceRefs: string[];
+  preservedTaskIds: string[]; expectedSourceRevision: number;
+  taskResolutions: Array<{ taskId: string; action: "preserve" | "update"
+    | "split" | "supersede"; successorTaskIds: string[] }>;
+}
+interface GitTreeSnapshot {
+  repoIdentity: string; gitCommonDirIdentity: string; worktreeId: string;
+  rootRevision: number; headCommit: string; headRef: string | null;
+  indexManifestRef: string; indexManifestDigest: string;
+  sourceManifestRef: string; sourceManifestDigest: string;
+  dirtyBufferRefs: string[];
+}
+interface GitOperationPlan {
+  id: string; digest: string; action: "stage" | "unstage"
+    | "commit" | "push" | "revert-commit";
+  projectId: string; worktreeId: string; expected: GitTreeSnapshot;
+  selectedEntryRefs: Array<{ path: string; entryId: string;
+    hunkIds?: string[]; expectedBlobDigest: string | null;
+    resultingBlobDigest: string | null }>;
+  commitMessageRef?: string;
+  target?: { remoteName: string; urlDigest: string; branchRef: string;
+    expectedRemoteCommit: string };
+  hookRefs: Array<{ path: string; digest: string; grantRef?: string }>;
+  revertCommit?: { commitOid: string; treeDigest: string;
+    changeSetRef?: { id: string; previewHash: string }; // E02执行必填；E01只读候选不创建ChangeSet
+    expectedResultManifestDigest: string };
+  expiresAt: string;
+}
+interface WorktreeCleanupPlan {
+  id: string; digest: string; projectId: string;
+  target: { kind: "published"; worktreeId: string; expectedRootRevision: number }
+    | { kind: "incomplete"; creationOperationId: string;
+        pendingRevision: number; pendingIdentityDigest: string };
+  repoIdentity: string; gitCommonDirIdentity: string; gitDirIdentity: string | null;
+  currentManifestRef: string; currentManifestDigest: string;
+  baselineManifestDigest?: string; integratedManifestDigest?: string;
+  activeTaskRefs: string[]; activeClaims: string[];
+  retainedEvidencePins: string[]; changedEntryRefs: string[];
+  untrackedEntryRefs: string[]; dirtyBufferRefs: string[];
+  preservationArtifactRef?: string;
+  preservationBindingsRef?: string;
+}
+
 interface EngineeringEvidenceSubject {
   projectId: string; worktreeId: string; rootRevision: number; sourceRevision: number;
   baseSourceManifestDigest: string; patchDigest: string;
@@ -178,6 +264,8 @@ EngineeringEvidenceSubject由服务对规范化字段计算subjectDigest，不�
 
 ChangeSet条目按kind校验：create要求源预期不存在及afterArtifactRef；write要求存在的源摘要与afterArtifactRef；delete要求存在的源摘要且无输出；rename要求源摘要、destination、renameMode及目标预期不存在，纯改名不隐式改内容。仅renameMode=case-only允许目标解析为同一文件身份/摘要，不能以此覆盖另一文件。替换已存在的目标或改名并改内容需单独明确方案/预览；路径按平台真实身份去重，Windows大小写变体不能成为两个写者。字节格式字段须与输出artifact严格解码结果一致，不能仅信任模型填值。
 
+本轮新增hunkSelection、specRevisionRef、PendingWorktreeIdentity及Git/规格/清理plan判别字段只属于新合同版本。旧schema消息/Artifact按原字段只读，摘要不重写；没有hunkSelection时仍是原整文件ChangeSet，没有specRevisionRef时不推断历史需求关联。运行前按公共版本协商选择可读/可写版本，新功能若对端schema不支持则CapabilityUnsupported。
+
 | 服务/方法 | 输入 | 输出与写入边界 |
 |---|---|---|
 | BootstrapService.inspectStartup | 实际包 manifest、配置选定的数据根 | StartupReport；只探测产品自身和已配置依赖，不安装或登录 |
@@ -193,6 +281,10 @@ ChangeSet条目按kind校验：create要求源预期不存在及afterArtifactRef
 | WorkspaceService.prepareEvidenceSubject | taskId、实际project/worktree/root/source revision、base/patch/final摘要、methodRef | EngineeringEvidenceSubject；核对Artifact引用/当前版本后计算subjectDigest，只准备证据对象，不创建执行授权 |
 | WorkspaceService.recordEngineeringEvidence | CommandEnvelope<ReviewEvidence或ValidationEvidence的内容> | 追加不可变证据引用；验证operation/执行者/输入与原始证据，不能由自由文本直接登记passed |
 | WorkspaceService.checkEngineeringEvidence | taskId、requiredSubjectDigest、evidenceRefs | current/stale/missing/inconclusive及原因；查权威当前版本/方法与实际结果，不仅查Task.completed |
+| ProjectSpecService.previewRevision / applyRevision | 工程身份、当前spec revision、需求/设计编辑、影响处理选择 | SpecImpactPlan / 原Artifact引用提交的新ProjectSpecRevision；CAS检查，保留历史修订 |
+| ProjectSpecService.previewTaskGeneration | confirmed ProjectSpecRevision、已确认SpecDecisionLink | 引用原TaskService的Task/ValidationPlan草案；需求/设计未确认、needs-input或目标不一致时阻止ready |
+| WorkspaceService.previewGitOperation / applyGitOperation | GitTreeSnapshot、GitOperationPlan动作与精确entry/hunk选择 | E01交付stage/unstage/commit/push回执；revert/discard在E01仅只读预览，E02接原ChangeSet后才开放执行。revert回执关联原commit、ChangeSet与新commit；discard返回原ChangeSet回执 |
+| WorkspaceService.previewWorktreeCleanup / removeWorktree | 已发布WorktreeBinding，或原creationOperationId（服务从原Journal读取PendingWorktreeIdentity）；当前manifest、活动Task/claim/evidence pin及保存选择 / 原plan digest | 判别target的WorktreeCleanupPlan / OperationReceipt；已发布树按干净/集成规则，incomplete按原创建owned项规则，不要求先发布绑定；不删除分支或仓库 |
 
 所有路径值均按公共真实路径规则处理，不能通过编码/重命名绕过根与排除项检查。不新增把秘密放入环境变量或参数的接口；发行包目录不可被当作可写配置目录，实际数据根须在界面与诊断中可查询。
 
@@ -216,7 +308,7 @@ ChangeSet条目按kind校验：create要求源预期不存在及afterArtifactRef
 
 副作用前按 OperationJournal 持久化执行意图及批准消费。平台新构建、实时工程扫描和 Agent 文件读取在受影响范围等待；已有不可变快照仍可只读访问并标版本。已运行的构建/索引若直接读该工程目录，须先完成或确认取消排空，不能在其读取中间改文件。
 
-apply逐项核对后写入，每项记录 beforeHash、intendedAfterHash与回执；计划输出摘要不代表已经观察到的结果。pending仅表示该项可证明尚未派发/修改。逐项执行意图在动作前持久化，此时记unknown；实际写入并核对结果、持久化回执后才变applied。替换成功但回执落盘前崩溃仍为unknown，不能因文件列表顺序或整体interrupted把它填为pending。单文件可使用同卷暂存/替换；跨文件并不具备文件系统原子事务。rename记录源与目标，预期不存在的目标不可覆盖；Windows仅大小写改名若需中间名，中间路径和恢复动作也必须进入日志。
+apply逐项核对后写入，每项记录 beforeHash、intendedAfterHash与回执；计划输出摘要不代表已经观察到的结果。pending仅表示该项可证明尚未派发/修改。逐项执行意图在动作前持久化，此时记unknown；实际写入并核对结果、持久化回执后才变applied。替换成功但回执落盘前崩溃仍为unknown，不能因文件列表顺序或整体interrupted把它填为pending。单文件可使用同卷暂存/替换；跨文件并不具备文件系统原子事务。entry提供hunkSelection时，selectedEntryIds仍限定可修改文件集合，hunk ID集合只收窄该entry的最终字节。preview/apply共同核验hunk manifest、原字节摘要、编码与活动buffer；服务器将所选块按冻结顺序组合成完整afterArtifactRef后走原文件替换/字节恢复流程。块重叠、依赖自相矛盾、上下文不匹配、同一文件同时要求整文件与块级选择，或源版本变化均拒绝并保留草稿，不按行号向新内容重贴。恢复继续复用原ChangeSet逐项回执和绑定提交。rename记录源与目标，预期不存在的目标不可覆盖；Windows仅大小写改名若需中间名，中间路径和恢复动作也必须进入日志。
 
 全部选中项验证成功后，在原ChangeSet的一次持久提交中保存applied、实际bindingTransitions/bindingCommit并推进sourceRevision，再发布文档/工程事件及释放协调权；不能先发改名成功再异步保存绑定。rename后原标签页取得同bufferId的新路径/bindingRevision并可继续编辑保存，delete后保留脱离磁盘的草稿与最后位置；仅大小写改名更新显示/保存路径且不分裂身份。普通save必须核对当前绑定，旧snapshot返回DocumentBindingStale，deleted返回DocumentDeleted；两者零写入且保留输入文本，不沿旧路径写回或隐式重建。用户明确另存时冻结草稿字节为新create/write预览，核对目标磁盘及活动文档，成功后返回目标的DocumentSnapshot；原脱离草稿保留至用户明确关闭，另存失败不丢文本。平台消费者此后才能用新版本启动；外部进程仍可能在任意阶段改文件，文件身份/hash再检查与构建来源变化规则继续有效。屏障不能被描述为操作系统沙箱或外部写锁。
 
@@ -276,7 +368,7 @@ LFS文件不能把pointer文本当已恢复的固件资源。预览以所选版�
 
 构建适配器继承materialization元数据并检查实际消费文件。需要payload的LFS路径若仍是pointer-only/missing/mismatch，返回LfsPayloadUnavailable/LfsPayloadMismatch，在configure/资源打包前受阻；不因退出码0、ELF格式正常或pointer文件hash稳定而给出已认证输入。动态脚本未能证明是否消费未物化项时，inputValidity=unknown/inputProof=unproven且automaticUseEligible=false，不能猜“没有用到”。显式只读查看pointer仍可进行；确实以pointer文本为输入的专门工具必须有声明为pointer输入的能力和冻结计划，不能借此自动放行普通固件资源。所有必需payload已在本地验证封存后，仍按原AP04.07保护实际消费输入，可正常认证，不将LFS工程永久降级。
 
-创建/物化/核验均有子步骤和OperationJournal回执。只在最终文件清单/模式、Git归属、目录身份和物化完整性核对后发布available绑定；Agent不得在partial或unknown新树启动。物化过程源工程可以继续编辑，但只消费已经冻结的Artifact，成功结果仍标明原快照基线。崩溃/取消/权限失败保留拥有的目录、Git记录与原操作证据，先查询原操作再核对；不得重跑创建或递归删已有路径。清理另行预览，需证明目录/元数据属于本次创建、没有后续编辑或活动/未知claim，无法证明就保留并显示恢复入口。
+创建/物化/核验均有子步骤和OperationJournal回执。首次副作用前在原创建Journal持久化PendingWorktreeIdentity，绑定creationOperationId、原plan及expectedAbsent目标；每阶段追加实际checkout/gitDir身份、Git登记事实和已证明由该操作创建的逐项身份/字节manifest，absent只表示经核实不存在，未能核实保持unknown，不以计划输出充当实际owned清单。只在最终文件清单/模式、Git归属、目录身份和物化完整性核对后发布available绑定；Agent不得在partial或unknown新树启动。物化过程源工程可以继续编辑，但只消费已经冻结的Artifact，成功结果仍标明原快照基线。崩溃/取消/权限失败保留拥有的目录、Git记录与原操作证据，先查询原操作再核对；不得重跑创建或递归删已有路径。未发布绑定也能以creationOperationId进入§3.12的incomplete清理预览，沿原Journal核对，不新增pending存储或清理账本；有后续编辑、unknown身份/结果、活动claim或RetentionPin时阻止清理。
 
 ### 3.6 多Agent集成、审查与验证证据
 
@@ -334,9 +426,11 @@ S10/E02在既有run-tree/evidence用例加入作者自审、两个run同源背�
 ```typescript
 interface ValidationPlan {
   id: string; digest: string; taskId: string;
+  specRevisionRef?: { id: string; digest: string };
   acceptanceContractRef: { id: string; digest: string };
   requirements: Array<{
-    id: string; kind: "static" | "build" | "test" | "review";
+    id: string; specRequirementIds?: string[];
+    kind: "static" | "build" | "test" | "review";
     methodRef: { id: string; version: string; digest: string };
     requiredAssertionsRef: { id: string; digest: string };
     inputSelectionRef: { id: string; digest: string };
@@ -350,7 +444,7 @@ interface ValidationPlan {
 }
 ```
 
-requirements.id唯一且至少包含当前任务实际要求的验证及独立review；method固定执行器/参数或纯静态检查方法，requiredAssertions固定必须发现/执行的用例与结果条件，inputSelection固定数据/目标/配置。任务不涉及某一类型可在冻结计划中明确不适用及理由，不能运行失败后才删该类型或标不适用。reviewPolicy引用§3.7的执行独立性与范围要求；testIntegrity记录原测试/fixture/门禁定义的hash、受保护断言/基线及允许新增范围；regressionPolicy固定修复影响如何映射待重跑项与最终全量必需项。硬件/SystemValidationPlan/PerformancePlan仍由各自专项拥有，ValidationPlan仅引用对应方法/证据要求，不用本地test标签获得设备权限。
+requirements.id唯一且至少包含当前任务实际要求的验证及独立review；存在specRevisionRef时，每个specRequirementIds均须解析到该不可变版本中状态为confirmed的条目。需求变更只通过Task/ValidationPlan原预览产生新版本并使受影响旧证据stale；不得写回已发生测试结果或把历史断言调整成passed。method固定执行器/参数或纯静态检查方法，requiredAssertions固定必须发现/执行的用例与结果条件，inputSelection固定数据/目标/配置。任务不涉及某一类型可在冻结计划中明确不适用及理由，不能运行失败后才删该类型或标不适用。reviewPolicy引用§3.7的执行独立性与范围要求；testIntegrity记录原测试/fixture/门禁定义的hash、受保护断言/基线及允许新增范围；regressionPolicy固定修复影响如何映射待重跑项与最终全量必需项。硬件/SystemValidationPlan/PerformancePlan仍由各自专项拥有，ValidationPlan仅引用对应方法/证据要求，不用本地test标签获得设备权限。
 
 准备当前迭代时，WorkspaceService对每个requirement调用prepareEvidenceSubject，记录requirementId→requiredSubjectDigest及执行计划引用。method不同的subject摘要分别核对；所有项指向相同实际finalSourceManifest。checkEngineeringEvidence逐项验证来源、发现数/执行数、必需断言、失败/跳过和当前适用性，全部必需项满足才允许Task完成。新增或修改源码使旧证据stale；确定影响分析可选择先重跑相关项，不能在新subject上把未重跑的旧passed伪成current；最终仍完成计划要求的全部当前证据。
 
@@ -359,6 +453,46 @@ requirements.id唯一且至少包含当前任务实际要求的验证及独立re
 S10串起[模式专项§7](2026-12-05-agent-modes.md)的自动验证/审查/排障，E02提供精确subject/ChangeSet证据，E03及测试包提供实际执行。只有需要这些服务的分支等待其交付，F09只读/提案和离线规格校验不反向依赖完整闭环。结果中的“全部测试通过”“已实板验证”等关键事实同时使用[提示词专项§12](2026-12-05-chipdeck-prompt-system.md)的ResultClaim检查，引用存在而类型/subject不匹配不能形成可信结论。
 
 必要用例：正常缺陷→原失败→最小修复→新subject相关回归→全必需项通过→独立review；反例为删唯一失败断言、全skip仍退出0、改fixture造通过、拿旧subject passed、review共识抵消失败；取消/缺工具链/预算耗尽/unknown均留原证据和未完成项。复现运行、测试、review及修复成本都进入原父预算，不能用“收尾”隐藏额外调用。
+
+### 3.9 工程规格到任务与验收的版本链
+
+ProjectSpecService是WorkspaceService内部子接口，沿用原ArtifactStore、DocumentService、OperationJournal与TaskService的写入归属。用户选择工程规格工作流后，ProjectSpecService以ArtifactStore保存需求集、设计稿/决策和Task映射的不可变revision。requirementSet、design和taskMap各有独立摘要；revision绑定project/worktree/rootRevision与父revision。SpecRequirement每条有稳定ID，并关联现有AcceptanceContract/ValidationPlan中的目标、方法与判据。硬件证据层级、刺激及观测仍由领域ValidationPlan/SystemValidationPlan负责。缺阈值、单位、对象或来源的条目为needs-input，不生成可执行Task。
+
+TaskService仍是Task/TaskRun唯一写者。previewTaskGeneration只创建带draftTaskId的TaskMap草案，逐项链接requirementId、已确认decisionId和ValidationPlan候选；不会创建TaskRun或可执行授权。S10 consumer交接后用户再选择草案，沿原TaskService预览创建实际Task并以新TaskMap revision记录taskId。ValidationPlan可选specRevisionRef，验证项可列specRequirementIds；没有该属性的既有Task/plan历史仍按旧schema解释，不从自由文本补造历史引用。E02的规格编辑/CAS/影响草案不等待S10整包，E20仅在所需Task consumer就绪后做实际任务/运行联调。用户明确选择简化规格模板时只覆盖本次小改范围。用户可明确选择项目内 `docs/specs/<specId>/requirements.md`、`design.md`、`tasks.md` 和不含秘密的 `spec-manifest.json` 作为文档视图；实际目录是计划输入，不要求该固定拼写。manifest绑定specId/revision、三个文档Artifact摘要及TaskMap draft/实际Task引用。保存/改名/导出仍由DocumentService ChangeSet生成工程字节和原回执，计划模式只产生Artifact提案，不隐式获得项目写权限。
+
+外部手改需求、设计或任务映射后，服务仅在工程已授权扫描或用户preview时按绑定根、路径、字节摘要检测变化，不执行其中脚本/frontmatter。用户选择建立revision后生成SpecImpactPlan，逐条引用变化的requirement、依赖的design decision、已完成/未完成Task、ValidationPlan和旧证据。未受影响Task保留原身份；受影响Task由TaskService原变更预览更新、拆分或标superseded，旧Evidence只标stale保留历史，不静默改阈值、删验收或自动覆盖Project文件。DocumentService/ChangeSet负责规格文件写入与CAS。dirty buffer、合并冲突、根/源revision变化或预览后字节变化均返回PreviewStale/blocked；用户确认需求revision后，再批准相应Task/ValidationPlan变更。
+
+例如200ms通信需求改为100ms，旧Task/测试仍引用D2并显示受影响；改版生成D3，旧证据转stale。AP03.01/.02/AP16.01须验证没有引用被悄悄改写，用户可以保留设备驱动Task并只重做时序ValidationPlan。零确认、缺判据或来源撤权的需求，任务生成和current/passed证据登记均拒绝。
+
+### 3.10 Git暂存、提交、撤销与推送
+
+Git状态分离展示HEAD、index、工作区、未跟踪文件和dirty buffer。stage/unstage只修改GitOperationPlan明确选择的路径/hunks，不触及其它用户已暂存、未暂存、未跟踪文件及buffer。apply重核repo/commonDir/worktree身份及HEAD/index/source摘要。路径层级冲突或所选hunk无法安全映射index时拒绝/重新预览，不扩大为整文件。工程内容的真实修改仍走ChangeSet；Git动作只改变所选index/ref。
+
+commit预览绑定当前HEAD、完整拟提交tree manifest、精确index子集和用户提供的提交消息Artifact；显示实际文件/块、敏感文件核对与父commit。HEAD/index变化返回PreviewStale。提交以Git实际commit/tree OID回执为准，ACK未知时按原OperationId查询commit/HEAD。已配置hook必须显示真实路径/digest及所需权限；未获当前grant不得运行，未经用户明确批准hook不得声称验证通过。hook拒绝或失败保留原计划和状态，不跳过后重报成功。
+
+撤销未提交修改用逐项选择原始artifact/commit版本的普通ChangeSet，不运行git checkout/reset/clean覆盖内容。撤销commit生成引用原commit的新revert ChangeSet及新提交；已推送历史也只能追加revert commit，禁止reset/rebase/force push或删除用户提交。切换worktree/分支时保护dirty buffer与index；目标branch已由另一worktree checkout时拒绝并说明。
+
+E01交付Git状态、stage/unstage/commit/push及revert/discard只读候选预览；候选只计算冻结Git快照与预计字节差异，不创建ChangeSet，E01通过与E02启动不等待撤销执行。E02在原ChangeSet执行/恢复就绪后接通discard和revert：discard候选转普通ChangeSet，revert执行计划必须补齐changeSetRef并固定原commit/tree、ChangeSet预览与预计最终manifest，重新预览批准后由原Journal记录ChangeSet及新commit子操作关联。只有完整应用且实际manifest与批准结果一致后，才沿E01既有commit适配重新核对HEAD/index、冻结精确revert tree并追加原预览已批准的新提交；无关用户index不进入该提交。partial、keptPartial、冲突或源码/HEAD/index变化不自动提交，必须恢复或重预览。文件已改而commit失败分别显示真实状态；ACK未知查询原记录中的子操作，不重做ChangeSet或再造commit。未交接E02执行能力时返回CapabilityUnsupported并保留提案，不注册可执行撤销handler。
+
+push是单独GitOperationPlan，显示并冻结repo、经核验的remote名称/URL摘要、branch、预期远端commit和本地commit集合，由用户批准精确目标。apply再次核对远端ref、当前branch及网络/Egress权限。force push、隐式改remote URL和自动创建PR不属于该合同；non-fast-forward须重做集成预览。连接后ACK未知时查询原OperationId及远端ref，禁止换ID重发。凭据只经受管系统Git credential helper读取，不放argv、URL或普通日志。此为当前配置remote的人工批准Git动作，不构成PR/API接入。
+
+E01/E02作为工程能力贡献，在P3对应入口就绪时接入F11既有CommandRegistry，不提前扩建F11 foundation命令服务或平行命令路由。GUI与CLI共用WorkspaceService计划/回执；缺CommandRegistry消费者时先完成服务契约与行为用例，不能创建空handler。
+
+### 3.11 同文件修改块的安全组合
+
+ChangeSetEntry的hunkSelection引用从冻结expectedByteHash与afterArtifactRef生成的差异manifest。每个hunk ID绑定路径、base digest、固定diff parserRef版本、旧/新范围及上下文字节摘要；选择集合、块依赖与重叠关系进入previewHash/批准。apply前核对原字节、DocumentByteFormat、buffer revision与源subject，再将所选块按冻结顺序组合成新的完整afterArtifactRef和composedAfterByteHash。selectedEntryIds仍是文件授权上限，selectedHunkIds只收窄对应entry输出，不能扩到未选文件。整文件选择与hunk选择互斥。
+
+二进制、编码不可唯一解码、上下文缺失、块重叠或依赖不能自洽时返回HunkCompositionConflict，要求文件级选择或新的候选；不能按行号把旧块重贴到变化源码。拒绝/取消保留原稿与dirty buffer。成功后整体文件仍走同一ChangeSet逐项原子替换、expectedDocuments、bindingCommit和恢复规则，但生成新patchDigest/EngineeringEvidenceSubject；原整文件候选的验证证据不继承。AP03.02/.03/.05及AP03.06核验错块、重叠、源变化、GBK/BOM/混合换行、合法块部分接受与新subject验证；选择成功不等于组合后语义通过，编译/测试仍按原ValidationPlan执行。
+
+### 3.12 工作树清理与恢复
+
+removeWorktree前生成带published/incomplete判别target的WorktreeCleanupPlan，冻结真实gitCommonDir/gitDir、当前manifest、已有创建基线/集成final manifest及所有Task/Job/claim、dirty buffer、未跟踪文件和Evidence/RetentionPin。published必须含完整创建基线；incomplete用原creationOperationId及pending revision/digest，不能要求已发布worktreeId或完整基线。活动/unknown claim、仍可派发的原创建操作、dirty buffer、用户修改未集成、unknown文件身份或未结RetentionPin均阻止apply。清理只能移除本产品登记且物理身份匹配的worktree checkout与gitDir登记；branch、共同仓库对象、源工程和历史证据保留。
+
+只可直接移除与已集成final manifest完全一致的干净工作树。用户明确保留仍需退出的改动时，先按S13容量和Artifact retention规则封存精确manifest并迁移Task/Evidence引用，提交新计划引用可验证的preservationArtifactRef；S13未交接或无法核验迁移时仅阻带改动保留分支，干净已集成树清理可独立完成。清理不提供递归删未知/dirty目录选项。
+
+前段已集成规则用于published树。incomplete只处理未发布创建的残留：先在原协调域关闭该creationOperationId后续创建/物化准入，确认其执行与unknown效果已核对收尾，再从原Journal冻结known owned partial项及Git登记。实际目录/文件须逐项匹配原操作已证明的身份和字节，仅Git登记残留时须确认checkout不存在并核对原gitDir身份；未创建的项不补造。该分支不要求曾集成，不把Git眼中的dirty当作删除授权，也不接收已发布dirty树。后续用户编辑、新文件、替换目录、缺ownership证据或登记unknown均WorktreeCleanupBlocked/RecoveryRequired，保留现场并先人工处理；不可借incomplete绕过普通dirty树的保留/封存规则。
+
+removeWorktree使用原OperationJournal逐阶段记录关闭新Task/创建准入、排空专属Host/Job、核对Git登记、移除owned项、结算Git registration与提交root tombstone（incomplete则结算原pending创建身份，不发布可用绑定）。清理有自己的OperationId并固定原creationOperationId；重启先查同一清理OperationId，不重跑创建。使用经验证的非force Git登记移除路径；若普通git worktree remove因部分物化拒绝，只能按已核对逐项owned清单删除后，再精确结算原gitDir登记，适配器不能证明此边界则CapabilityUnsupported并保留现场，不改用force或全库prune。断电后按同OperationId核对Git实际登记和物理目录：登记残留按冻结身份结算，登记已清但目录仍在仅在目录身份及剩余项清单完全匹配时续办；替换目录/共同目录无法核验返回RecoveryRequired并保留现场。重开UI读取原回执显示removed/partial/unknown，不能新ID重发递归删除。
 
 ## 4. 校验与稳定错误矩阵
 
@@ -381,7 +515,12 @@ S10串起[模式专项§7](2026-12-05-agent-modes.md)的自动验证/审查/排�
 | LFS属性/指针格式无效或过滤器能力未验证 | LfsPointerInvalid / CapabilityUnsupported | 保留pointer与来源，不运行未知filter，不猜payload |
 | 所选LFS对象缺失、OID/size不匹配 | LfsPayloadUnavailable / LfsPayloadMismatch | 只读诊断；完整工作树发布和需要payload的构建受阻，零隐式联网 |
 | commonDir被占用、外部Git锁存在、目标已存在 | RepositoryBusy / DestinationConflict | 有界等待或拒绝；不删外部锁、不覆盖目录 |
-| 创建后物化/核验失败或结果未知 | WorktreeIncomplete / interrupted | 保留原操作/所属目录事实，阻止子任务启动，清理另行核对 |
+| 创建后物化/核验失败或结果未知 | WorktreeIncomplete / interrupted | 保留原creationOperationId/pending身份与逐项事实；未发布绑定也可预览清理，unknown先核对，阻止子任务启动 |
+| 工程规格无效或需求未确认 | SpecNeedsInput / SpecRevisionStale | 不创建/改写Task或ValidationPlan；保留旧revision与草稿 |
+| Git HEAD/index/source变化或hunk摘要不一致 | PreviewStale / HunkCompositionConflict | 原plan零副作用；针对当前字节重建manifest/预览 |
+| Git remote advance、hook未授权或push回执未知 | GitRemoteAdvanced / HookGrantRequired / GitOperationUnknown | 保留原OperationId；核验ref/计划，不force、不换ID重发 |
+| 工作树含dirty/unknown文件、活动claim或未结pin | WorktreeCleanupBlocked | 保留目录及Git登记，显示解障入口，不递归删除 |
+| incomplete缺原pending身份、实际owned项/登记无法核实或清理途中被替换 | RecoveryRequired / WorktreeCleanupBlocked | 不从路径或计划猜所有权；保留现场和原操作，零force/prune；不支持精确结算则CapabilityUnsupported |
 | 审查/验证subject与当前版本或方法不匹配 | EvidenceStale | 保留历史结果，必要依赖重新排队，不放行当前版本 |
 | 原始证据缺失、输入未认证、零测试 | EvidenceIncomplete | incomplete/insufficient-evidence，不从退出码或模型文字构造passed |
 
@@ -421,6 +560,8 @@ LFS正例：HEAD中的calibration.bin为pointer，本地已有与OID/size一致�
 | AP03.06 | GBK中文、UTF-8有/无BOM、UTF-16 LE/BE、CRLF/LF/混合换行、无末尾换行、歧义字节与不可表示字符；GUI/Agent/LSP/CLI写入 | 无修改保存逐字节一致，局部修改不引入无关字节改变；不可解码/表示时磁盘不变且草稿保留，显式转换可预览/取消。保存输入输出二进制摘要、选定codec和Diff |
 | AP01.04 | 目录改名/跨盘、原路径被另一工程复用、离线盘恢复；活动操作/dirty草稿、候选预览后变化、提交前后崩溃 | 不自动猜目录/搬文件；ProjectId与历史保留，rootRevision推进、旧批准失效；阻塞状态可操作，绑定无混代，草稿通过新根快照比较后恢复。保存前后绑定、日志和UI/CLI回执 |
 | AP01.03、AP03.04 | HEAD/index/disk/buffer各不同，加已选/排除未跟踪文件；两个worktree同commonDir并发创建，预览后切分支/暂存/改buffer；Git注册后物化失败 | 新树严格匹配选定manifest且有独立worktreeId；源字节/index/refs/草稿不变，排除文件不泄漏；commonDir互斥，旧预览/外部锁/已存目标拒绝，部分创建不可运行。保存plan/清单/原树前后摘要/Git记录/失败回执 |
+| AP01.03、AP03.04 | 未发布绑定前取消/崩溃，known owned partial项与仅Git登记残留；清理逐阶段崩溃，期间编辑/新增文件、替换目录、unknown及已发布dirty树 | 以原creationOperationId查pending身份并关闭创建准入后预览，合法残留可用同一清理OperationId恢复且不重建/发布绑定；后续改动、unknown、claim/pin阻断，已发布dirty树不能转incomplete；保存原创建/清理关联、逐项身份/字节、Git登记前后及零force/prune计数 |
+| AP03.03、AP03.04、AP03.05、AP25.03 | E01只有撤销预览；E02执行discard/revert，文件替换后/commit前及commit成功ACK前崩溃，HEAD/index漂移、partial与用户后续编辑 | E01不依赖E02且零撤销写入；E02复用ChangeSet屏障/恢复，完整批准结果才追加revert commit；无关index/未选内容不变，原commit保留，查询原记录中的子操作，零重复写入/提交；保存preview/ChangeSet/原与新commit/tree、恢复及registry交接证据 |
 | AP01.03、AP04.06、AP04.07 | LFS pointer-only、缺对象、错误OID/size、属性变化、dirty payload；已有本地payload的离线工作树及ESP-IDF资源打包正例 | pointer与payload身份分开，缺失/错误对象不成为可执行完整基线或认证固件；零隐式fetch/filter调用。正例实际消费payload、输出资源可核对且按原输入保护认证，dirty选择形成新摘要；保存属性/pointer/payload/物化manifest、网络/进程计数与产物映射 |
 | AP16.01、AP16.03、AP19.04 | 两分支独立通过后集成；审查后改patch、冲突解决、方法升级、keptPartial、迟到旧测试；零测试和输入未认证 | 只有当前requiredSubjectDigest匹配且方法所需真实证据通过才满足依赖；旧报告留存但stale，不由无文本冲突或上游completed代通过；保存base/patch/final摘要、subject、重新调度及实际集成结果 |
 | AP16.02、AP03.03 | 从含已完成烧录/文件操作的检查点恢复，随后条件撤回源码；设备结果未知 | 不重放子操作，不因源码撤回修改固件事实/恢复旧批准；新硬件恢复另有OperationId，保存原历史与当前证据适用性 |

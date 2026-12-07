@@ -137,13 +137,20 @@ public static class ConfigurationCompatibility
 public static class LedgerMigration
 {
     public const int CurrentSchemaVersion = 6;
+    public const int DispatchFencedSchemaVersion = 7;
+    public const int HostEnrolledSchemaVersion = 8;
     public const int MaxTaskClaims = TaskSchema.MaxAttempts + TaskSchema.MaxQueueEntries;
 
     // Version 1 had no pool records: every entry was independently launched, which is still a valid reading.
     public static Ledger Accept(Ledger ledger)
     {
         if (ledger is null) throw new InvalidDataException("控制账本损坏或版本不支持。");
-        if (ledger.SchemaVersion is < 1 or > CurrentSchemaVersion) throw new InvalidDataException("控制账本损坏或版本不支持。");
+        if (ledger.SchemaVersion is < 1 or > HostEnrolledSchemaVersion ||
+            (ledger.SchemaVersion >= DispatchFencedSchemaVersion ? ledger.DispatchFenceId.GetValueOrDefault() == Guid.Empty : ledger.DispatchFenceId is not null) ||
+            (ledger.SchemaVersion == HostEnrolledSchemaVersion
+                ? !LegacyAdmissionJson.ValidEnrollment(ledger.HostEnrollment) || ledger.HostEnrollment!.FenceId != ledger.DispatchFenceId
+                : ledger.HostEnrollment is not null))
+            throw new InvalidDataException("控制账本损坏或版本不支持。");
         ledger.Entries ??= [];
         ledger.Pools ??= [];
         if (ledger.Entries.Any(e => e is null || e.Plan is null)) throw new InvalidDataException("控制账本损坏或版本不支持。");
@@ -174,7 +181,7 @@ public static class LedgerMigration
                 if (pool.MemoryLimit == 0) throw new InvalidDataException("控制账本中的池上限不可用。");
             }
         }
-        ledger.SchemaVersion = CurrentSchemaVersion;
+        if (ledger.DispatchFenceId is null) ledger.SchemaVersion = CurrentSchemaVersion;
         ledger.ConfirmTaskClaimsMigrated();
         return ledger;
     }
@@ -183,6 +190,7 @@ public static class LedgerMigration
     public static bool Rollover(Ledger ledger, string boot)
     {
         if (ledger is null) throw new InvalidDataException("控制账本损坏或版本不支持。");
+        if (ledger.HostEnrollment is not null) throw new InvalidDataException("Host 接入账本必须按原权威核对，不能沿旧启动路径换代。");
         if (ledger.BootId == boot) return false;
         foreach (var entry in ledger.Entries.Where(e => !ControlEntryStates.IsTerminal(e)))
         {

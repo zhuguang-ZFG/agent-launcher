@@ -43,6 +43,12 @@ try {
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --managed-stop-api-checks
   if($LASTEXITCODE -ne 0){throw 'Managed stop API checks failed'}
   Copy-Item (Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'managed-stop-api-results.json') (Join-Path $artifactDirectory 'managed-stop-api-results.json')
+  $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-legacy-cutover-'+[guid]::NewGuid().ToString('N'))
+  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --task-stop-checks --cutover
+  $cutoverExit=$LASTEXITCODE
+  $cutoverReport=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT 'legacy-cutover-results.json'
+  if(Test-Path -LiteralPath $cutoverReport){Copy-Item -LiteralPath $cutoverReport -Destination $artifactDirectory}
+  if($cutoverExit -ne 0){throw 'Legacy cutover checks failed'}
   foreach($suite in @('unlimited-memory','local-execution','task-claim-archive','task-stop','admission-integration','startup-queue','parallel-batch','terminal-batch','integration')){
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-'+$suite+'-'+[guid]::NewGuid().ToString('N'))
     $testArgument=if($suite -in @('integration','admission-integration','remote-execution-integration','remote-startup-e2e','sync-reliability-integration')){'--'+$suite}else{'--'+$suite+'-checks'}

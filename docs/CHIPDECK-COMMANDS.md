@@ -46,7 +46,7 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 | `performance.plan` / `/perf` | `--profile`性能配置；`--candidate`不可变候选引用 | PerformancePlan预览；此命令不直接启动优化/板上实验 |
 | `task.status` / `/status` | `--operation`或`--task`二选一 | 权威运行/等待/取消/终态；不从日志猜测结果 |
 | `task.cancel` / `/cancel` | `--operation`要停止的操作ID | 取消进度和最终回执；父任务涵盖TaskRunTree中所属子任务 |
-| `extension.mcp` / `/mcp` | `--action`为list/status/connect/disconnect/prompt；`--server?`、`--prompt?`、`--arguments?` | 连接状态或prompt来源预览；连接/断开有副作用，prompt展开不直接执行工具 |
+| `extension.mcp` / `/mcp` | `--action`为list/status/connect/disconnect/prompt/login/reauthenticate/logout/discover；按action提供`--server?`等输入，结构化授权/发现输入走typed input-file | 连接状态、登录/重授权/登出计划或目录发现回执；凭据与OAuth材料不进CLI参数/文件，登录和目录刷新执行均经显式预览及S02 Egress |
 | `extension.skill` / `/skill` | `--action`为list/inspect/load；`--id?`、`--version?` | 固定版本说明或上下文引用；加载文本不授予脚本权限 |
 | `extension.plugin` / `/plugin` | `--action`为list/inspect/enable/disable；`--id?`、`--scope?` | 插件状态/变更预览；启用可信代码须显示执行边界 |
 | `memory.manage` / `/memory` | `--action`见下一节；`--id?`、`--query?`、`--scope?`、`--collection?`、`--plan?`、`--digest?`；结构化输入用外层`--input-file` | 记忆查询、候选或变更/导出预览；跨项目共享不改变来源访问权 |
@@ -70,6 +70,9 @@ E10新增资源命令的完整字段/权限/失败语义以[资源专项§2–7]
 | mcp/list | 不接受server/prompt/arguments | 列已配置且可见服务器，不自动连接 |
 | mcp/status、connect、disconnect | `--server`必需；其余不接受 | 查看/建立/结束受管连接；工具调用仍走工具批准 |
 | mcp/prompt | `--server --prompt`必需；`--arguments`为符合该prompt schema的JSON对象，省略为`{}` | 展开并核对来源，不把MCP内容当系统权限 |
+| mcp/login、reauthenticate | `--input-file <McpAuthenticationRequest输入> --preview`，或服务返回的同类计划`--plan --digest --preview`；执行只接受原`--preview-id --preview-digest --operation-id` | 用户针对单一server明确发起。预览冻结server/origin/resource/scope/SID/credential前态与Egress目的；执行才打开系统浏览器并按S05支持的回调流程继续。输入不含密码、token、authorization code、state或PKCE verifier；这些只由S05/S02短期受保护状态和CredentialService处理 |
+| mcp/logout | `--input-file <McpLogoutRequest输入> --preview`或同一类型计划`--plan --digest --preview`；执行只接受原preview-id/digest/operation-id | 先关闭原CredentialRef的新派发，再按用户预览请求远端revoke；分别回报本地关闭与issuer撤销结果，断线/unknown沿原OperationId查询 |
+| mcp/discover | `--input-file <McpDiscoveryRequest输入> --preview`或同一类型计划`--plan --digest --preview`；执行只接受原preview-id/digest/operation-id | 绑定一个server与transport revision；preview列出连接/刷新所需Egress目的与能力，执行才联网。完整分页/Schema校验后发布catalogRevision；刷新失败不得继续使用stale缓存派发 |
 | skill/list | 不接受id/version | 列可见已安装版本 |
 | skill/inspect、load | `--id --version`必需 | 检查/加载固定可信内容；缺版本拒绝，不随latest漂移 |
 | plugin/list | 不接受id/scope | 列安装/启用及可用性 |

@@ -88,6 +88,7 @@ if(args is ["--native-sampling-check"])
 if(args.Length>=3&&args[0]=="--unlimited-memory-fixture") return AgentLauncher.Tests.UnlimitedMemoryChecks.HoldCommitted(args[1],int.Parse(args[2],System.Globalization.CultureInfo.InvariantCulture),args);
 if(args is ["--repair-checks"]) return RepairChecks.Run();
 if(args is ["--task-stop-checks"]) return await TaskStopChecks.RunAsync();
+if(args is ["--task-stop-checks","--cutover"]) return await TaskStopChecks.RunAsync(cutover:true);
 if(args is ["--local-execution-checks"]) return await AgentLauncher.Tests.LocalExecutionChecks.RunAsync();
 if(args is ["--managed-stop-api-checks"]) return await AgentLauncher.Tests.ManagedStopApiChecks.RunAsync();
 if(args is ["--task-claim-archive-checks"])
@@ -200,7 +201,9 @@ if(args.Length>3&&args[0]=="--spawn-child") {
     var psi=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false};
     psi.ArgumentList.Add("--hold");psi.ArgumentList.Add(args[2]);
     using var child=Process.Start(psi)!;
-    File.WriteAllText(args[3],child.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    var childMarker=args[3]+".tmp-"+Guid.NewGuid().ToString("N");
+    File.WriteAllText(childMarker,child.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    File.Move(childMarker,args[3],true);
     Thread.Sleep(int.Parse(args[1],System.Globalization.CultureInfo.InvariantCulture));return 0;
 }
 if(args.Length>1&&args[0]=="--allocate-mib") {

@@ -774,8 +774,8 @@ public partial class MainWindow
                         && at.Y + element.ActualHeight <= WorkbenchTopBar.ActualHeight + 1;
                 }
                 var actions = WorkbenchActions.Children.OfType<FrameworkElement>().Where(element => element.IsVisible).ToArray();
-                check($"ACC-U07 workbench exposes its five existing actions and session navigation at {width}px and {scale}%",
-                    actions.Length == 6 && actions.Contains(WorkbenchNavigationToggle));
+                check($"ACC-U07 workbench exposes its existing actions plus session navigation and results at {width}px and {scale}%",
+                    actions.Length == 7 && actions.Contains(WorkbenchNavigationToggle) && actions.Contains(WorkbenchResultsToggle));
                 check($"ACC-U07 workbench actions and long summary fit {width}px at {scale}%",
                     actions.All(FitsHeader) && FitsHeader(WorkbenchProjectTitle)
                     && FitsHeader(WorkbenchResource) && WorkbenchScroll.ViewportHeight > 100);
@@ -1042,7 +1042,8 @@ public partial class MainWindow
             var showChanges = items.Single(item => Equals(item.Header, "查看代码改动…"));
             check("PW02 worktree actions stay in the pane menu while the toolbar adds only session navigation",
                 showChanges.IsEnabled && items.Any(item => Equals(item.Header, "在编辑器中打开") && item.IsEnabled)
-                && WorkbenchActions.Children.Count == 6 && WorkbenchActions.Children.Contains(WorkbenchNavigationToggle)
+                && WorkbenchActions.Children.Count == 7 && WorkbenchActions.Children.Contains(WorkbenchNavigationToggle)
+                && WorkbenchActions.Children.Contains(WorkbenchResultsToggle)
                 && !ReviewFind<Button>(WorkbenchActions).Any(button => button.Content is string label
                     && (label.Contains("代码改动", StringComparison.Ordinal) || label.Contains("编辑器", StringComparison.Ordinal))));
             var inspected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

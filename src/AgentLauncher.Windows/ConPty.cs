@@ -17,6 +17,7 @@ public sealed class ConPtyHost : IDisposable
     private const uint PipeAccessInbound = 0x00000001;
     private const uint FileFlagOverlapped = 0x40000000;
     private const uint PipeRejectRemoteClients = 0x00000008;
+    private const uint PipeNoWait = 0x00000001;
     private const int ErrorBrokenPipe = 109;
     private const int ErrorNoData = 232;
     private const int ErrorIoPending = 997;
@@ -28,6 +29,7 @@ public sealed class ConPtyHost : IDisposable
     private readonly SafeFileHandle _outputRead;
     private readonly byte[] _buffer = new byte[16 * 1024];
     private readonly object _gate = new();
+    private readonly bool _managedInput;
     private GCHandle _pinned;
     private IntPtr _overlapped;   // OVERLAPPED 必须放在非托管内存：托管对象会被 GC 搬走，重叠读的地址随之失效。
     private IntPtr _event;
@@ -37,10 +39,16 @@ public sealed class ConPtyHost : IDisposable
     private int _offset;
     private bool _disposed;
     private bool _outputClosed;
+    private bool _managedProcessStarted;
 
-    public ConPtyHost(short columns, short rows)
+    public ConPtyHost(short columns, short rows) : this(columns, rows, false) { }
+
+    public static ConPtyHost CreateWithCountedInput(short columns, short rows) => new(columns, rows, true);
+
+    private ConPtyHost(short columns, short rows, bool managedInput)
     {
         Validate(columns, rows);
+        _managedInput = managedInput;
         Columns = columns;
         Rows = rows;
         var inputRead = IntPtr.Zero;
@@ -52,6 +60,11 @@ public sealed class ConPtyHost : IDisposable
         {
             var security = new Native.SecurityAttributes { Length = Marshal.SizeOf<Native.SecurityAttributes>(), InheritHandle = 1 };
             Native.Check(Native.CreatePipe(out inputRead, out inputWrite, ref security, 0));
+            if (managedInput)
+            {
+                var mode = PipeNoWait;
+                Native.Check(SetNamedPipeHandleState(inputWrite, ref mode, IntPtr.Zero, IntPtr.Zero));
+            }
             // 输出端用可重叠的命名管道，ReadOutput 才能用事件实现真正的超时而不丢数据。
             var name = @"\\.\pipe\AgentLauncher-pty-" + Guid.NewGuid().ToString("N");
             server = Native.CreateNamedPipe(name, PipeAccessInbound | FileFlagOverlapped, PipeRejectRemoteClients, 1, 0, 65536, 0, IntPtr.Zero);
@@ -121,12 +134,23 @@ public sealed class ConPtyHost : IDisposable
     }
 
     // 本机 Agent 必须带 Job 链；ssh.exe 传空链，伪控制台是唯一属性。
-    public ProtectedProcess Start(CommandSpec command, string cwd, IReadOnlyList<Job> chain, IReadOnlyDictionary<string, string>? environment = null) =>
-        new(command, cwd, chain, _pseudoConsole, environment);
+    public ProtectedProcess Start(CommandSpec command, string cwd, IReadOnlyList<Job> chain, IReadOnlyDictionary<string, string>? environment = null)
+    {
+        lock (_gate)
+        {
+            if (_disposed) throw new ObjectDisposedException(nameof(ConPtyHost));
+            if (_managedInput && _managedProcessStarted)
+                throw new InvalidOperationException("A managed pseudoconsole already owns a process tree.");
+            var process = new ProtectedProcess(command, cwd, chain, _pseudoConsole, environment);
+            if (_managedInput) _managedProcessStarted = true;
+            return process;
+        }
+    }
 
     public void WriteInput(ReadOnlySpan<byte> bytes)
     {
         if (bytes.IsEmpty) return;
+        if (_managedInput) throw new InvalidOperationException("Counted terminal input must use a single write attempt.");
         lock (_gate) { if (_disposed) throw new ObjectDisposedException(nameof(ConPtyHost)); }
         var chunk = bytes.ToArray();
         var pinned = GCHandle.Alloc(chunk, GCHandleType.Pinned);
@@ -147,6 +171,29 @@ public sealed class ConPtyHost : IDisposable
         }
         finally { pinned.Free(); }
     }
+
+    // A nonblocking byte-mode write reports a known prefix once. Null means delivery is unknown.
+    public int? WriteInputOnce(ReadOnlySpan<byte> bytes)
+    {
+        if (!_managedInput) throw new InvalidOperationException("This terminal uses legacy input handling.");
+        if (bytes.Length is 0 or > 256 * 1024) throw new ArgumentOutOfRangeException(nameof(bytes));
+        lock (_gate)
+        {
+            if (_disposed || _inputWrite.IsClosed) return 0;
+            var pinned = GCHandle.Alloc(bytes.ToArray(), GCHandleType.Pinned);
+            try
+            {
+                if (Native.WriteFile(_inputWrite, pinned.AddrOfPinnedObject(), (uint)bytes.Length, out var written, IntPtr.Zero))
+                    return (int)written;
+                return Marshal.GetLastWin32Error() is ErrorBrokenPipe or ErrorNoData ? 0 : null;
+            }
+            finally { pinned.Free(); }
+        }
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetNamedPipeHandleState(IntPtr pipe, ref uint mode, IntPtr maximumCollectionCount, IntPtr collectionTimeout);
 
     public int ReadOutput(Span<byte> buffer, TimeSpan wait, CancellationToken cancellation)
     {

@@ -1,11 +1,12 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
 internal static class TaskStopChecks
 {
-    public static async Task<int> RunAsync()
+    public static async Task<int> RunAsync(bool cutover = false)
     {
         AgentLauncher.Tests.TestIsolation.Require();
         if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")!="1")throw new IOException("Stop checks require a fake sample.");
@@ -58,6 +59,8 @@ internal static class TaskStopChecks
         {try{await action();throw new Exception("Expected failure: "+message);}catch(IOException){}}
         try
         {
+            if(!cutover)
+            {
             await Test("R42 local stop capability leaves retained remote stop intent untouched",async()=>
             {
                 var remote=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"retained-remote",cwd,PhysicalDirectory.Workspace(cwd),true,
@@ -200,6 +203,93 @@ internal static class TaskStopChecks
                 Assert(File.Exists(Store.OperatorReleasePath(lostPlan.Id)),"operator release did not persist operator-release.json before settling");
                 await ManagedTaskStop.StopAsync();
             });
+            }
+            else
+            await Test("F06 legacy dispatch fence survives monitor replacement without stopping active work",async()=>
+            {
+                var running=Item("fence-running");var pending=Item("fence-pending");var permitted=Item("fence-permitted");
+                var grantedBarrier=Store.FilePath("cutover-granted-barrier");
+                await Reserve(running,pending,permitted);
+                Start(running);var live=await Started(running);
+                Start(permitted,environment:new(){["AGENT_LAUNCHER_CUTOVER_RESUME_BARRIER"]=grantedBarrier});
+                await Wait(()=>File.Exists(grantedBarrier+".ready"),"cutover runner did not receive its original resume grant");
+                var monitor=PinMonitor();var epoch=(await Entry(permitted)).Epoch!;var id=Guid.NewGuid();
+                var request=new Request("fence-dispatch-for-cutover",id,Epoch:epoch);
+                var observation=request with{Operation="observe-dispatch-drain"};
+                Assert(!(await Ipc.SendAsync(observation)).Ok,"unfenced monitor confirmed drain");
+                Assert(!(await Ipc.SendAsync(request with{Epoch="stale"})).Ok,"stale monitor epoch installed a fence");
+                var ledgerPath=Store.FilePath("control.json");var beforeFence=File.ReadAllBytes(ledgerPath);
+                using(File.Open(ledgerPath,FileMode.Open,FileAccess.Read,FileShare.Read))
+                {
+                    Assert(!(await Ipc.SendAsync(request)).Ok,"write denial returned a durable fence acknowledgement");
+                    Assert(!(await Ipc.SendAsync(observation)).Ok,"unpublished fence confirmed drain");
+                    Assert(!(await Ipc.SendAsync(new("begin",Guid.NewGuid(),Attempt:pending.Id))).Ok,"write denial reopened admission in the live monitor");
+                    Assert(File.ReadAllBytes(ledgerPath).AsSpan().SequenceEqual(beforeFence),"failed fence publication changed the original ledger");
+                }
+                var fenced=await Ipc.SendAsync(request);
+                Assert(fenced.Ok,"durable legacy admission fence was not installed: "+fenced.Message);
+                var record=Store.Read<Ledger>(ledgerPath);
+                Assert(record?.SchemaVersion==LedgerMigration.DispatchFencedSchemaVersion&&record.DispatchFenceId==id,
+                    "the original fence identity was not persisted in the fenced ledger format");
+                Assert((await Ipc.SendAsync(request)).Ok&&!(await Ipc.SendAsync(request with{RequestId=Guid.NewGuid()})).Ok,"fence reply was not idempotent or accepted a competing cutover");
+                Assert(!(await Ipc.SendAsync(observation)).Ok&&!File.Exists(permitted.Command.Arguments[1]),"in-flight original resume grant was treated as drained");
+                Assert(!(await Ipc.SendAsync(new("resume",Guid.NewGuid(),Attempt:permitted.Id,Epoch:epoch,Digest:Store.Digest(permitted)))).Ok&&Alive(live),
+                    "the fence issued another resume grant or stopped existing work");
+                File.WriteAllText(grantedBarrier+".release","release");var allowed=await Started(permitted);
+                Assert(Alive(allowed)&&!(await Ipc.SendAsync(observation)).Ok,"the pre-fence resume grant did not remain an unsettled original effect");
+                Assert(!(await Ipc.SendAsync(new("begin",Guid.NewGuid(),Attempt:pending.Id))).Ok&&(await Entry(pending)).State=="Pending","fence consumed the old pending reservation");
+                var beforeRestart=await Ipc.EnsureMonitorAsync();
+                Assert(beforeRestart.Ok&&beforeRestart.AdmissionHardBlockedReason is {Length:>0},"status hid the fence or made current work unavailable");
+                monitor.Kill();await monitor.WaitForExitAsync();
+                var restarted=await Ipc.EnsureMonitorAsync();var replacement=PinMonitor();
+                Assert(replacement.Id!=monitor.Id&&restarted.Ok&&restarted.Epoch!=epoch&&restarted.AdmissionHardBlockedReason==beforeRestart.AdmissionHardBlockedReason,"replacement monitor lost the fence");
+                Assert((await Ipc.SendAsync(request with{Epoch=restarted.Epoch})).Ok,"replacement could not confirm original fence");
+                Assert(!(await Ipc.SendAsync(observation)).Ok,"stale observation epoch was accepted");
+                observation=observation with{Epoch=restarted.Epoch};
+                Assert(!(await Ipc.SendAsync(observation)).Ok,"replacement monitor reported drain with active work");
+                var newItem=Item("fence-new");
+                Assert(!(await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[newItem]))).Ok&&!(await Ipc.SendAsync(new("begin",Guid.NewGuid(),Attempt:pending.Id))).Ok&&Alive(live),"replacement admitted new work or lost existing custody");
+                var observeBarrier=Store.FilePath($"observe-{id:N}");
+                File.WriteAllText(observeBarrier+".arm", "arm");
+                using(var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(8)))
+                using(var pipe=new NamedPipeClientStream(".",Store.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly))
+                {
+                    await pipe.ConnectAsync(deadline.Token);
+                    await Ipc.WriteAsync(pipe,observation,deadline.Token);
+                    await Wait(()=>File.Exists(observeBarrier+".ready"),"Monitor did not pause after decoding the drain observation",5);
+                    var beforeObservation=File.ReadAllBytes(ledgerPath);
+                    Store.Save(Store.FilePath(Path.Combine("attempts",pending.Id.ToString("N"),"stop-request.json")),
+                        new AttemptStopIntent(pending.Id,Store.Digest(pending),DateTimeOffset.UtcNow));
+                    File.WriteAllText(observeBarrier+".release", "release");
+                    var reply=await Ipc.ReadResponseAsync(pipe,deadline.Token);
+                    Assert(!reply.Ok&&reply.Epoch==restarted.Epoch,"observation certified a root with unsettled work");
+                    // The Monitor still holds this connection, so its independent refresh cannot consume the inbox yet.
+                    Assert(File.ReadAllBytes(ledgerPath).AsSpan().SequenceEqual(beforeObservation),"drain observation consumed a pending stop intent and rewrote the ledger");
+                }
+                var revoked=await Entry(pending);
+                Assert(revoked.State=="Revoked"&&revoked.StopRequestedAt is not null,"normal Monitor refresh did not process the same stop intent");
+                await ManagedTaskStop.StopAsync(running.Id);await ManagedTaskStop.StopAsync(pending.Id);
+                Assert(!(await Ipc.SendAsync(observation)).Ok,"another original attempt was still running");
+                await ManagedTaskStop.StopAsync(permitted.Id);
+                Assert(!Alive(live)&&Store.IsTerminal(await Entry(running))&&Store.IsTerminal(await Entry(pending)),"fence blocked exact legacy stop or revocation");
+                Assert(!Alive(allowed)&&Store.IsTerminal(await Entry(permitted)),"pre-fence grant was not settled on the original attempt");
+                Assert(!(await Ipc.SendAsync(observation with{RequestId=Guid.NewGuid()})).Ok,"another cutover ID got drain evidence");
+                using(var rootJob=new Job(Store.RootJob,openOnly:true))
+                using(var extra=new ProtectedProcess(new(Environment.ProcessPath!,["--hold","10000"],"exe"),cwd,[rootJob],createNoWindow:true))
+                {
+                    Assert(!(await Ipc.SendAsync(observation)).Ok,"terminal ledger alone masked a live member of the root Job");
+                    extra.AbortBeforeResume();
+                }
+                var drained=await Ipc.SendAsync(observation);
+                Assert(drained.Ok,"the fenced empty root did not confirm drain: "+drained.Message);
+                using(File.Open(ledgerPath,FileMode.Open,FileAccess.Read,FileShare.None))
+                {
+                    Assert(!(await Ipc.SendAsync(observation)).Ok,"an unreadable ledger certified drain");
+                    Assert(!(await Ipc.SendAsync(request with{Epoch=restarted.Epoch})).Ok,"an unreadable ledger certified a durable fence");
+                    Assert(!(await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[newItem]))).Ok,"unreadable on-disk fence reopened live admission");
+                }
+                Assert((await Ipc.SendAsync(request with{Epoch=restarted.Epoch})).Ok,"read access restored but the original fence could not be verified");
+            });
         }
         finally
         {
@@ -217,7 +307,7 @@ internal static class TaskStopChecks
             }
             catch(Exception error)when(error is IOException or ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException){}
             foreach(var monitor in ownedMonitors){try{if(!monitor.HasExited){monitor.Kill();monitor.WaitForExit(3000);}}catch(InvalidOperationException){}monitor.Dispose();}
-            Environment.SetEnvironmentVariable("PATH",oldPath);Store.Save(Store.FilePath("task-stop-results.json"),results);
+            Environment.SetEnvironmentVariable("PATH",oldPath);Store.Save(Store.FilePath(cutover?"legacy-cutover-results.json":"task-stop-results.json"),results);
         }
         Console.WriteLine($"RESULT {results.Count-failures} passed, {failures} failed. {Store.Root}");return failures==0?0:1;
     }

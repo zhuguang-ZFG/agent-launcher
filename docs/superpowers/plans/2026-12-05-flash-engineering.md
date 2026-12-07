@@ -61,11 +61,13 @@ E21 落实[文件依赖/上下文](../specs/2026-12-05-file-dependency-context.m
 
 **dependsOn:** F13。
 
-**必读:** 工程§2、§3.3–3.5、§4；公共§3、§4、§11.1；总规§6.1；UI§4.1–4.2、§6.1。
+**Git交接边界：** E01交付状态、stage/unstage/commit/push及revert/discard只读预览；内容撤销执行与新revert提交由E02在原ChangeSet上交付。E01通过不等待E02；向E02交接冻结Git快照/预览、原commit执行/查询适配和原CommandRegistry贡献接口，不提前注册可执行撤销handler。
 
-**拟改文件:** `packages/contracts/src/documents.ts`、`projects.ts`；`packages/workspace-service/src/projects/{service,rebind,worktrees,lfs-materialization}.ts`、`documents/{bytes,service}.ts`；`src/AgentLauncher.Host/Git/WorktreeExecutor.cs`；`apps/desktop/src/features/{projects,editor}/`；`tests/platform/projects/{import-rebind,byte-format,worktrees,lfs-materialization}.test.ts`。commonDir准入消费F06现有HostAuthority，不新建一套跨根锁服务；共享contracts修改先交接owner。
+**必读:** 工程§2、§3.3–3.5、§3.10、§3.12、§4；公共§3、§4、§11.1；总规§6.1；UI§4.1–4.2、§6.1。
 
-**输入→输出:** `ProjectRootBinding{projectId,worktreeId,realPathIdentity,rootRevision,state}`；`DocumentSnapshot`含worktreeId、原始diskHash、解码contentHash、bufferRevision、dirty、byteFormat；`previewRebind/applyRebind`使用冻结候选身份与expectedRootRevision，输出新绑定，不移动文件。`previewWorktree/createWorktree`使用工程§2的WorktreePlan：源根/HEAD/index/选择清单/选定源码manifest/buffer revision/destination/planDigest→独立WorktreeBinding；创建沿原Journal返回回执。
+**拟改文件:** `packages/contracts/src/documents.ts`、`projects.ts`；`packages/workspace-service/src/projects/{service,rebind,worktrees,lfs-materialization}.ts`、`documents/{bytes,service}.ts`；`src/AgentLauncher.Host/Git/WorktreeExecutor.cs`及其已交接Git执行适配；`apps/desktop/src/features/{projects,editor}/`与现有CommandRegistry贡献；`tests/platform/projects/{import-rebind,byte-format,worktrees,lfs-materialization}.test.ts`并扩充原worktree套件。commonDir准入消费F06现有HostAuthority，不新建跨根锁或Git状态服务；共享contracts和F11命令注册由原owner交接，E01只在P3工程能力交付时贡献project.git行为，不提前扩F11 foundation。
+
+**输入→输出:** `ProjectRootBinding{projectId,worktreeId,realPathIdentity,rootRevision,state}`；`DocumentSnapshot`含worktreeId、原始diskHash、解码contentHash、bufferRevision、dirty、byteFormat；`previewRebind/applyRebind`使用冻结候选身份与expectedRootRevision，输出新绑定，不移动文件。`previewWorktree/createWorktree`使用工程§2的WorktreePlan：源根/HEAD/index/选择清单/选定源码manifest/buffer revision/destination/planDigest→独立WorktreeBinding；创建沿原Journal返回回执，副作用前持久PendingWorktreeIdentity。`previewWorktreeCleanup`判别已发布binding与原creationOperationId；后者从原Journal取得pending revision/digest、实际owned项及Git登记事实，未发布绑定也能预览，不新增清理账本。
 
 WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMaterialization沿工程§2定义representation、attributesDigest、pointerDigest/OID/size、payloadArtifactRef/payloadDigest/materializationState。E01拥有类型及LFS识别/本地封存实现，向E03/E04交接，不让构建adapter各自猜pointer是否等于真实资源。
 
@@ -76,17 +78,21 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 - [ ] 5. 实现rebind预览和单一绑定提交：列已知配置/Git线索、受影响引用与活动操作；ProjectBusy时不强行迁移。
 - [ ] 6. 连接导入、文件查看、编码提示和重新关联UI；dirty草稿保留旧rootRevision，合并/另存才产生新DocumentSnapshot。
 - [ ] 7. 实现工作树预览：HEAD/index/disk/buffer不同的夹具，固定Git归属、index语义清单、selectedSourceManifest、逐路径基线/删除/未跟踪选择与排除原因；dirty选择保存后重预览/明确磁盘/仅新树buffer快照，不能以HEAD代当前内容。
-- [ ] 8. 实现Host受管detached创建和冻结字节物化；commonDir沿HostAuthority互斥，重核原根/HEAD/index/buffer和目标身份，禁止隐式hooks/过滤器、stash/reset/clean/commit。完整核验才发布新worktreeId；外部Git锁/既存目标拒绝，注册后崩溃/取消保留WorktreeIncomplete及可核对证据。
+- [ ] 8. 实现Host受管detached创建和冻结字节物化；commonDir沿HostAuthority互斥，重核原根/HEAD/index/buffer和目标身份，禁止隐式hooks/过滤器、stash/reset/clean/commit。原创建Journal在副作用前持久pending身份，逐阶段记录实际checkout/gitDir、owned项身份/字节与登记状态，absent/unknown分开；完整核验才发布新worktreeId。外部Git锁/既存目标拒绝，注册后崩溃/取消保留WorktreeIncomplete及原creationOperationId；计划输出不能充当已创建事实。
 - [ ] 9. 用V0/V1/V2验证导入/字节/rebind/工作树流程，实际隔离Git仓库跑部分暂存、未跟踪头文件、草稿、双树争commonDir与物化失败；核对源文件/index/refs/草稿均不变，新树只含选定字节。UI列明基线、排除项和失败恢复，清理另行预览，不能删除后续用户编辑或未知claim目录。
 - [ ] 10. 加LFS预览/离线物化分支与lfs-materialization套件：冻结所选属性和pointer，验证本地payload的SHA-256/size后封存；HEAD/index须匹配所选OID，dirty磁盘payload形成新源码并保留baselinePointerDigest。pointer-only/缺对象/错OID-size/属性变更阻止完整工作树发布，零自动fetch/smudge/filter；实际隔离仓库证明本地payload正常物化，证据交给E04做资源编译认证。
+- [ ] 11. 扩展原Git适配与WorkspaceService的GitOperationPlan，覆盖stage/unstage精确路径/块、commit、push及revert/discard只读预览；未交接E02时撤销apply返回CapabilityUnsupported、零内容写入。真实隔离仓库中HEAD/index/worktree/untracked/dirty buffer互不混写；暂存一块不改其它用户index，commit回执核对实际OID/tree，网络操作必须显式remote/branch批准、Egress和同OperationId未知结果查询，force/自动PR无入口。
+- [ ] 12. 实现原WorktreeCleanupPlan的published/incomplete分支。已发布树按已集成干净清单及原pin/claim/dirty规则；incomplete以原creationOperationId读取持久pending身份并关闭原创建准入，确认执行已收尾，分别验证known owned partial项与仅Git登记残留，无需先发布binding或曾集成。注入每阶段崩溃、后续编辑/新增文件/替换目录、unknown、活动Job/claim与RetentionPin，匹配原owned事实才按同一清理OperationId续办，已发布dirty树不能转incomplete。部分物化导致普通Git remove拒绝时仅用经验证逐项owned删除/精确登记结算，不能证明则CapabilityUnsupported；不用force/reset/clean/全库prune，不删除branch/共用对象/源树。
+- [ ] 13. 以隔离Git仓库逐个执行stage/unstage、commit和经用户批准的non-force push，另验revert/discard预览不写内容且不阻E01交付；真实撤销由E02测试。commit绑定实际OID/tree，push绑定remote/branch/expected remote commit并检查Egress，remote advance使plan stale。拒绝执行未授权hook的调用数为0；已批准hook按冻结摘要执行。ACK未知沿原OperationId查询，不force、不新ID重发；不自动创建PR。
+- [ ] 14. 对项目内requirements/design/task spec文件做E01有权只读扫描与身份/source revision引用；检测外部编辑时只报告存在候选变更，由E02建立ProjectSpecRevision/SpecImpactPlan，不在E01改写文件、生成Task、执行脚本或更新验收。
 
-**正常例:** GBK工程读取中文、未编辑保存零写入；用户将工程复制到新盘后显式rebind，ProjectId不变、rootRevision增加、旧历史可看。HEAD/index/disk/buffer为v1/v2/v3/v4时，明确选v4与未跟踪board.h产生独立树；原v3、暂存v2和草稿v4不变。
+**正常例:** GBK工程读取中文、未编辑保存零写入；用户将工程复制到新盘后显式rebind，ProjectId不变、rootRevision增加、旧历史可看。HEAD/index/disk/buffer为v1/v2/v3/v4时，明确选v4与未跟踪board.h产生独立树；原v3、暂存v2和草稿v4不变。同仓库新树修改只stage用户选择的header后，提交OID可核对；干净且已集成的工作树按原回执清理，dirty树保留。注册后物化取消且未发布binding时，以原creationOperationId核对并清理完全匹配的owned残留或仅Git登记，清理重启不重跑创建。
 
-**故障例:** 新字符无法用GBK表示返回EncodingUnrepresentable，磁盘不变；同名新目录不得继承旧写权限；旧rootRevision异步回调不能刷新新工程。预览后切分支/暂存/改buffer返回PreviewStale；外部Git锁不能删除，注册后物化失败不启动Agent；未验证子模块组合明确CapabilityUnsupported。LFS缺payload或同大小错内容分别LfsPayloadUnavailable/LfsPayloadMismatch，不把pointer文本显示为资源已恢复。
+**故障例:** 新字符无法用GBK表示返回EncodingUnrepresentable，磁盘不变；同名新目录不得继承旧写权限；旧rootRevision异步回调不能刷新新工程。预览后切分支/暂存/改buffer返回PreviewStale；外部Git锁不能删除，注册后物化失败不启动Agent。partial目录新增用户文件、原owned文件被改或登记结果unknown时WorktreeCleanupBlocked/RecoveryRequired，保留现场；不能用incomplete清理已发布dirty树。未验证子模块组合明确CapabilityUnsupported。LFS缺payload或同大小错内容分别LfsPayloadUnavailable/LfsPayloadMismatch，不把pointer文本显示为资源已恢复。
 
-**验证/证据:** V1对应四个测试文件；V2真实选择工程/编码/候选目录/工作树基线；保存原始bytes、绑定前后manifest、草稿、WorktreePlan/清单、Git状态及index/refs语义前后对照、失败步骤和旧事件拒绝记录。LFS另留属性/pointer/payload/物化清单与零网络/过滤器调用计数；fixture中的Git成功不能代实际隔离仓库创建通过。
+**验证/证据:** V1验证只读导入/rebind/字节与WorktreePlan；V2真实选择工程/编码/候选目录/工作树基线及创建清理。保存原始bytes、绑定前后manifest、草稿、WorktreePlan/WorktreeCleanupPlan与GitOperationPlan、Git状态及index/refs/remote ref前后对照、hook grant/零执行计数、失败步骤和同OperationId恢复回执。worktree套件追加未发布binding的owned partial/仅登记、清理逐阶段恢复及用户改动/unknown阻断，保存原创建与清理操作关联、pending revision/digest及零force/prune计数。向E02交接Git快照/撤销预览、commit执行/查询和registry接口，E01撤销写入计数0。LFS另留属性/pointer/payload/物化清单与零隐式网络/过滤器调用计数；fixture中的Git成功不能代实际隔离仓库行为通过。
 
-**AP:** AP01.01、AP01.02、AP01.03、AP01.04、AP03.01、AP03.04、AP03.06、AP12.06。
+**AP:** AP01.01、AP01.02、AP01.03、AP01.04、AP03.01、AP03.04、AP03.06、AP12.06；项目内worktree创建/清理复用AP01.03/.04，精确Git状态/暂存回执关联AP03.01及AP03.04。
 
 **停止/可继续:** 文件编码或目录身份无法确认只阻止相应写入/rebind；继续其他编码样例与只读历史。不存在真实SDK不阻止本包只读识别。
 
@@ -98,15 +104,21 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 
 **dependsOn:** F13、E01。
 
+**Git撤销消费者：** 本包在原ChangeSet执行/恢复就绪后接E01的revert/discard预览与commit适配，交付真实内容撤销及新revert提交；不反向阻塞E01，不新增任务包、Git服务或修改事务。
+
 **恢复与构建交接：** E02交付真实恢复屏障及单次持久提交的最终冻结源码manifest/sourceRevision，并用受控fixture reader验证平台消费者的准入、等待/排空和释放边界；不依赖尚未交付的E03执行器。E03必须消费该接口，完成恢复后真实新构建读取最终清单的联调并保存实际输入证据；E02的fixture结果不替代工程§6/AP03.05要求的真实构建来源，该验收分支在E03通过前保持开放。
 
-**必读:** 工程§2、§3.2、§3.6、§5–6；公共§10.1、§11.1；数据§3；UI§3、§6.1。
+**必读:** 工程§2、§3.2、§3.6、§3.10、§5–6；公共§10.1、§11.1；数据§3；UI§3、§6.1。
 
-**拟改文件:** `packages/contracts/src/engineering-evidence.ts`；`packages/workspace-service/src/documents/{changesets,recovery,barrier}.ts`、`projects/engineering-evidence.ts`；`src/AgentLauncher.Host/Files/ChangeSetExecutor.cs`；`apps/desktop/src/features/changes/`；`tests/platform/projects/{changeset-recovery,integration-evidence}.test.ts`。证据Schema/适用性接口由本包owner实现并交接S10/E03，消费者不得复制类型或同时改该共享文件。
+**拟改文件:** `packages/contracts/src/{engineering-evidence,projects,documents}.ts`；`packages/workspace-service/src/documents/{changesets,recovery,barrier}.ts`、`projects/{engineering-evidence,specs}.ts`；`src/AgentLauncher.Host/Files/ChangeSetExecutor.cs`；`apps/desktop/src/features/changes/`；`tests/platform/projects/{changeset-recovery,integration-evidence,spec-lifecycle}.test.ts`及E01原Git套件/原CommandRegistry贡献。撤销执行接E01已交接的Git适配，不复制commit或注册服务。证据Schema/适用性接口由本包owner实现并交接S10/E03，消费者不得复制类型或同时改该共享文件。
 
-**输入→输出:** `ChangeSet.worktreeId/entries/selectedEntryIds/previewHash/rootRevision`；逐项beforeHash、intendedAfterHash、pending/unknown/applied/restored/conflict/retained及verification；恢复产生新OperationId、resolution、最终manifest和sourceRevision。`previewIntegration`将源树base/final与目的当前manifest归一为同一ChangeSet；工程§2的EngineeringEvidenceSubject绑定base/patch/final/method/执行树版本及subjectDigest，ReviewEvidence/ValidationEvidence保持不可变；prepare/record/checkEngineeringEvidence提供当前适用性供S10查询。
+**spec-first子步骤:** E02可在原TaskService写接口尚未交接前独立交付ProjectSpecRevision、需求/设计/决策Artifact、SpecImpactPlan及只读TaskMap draft。该子步骤不注册/创建TaskRun，不依赖S10完成，不声明任务可执行；S10交付TaskService consumer后才将用户确认的draft经原preview变成Task/ValidationPlan关联。文档写入继续走本包原ChangeSet和CAS。
 
-- [ ] 1. 写create/write/delete/rename及Windows仅大小写改名测试；目标碰撞和选中项依赖未选项时零写入。
+**输入→输出:** `ChangeSet.worktreeId/entries/selectedEntryIds/previewHash/rootRevision`；每entry允许绑定文件范围hunk manifest与selectedHunkIds，逐项beforeHash、intendedAfterHash、pending/unknown/applied/restored/conflict/retained及verification；hunk组合后重新生成完整文件Artifact/patchDigest，不增加第二修改事务。恢复产生新OperationId、resolution、最终manifest和sourceRevision。`previewIntegration`将源树base/final与目的当前manifest归一为同一ChangeSet；工程§2的EngineeringEvidenceSubject绑定base/patch/final/method/执行树版本及subjectDigest，ReviewEvidence/ValidationEvidence保持不可变；prepare/record/checkEngineeringEvidence提供当前适用性供S10查询。
+
+**ProjectSpecRevision子接口:** `ProjectSpecService.previewRevision/applyRevision`写原ArtifactStore与DocumentService CAS，不写Task权威；`previewTaskGeneration`先输出TaskMap draft与ValidationPlan候选引用，项目文档视图的requirements/design/tasks及manifest字节仍沿ChangeSet。版本变更时生成SpecImpactPlan，保留未受影响Task draft并列旧Evidence stale。S10后续消费draft创建实际Task，E20以已交接S10能力做实际Task/运行验证联调；缺TaskService只阻此消费者分支，不阻E02的规格/ChangeSet/恢复交付。
+
+- [ ] 1. 写create/write/delete/rename、Windows仅大小写改名及同文件hunk组合测试；目标碰撞、选中项依赖未选项、重叠/错源hunk时零写入。hunk ID绑定base摘要/范围/上下文与diff parser版本，整文件与hunk选择互斥。
 - [ ] 2. 暂存精确输出及恢复字节；验证空间/权限/全部输入，取得平台写屏障，实现已有live读取排空及新消费者等待；本包用受控fixture reader覆盖已有读占用未排空时零写入，真实构建接入交E03。
 - [ ] 3. 将逐项意图持久化为unknown，再调用Host修改；结果核对并持久后才applied，不用计划摘要充当实测。
 - [ ] 4. 注入第二项拒写和replace后回执前崩溃；UI展示真实partial/interrupted及每项事实，阻止新构建消费半套代码。
@@ -116,14 +128,18 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 - [ ] 8. 实现previewIntegration的三方清单/冲突与预计结果，源树选择和批准子集仍生成ChangeSet；完成后发布实际最终manifest。禁止git merge/cherry-pick直接绕过DocumentService，两个无文本冲突补丁也不能直接标组合功能通过。
 - [ ] 9. 实现服务计算subjectDigest、不可变Review/ValidationEvidence登记及current/stale/missing/inconclusive查询；核对真实操作/执行者/原始证据，拒绝模型自报passed。集成、冲突解决、keptPartial、方法变化或后续编辑使不匹配证据stale，输出需重验的依赖，S10消费requiredSubjectDigest；不等S10交付才做本地契约测试。
 - [ ] 10. 用V0/V1/V2演练取消/崩溃/恢复确认期间编辑及两个分支通过后集成；旧审查、迟到旧测试不能给新manifest绿灯，所有未批准项bytes不变。恢复检查点/撤回源码保留原硬件回执且零自动重烧；记录本地证据失效与S10集成分支分别是否实际执行。
+- [ ] 11. 在原ChangeSet suite证明：同文件两个块只接受一块时重建的完整字节仅含该批准块；字符编码/BOM/混合换行保真。另一块、同文件未选输出、其它未授权entry保持原bytes；组合后产生新patchDigest与subject，ValidationPlan要求的构建/测试未通过时不得报任务完成。
+- [ ] 12. 为hunk选择生成/读取diff manifest并验证同一套件中的二进制、重叠、缺上下文、跨格式、编码不可恢复、错源、旧BufferRevision以及hunk/整文件混选；每种错误均零写入并保留草稿。UI/CLI呈现同一ChangeSet预览和批准回执，恢复不能二次应用。
+- [ ] 13. 在不调用TaskService的前提下，写spec-first子步骤行为用例：requirements/design parent revision/独立digest、needs-input、人工确认decision、TaskMap draft链接Requirement ID与ValidationPlan、改变阈值后的影响图/证据stale、并发修改CAS。断言没有实际Task/TaskRun生成、没有自动运行hook；对接S10的Task创建为后续明确接口consumer用例，不列作E02子步骤依赖。
+- [ ] 14. 消费E01冻结revert/discard预览，discard生成普通ChangeSet；revert固定原commit/tree与预计最终manifest，原Journal关联ChangeSet及追加新commit子操作。实际隔离仓库验证完整批准结果才经原commit适配提交精确revert tree，无关index/用户内容与原commit不变。partial/keptPartial、HEAD/index或后续源码变化不自动提交；注入文件应用后commit前、commit失败与commit成功ACK丢失，查询原记录中的子操作，零重复写入/提交。GUI/CLI通过同一计划/回执接原registry，能力验证通过后才注册撤销执行handler；未交接时明确CapabilityUnsupported。
 
-**正常例:** A-after成功、B失败；核实并保留B-user后提交keptPartial，受控fixture reader仅在提交/解锁后取得A-after/B-user最终冻结清单，真实新构建的相同消费断言交E03执行。两个子树汇入C后按C的subject重新审查/验证，历史A/B证据仍可查；S10仅在C所需证据通过后放行。
+**正常例:** 同文件driver.c同时更改retry逻辑和timeout初始化，用户只选择retry hunk；服务组合成完整driver.c字节，未选timeout变更与同文件其他entry不进入结果。之后A-after成功、B失败；核实并保留B-user后提交keptPartial，受控fixture reader仅在提交/解锁后取得最终冻结清单，真实新构建的消费断言交E03执行。两个子树汇入C后按C的subject重新审查/验证，历史A/B证据仍可查；S10仅在C所需证据通过后放行。用户批准撤销原commit后，完整revert ChangeSet与新commit均可追溯，原历史与无关用户index保留。
 
-**故障例:** B replace成功但回执未写保持unknown；确认期间B再变返回RecoveryConflict/SourceChanged，不解锁、不以旧备份覆盖；取消不表示文件自动还原。C审查后再编辑D，C的迟到测试只补历史；EvidenceStale不能因为Task.completed绕过，更不能由源码撤回抹掉已烧入C的设备事实。
+**故障例:** B replace成功但回执未写保持unknown；确认期间B再变返回RecoveryConflict/SourceChanged，不解锁、不以旧备份覆盖；取消不表示文件自动还原。revert文件已改但commit失败时分别保留文件/提交事实，partial或HEAD/index变化不自动补提交；commit ACK未知只查原操作。C审查后再编辑D，C的迟到测试只补历史；EvidenceStale不能因为Task.completed绕过，更不能由源码撤回抹掉已烧入C的设备事实。
 
-**验证/证据:** 故障注入只用隔离目录；记录每个journal边界、真实bytes、屏障等待/排空/释放、最终冻结manifest/sourceRevision及UI恢复操作。受控fixture reader证明未完成恢复提交的partial/interrupted、unknown或未解决conflict期间不取得新输入，提交前再次变化仍不放行，且最终提交后只取得A-after/B-user清单；保存其读取/阻塞轨迹并标fixture。向E03交接屏障接口、最终清单引用/摘要和故障用例，真实新构建读入证据由E03补齐，不能据fixture关闭AP03.05该分支。integration-evidence保存base/patch/final/method/subject、原始审查/测试引用、stale原因与重新调度请求；不得把文件无冲突当验收证据。
+**验证/证据:** 故障注入只用隔离目录；记录每个journal边界、真实bytes、屏障等待/排空/释放、最终冻结manifest/sourceRevision及UI恢复操作。受控fixture reader证明未完成恢复提交的partial/interrupted、unknown或未解决conflict期间不取得新输入，提交前再次变化仍不放行，且最终提交后只取得A-after/B-user清单；保存其读取/阻塞轨迹并标fixture。向E03交接屏障接口、最终清单引用/摘要和故障用例，真实新构建读入证据由E03补齐，不能据fixture关闭AP03.05该分支。integration-evidence保存base/patch/final/method/subject、原始审查/测试引用、stale原因与重新调度请求；不得把文件无冲突当验收证据。原Git/changeset套件另存discard/revert预览、ChangeSet/提交子操作关联、原与新commit/tree、无关index/文件前后摘要、故障恢复及GUI/CLI registry能力交接；E01预览通过不替代E02撤销执行通过。
 
-**AP:** AP03.02、AP03.03、AP03.04、AP03.05、AP16.01、AP16.02、AP16.03、AP19.04。
+**AP:** AP03.02、AP03.03、AP03.04、AP03.05、AP16.01、AP16.02、AP16.03、AP19.04、AP25.03；hunk子集链接到同一Task/ValidationPlan，依赖审查/验证仍逐当前subject验收；Git内容撤销及新revert提交复用AP25.03。
 
 **停止/可继续:** 未核实unknown/conflict仅锁相关资源；可继续验证其他测试根与旧不可变证据查看，不删日志来解锁。
 
@@ -686,6 +702,7 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 - [ ] 7. 在明确授权的Linux+MCU组合执行跨目标握手/版本协议/启动顺序测试，注入单端失败、依赖延迟、链路掉线、旧消息、复位和取消；受影响步骤有界退出并保留证据，兄弟资源/别根不被误停。需要测量时接E13原采集链，不能用日志时间戳替代物理时序。
 - [ ] 8. 完成故障→证据→有来源候选原因→配置/源码Diff→新预览→重建/复测闭环；人工编辑冲突与未知状态继续可达。新最终源码使用新EngineeringEvidenceSubject，各方法独立摘要，经原checkEngineeringEvidence判断当前适用性；旧boot或刚重启的旧镜像均不能使旧源码验证重新current。诊断结果不得直接发送SSH修复、复位、改电源或安装包；明确操作仍走原CommandEnvelope。
 - [ ] 8a. 沿原ValidationPlan/SystemValidationPlan接可审阅需求清单，含ID/版本/target/前置/刺激/观察/阈值/单位/容差/证据层。将响应时间、通信与异常恢复要求先转草案，歧义needs-input、确认后固定方法与断言；仿真/HIL各给覆盖/失败/未验证，需求或源码变化使证据stale。追加原plans/runner/rules与integration-faults测试，不新增第二测试调度服务。
+- [ ] 8c. 消费工程§3.9的ProjectSpecRevision→TaskMap draft→ValidationPlan追溯，给至少一个MCU/Linux系统需求配置ID、目标、单位/阈值、刺激、观察和确认设计决策；以fixture核对revision/Requirement映射。仅在S10 TaskService consumer已交接后才用用户批准的TaskMap draft生成/链接现有Task；实际环境就绪后执行本包SystemValidationPlan。手改阈值、来源revision或target时消费SpecImpactPlan，核对受影响任务和stale evidence；用户未确认重规划前不得运行旧条件并报告current passed。S10保留通用对话/Task父子流程，E20不创建第二需求或调度权威；S10未就绪只阻Task/实运行联调分支。
 - [ ] 8b. 在原correlation关联MCU/Linux及已交接FPGA/PLC的代码/配置、run/boot/程序与波形/协议引用，缺时钟同步/误差界限标不可比较；以实际跨两域故障定位→修改→复验验证链。协议逐项证明解码/联调/异常定位/离线隔离回放，实总线刺激仍独立授权。中断延迟/栈堆等静态约束与实际测量分栏；FPGA/PLC实际联合分支等E23/E24对应能力并在其AP32/AP33闭合，不反向阻塞已定义的MCU/Linux子交付。
 - [ ] 9. 将SystemWorkspace接boot时间线、组件状态、逐目标测试/取消/恢复与原始证据；`system.manage --action diagnose|test|export`及统一build/status/cancel与UI同服务。export使用SystemEvidenceExportRequest→SystemEvidenceExportPlan冻结Artifact闭包/目的地/覆盖前态，workspace-path必须携ProjectRootBinding的project/worktree/rootRevision，外层CommandPreview后复用现有Artifact导出服务受控写JSON/ZIP，重验来源撤权/空间及目的根身份，不启动硬件/模型。双worktree同revision的UI/CLI反例验证切页面不改已冻结目的地、rebind拒绝旧导出；显式改选另一树作目的地时导出仍保留原来源身份。实际键鼠/CLI JSON证明选择对象、旧结果、缺能力、失败和导出追溯一致。
 - [ ] 10. V0/V1/V2汇总14项AP29的逐系统/目标/证据种类矩阵，重新打开导出的graph/config/build/deploy/runtime链并核对hash。所有正式系统均有正反例及真实运行证据才关闭全包，缺设备/仪器/账号保留明确子项而非缩减范围。
@@ -696,7 +713,7 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 
 **验证/证据:** engineering-E20保存版本矩阵、工程/worktree/root/source/manifest与目标/boot/run身份、计划/原始日志/异常注入/每步回执/cleanup与UI轨迹。runtime-diagnostics/evidence-export承接混树拒绝、源码更新后旧subject过期、显式目的地/重绑及历史来源保真反例，不增加套件或AP组。实板、仿真、host、fixture分栏；AP29.13至少有实际多目标组合实例，纯消息mock不足。
 
-**AP:** AP29.02–.05/.07/.08/.11/.12/.13/.14运行与整合子场景；联合E18/E19核对AP29.01–.14，复用AP05/AP07/AP12/AP17/AP24/AP26相关证据。
+**AP:** AP29.02–.05/.07/.08/.11/.12/.13/.14运行与整合子场景；需求来源/版本改动使SystemValidationPlan与Evidence过期由AP29.02/.07/.11子场景覆盖，不新增AP；联合E18/E19核对AP29.01–.14，复用AP05/AP07/AP12/AP17/AP24/AP26相关证据。
 
 **分轮/停止:** E20-A协议/诊断→B逐系统bring-up→C跨目标/故障/真实UI。缺一个外部目标只阻塞对应实机组合；允许继续另一个系统/本地诊断，不能将fixture/host/仿真结果升级为real-device。
 

@@ -1,8 +1,14 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace AgentLauncher.Windows;
 
 public static class ApplicationDataDirectory
 {
     public const string EnvironmentName = "AGENT_LAUNCHER_DATA_DIRECTORY";
+
+    public static string IpcScope(string userSid, string scopeRoot) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(userSid + scopeRoot)))[..20];
 
     public static string Resolve(string? selected)
     {

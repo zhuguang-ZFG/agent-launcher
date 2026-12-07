@@ -48,7 +48,7 @@ F02 前台复验见 `artifacts/flash-F02-20261205-194135-105/foreground-verifica
 | LEG-10 | 最后一轮没有全项目完整门禁结果 | 固定工作树/生产包与已通过专项后，执行需要的完整门禁，保留旧失败及后续重跑身份 | R0/P6/AP13 | 原命令退出码、最终构建SHA/摘要、阶段结果和限制 |
 | LEG-11 | 原火绒日常替代、Defender 安全中心、通用电脑清理与 Clash Verge 通用代理客户端替代 | 2026-12-05 用户确认移出。相关平台交付场景记 `user-removed`，旧代码、配置与历史结果保留 | AP11.01–.03 仅核对排除及无默认激活 | 历史测试及受阻证据与范围决定并列保留 |
 
-LEG-11 追溯 12 月 4 日替代承诺。旧 Windows 安全中心通过 Defender/NetSecurity 提供查询、扫描、受管防火墙和 Windows 工具入口。旧 Clash 功能通过独立代理中心管理 mihomo 和 Verge 资料。12 月 5 日用户决定“直接把这个能力删除吧，还有clash替代也一并去除，专注agent”。见[原替代记录](replacement-20261204.md)、[旧安全中心](../src/AgentLauncher.App/SecurityCenterWindow.cs)及[旧代理中心](../src/AgentLauncher.App/ProxyCenterWindow.cs)。
+LEG-11 追溯 12 月 4 日替代承诺。旧 Windows 安全中心通过 Defender/NetSecurity 提供查询、扫描、受管防火墙和 Windows 工具入口。旧 Clash 功能通过独立代理中心管理 mihomo 和 Verge 资料。12 月 5 日用户决定“直接把这个能力删除吧，还有clash替代也一并去除，专注agent”。见[原替代记录](replacement-20261204.md)；旧入口源码名`SecurityCenterWindow.cs`与`ProxyCenterWindow.cs`仅用于Git历史追溯，当前退出产品范围，不恢复可执行入口。
 
 12 月 4 日旧机 Defender 为 `Not running`，隔离目录中的普通文件扫描退出 `2` / `0x80004005`。该实例的受阻状态继续保留。见[历史验证记录](product-completion-20261205.md#defender-安全中心历史证据)。
 

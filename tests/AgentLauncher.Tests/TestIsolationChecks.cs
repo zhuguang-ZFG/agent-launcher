@@ -71,7 +71,9 @@ internal static class TestIsolationChecks
         {
             var target = Path.Combine(root, "junction-target"); Directory.CreateDirectory(target);
             var marker = Path.Combine(target, "retained.txt"); File.WriteAllText(marker, "untouched fixture");
-            var junction = Path.Combine(root, "AgentLauncher-tests-junction");
+            var scope = Path.Combine(root, "AgentLauncher-tests-junction-scope");
+            Directory.CreateDirectory(scope);
+            var junction = Path.Combine(scope, "AgentLauncher-tests-junction");
             var script = Path.Combine(root, "create-junction.ps1");
             File.WriteAllText(script, "param([string]$Link,[string]$Target)\n$ErrorActionPreference='Stop'\nNew-Item -ItemType Junction -Path $Link -Target $Target | Out-Null\n");
             var create = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };

@@ -157,6 +157,8 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 **正例:** 同一合法消息在TS与Host独立校验通过且语义一致。**反例:** 旧epoch、缺必需字段、回执ID不符或超大帧被拒绝；错误不会创建进程/消费批准。
 
+**步骤7/9历史证据核对：** 按公共契约§23.4，逐文件登记冻结schema闭包的原件、完整摘要和来源；原件缺失时保留历史通过记录，同时明确当前不能复核的兼容子场景。找回原件后核摘要并运行双端旧新schema/协商测试；新合同另发精确版本，不覆盖原样本或旧门禁摘要。当前具体缺件及调查结果只在HANDOFF和IMPLEMENTATION维护。本项属于既有AP02.06与AP22.02协议兼容验证，不新增AP或改变历史执行事实。
+
 **验证:** F03入口已存在后运行 `powershell -NoProfile -File scripts/test-platform.ps1 -Suite contracts -ArtifactDirectory artifacts/flash-F04-$flashRunId`，先编译两端再运行协议样本；类型检查通过只记为本包部分证据。
 
 **映射/完成产物:** AP02.02/.03/.05/.06/.07/.08与AP12.04输入/终端契约基础，AP22.02协议部分，AP03.04、AP03.05、AP03.06仅字段基础；schema、reducer和双端行为测试。后三项实际编辑行为交P3工程包，其他后续模块未实现的AP保持未执行。
@@ -226,9 +228,28 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 8a. 在唯一Host实现ConPTY创建/ready/输出排空/resize/write/close原语，绑定TerminalTarget和Job进程树；校验root、restore/terminal代际及写者lease，close只作用原processClaimId。输入写操作在原Journal登记后执行，返回written/partial/rejected/unknown与writtenBytes；partial不重试剩余字节，unknown不重发，ACK丢失可按原ID查询。
 - [ ] 8b. 实现root drain准入屏障：与该root任务/runtime/终端/输入创建共用协调域，先冻结新准入再取得待收尾集合；恢复后仍为draining，其他root与共享Host继续服务。输出/查询/既有停止控制不被屏障阻塞；不能复用旧全局StopAll误杀旧App或用户CLI。
 - [ ] 8c. 用真实隔离shell和子进程验证ANSI/UTF-8分片、尺寸、输入计数、ACK丢失、写一部分后故障、终端关闭排空；与另一root的长任务并行执行drain，核对其claim仍活跃。保持Host套件非零发现并保存进程树/输入写回执。
-- [ ] 8d. 验证旧Worker回滚事务及Host进程消失后的恢复：分别注入计划退出、Host强制终止、Coordinator服务重启/同时终止和每个持久提交点崩溃。Host死亡时核对受管Job的KILL_ON_JOB_CLOSE与breakaway禁用，job members归零或保留RecoveryRequired；Coordinator不可用时根仍是接入schema且新Host不得启动，实际旧发行包必须fail-closed。用原RootRecoveryIntent/OperationId核对root/job/lock身份、原rootClaimId及其物理根resource-reservation状态、所有attempt/claims、旧账本和旧包摘要；rollback-commit-intent前必须结算所有execution claim及副作用，held/unknown的执行claim阻止提交，resource-reservation claims则按原身份保留为held recovery-custody reservation并持续占用额度。commit-intent先持久化，精确旧schema同目录原子替换是legacy-only线性化点，重复恢复只收敛原结果，execution claim不复活。分别验证替换之前/之后崩溃，不能手工删除文件或恢复旧账本。真实旧发行包缺失则该分支受阻，当前Worker测试开关不替代。
+- [ ] 8d. 验证旧Worker回滚事务及Host进程消失后的恢复：分别注入计划退出、Host强制终止、Coordinator服务重启/同时终止和每个持久提交点崩溃。Host死亡时核对受管Job的KILL_ON_JOB_CLOSE与breakaway禁用，job members归零或保留RecoveryRequired；Coordinator不可用时根仍是接入schema且新Host不得启动，实际旧发行包必须fail-closed。用原RootRecoveryIntent/OperationId核对root/job/lock身份、原rootClaimId及其物理根resource-reservation状态、所有attempt/claims、旧账本和旧包摘要；rollback-commit-intent前必须结算所有execution claim及副作用，held/unknown的执行claim阻止提交，resource-reservation claims则按原身份保留为held recovery-custody reservation并持续占用额度。提交前还须证明冻结目标在旧schema下的执行准入：普通monitor/run/resume不得绕过同一authority；无受管桥接且能恢复本地调度的旧包拒绝为安全回滚目标，保持recovery-required和接入schema，不能靠UI标记只读放行。安全只读目标零新增执行；具备已验证桥接的目标每次新操作仍走原authority/grants/claim/fencing/槽位准入，custody reservation不授权新execution。commit-intent先持久化，精确旧schema同目录原子替换是legacy-only线性化点，重复恢复只收敛原结果，execution claim不复活。分别验证替换之前/之后崩溃；替换后与另一根竞争此前未预留工程/设备和最后槽位，确认公共仲裁拒绝冲突且不超16，并验证authority不可用时零新执行。不能手工删除文件或恢复旧账本。真实旧发行包或准入证据缺失则该分支受阻，当前Worker测试开关不替代；本条不派生独立旧产品调度器。
+
+**步骤8d的重新接入边界：** legacy-only只恢复冻结历史数据可访问性，普通入口保持零新增执行。受支持桥接必须先完成既有显式重新接入，核清旧写者/资源并把rootClaim以更高fencing token原子转交给当前RootOwnerBinding，才可按步骤5验证新操作与另一根的公共准入竞争。回滚提交本身不创建RootOwner、不重启新Host、不恢复旧execution claim；重新接入与回滚使用各自原操作回执，不把后者的成功当作前者已完成。
 
 **正例:** 两客户端同根连接同owner，两根共享同authority。**反例:** owner活着但握手挂起、资源unknown、旧epoch回调或不兼容版本都不能创建私有authority放行。
+
+**Host命令异常出口（AP02.07，沿公共§2.2）：** 进程入口保留各命令正常返回及SCM服务退出码；仅对漏出的普通异常输出固定脱敏stderr，绝不回显异常消息、任意错误码、参数或路径，不向可能已部分写入的stdout补第二份JSON。已知OwnerRecoveryRequired/HostAuthorityUnavailable保持退出4；其余未分类异常及未取得确认的取消返回5，不能宣称副作用未发生或已停止。输出管道失败仍非零退出，不重跑命令或诊断写入；OutOfMemoryException、StackOverflowException和AccessViolationException不降为普通业务错误。测试须覆盖异常前已有一次副作用、正常退出码保真、敏感错误文本、诊断流再次失败及致命异常传播。此出口不是持久操作回执；apply/repair的恢复仍须查询原记录并遵循步骤3a。
+
+**首次apply内部编排（AP02.07）：** 在观察或写入前校验并复制原完整计划、OperationId及明确接受的精确计划摘要。已有可信原记录时只核对同操作、同计划和原阶段，不重建、不自动repair或重启；原记录忙、不可读、目录/SCM单边残留或摘要冲突均不能落入全新创建。首次链路依次使用原记录创建、payload意图/物化/提交、SCM意图/原创建句柄登记/提交、原锁handoff及单次启动；每个意图先持久化再执行相应外部副作用。创建调用一旦发出，异常或取消按结果可能已发生处理，不能从上一个返回阶段推定当前持久阶段。失败只关闭保留句柄，不删除现场、不写第二账本；清理失败也不能报告成功，须保留原失败步骤。只有可核对原记录的读取才返回其阶段，StartService返回只表示启动已请求，authorityReady/executionAvailable保持false。内部编排与合成故障注入不替代CLI/bootstrap、明确repair、最终回执观察或真实管理员/第二SID部署验收。
+
+**步骤3a/3b首次预置验证矩阵（AP02.07）：** 以下把数据生命周期§4.1的既有要求落实为断言；不新增持久状态或第二恢复入口。每例保留原OperationId/计划摘要、目录与锁身份、持久阶段、SCM/进程事实及副作用调用计数。当前实现中的阶段名须映射到对应提交边界，不能仅用最后一次成功断言覆盖中间故障。
+
+| 注入边界 | 必需断言与恢复出口 |
+|---|---|
+| 固定目录已创建、首份记录尚未持久 | 无法证明归属时RecoveryRequired，保留现场；不清空重建，不把此状态列为自动resume成功 |
+| 原记录持久后、payload部署或SCM登记前后 | 核对原记录与精确物理后态；重复apply仅查询原回执，repair只按已批准的repair计划续已证明安全阶段；错摘要/身份、单边残留或未知结果保留恢复状态，不重复创建 |
+| 待交接记录flush前后、helper释放原锁前后 | 未完成持久交接不启动服务；释放原锁后才允许服务接管；旧helper不能继续写，持锁等待与双写者均被拒绝 |
+| 服务启动调用前后、返回丢失或状态不明 | 启动请求不等于provisioned；重复apply/status不再次启动，核对原SCM与实际进程/原记录，未知结果不重放 |
+| 服务取得原锁后、provisioned提交前后 | 只允许匹配原nonce/计划/payload及OS服务身份的写者续办；回执丢失查询原结果，错服务/替换锁拒绝，未完成前根和资源准入保持关闭 |
+| 机器预置回执已存在、原用户安装尚未继续 | 机器预置成功不代表产品安装或业务执行可用；F06提供同操作可查询回执，F13/S16分别验证封装与setup返回原用户上下文的实际交接 |
+
+上述夹具、软件集成、管理员部署与第二SID实测分别记录；缺实际环境只阻对应分支。service-upgrade任一持久阶段的同ID resume及根回滚另按步骤3b/8d验证，不将首次预置repair、升级resume和旧根回滚混作同一恢复路径。
 
 **验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite host -ArtifactDirectory artifacts/flash-F06-$flashRunId`；旧回归使用已存在test.ps1独立ArtifactDirectory。跨SID环境未提供时该场景受阻，不用同账户模拟计通过。
 
@@ -265,10 +286,14 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 8c. 实现单writer lease及转移、inputSequence/字节摘要的原ID查询、resizeRevision和终端关闭；断管时继续排空输出，输入拒绝且未知不重发。验证快照期间输出、半个UTF-8/ANSI序列、备用屏幕、writer失效、partial/unknown ACK、旧claim迟到关闭及结束后只读历史。
 - [ ] 8c-i. 持久水位以完整TerminalTarget为域；lease移交返回含lastInputSequence/resizeRevision/inputFrozen的原子TerminalSnapshot。新writer从水位接续，旧writer、重置序号、移交与写入竞争及Host恢复不能重复输入；换lease不解除unknown冻结，恢复缺水位保持recovery-required。
 - [ ] 8d. 实现stopRootAndExit服务编排：F06先设root准入屏障，按公共规则处理队列/待批准/运行任务及terminal/工具后代，停止走独立控制，逐项查询权威回执；全部收尾才允许退出完成。超时/未知保留draining和原操作，重连只核对不重新派发；另一root与旧App不受影响。后续S10树调度只扩展同一屏障/停止协调器。
+- [ ] 8e. 扩展原SessionService/SessionIndex历史读取入口，按当前SID、ProjectRootBinding、rootId及读取权过滤。游标绑定index revision和最后更新时间，支持有界的标题/工程/日期/目标/消息搜索，以及rename/archive/unarchive的CAS与原OperationId回执。查询不恢复后台任务、不连接设备或发送模型，归档不清理任务、工程和EvidencePin。
+- [ ] 8f. 验证会话历史分页、游标过期、并发rename/archive和跨SID/root拒绝；创建从选定turn分叉的独立session，保留父会话/Attempt/ContextSnapshot/message boundary，旧工具调用、批准和已发生硬件副作用仅留历史，绝不复制或重发。conversation-only保留文件现状；files-only及combined恢复经E02的ChangeSet预览/CAS处理并尊重撤权水位。
 
 **正例:** 断管后重连看到同一次操作、待批准卡和完整回执，执行次数不变。**反例:** 游标过期取新快照；旧epoch不覆盖新状态；网络断开不能把运行任务标interrupted或完成。
 
 **验证:** 先将本包sessions与terminals实际测试文件全部登记到sessions套件，再执行 `powershell -NoProfile -File scripts/test-platform.ps1 -Suite sessions -ArtifactDirectory artifacts/flash-F07-$flashRunId`；真实命名管道断开配合可控子进程，不仅调用reducer函数，不能漏跑新增终端/退出用例。
+
+**会话历史/分支交接:** SessionService/SessionIndex由本包提供分页、受权搜索、rename/archive/unarchive及同op回执；按message/turn建新分支的父引用、文件恢复策略与UI放在S10/F12复用。历史索引只负责定位，不能恢复/重派发原Run；撤权后的输入重新组ContextSnapshot。AP02.03/AP16.02/AP12.06验跨SID/root拒绝、旧请求零重放、对话/文件恢复选项及会话父子血缘。
 
 **映射/完成产物:** AP02.02、AP02.03、AP02.06，AP12.04终端/退出服务部分、AP12.07输入接收基础、AP16.02会话恢复部分、AP13.04本机部分；事件/TerminalService、快照与输入回执、root drain和跨进程断管证据。AP12.04实际托盘/重开交F12，AP13.04硬件休眠交P4。
 
@@ -327,13 +352,13 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 2. 创建前取得F06 writer/owner/根绑定，恢复先核对F07；所有用户配置目录显式隔离，不自动发现全局/项目扩展。
 - [ ] 3. 禁用默认bash/edit/write等内置工具，只注册project.inspect/read，经ToolBroker/Host授权和真实路径验证；有效工具再取模式上限/执行策略/当前grants交集，build在E02/E03前不获得写入或构建能力。plan可经明确动作保存受控Artifact，工程目录hash保持不变。
 - [ ] 4. 实现根内只读inspect/read；覆盖联接点、绝对路径/..、凭据排除、读取中变动、GBK/UTF-16及截断字符不损坏。
-- [ ] 5. 实现规划/只读分析模板、plan.ask单role变体及变量校验/有效预览；ModeDefinition显式引用role/策略/完成判据，不宣称已有九模板。实现SessionService模式query/preview/apply、modeRevision/CAS/旧会话null迁移与同水位snapshot；仅从真实绑定生成V2 mode投影并核session/role/variant/环境/限额，auto时limits精确解析引用，非auto为null且无ref。PromptCompositionManifest按schemaVersion=1/2判别：V2必含runtimeContext{schemaId:"ChipDeckRuntimePromptContext.v2",modeBindingRef,modeRevision}并与DTO.mode精确匹配、进入实际摘要；V1不添字段/不改hash。缺V2资源阻止新请求，旧8模板/22题/builder@1保持V1语义；默认上下文只选嵌入式/项目开发内容，排除来源不自动载入或删除。
+- [ ] 5. 实现规划/只读分析模板、plan.ask单role变体及变量校验/有效预览；ModeDefinition显式引用role/策略/完成判据，不宣称已有九模板。实现SessionService模式query/preview/apply、modeRevision/CAS/旧会话null迁移与同水位snapshot；仅从真实绑定生成V2 mode投影并核session/role/variant/环境/限额，auto时limits精确解析引用，非auto为null且无ref。PromptCompositionManifest按schemaVersion=1/2/3严格判别：新请求仅使用request v2与manifest v3；v3必含runtimeContext{schemaId:"ChipDeckRuntimePromptContext.v2",modeBindingRef,modeRevision}并与DTO.mode精确匹配，同时冻结逐段instructionClass/strength/disposition及完整instructionResolution，均进入实际摘要。manifest v1/v2只按原Schema历史读取，不添字段/不改hash，也不用于新派发。缺runtime DTO v2资源、request v2或manifest v3所需字段均阻止新请求，不降级；旧8模板/22题/builder@1保持V1历史语义。默认上下文只选嵌入式/项目开发内容，排除来源不自动载入或删除。
 - [ ] 6. 将模型发送接F08、事件接F07、工具回执接F05；P1由服务与runtime共同保证每会话一条在途prompt，busy拒绝保留提交记录/草稿，不启用SDK隐式queue。运行实际Pi源码+本地模型接收器的文本→工具→最终回复；两窗口不同OperationId并发发送时只允许一个准入，同原ID查询不重新推理。
 - [ ] 6a. 在原pi-session/modelRuntime适配实现公共§10.1.1的逐模型请求子操作与父prompt关联，在预留和发送前持久分配序号/ID/冻结输入。新增`packages/agent-runtime/src/model-requests.ts`与`tests/platform/runtime/model-requests.test.ts`，登记原runtime套件；验证R1→工具→R2有两个不同摘要/子op且同一父，重复父查询零发送、R1迟到事件不结算R2、轮间崩溃查原记录、父取消阻止新一轮。记录/派发竞争在原准入域处理，不另建会话、TaskRunTree或请求账本；该基础由F09交付，S10仅复用。
 - [ ] 6b. 读取[模型专项§10.4](../specs/2026-12-05-model-configuration.md)，在原modelRuntime→工具bridge边界将流式参数保留为候选；只有协议允许的终态、完整调用集合和当前准入均确认后才交ToolBroker。新增`tests/platform/runtime/tool-admission.test.ts`，用实际Pi派生代码和本地协议夹具验证完整JSON后异常终态/EOF、一个完整工具后第二个截断、终态与取消竞争均无新工具执行；正常允许工具终态各执行一次并进入后续请求。若SDK提前调用工具则在受管adapter/固定vendor派生处阻断并更新PI-PATCHES，不能仅靠UI隐藏；P1只验当前已接入协议，S01再补四协议映射与真实来源。
 - [ ] 7. 取消与准入在同协调域先关闭输入接收并改变输入代际，再按公共契约处理目标待消费项、clearQueue后abort；已消费子操作按权威结果停止，未确认不settled。取消中新的prompt/queue/steer拒绝且不迟到执行，SDK agent_end或abort返回不直接当所有工作结束；恢复不自动重开原队列。后续S10的消费/steer适配由S10扩展该入口，不能另起一个直连SDK通道。
 - [ ] 7a. 用真实Pi adapter和本地模型接收器执行模式专项§5.1的ModeBindingStale收尾：每个未派发toolCallId持久拒绝并完成工具配对，停止旧轮下一模型请求，收齐已派发结果/检查点后旧prompt一次failed settled并释放本轮busy；确有未知副作用继续待核对。覆盖单/多工具部分派发、待批准、cancel竞争、存储失败和重连，断言额外模型/被拒工具执行均0、旧hash/回执不改、合法新prompt可准入。F09只测试已实现非自动模式，S10才补自动策略/后代树。
-- [ ] 8. 正常停止后恢复原会话，崩溃/缺checkpoint/撤权时拒绝危险续用；验证模型拒绝与工具错误可见且不回退原生shell。加入ask/plan/build与模式切换/dispatch竞争：先dispatch保留原binding，旧未派发工具ModeBindingStale且接收数0。双版本测试覆盖V1 DTO/manifest额外模式字段拒绝、V2缺mode/runtimeContext、schema/manifest与DTO.mode错配/伪投影/错限额/session或role不符零请求、缺V2零降级；旧hash不变，旧会话首次绑定expectedModeRevision=0后新请求用V2重新prepare，重连不重新推理。保存实际能力、Pi转换后内容摘要及缺E工具的受阻证据。
+- [ ] 8. 正常停止后恢复原会话，崩溃/缺checkpoint/撤权时拒绝危险续用；验证模型拒绝与工具错误可见且不回退原生shell。加入ask/plan/build与模式切换/dispatch竞争：先dispatch保留原binding，旧未派发工具ModeBindingStale且接收数0。分别验证runtime DTO v1/v2、request v1/v2、manifest v1/v2/v3三个版本序列：V1 DTO/manifest额外模式字段拒绝；DTO v2缺mode、manifest v3缺runtimeContext/逐段指令分类/完整instructionResolution、manifest与DTO.mode错配/伪投影/错限额/session或role不符均零请求。用合法历史request v1或manifest v1/v2尝试新派发也须拒绝，缺新版本资源零降级；历史hash不变，旧会话首次绑定expectedModeRevision=0后新请求以DTO v2、request v2和manifest v3重新prepare，重连不重新推理。保存实际能力、Pi转换后内容摘要及缺E工具的受阻证据。
 
 **正例:** 实际派生runtime通过inspect/read取得工程内容，下一轮模型输入含同ToolCallId结果并最终settled。**反例:** 根外读取计数为0；模型能力错/busy保留输入；abort挂起保持取消中，取消与新输入竞争后请求计数不增加，未知工具不重跑。
 
@@ -390,11 +415,11 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **文件:** 新增/扩展F04的`packages/contracts/src/commands.ts`，新增`packages/workspace-service/src/commands/{registry,parser,dispatcher,preview}.ts`、`apps/cli/src/{main,client,input-file,submissions}.ts`、`tests/platform/commands/{parser,help,preview}.test.ts`、`tests/platform/cli/{receipt,input-file,submission-recovery}.test.ts`；将F04已有capabilities、F07订阅及F08内容库复用给CLI。client submissions仅持久恢复引用，不创建第二Journal；根npm/打包入口由唯一owner登记`chipdeck`。
 
-**输入/输出:** CommandDefinition/CommandInvocation/CommandHelp及typed CommandPreview按专项§2；P1支持/help、/status、/model、/mode、/target、/cancel、/resume及实际会话服务。session.mode仅query/apply，query只读、apply为configuration并用SessionModeChangeRequest→SessionModeChangePlan→外层CommandPreview；实际可用模式来自F09。CLI提供`chipdeck command <id>`、`chipdeck help --command <id>`、`project inspect`、`agent run/status/cancel/resume`、`doctor`、`--json`。控制flags固定input-file/preview/preview-id/preview-digest/approval/operation-id与上下文；`--operation`为业务目标。冻结提交含root/principal、envelopeRef及原intent/requestDigest/authorizationBinding，先持久后执行；输出公共receipt/events，退出码0/1/2/3/4/5/130按公共契约。
+**输入/输出:** CommandDefinition/CommandInvocation/CommandHelp及typed CommandPreview按专项§2；P1支持/help、/status、/model、/mode、/target、/cancel、/resume及实际会话服务。session.mode仅query/apply，query只读、apply为configuration并用SessionModeChangeRequest→SessionModeChangePlan→外层CommandPreview；实际可用模式来自F09。CLI提供`chipdeck command <id>`、`chipdeck help --command <id>`、`project inspect`、`agent run/status/cancel/resume`、`doctor`、`--json`。控制flags固定input-file/preview/preview-id/preview-digest/approval/operation-id与上下文；`--operation`为业务目标。冻结提交含root/principal、envelopeRef及原intent/requestDigest/authorizationBinding，先持久后执行；输出公共receipt/events，退出码0/1/2/3/4/5/130按公共契约。F11为S05提供`extension.mcp` typed-action contribution接口；F11仅登记/校验定义与多入口合同，S05交付真实handler后才出现login/reauthenticate/logout/discover可执行动作。
 
 **执行步骤:**
 
-- [ ] 1. 固定P1 commandId、版本、参数schema/argumentBindings、上下文/副作用/权限和CommandHelp；多action定义校验actionPolicies与schema逐项一致，查询/写入实际按分支检查。CommandHelp释义字段（summary、逐参数说明、示例标题/预期、前置、副作用、输出、取消、错误含义与恢复，以及合并的外层控制flag说明）必须中文，commandId/别名/flag/错误码/路径/型号不翻译；缺中文或与同版schema不一致返回InvalidCommandDefinition且不进可执行注册表，核心与扩展贡献同一标准。实现顶层help/version离线可用及安装版本帮助。未来服务未实现时只在产品规划/可用性说明呈现，不注册成功空handler；帮助样例纯解析不执行。system.manage与SystemBuildRequest实际服务交E18–E20，knowledge.manage/engineering.choose交S18，project.files交E21，不能用fixture宣称领域闭环已完成。
+- [ ] 1. 固定P1 commandId、版本、参数schema/argumentBindings、上下文/副作用/权限和CommandHelp；多action定义校验actionPolicies与schema逐项一致，查询/写入实际按分支检查。CommandHelp释义字段（summary、逐参数说明、示例标题/预期、前置、副作用、输出、取消、错误含义与恢复，以及合并的外层控制flag说明）必须中文，commandId/别名/flag/错误码/路径/型号不翻译；缺中文或与同版schema不一致返回InvalidCommandDefinition且不进可执行注册表，核心与扩展贡献同一标准。实现顶层help/version离线可用及安装版本帮助。未来服务未实现时只在产品规划/可用性说明呈现，不注册成功空handler；帮助样例纯解析不执行。登记`extension.mcp`可贡献的login/reauthenticate/logout/discover typed schema与Help，F11只提供严格贡献接口和fixture，不声明S05领域服务可执行或建立空handler。system.manage与SystemBuildRequest实际服务交E18–E20，knowledge.manage/engineering.choose交S18，project.files交E21，不能用fixture宣称领域闭环已完成。
 - [ ] 2. 实现同表生成的`chipdeck command`分发/便捷入口、有界slash parser与本地补全，分离保留控制flags和业务参数；普通文本/代码块/IME不触发动作。实现受控input-file的1MiB/UTF-8/schema/真实身份检查，错误不回显正文，不跟随嵌套路径/URL；纯验证不得创建模型/进程请求。
 - [ ] 3. dispatcher仅调用同一ToolBroker/SessionService或已注册领域服务，生成冻结CommandPreview/preparedInputRef/domainPlanRef；显式preview通过F08内容库封存允许inline-text，禁止执行业务/收费模型。接F09真实queryMode/previewModeChange/applyModeChange，domainPlanRef登记SessionModeChangePlan，query拒绝写入flags，apply仅input-file+preview或同类plan/digest+preview，执行只preview-id/digest。类型/action/上下文/计划hash重验且批准只消费一次；MemoryProposal/MemoryFeedbackRequest/MemoryChangePlan/MemoryExportPlan、SystemBuildRequest/KnowledgeAcceptancePlan仍用契约夹具验证路由与互斥，不把S17/S18或E18–E20实际服务当已实现。
 - [ ] 4. 实现CLI首发冻结envelope Artifact和原子ClientSubmissions引用文件，UUID operation-id生成/指定、单写/摘要冲突、持久失败零执行；复用F06连接/F07订阅。响应丢失重启先读原提交/查原Journal，不读新输入或prepare；缺文件只读查明确根，未知不生成新ID，stdout只JSON、stderr只脱敏恢复ID/诊断。
@@ -402,14 +427,14 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 - [ ] 6. 用实际CLI进程注入accepted响应丢失/客户端退出，修改输入文件/模型/权限epoch/命令版本再以原ID恢复：副作用数仍1、原摘要不变、当前读权生效；旧文件损坏/跨根/同ID新参数拒绝。另验预览后撤权/换目标/换领域plan或action，未授权副作用数0。
 - [ ] 7. 验证中文路径/引号/未知参数/保留flag冲突与历史定义消失；逐help例子schema检查，命令和参数说明同版本。多action缺策略拒绝注册、query不索取另一写分支权限、写入伪装query零派发，以及preview-only的prepare/adopt/pack/ownership拒绝execute/approval均用契约夹具证明。/mode覆盖缺/冲突session、query携带input-file、apply同时input-file与plan、错计划kind/action、自动策略缺限额、补全接受不执行及恢复原ID不重复改modeRevision。记忆scope五枚举、shared-collection必需collection、working必需task-run/attempt、工作树/工程冲突和research错用途也覆盖，S17/S18/E21再做实际实例。
 - [ ] 8. 以CLI运行F09真实工具回合、preview→授权复用→执行→断管恢复→cancel，记录JSON/退出码/原始提交引用及Host执行次数。手工操作与代理入口复用同一ID/回执，不把解析/帮助通过当真实领域功能已完成。
-- [ ] 9. 复用公共§23协商结果登记精确命令/帮助版本与弃用别名；`tests/platform/commands/compatibility.test.ts`覆盖新旧CLI、不支持action/schema零派发、历史命令只读及同版帮助。插件未启用/禁用/不兼容时不注册可执行空handler；旧operation查询和取消不依赖当前命令别名仍存在，S06再做真实插件升级联调。
+- [ ] 9. 复用公共§23协商结果登记精确命令/帮助版本与弃用别名；`tests/platform/commands/compatibility.test.ts`覆盖新旧CLI、不支持action/schema零派发、历史命令只读及同版帮助。插件未启用/禁用/不兼容或S05 handler未交接时不注册可执行空handler；旧operation查询和取消不依赖当前命令别名仍存在，S06再做真实插件升级联调。对mcp login/reauthenticate/logout/discover运行GUI/slash/CLI同一schema/CommandHelp/plan digest/原OperationReceipt和status恢复夹具，确认CLI提交不含凭据、code、state、PKCE，取消/unknown不另建operation或重发授权请求；真实OAuth与目录网络证据由S05执行。
 - [ ] 10. 在原registry/dispatcher实现`availability(request: CommandAvailabilityRequest)`与CommandOverview总览，新增`tests/platform/commands/availability.test.ts`并登记commands-cli；按已验证action/parametersDraft和当前服务事实计算available/needs-input/unavailable，返回原query关联。query/apply、inspect/test同屏可不同，不以顶层scope误禁查询；缺action/参数时引导补输入，不调用领域prepare/扫描/收费模型，拒绝未知action、伪版本和与分支冲突的参数。help/snapshot使用目录总览和分支说明，无全局enabled可复用为执行许可；调用执行仍走原校验/预览/批准。
 
 **正例:** `chipdeck agent run --operation-id <uuid> --json`得到公共回执，响应丢失后从原冻结文件查询仍只有一次推理；cancel等权威停止。**反例:** 保存恢复文件失败、读入JSON泄密、拿revise计划当forget、缺collection、同ID新输入或跨根读取均拒绝；未注册/simulate和未知斜杠不得回退shell。
 
 **验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite commands-cli -ArtifactDirectory artifacts/flash-F11-$flashRunId`；断言真实子进程stdout、stderr、退出码和服务计数，不只单元测试parser。
 
-**映射/完成产物:** AP02.05的CLI冻结提交/响应丢失恢复、AP22.01、AP22.02基础、AP25.01、AP25.02、AP25.03的P1命令部分、AP25.04定义/撤权基础、AP16.04/.06的模式命令基础；共用命令层、可运行chipdeck入口/帮助和跨入口证据。AP28.10的类型/参数基础在本包，实际记忆闭环交S17；完整模式策略交S10，AP25.04插件命令交服务包，AP25.03烧录/调试/仿真实际动作及AP22.03硬件拒绝交工程包。
+**映射/完成产物:** AP02.05的CLI冻结提交/响应丢失恢复、AP22.01、AP22.02基础、AP25.01、AP25.02、AP25.03的P1命令部分、AP25.04定义/撤权基础、AP16.04/.06的模式命令基础；共用命令层、可运行chipdeck入口/帮助和跨入口证据。MCP action schema/帮助/原OperationReceipt恢复合同交AP19.06/AP25.01；真实处理程序及OAuth/目录结果由S05交AP19.01/.06。AP28.10的类型/参数基础在本包，实际记忆闭环交S17；完整模式策略交S10，AP25.04插件命令交服务包，AP25.03烧录/调试/仿真实际动作及AP22.03硬件拒绝交工程包。
 
 **停止条件:** 为让CLI通过而新增第二执行引擎、通用yes、shell兜底或改变权限定义均停止；只有未授权外部依赖受阻不影响只读命令可用。
 

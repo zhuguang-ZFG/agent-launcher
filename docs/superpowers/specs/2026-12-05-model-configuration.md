@@ -407,3 +407,54 @@ S04 按实际 provider、账号与模型记录健康、限流、Retry-After、�
 ### 10.6 配置与实例验收
 
 使用 S01/S02/S04 实际界面或 CLI 保存配置、选择模型、按授权测试、绑定项目与角色并查看请求回执。夹具覆盖协议和负例。真实模型证据单独记录。外部模型网关仅通过手工配置的兼容 API 调用。
+
+### 10.7 MCP远程认证与工具目录版本
+
+远程MCP认证由S05 ExtensionService发起，凭据生命周期和秘密保护复用S02 CredentialService；模型API CredentialRef不能复用作MCP令牌，MCP CredentialRef也不能充当模型Egress授权。只在S05已验证并登记的MCP协议/认证版本内执行流程。接入、OAuth登录与重新授权是配置操作，触发必须来自用户针对具体server的动作，不能由模型提示、连接错误响应或目录内容自动启动。调用S02 Egress前先将用户明确登记的MCP server origin和其标准授权发现关系冻结在预览；授权server不同源时同时展示其host和跳转范围，逐跳校验scheme/host/TLS，不把server提供的redirect或metadata URL直接当作已授权目的地。
+
+#### 10.7.1 用户授权的远程登录
+
+对一个无有效凭据且明确选择的HTTP远程server，S05先只读解析已登记传输的服务origin、MCP resource和符合所支持协议版本的受信授权元数据。授权端点或resource指示缺失/格式错误、origin关系不符、scope和协议要求不一致、受支持协议无法确认时返回McpAuthenticationUnsupported或McpAuthorizationMetadataInvalid；若标准允许不请求scope，预览明确记录空scope，不能静默请求更宽scope。不从任意401正文、工具描述或模型输出拼接授权URL。发现文档、服务、资源与authorization server的允许关系必须属于S05经核验的标准映射，并形成不可变AuthenticationMetadataSnapshot。
+
+previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回芯舟的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
+
+每次交互生成单次`loginOperationId/state/nonce/PKCE verifier`并在本机受保护短期状态存储中绑定SID、server、resource、requested scope、redirect URI和expiry；verifier与state不可进入URL日志、Renderer持久存储、事件正文或诊断。回调只监听冻结计划中的精确localhost loopback地址/端口或该MCP版本已明确支持且本机可验证的回调方式。按state常量时间比较、single-use消费并核对回调来源/redirect/授权响应issuer与计划绑定。未知state、重复/过期响应、错误server/resource/issuer、跨SID调用或回调端口被其他进程占用均拒绝，credential记录与server启用状态不变。未注册为受支持回调方式的OS自定义URL scheme不得用作fallback。
+
+授权成功后，authorization code仅由S05受控token交换器提交给冻结authorization server，交换响应中的token只写入S02受保护CredentialService。CredentialRef至少绑定`provider=mcp:<serverId>`、稳定principalIdentity、server resource、获准scope、bindingRevision与storeKind；secretVersion仅作为令牌轮换元数据。principalIdentity来源须是已验证的issuer subject/协议身份材料；若服务不提供可验证主体，用每次获准grant的本机不可变grant identity并明确显示账号身份未确认，不能从邮箱、工具server名称或模型输出推定账号。响应缺少所需身份/resource/scope或与计划不符时不绑定令牌，短期code/token缓冲清零并返回McpCredentialBindingMismatch。token请求一旦已dispatch而结果未知，不重发一次性code；原登录操作保留unknown，用户重新授权须建立新计划。正式CredentialRef及绑定持久提交后才可将server标为authenticated，仍须通过MCP能力协商和目录发现才能标ready。成功登录不是工具调用授权，所有工具仍需原grant/模式/ToolBroker准入。
+
+登录期间取消、超时、窗口关闭、浏览器失败或用户拒绝只清除该loginOperationId的短期state/verifier/code并留下可查操作结果，不创建空CredentialRef、不清除之前仍有效的凭据。token refresh仅在当前principal/resource/scope/binding仍一致且当前授权有效时沿原CredentialRef执行；refresh失败、响应账号改变、scope新增/减少、resource或binding变化返回McpReauthenticationRequired或CredentialRebindRequired并暂停新派发。账号切换先显示旧/新principal与影响，要求独立预览确认；旧在途调用仍归原operation，撤销后不重放。用户发起logout/remove时先关闭该CredentialRef新操作准入，再按协议可用能力请求issuer token revocation；issuer撤销失败需报告“远端未确认撤销”，本地新派发仍立即拒绝，不能声称远端token已失效。尚未结算的原MCP操作仅保留可访问的操作状态，不因logout清除其journal/claim；如果协议状态查询必须使用原凭据，则把秘密留在受保护的原操作recovery-custody中，仅允许status/cancel到终态或既定保留期限，不能新发工具调用。secret正文、refresh token、授权码、PKCE材料、cookie或完整回调URL不得进入普通日志、ModelSourceEvidence或PromptSnapshot。
+
+#### 10.7.2 MCP工具目录变更与冻结调用
+
+S05成功连接后，对`serverId + negotiatedProtocol + normalized origin + negotiated capabilities`建立不可变McpToolCatalogSnapshot。快照按稳定工具名保存完整参数/输出Schema及摘要、描述来源、发现时间、server revision（协议可提供时）和单调递增的本地catalogRevision。服务支持`notifications/tools/list_changed`时，仅通知catalog stale，不将通知正文当可信Schema；随后由原server connection重新调用`tools/list`，验证完整分页、名称唯一性、大小限制、Schema完整性及协商协议。协议不支持通知时，在显式reconnect、用户重新发现或本地有限缓存失效后重新拉取；S05须定义并实测有限cache max-age，未过期快照代表“在该观察窗口内未收到变化”，不宣称服务器无通知时目录实时一致。dispatch前核对server connection epoch、catalogRevision未stale且快照仍在max-age内；目录stale或超龄时先refresh，失败则拒绝新的该server调用并返回ToolCatalogRefreshFailed，不得对每轮模型请求无界轮询。缓存只用于候选展示和准备预览，不能绕过dispatch时的本地代际/新鲜度核验。
+
+ToolBroker注册项使用`serverId/toolName`命名空间，并绑定McpToolCatalogSnapshot及tool definition digest。ContextSnapshot/PromptSnapshot中的MCP工具manifest同时冻结`serverId/catalogRevision/definitionDigest`与实际暴露的工具集合。目录变更提交后，旧revision下尚未dispatch的approval/CommandPreview立即变为stale；待发送模型候选若依赖旧工具定义则拒绝派发，返回ToolDefinitionChanged并基于新catalog产生新ContextSnapshot与重新预览。禁止用新Schema重新解释旧参数、旧批准或旧tool call id，也不得仅因工具名相同沿用旧定义。
+
+已经dispatch的调用沿原ToolBroker OperationId、tool-call/result配对、CredentialRef和冻结Schema收尾。目录变化不改写已发参数或原回执；如原连接仍可调用status/cancel，则只对原操作进行核对/取消。断线、删除工具或取消后结果未知均保留unknown与资源claim，恢复连接后先查原OperationId，不因catalog刷新再次执行。只有本次调用尚未dispatch且新目录明确含目标定义、当前权限和批准重新核对后才可创建新操作。重复/乱序通知按server session epoch与catalog revision幂等处理；旧epoch通知不能覆盖新快照。禁用server、撤销凭据或scope时立即关闭新准入并清除该server的目录缓存/renderer投影，保留受限可查历史与原操作状态。
+
+错误分为`McpAuthenticationUnsupported`、`McpAuthorizationMetadataInvalid`、`McpLoginExpired`、`McpLoginCancelled`、`McpCredentialBindingMismatch`、`McpReauthenticationRequired`、`ToolCatalogRefreshFailed`、`ToolDefinitionChanged`和`McpServerToolUnavailable`。认证失败保留原credential绑定；目录刷新失败保留上一个历史快照供解释，但其server状态为stale/blocked，不能继续授权旧Schema的新调用。用户可显式选择支持旧版本的本地server配置继续仅查看历史结果，不能绕过变更和撤权检查。
+
+| 场景 | 必须结果 |
+|---|---|
+| 两个server同时登录且互换回调，或旧回调重放 | state、SID、server、resource、nonce、redirect URI不全匹配时零CredentialRef写入；第二次消费拒绝 |
+| 用户登录后取消、token exchange已派发后超时，或授权服务器返回其他账号/resource/scope | 不覆盖原有效凭据；未知exchange不重发code，返回具名错误并清短期授权材料，待用户新建预览 |
+| refresh令牌轮换但principal/scope不变；之后用户切换账号 | 第一种仅更新原secretVersion并保binding；第二种撤销新派发旧批准且要求新的principal预览，不自动迁移任务。无法验证账号时使用新grant identity并标身份未确认 |
+| MCP server发工具目录变更通知但连接未断 | 通知只使目录stale；完整重新发现并递增catalogRevision，旧未派发preview零派发 |
+| 工具同名但参数Schema变更，或已删除 | digest/revision变化使旧批准和队列定义失效；旧参数不按新Schema发送，给出ToolDefinitionChanged/McpServerToolUnavailable |
+| 已发送工具后目录通知/断线/取消竞态 | 只查询或取消原OperationId；unknown保留且重连执行数不增加 |
+| server不支持目录通知且本地快照超过max-age | dispatch先显式refresh；刷新失败拒绝新调用，但不无限重连或自动调用旧缓存 |
+| 目录分页缺项、重复名、超限、无效Schema或旧epoch通知 | 新快照不发布或旧通知被忽略，不能部分注册或退回可执行旧缓存 |
+
+本节为模型/Pi上下文消费MCP认证与目录身份的合同，不取代S05对MCP transport、OAuth协议版本、CommandRegistry、事件回调/协商、server进程claim和页面行为的所有权，也不扩展直连模型协议、外部客户端接管或模型反代。S05按以下顺序接入既有组件：
+
+1. 固定并记录被实现的MCP authorization discovery、HTTP transport、OAuth回调/refresh/revoke和tools/list_changed协议版本、SDK版本、支持/不支持的grant；建立受控授权server和工具目录测试server。
+2. 在`packages/contracts/src/mcp.ts`登记严格schema的AuthenticationMetadataSnapshot/登录计划与OperationReceipt、McpToolCatalogSnapshot、tool definition摘要和状态错误；合并前由F04 contracts owner核对schema版本，不在Renderer保存秘密。
+3. S05通过用户明确计划调用S02 Egress读取MCP server及标准关联的authorization metadata，保存issuer/resource/client-registration元数据摘要和请求scope；不取得授权即不打开浏览器/不创建回调监听。
+4. 实现单OperationId的login state/nonce/PKCE和单次loopback callback lease，处理过期、取消、重放、错SID/server/resource/redirect及端口占用；callback受信后才将code交给S02 CredentialService-backed token exchange。
+5. token交换成功后按principal/resource/scope绑定受保护CredentialRef并原子提交登录回执；失败保留原绑定，清除短期secret材料。沿同一凭据服务实现refresh、user logout/revoke、远端未确认撤销显示和principal变化重新预览。
+6. 建立MCP工具完整分页列表并规范化Schema digest/local catalogRevision；订阅支持的目录变化通知，通知只置stale，再重新列表/校验后CAS发布完整新snapshot。reconnect/显式refresh复用同一更新路径。
+7. 将catalogRevision/definitionDigest接入S05 ToolBroker preview/dispatch、F09 PromptSnapshot工具manifest及排队调用；未派发对象过期即拒绝/重预览，在途仅按原OperationId查询或取消，不用新Schema重释或重放。
+8. F11 UI/CLI消费相同login/refresh/remove/discover状态，展示server与authorization host、scope、有效principal、凭据状态、工具目录revision、stale原因和重试入口；token、code、PKCE、cookie始终隐藏。
+9. 正反例至少覆盖双server同时登录/回调互换、重复或过期callback、取消和超时、令牌轮换/换账号、issuer撤销失败、错resource/scope、通知重复/乱序/旧epoch、列表分页缺项或非法Schema、同名参数变更/工具删除、在途结果unknown和重连不重复调用。fixture协议成功和真实第三方OAuth/服务登录分别报告。
+
+F11命令和UI只消费同一plan与回执。缺受支持协议文档或真实可验证OAuth fixture时标具体分支blocked/unsupported，不伪造真实第三方登录通过。

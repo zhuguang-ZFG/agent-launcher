@@ -204,6 +204,7 @@ public partial class MainWindow
         await RunExternalProjectsUiChecksAsync(Check);
         await RunProjectInteractionUiChecksAsync(Check);
         await RunProjectFeedbackUiChecksAsync(Check);
+        await RunStandaloneWorkbenchNavigationChecksAsync(Check, folder);
         Store.Save(Path.Combine(folder, "design-checks.json"), new { passed });
         closing = true;Close();
     }

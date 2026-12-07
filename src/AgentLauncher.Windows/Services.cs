@@ -11,13 +11,15 @@ using AgentLauncher.Core;
 namespace AgentLauncher.Windows;
 public static class Store
 {
+    // Private Host bootstrap must select and verify the root before any Store initializer runs.
+    static Store() { }
     public static readonly JsonSerializerOptions Json = new() { WriteIndented=false, Converters={new JsonStringEnumConverter()} };
 #if INTEGRATION_TESTS
-    public static string Root { get; } = Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
+    public static string Root { get; } = LegacyAdmissionBootstrap.SelectedRoot ?? Path.GetFullPath(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TEST_ROOT") is { Length:>0 } test ? test : File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"test-root.txt")).Trim());
 #else
-    public static string Root { get; } = ApplicationDataDirectory.Resolve(Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
+    public static string Root { get; } = LegacyAdmissionBootstrap.SelectedRoot ?? ApplicationDataDirectory.Resolve(Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
 #endif
-    public static string Scope { get; }=Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WindowsIdentity.GetCurrent().User!.Value+Root)))[..20];
+    public static string Scope { get; }=ApplicationDataDirectory.IpcScope(WindowsIdentity.GetCurrent().User!.Value,Root);
     public static string Pipe => "AgentLauncher-"+Scope;
     public static string RootJob => @"Local\AgentLauncher-"+Scope+"-cpu";
     public static string JobName(Guid id)=>@"Local\AgentLauncher-"+Scope+"-"+id.ToString("N");
@@ -69,7 +71,7 @@ public static class Store
             catch(IOException e)when(attempt<5&&(e.HResult&0xffff) is 32 or 33){Thread.Sleep(10);}
         }
     }
-    public static string Digest(LaunchItem item)=>Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(item,Json)));
+    public static string Digest(LaunchItem item)=>LaunchPlanDigest.Compute(item);
     [DllImport("ntdll.dll")] private static extern int NtQuerySystemInformation(int kind,IntPtr buffer,int size,out int returned);
     public static string BootId()
     {
@@ -104,6 +106,7 @@ public static class Ipc
             {
                 // A busy single-instance pipe also times out here, so only start a monitor when the pid file does not name a live
                 // Worker. No request bytes have been written either way, so this can never replay an authorization.
+                LegacyAdmissionBootstrap.RefuseOrdinary(Store.Root);
                 if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid,timeout.Token);
                 if(!MonitorRunning())StartMonitor();
                 return await SendCoreAsync(request,timeout.Token,false);
@@ -119,6 +122,8 @@ public static class Ipc
     }
     public static async Task<Response> ReserveWithCleanupAsync(LaunchItem[] items,CancellationToken ct=default,Action? beforeCleanup=null,ResourcePolicySnapshot? policy=null,long? draftRevision=null,string? policyHash=null,string? planDigest=null,IReadOnlyList<Guid>? enabledSlotIds=null,Guid? taskEntryId=null)
     {
+        if(LegacyAdmissionBootstrap.IsEnrolled(Store.Root))
+            return await SendCoreAsync(new(taskEntryId is null?"reserve":"reserve-task",Guid.NewGuid(),items,DraftRevision:draftRevision,PolicyHash:policyHash,PlanDigest:planDigest,EnabledSlotIds:enabledSlotIds,Policy:policy,TaskEntryId:taskEntryId),ct,false);
         try{return await SendCoreAsync(new(taskEntryId is null?"reserve":"reserve-task",Guid.NewGuid(),items,DraftRevision:draftRevision,PolicyHash:policyHash,PlanDigest:planDigest,EnabledSlotIds:enabledSlotIds,Policy:policy,TaskEntryId:taskEntryId),ct,true);}
         catch(Exception e)when(e is IOException or TimeoutException or OperationCanceledException)
         {
@@ -139,12 +144,14 @@ public static class Ipc
     public static async Task<Response> ReadResponseAsync(Stream stream,CancellationToken ct)
     {
         var firstFrame=await ReadFrameAsync<Response>(stream,ct);var first=firstFrame.Message;if(!first.More)return first;
+        if(first.HostAttempt is not null)throw new IOException("Host 准入回执不支持分页。");
         if(first.Entries is not {Length:>0})throw new IOException("协议分页帧缺少记录。");
         var entries=new List<ControlEntry>(first.Entries!);var frames=1;long bytes=firstFrame.Size;var current=first;
         while(current.More)
         {
             if(++frames>MaxResponseFrames)throw new IOException("协议分页帧数量超出边界。");
             var nextFrame=await ReadFrameAsync<Response>(stream,ct);var next=nextFrame.Message;
+            if(next.HostAttempt is not null)throw new IOException("Host 准入回执不支持分页。");
             if(next.Ok!=first.Ok||next.Message!=first.Message||next.Memory!=first.Memory||next.Epoch!=first.Epoch||next.AdmissionBlockedReason!=first.AdmissionBlockedReason||next.StatusSignature!=first.StatusSignature||next.Unchanged!=first.Unchanged||next.RootCpuRate!=first.RootCpuRate||next.ReconcileOffered!=first.ReconcileOffered||next.AdmissionHardBlockedReason!=first.AdmissionHardBlockedReason||next.AdmissionPressure!=first.AdmissionPressure)throw new IOException("协议分页帧不一致，已拒绝混合响应。");
             if((first.Budgets is null)!=(next.Budgets is null)||(first.Budgets is not null&&!first.Budgets.SequenceEqual(next.Budgets!)))throw new IOException("协议资源读数不一致，已拒绝混合响应。");
             if(next.Entries is not {Length:>0})throw new IOException("协议分页帧缺少记录。");
@@ -171,6 +178,7 @@ public static class Ipc
         // rather than inventing zero usage or terminating the monitor while writing a reply.
         if(response.Memory is {} memory&&!double.IsFinite(memory.CpuPercent))response=response with{Memory=null};
         var single=JsonSerializer.SerializeToUtf8Bytes(response with{More=false},Store.Json);if(single.Length<=FrameLimit)return [single];
+        if(response.HostAttempt is not null)throw new IOException("Host 准入回执超出单帧边界。");
         if(response.Entries is not {Length:>0})
         {
             if(response.Budgets is not null)return SplitResponse(response with{Budgets=null});
@@ -213,7 +221,7 @@ public static class Ipc
     public static async Task<Response> EnsureMonitorAsync(string? statusEpoch=null,string? statusSignature=null)
     {
         var request=new Request("status",Guid.NewGuid(),StatusEpoch:statusEpoch,StatusSignature:statusSignature);
-        if(MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid);
+        if(!LegacyAdmissionBootstrap.IsEnrolled(Store.Root)&&MismatchedMonitorPid() is {} stalePid)await TryUpgradeMonitorAsync(stalePid);
         using var probe=new CancellationTokenSource(MonitorRunning()?400:40);
         try{return await SendAsync(request,probe.Token);}catch(TimeoutException){}catch(OperationCanceledException){}catch(IOException){}
         if(!MonitorRunning())StartMonitor();
@@ -265,6 +273,7 @@ public static class Ipc
     }
     private static void StartMonitor()
     {
+        LegacyAdmissionBootstrap.RefuseOrdinary(Store.Root);
         if(!File.Exists(Store.WorkerPath))throw new FileNotFoundException("缺少 Worker，请从完整发布目录启动。");
         // Test-only evidence counts spawn attempts, including a child that immediately loses the single-instance mutex.
 #if INTEGRATION_TESTS

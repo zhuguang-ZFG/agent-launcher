@@ -137,13 +137,16 @@ internal static class SoakChecks
         test("S0.6 transient sharing violation retries reads without accepting stale or corrupt progress", () =>
         {
             var path=Path.Combine(temp,"sharing-progress.json");JsonIo.Write(path,new DriverProgress{ActivityCount=42});
-            var held=new ManualResetEventSlim();var blocker=Task.Run(()=>
+            using (var locked = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
-                using var stream=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None);
-                held.Set();Thread.Sleep(80);
-            });
-            if(!held.Wait(TimeSpan.FromSeconds(5)))throw new Exception("sharing fixture did not acquire file");
-            try{Assert(JsonIo.Read<DriverProgress>(path)?.ActivityCount==42);}finally{blocker.GetAwaiter().GetResult();held.Dispose();}
+                var retries = 0;
+                var progress = JsonIo.Read<DriverProgress>(path, delay =>
+                {
+                    Assert(++retries == 1 && delay == 10);
+                    locked.Dispose();
+                });
+                Assert(retries == 1 && progress?.ActivityCount == 42);
+            }
             var denied=false;
             using(var stream=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
                 try{JsonIo.Read<DriverProgress>(path);}catch(IOException){denied=true;}
@@ -156,13 +159,13 @@ internal static class SoakChecks
         {
             var path=Path.Combine(temp,"transiently-missing-progress.json");
             JsonIo.Write(path,new DriverProgress{ActivityCount=42});File.Delete(path);
-            using var started=new ManualResetEventSlim();
-            var reader=Task.Factory.StartNew(() => { started.Set(); return JsonIo.Read<DriverProgress>(path); },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
-            if(!started.Wait(TimeSpan.FromSeconds(5)))throw new Exception("progress reader did not start");
-            Thread.Sleep(80);
-            Assert(!reader.IsCompleted);
-            JsonIo.Write(path,new DriverProgress{ActivityCount=43});
-            Assert(reader.Wait(TimeSpan.FromSeconds(5)) && reader.Result?.ActivityCount==43);
+            var retries = 0;
+            var restored = JsonIo.Read<DriverProgress>(path, delay =>
+            {
+                Assert(++retries == 1 && delay == 10);
+                JsonIo.Write(path,new DriverProgress{ActivityCount=43});
+            });
+            Assert(retries == 1 && restored?.ActivityCount == 43);
             var missing=Path.Combine(temp,"persistently-missing-progress.json");var watch=System.Diagnostics.Stopwatch.StartNew();
             Assert(JsonIo.Read<DriverProgress>(missing) is null);
             Assert(watch.Elapsed<TimeSpan.FromSeconds(2));

@@ -163,6 +163,7 @@
      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <WrapPanel x:Name="WorkbenchActions" Grid.Column="1" VerticalAlignment="Center">
       <Button x:Name="WorkbenchNavigationToggle" Content="隐藏会话" Click="WorkbenchNavigationToggleClick" Style="{StaticResource ToolbarButton}" Margin="0,0,8,0" AutomationProperties.Name="显示或隐藏会话导航" ToolTip="仅切换会话列表，不关闭终端"/>
+      <Button x:Name="WorkbenchResultsToggle" Content="查看输出" Click="WorkbenchResultsToggleClick" Style="{StaticResource ToolbarButton}" Margin="0,0,8,0" AutomationProperties.Name="显示或隐藏会话结果" ToolTip="查看当前会话信息与输出，不改变运行任务"/>
       <Button Content="返回项目" Click="ReturnToProjectsFromWorkbenchClick" Style="{StaticResource ToolbarButton}" ToolTip="回到项目列表，当前任务继续运行" Margin="0,0,8,0"/>
       <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="1" CornerRadius="11" Padding="10,3" Margin="0,0,8,0" VerticalAlignment="Center">
        <TextBlock x:Name="WorkbenchCapacity" Text="运行中 0 / 最多 16" FontSize="12" FontWeight="Medium" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" TextWrapping="NoWrap"/>
@@ -179,15 +180,37 @@
       </DockPanel>
       <TextBlock x:Name="WorkbenchResource" FontSize="12" Foreground="{DynamicResource Muted}" Margin="16,2,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
       <TextBlock x:Name="WorkbenchNotice" Style="{StaticResource Caption}" Margin="16,3,0,0" TextWrapping="Wrap"/>
+      <TextBlock x:Name="WorkbenchLayoutNotice" Style="{StaticResource Caption}" Margin="16,3,0,0" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.Name="会话布局保存状态"/>
      </StackPanel>
     </Grid>
    </Border>
-   <Grid x:Name="WorkbenchWorkspace" SizeChanged="WorkbenchNavigationSizeChanged">
-    <Grid.ColumnDefinitions><ColumnDefinition x:Name="WorkbenchNavigationColumn" Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-   <ScrollViewer x:Name="WorkbenchScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" Margin="12" SizeChanged="WorkbenchHostSizeChanged" ScrollChanged="WorkbenchViewportChanged">
+   <Grid x:Name="WorkbenchWorkspace" Margin="6" SizeChanged="WorkbenchNavigationSizeChanged">
+    <Grid.ColumnDefinitions><ColumnDefinition x:Name="WorkbenchNavigationColumn" Width="200"/><ColumnDefinition x:Name="WorkbenchDividerColumn" Width="4"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="WorkbenchResultsDividerColumn" Width="0"/><ColumnDefinition x:Name="WorkbenchResultsColumn" Width="0"/></Grid.ColumnDefinitions>
+   <Border x:Name="WorkbenchContentFrame" Grid.Column="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="6">
+   <ScrollViewer x:Name="WorkbenchScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top" SizeChanged="WorkbenchHostSizeChanged" ScrollChanged="WorkbenchViewportChanged">
     <Canvas x:Name="WorkbenchHost" VerticalAlignment="Top"/>
    </ScrollViewer>
-    <Border x:Name="WorkbenchNavigation" Background="{DynamicResource RailSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="8,12" Panel.ZIndex="1">
+   </Border>
+    <GridSplitter x:Name="WorkbenchNavigationDivider" Grid.Column="1" Width="4" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False" Focusable="True" KeyboardIncrement="16" DragCompleted="WorkbenchNavigationDragCompleted" KeyUp="WorkbenchNavigationDividerKeyUp" MouseDoubleClick="WorkbenchNavigationDividerDoubleClick" AutomationProperties.Name="调整会话导航宽度" ToolTip="拖动调整会话宽度；方向键微调；双击恢复默认宽度">
+     <GridSplitter.Style><Style TargetType="GridSplitter"><Setter Property="Background" Value="Transparent"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger></Style.Triggers></Style></GridSplitter.Style>
+    </GridSplitter>
+    <GridSplitter x:Name="WorkbenchResultsDivider" Grid.Column="3" Width="3" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" ShowsPreview="False" Focusable="True" KeyboardIncrement="16" Visibility="Collapsed" DragCompleted="WorkbenchResultsDragCompleted" KeyUp="WorkbenchResultsDividerKeyUp" MouseDoubleClick="WorkbenchResultsDividerDoubleClick" AutomationProperties.Name="调整结果面板宽度" ToolTip="拖动或方向键调整；双击恢复默认宽度">
+     <GridSplitter.Style><Style TargetType="GridSplitter"><Setter Property="Background" Value="Transparent"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="{DynamicResource SelectedBorder}"/></Trigger></Style.Triggers></Style></GridSplitter.Style>
+    </GridSplitter>
+    <Border x:Name="WorkbenchResultsPanel" Grid.Column="4" Visibility="Collapsed" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="10" Panel.ZIndex="2">
+     <DockPanel>
+      <StackPanel DockPanel.Dock="Top">
+       <DockPanel Margin="0,0,0,8"><Button DockPanel.Dock="Right" Content="收起" Click="WorkbenchResultsToggleClick" Style="{StaticResource QuietButton}" Padding="5,2" MinHeight="24" AutomationProperties.Name="收起会话结果"/><TextBlock Text="会话输出" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
+       <TextBlock x:Name="WorkbenchResultsTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+       <ScrollViewer MaxHeight="90" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><TextBlock x:Name="WorkbenchResultsContext" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,6"/></ScrollViewer>
+       <WrapPanel><Button x:Name="WorkbenchResultsRefresh" Content="刷新输出" Click="WorkbenchResultsRefreshClick" Style="{StaticResource ToolbarButton}" Margin="0,0,6,4"/><Button x:Name="WorkbenchResultsExport" Content="导出输出…" Click="WorkbenchResultsExportClick" Style="{StaticResource ToolbarButton}" Margin="0,0,0,4"/></WrapPanel>
+       <TextBlock x:Name="WorkbenchResultsStatus" Foreground="{DynamicResource Muted}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,6"/>
+       <TextBlock x:Name="WorkbenchResultsLayoutNotice" Foreground="{DynamicResource WarningInk}" FontSize="11" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6"/>
+      </StackPanel>
+      <TextBox x:Name="WorkbenchResultsText" IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="当前会话终端输出"/>
+     </DockPanel>
+    </Border>
+    <Border x:Name="WorkbenchNavigation" Background="{DynamicResource RailSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Padding="8,12" Panel.ZIndex="1">
      <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="8,0,4,10"><Button x:Name="WorkbenchNavigationClose" DockPanel.Dock="Right" Content="收起" Click="WorkbenchNavigationToggleClick" Style="{StaticResource QuietButton}" FontSize="11" Padding="5,2" MinHeight="24" AutomationProperties.Name="收起会话导航"/><TextBlock x:Name="WorkbenchNavigationCount" Text="会话" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="WorkbenchNavigationList"/></ScrollViewer>
