@@ -103,7 +103,7 @@ public partial class MainWindow : Window
         {
             config=await Task.Run(()=>Store.Read<Configuration>(configPath))??new();
             if(config.Draft==null||config.Templates==null||config.Templates.Values.Any(t=>t==null)||config.RecentProjects==null||config.RecentAgents==null||config.TerminalPath==null)throw new InvalidDataException("配置版本或结构不支持，禁止覆盖。");config=ConfigurationCompatibility.Accept(config);
-            var retired=Agents.RetiredCount(config.Draft);if(retired>0)ErrorText.Text=$"已停用 {retired} 个不再支持的 Agent 配置；原程序、参数和目录已保留。改选 Omp、Codex 或 Claude Code 后可重新勾选。";
+            var retired=Agents.RetiredCount(config.Draft);if(retired>0)ErrorText.Text=$"已停用 {retired} 个不再支持的 Agent 配置；原程序、参数和目录已保留。改选 ChipDeck 后可重新勾选。";
         }
         catch(Exception e)when(e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException)
         {readOnly=true;config=new Configuration();ErrorText.Text="配置无法读取，已禁止覆盖和启动。请在设置中检查配置文件及 .bak 备份。\n"+e.Message;}
@@ -111,17 +111,9 @@ public partial class MainWindow : Window
         loading=false;
         if(arguments.Contains("--external-terminal")&&!readOnly&&config.EmbeddedTerminal){config.EmbeddedTerminal=false;QueueSave();await saveTask;}
         RestoreBackupButton.Visibility=readOnly?Visibility.Visible:Visibility.Collapsed;ApplyTheme();Render();
-        var initialDiscovery=GuardAsync(DiscoverCatalogAsync);
+        _=GuardAsync(DiscoverCatalogAsync);
         await LoadResourceViewAsync();await LoadTasksAsync();timer.Start();StartMemoryBoard();
 #if INTEGRATION_TESTS
-        if(arguments is ["--installed-agents-check",var discoveryFolder]&&!uiChecksStarted)
-        {
-            uiChecksStarted=true;
-            await initialDiscovery;
-            try{await RunInstalledAgentsOnlyAsync(discoveryFolder);}
-            catch(Exception e)when(e is not OutOfMemoryException){Store.Save(System.IO.Path.Combine(discoveryFolder,"discovery-exception.json"),new{Error=e.ToString()});Application.Current.Shutdown(1);}
-            return;
-        }
         if(arguments is ["--design-check",var designFolder])
         {
             try{await RunDesignChecksOnlyAsync(designFolder);}
@@ -185,7 +177,7 @@ public partial class MainWindow : Window
     {
 #if INTEGRATION_TESTS
         if (closing || closeRequested || backgroundFixtureForChecks) return true;
-        if (arguments.Length > 0 && arguments[0] is "--installed-agents-check" or "--design-check"
+        if (arguments.Length > 0 && arguments[0] is "--design-check"
             or "--background-check" or "--idle-check" or "--usability-check" or "--embedded-check"
             or "--embedded-stage" or "--ui-check" or "--screenshot")
             return true;
@@ -483,7 +475,7 @@ public partial class MainWindow : Window
         dot.SetResourceReference(Ellipse.FillProperty,!slot.Enabled?"StatusOff":missing?"StatusBad":"StatusOk");
     }
     // Remote metadata is retained for history but never presented as a launch destination.
-    private static string AgentColorKey(string agentId)=>agentId switch{"codex"=>"AgentCodex","omp"=>"AgentOmp","pi"=>"AgentPi","kimi"=>"AgentKimi","qoder" or "qodercli"=>"AgentQoder",_=>"Muted"};
+    private static string AgentColorKey(string agentId)=>agentId switch{"chipdeck"=>"AgentOmp","codex"=>"AgentCodex","omp"=>"AgentOmp","pi"=>"AgentPi","kimi"=>"AgentKimi","qoder" or "qodercli"=>"AgentQoder",_=>"Muted"};
     private void SetAgentColorReference(FrameworkElement element,DependencyProperty property,string agentId){var key=AgentColorKey(agentId);element.SetResourceReference(property,TryFindResource(key)!=null?key:"Accent");}
     private TextBlock CreateSourceBadge(Slot slot)
     {

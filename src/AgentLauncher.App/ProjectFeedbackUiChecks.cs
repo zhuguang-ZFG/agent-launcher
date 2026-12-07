@@ -24,8 +24,8 @@ public partial class MainWindow
             var fixture = Path.Combine(AppContext.BaseDirectory,"AgentLauncher.Tests.exe");
             if(!File.Exists(fixture))fixture=Environment.ProcessPath??Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
             var missing = Path.Combine(Store.Root,"missing-feedback-"+Guid.NewGuid().ToString("N")+".exe");
-            var first = new Slot { Enabled = true, AgentId = "codex", Directory = Store.Root,
-                Profiles = new() { ["codex"] = new() { Executable = fixture } } };
+            var first = new Slot { Enabled = true, AgentId = "chipdeck", Directory = Store.Root,
+                Profiles = new() { ["chipdeck"] = new() { Executable = fixture } } };
             var second = first.Copy();second.Id = Guid.NewGuid();second.Current.Executable = missing;
             config = new() { Draft = new() { Project = "", Slots = [first,second] } };taskBook = new();
             status = new(true,"project-feedback",[],ReviewSample());readOnly = false;ErrorText.Text = "";
@@ -42,13 +42,13 @@ public partial class MainWindow
                 && Equals(LaunchButton.Content,LocalSurface.LaunchButtonText(2,false)) && !LaunchHint.Text.Contains("项目需处理"));
 
             var command = new CommandSpec(fixture,[],"exe");
-            var queuedTask = TaskBookOps.Create(taskBook, "待核对项目", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            var queuedTask = TaskBookOps.Create(taskBook, "待核对项目", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
             // Old books may still carry frozen quick-launch provenance; the retired import path no longer writes it.
             queuedTask.QuickLaunch = new QuickLaunchSource(new string('a', 64), first.Id, 1, PhysicalDirectory.Workspace(Store.Root).Key, Store.Root, false);
             TaskBookOps.Enqueue(taskBook, queuedTask.Id, command, AgentProbe.Fingerprint(command));
             var queued = taskBook.Queue.Single();
             var plan = new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"待核对项目",Store.Root,new(Store.Root,"feedback-identity"),false,command,
-                ResourcePolicy.AgentBudget,SourceSlotId:queued.TaskId,AgentId:"codex");
+                ResourcePolicy.AgentBudget,SourceSlotId:queued.TaskId,AgentId:"chipdeck");
             TaskBookOps.StartRun(taskBook,queued,plan.Id,plan.BatchId,plan.Workspace.Key,workspacePath:plan.Cwd);
             foreach (var response in new[] { new Response(true,"snapshot precedes reservation",[],ReviewSample()), new Response(false,"monitor unavailable",[]) })
             {

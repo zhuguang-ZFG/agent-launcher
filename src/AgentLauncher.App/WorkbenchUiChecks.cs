@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Input;
@@ -41,9 +41,9 @@ public partial class MainWindow
                     Project = Store.Root,
                     Slots = Enumerable.Range(0, 7).Select(index => new Slot
                     {
-                        AgentId = "codex",
+                        AgentId = "chipdeck",
                         Enabled = index < 6,
-                        Profiles = new() { ["codex"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe") } }
+                        Profiles = new() { ["chipdeck"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe") } }
                     }).ToList()
                 }
             };
@@ -476,12 +476,12 @@ public partial class MainWindow
                 && PaneRoot("重开满2") is { IsVisible: true });
 
             ResetWorkbenchForChecks();
-            var firstAgent = FakePlan(1, "同剂甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "omp", Cwd = System.IO.Path.Combine(Store.Root, "one") };
-            var secondAgent = FakePlan(2, "同剂乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "omp", Cwd = System.IO.Path.Combine(Store.Root, "two") };
+            var firstAgent = FakePlan(1, "同剂甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck", Cwd = System.IO.Path.Combine(Store.Root, "one") };
+            var secondAgent = FakePlan(2, "同剂乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck", Cwd = System.IO.Path.Combine(Store.Root, "two") };
             EnterWorkbench([firstAgent, secondAgent]);
             SetWorkbenchPaneStatusForChecks(firstAgent.Id, WorkbenchPaneStatus.Exited, "已退出");
             SetWorkbenchPaneStatusForChecks(secondAgent.Id, WorkbenchPaneStatus.Exited, "已退出");
-            var secondSlot = new Slot { Id = secondAgent.SourceSlotId!.Value, AgentId = "omp", Directory = secondAgent.Cwd };
+            var secondSlot = new Slot { Id = secondAgent.SourceSlotId!.Value, AgentId = "chipdeck", Directory = secondAgent.Cwd };
             check("add-or-restart prefers SourceSlotId over a shared AgentId",
                 FindExitedWorkbenchPane(secondSlot)?.Id == secondAgent.Id);
 
@@ -493,10 +493,10 @@ public partial class MainWindow
                 var directoryB = System.IO.Path.Combine(Store.Root, "restart-project-B");
                 System.IO.Directory.CreateDirectory(directoryA); System.IO.Directory.CreateDirectory(directoryB);
                 var program = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
-                var source = new Slot { Enabled = true, AgentId = "codex", Directory = directoryA, Profiles = new() { ["codex"] = new() { Executable = program } } };
+                var source = new Slot { Enabled = true, AgentId = "chipdeck", Directory = directoryA, Profiles = new() { ["chipdeck"] = new() { Executable = program } } };
                 config = new() { EmbeddedTerminal = true, Draft = new() { Project = directoryA, DirectoryMode = "shared", Slots = [source] } };
                 chipStatus[source.Id] = (true, "isolated fixture");
-                var queuedPlan = FakePlan(1, "任务项目乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "codex", Cwd = directoryB, Workspace = PhysicalDirectory.Workspace(directoryB), Command = Commands.Resolve("codex", source.Current) };
+                var queuedPlan = FakePlan(1, "任务项目乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck", Cwd = directoryB, Workspace = PhysicalDirectory.Workspace(directoryB), Command = Commands.Resolve("chipdeck", source.Current) };
                 ResetWorkbenchForChecks(); EnterWorkbench([queuedPlan]); SetWorkbenchPaneStatusForChecks(queuedPlan.Id, WorkbenchPaneStatus.Exited, "已退出");
                 workbenchLaunchPreparationForChecks = _ => { restartEntered++; throw new System.IO.IOException("restart must not reach launch preparation"); };
                 await RestartWorkbenchPaneAsync(workbenchPanes.Single());
@@ -517,12 +517,12 @@ public partial class MainWindow
 
             ResetWorkbenchForChecks();
             var baseDirectory = System.IO.Path.Combine(Store.Root, "mapped-root");
-            var remapped = FakePlan(1, "映射甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "pi", Cwd = System.IO.Path.Combine(baseDirectory, "worktree") };
-            var otherMapped = FakePlan(2, "映射乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "pi", Cwd = System.IO.Path.Combine(Store.Root, "elsewhere") };
+            var remapped = FakePlan(1, "映射甲") with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck", Cwd = System.IO.Path.Combine(baseDirectory, "worktree") };
+            var otherMapped = FakePlan(2, "映射乙") with { SourceSlotId = Guid.NewGuid(), AgentId = "chipdeck", Cwd = System.IO.Path.Combine(Store.Root, "elsewhere") };
             EnterWorkbench([remapped, otherMapped]);
             SetWorkbenchPaneStatusForChecks(remapped.Id, WorkbenchPaneStatus.Exited, "已退出");
             SetWorkbenchPaneStatusForChecks(otherMapped.Id, WorkbenchPaneStatus.Exited, "已退出");
-            var mappedSlot = new Slot { Id = Guid.NewGuid(), AgentId = "pi", Directory = baseDirectory };
+            var mappedSlot = new Slot { Id = Guid.NewGuid(), AgentId = "chipdeck", Directory = baseDirectory };
             check("add-or-restart rejects a remapped source even under the same directory",
                 FindExitedWorkbenchPane(mappedSlot) is null);
 
@@ -912,25 +912,26 @@ public partial class MainWindow
 
             ResetWorkbenchForChecks();
             var adProject = System.IO.Directory.CreateDirectory(System.IO.Path.Combine(Store.Root, "ad-ui-proj")).FullName;
-            var adSlot = new Slot { Enabled = true, AgentId = "codex", Directory = adProject };
+            var adSlot = new Slot { Enabled = true, AgentId = "chipdeck", Directory = adProject };
             config = new Configuration { EmbeddedTerminal = true, Draft = new Draft { Project = "", Slots = [adSlot] } };
             var customTpl = CustomAgentTemplate.Create("MyCustomCLI", Environment.ProcessPath!, ["--fast"]);
             config.CustomAgents.Add(customTpl);
             ApplyWindowMode();
             Render();
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("AD05 start page terminal pill and custom agent button keep TabIndex after Settings and surface custom template in choices",
+            check("AD05 start page terminal pill and custom agent button keep TabIndex after Settings and keep the stored template readable without offering it as a launch choice",
                 TerminalModePill.Visibility == Visibility.Visible
                 && CustomAgentTemplatesButton.Visibility == Visibility.Visible
                 && KeyboardNavigation.GetTabIndex(TerminalModePill) > KeyboardNavigation.GetTabIndex(StartPageSettingsButton)
                 && KeyboardNavigation.GetTabIndex(CustomAgentTemplatesButton) > KeyboardNavigation.GetTabIndex(StartPageSettingsButton)
-                && ChoicesForSlot(adSlot).Any(choice => choice.Id == customTpl.Id && choice.Name == "MyCustomCLI"));
+                && CustomAgentTemplatesButton.Content as string == "自定义 Agent (1)"
+                && ChoicesForSlot(adSlot).All(choice => choice.Id != customTpl.Id));
             ToggleTerminalModePill();
             check("AD05 clicking terminal mode pill flips EmbeddedTerminal cleanly", !config.EmbeddedTerminal);
             ToggleTerminalModePill();
             check("AD05 clicking terminal mode pill restores EmbeddedTerminal", config.EmbeddedTerminal);
 
-            var addedSibling = AddProjectSiblingAgentCore(adSlot.Id, "kimi", "shared");
+            var addedSibling = AddProjectSiblingAgentCore(adSlot.Id, "chipdeck", "shared");
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             check("AD06 adding sibling agent on same project sets DirectoryModeOverride and renders calm mode tag",
                 addedSibling

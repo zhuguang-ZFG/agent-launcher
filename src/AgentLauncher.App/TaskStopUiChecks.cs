@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.ComponentModel;
 using System.IO;
 using System.Windows;
@@ -167,7 +167,7 @@ public partial class MainWindow
             fixture.Show();await Dispatcher.InvokeAsync(()=>{},DispatcherPriority.Loaded);
             var notifier=SessionNotifier.For(fixture);notifier.TestMode=false;
             var toastId=Guid.NewGuid();
-            var seedPlan=new LaunchItem(toastId,Guid.NewGuid(),1,"toast-check",Store.Root,new(Store.Root,"toast-check"),true,new("codex",[],"exe"),0,AgentId:"codex");
+            var seedPlan=new LaunchItem(toastId,Guid.NewGuid(),1,"toast-check",Store.Root,new(Store.Root,"toast-check"),true,new("codex",[],"exe"),0,AgentId:"chipdeck");
             notifier.Observe([new(){Plan=seedPlan,Digest=Store.Digest(seedPlan),State="Started",Detail="running"}],true);
             notifier.Observe([new(){Plan=seedPlan,Digest=Store.Digest(seedPlan),State="Settled",ExitCode=0,Detail="退出码 0"}],true);
             fixture.Close();
@@ -184,7 +184,7 @@ public partial class MainWindow
 
         fixture=Fixture();calls=0;
         var first=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"close-first",Store.Root,new(Store.Root,"close-first"),false,
-            new("fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"codex");
+            new("fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"chipdeck");
         var second=first with { Id=Guid.NewGuid(),Name="close-second" };
         var paneStopped=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var targets=new List<Guid?>();

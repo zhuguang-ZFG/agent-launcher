@@ -290,7 +290,7 @@ public partial class MainWindow
         if (taskBook is null) { ErrorText.Text = taskLoadError; return; }
         await MaintainTaskCapacityAsync(1);
         if (taskBook!.Tasks.Count(task => !task.Archived) >= TaskSchema.MaxTasks) { ErrorText.Text = "活动任务已达 200 张，请用任务卡片的「归档」释放名额；历史会保留。"; return; }
-        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "omp";
+        var agent = config.Draft.Slots.FirstOrDefault(slot => slot.Enabled && !IsRemoteSlot(slot) && Agents.IsSupported(slot.AgentId))?.AgentId ?? "chipdeck";
         await EditTaskFormAsync(null, agent, ConfiguredTaskProfile(agent));
     }
 
@@ -909,7 +909,6 @@ public partial class MainWindow
         if (preset is null) { ErrorText.Text = $"当前 {Agents.Get(task.AgentId, customs).Name} 版本（{capability.Version ?? "未知"}）没有已验证的续接参数。"; return; }
         var sessions=await Task.Run(()=>SessionDiscovery.Find(task.AgentId,task.Project));
         var actions=new Dictionary<string,Action<Window>>();
-            if(task.AgentId=="omp")actions["选择会话文件…"]=owner=>{var pick=new Microsoft.Win32.OpenFileDialog{Title="选择原会话文件",Filter="会话文件 (*.jsonl)|*.jsonl",CheckFileExists=true};if(pick.ShowDialog(owner)==true)((FormWindow)owner).SetValue("session",pick.FileName);};
         var ask = new FormWindow(this, changedProgram?"重新核对程序并登记会话":"登记会话", [("session", preset.ValueLabel ?? "会话标识", run.SessionRef ?? "", false)],
             (changedProgram?"Agent 程序已经升级或更换。当前版本的续接参数已重新检查；点击登记表示确认使用当前程序打开原会话。原始启动指纹仍保留。\n\n":"")+sessions.Note+"\n"+string.Join("\n",sessions.Sessions.Take(8).Select(s=>$"{s.Modified.LocalDateTime:g} · {s.Reference}"))+"\n\n"+TaskUsability.SessionGuide(task.AgentId) + $"\n\n对应尝试：{run.AttemptId.ToString("N")[..8]}；已验证版本 {capability.Version}。登记前请确认原会话已经结束。",
             suggestions:new(){["session"]=sessions.Sessions.Select(s=>s.Reference).ToArray()},actions:actions,applyLabel: changedProgram?"确认当前程序并登记":"核对并登记");

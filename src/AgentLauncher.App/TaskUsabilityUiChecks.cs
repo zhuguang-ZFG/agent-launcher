@@ -38,9 +38,9 @@ public partial class MainWindow
             var command = new CommandSpec(fixture, [], "exe");
             var compareGroupId = "a1b2c3d4";
             var compareBook = new TaskBook { MaxRunning = 3 };
-            var compareFirst = TaskBookOps.Create(compareBook, "UX18 候选 A", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
-            var compareOrdinary = TaskBookOps.Create(compareBook, "UX18 普通任务", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
-            var compareSecond = TaskBookOps.Create(compareBook, "UX18 候选 B", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareFirst = TaskBookOps.Create(compareBook, "UX18 候选 A", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareOrdinary = TaskBookOps.Create(compareBook, "UX18 普通任务", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
+            var compareSecond = TaskBookOps.Create(compareBook, "UX18 候选 B", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 50);
             compareFirst.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-3);
             compareOrdinary.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-2);
             compareSecond.UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-1);
@@ -70,12 +70,16 @@ public partial class MainWindow
                 && taskStore.Load().Queue.Select(entry => entry.Sequence).SequenceEqual(compareQueueBefore));
             var agentColorCases = new (string AgentId, string ResourceKey)[]
             {
-                ("pi", "AgentPi"), ("kimi", "AgentKimi"), ("qoder", "AgentQoder"), ("codex", "AgentCodex"), ("omp", "AgentOmp"),
+                ("chipdeck", "AgentOmp"), ("pi", "AgentPi"), ("kimi", "AgentKimi"), ("qoder", "AgentQoder"), ("codex", "AgentCodex"), ("omp", "AgentOmp"),
                 ("qodercli", "AgentQoder"), ("claude", "Muted"), ("user-test-agent", "Muted")
             };
             var agentColorBook = new TaskBook();
             foreach (var (agentId, _) in agentColorCases)
-                TaskBookOps.Create(agentColorBook, $"UX19 {agentId}", Store.Root, agentId, new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+            {
+                var colorCard = TaskBookOps.Create(agentColorBook, $"UX19 {agentId}", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared", null, 0);
+                // Stored books may still carry retired ids; their cards must stay readable after the single-agent cutover.
+                colorCard.AgentId = agentId;
+            }
             taskBook = agentColorBook;
             RenderTasks();
             await Dispatcher.InvokeAsync(UpdateLayout, System.Windows.Threading.DispatcherPriority.Render);
@@ -95,8 +99,8 @@ public partial class MainWindow
             TaskSearch.Text = "";
 
             var book = new TaskBook { MaxRunning = 3 };
-            var first = TaskBookOps.Create(book, "UX 前项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "修复中文输入", ["验证中文", "保留记录"], "shared", null, 100);
-            var second = TaskBookOps.Create(book, "UX 后项", Store.Root, "codex", new AgentProfile { Executable = fixture }, "", [], "shared",
+            var first = TaskBookOps.Create(book, "UX 前项", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "修复中文输入", ["验证中文", "保留记录"], "shared", null, 100);
+            var second = TaskBookOps.Create(book, "UX 后项", Store.Root, "chipdeck", new AgentProfile { Executable = fixture }, "", [], "shared",
                 new ResourceSettings { Mode = "conservative", JobMemoryLimit = 8 * ResourcePolicy.GiB, PlanningBytes = 8 * ResourcePolicy.GiB, PhysicalFloorOverride = 8 * ResourcePolicy.GiB }, 0);
             var head = TaskBookOps.Enqueue(book, first.Id, command, new string('A', 64));
             var tail = TaskBookOps.Enqueue(book, second.Id, command, AgentProbe.Fingerprint(command));
@@ -222,7 +226,7 @@ public partial class MainWindow
             historyWindow.Close();
             await SetTaskArchivedAsync(first.Id, false);
             check("UX01 restored card remains unqueued and keeps history", !taskStore.Load().Tasks.Single(task => task.Id == first.Id).Archived && taskStore.Load().Queue.Count == 0 && taskStore.Load().Attempts.Count == 20);
-            check("UX09 per CLI session guidance distinguishes task identity and session identity", TaskUsability.SessionGuide("codex").Contains("任务编号不是会话 ID") && TaskUsability.SessionGuide("omp").Contains("完整路径"));
+            check("UX09 per CLI session guidance distinguishes task identity and session identity", TaskUsability.SessionGuide("chipdeck").Contains("任务编号不是会话 ID") && TaskUsability.SessionGuide("codex").Contains("不要填写任务编号"));
         }
         finally
         {

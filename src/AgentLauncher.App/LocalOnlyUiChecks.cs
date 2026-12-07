@@ -63,7 +63,7 @@ public partial class MainWindow
         {
             taskBook=new();
             var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"归档重试门禁",Store.Root,PhysicalDirectory.Workspace(Store.Root),true,
-                new("fixture.exe",[],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:Guid.NewGuid(),AgentId:"codex");
+                new("fixture.exe",[],"exe"),0,PlanningBytes:0,ResourceMode:ResourcePolicy.UnlimitedMode,SourceSlotId:Guid.NewGuid(),AgentId:"chipdeck");
             var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Revoked"};
             var ledger=new Ledger{BootId=Store.BootId(),Entries=[entry]};
             status=new(true,"retry fixture",[entry]);Store.Save(path,ledger);

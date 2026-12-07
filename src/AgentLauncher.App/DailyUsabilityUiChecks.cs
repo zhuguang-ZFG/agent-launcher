@@ -65,7 +65,7 @@ public partial class MainWindow
         var ledgerPath=Store.FilePath("control.json");var priorLedger=File.Exists(ledgerPath)?File.ReadAllBytes(ledgerPath):null;
         var priorBackup=File.Exists(ledgerPath+".bak")?File.ReadAllBytes(ledgerPath+".bak"):null;
         var priorTasks=File.ReadAllBytes(taskStore.FilePath);var priorTaskBackup=File.Exists(taskStore.FilePath+".bak")?File.ReadAllBytes(taskStore.FilePath+".bak"):null;
-        var slot=new Slot{Enabled=true,AgentId="codex"};var project=Directory.CreateDirectory(Path.Combine(Store.Root,"archived-change-worktree")).FullName;
+        var slot=new Slot{Enabled=true,AgentId="chipdeck"};var project=Directory.CreateDirectory(Path.Combine(Store.Root,"archived-change-worktree")).FullName;
         var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"pruned-worktree",project,PhysicalDirectory.Workspace(project),false,new("fixture.exe",[],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:slot.Id,AgentId:slot.AgentId);
         var outcomePath=Path.Combine(Store.Root,"attempts",plan.Id.ToString("N"),"outcome.json");
         ReviewKillMonitor();

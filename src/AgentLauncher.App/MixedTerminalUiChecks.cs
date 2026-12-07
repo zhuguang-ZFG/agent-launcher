@@ -38,7 +38,7 @@ public partial class MainWindow
         var previousProgress = ProgressText.Text;var previousTimer = timer.IsEnabled;timer.Stop();
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "终端焦点夹具", Store.Root,
             new(Store.Root, "mixed-terminal-fixture"), false, new("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget,
-            AgentId: "codex");
+            AgentId: "chipdeck");
         var referencePath = Store.FilePath(Path.Combine("attempts", plan.Id.ToString("N"), "terminal.json"));
         var markerPath = Store.FilePath(Path.Combine("attempts", plan.Id.ToString("N"), "embedded.json"));
         try

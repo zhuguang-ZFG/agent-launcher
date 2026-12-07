@@ -77,7 +77,7 @@ public partial class MainWindow
         return configured?.AgentId
             ?? config.RecentAgents.FirstOrDefault(id => Agents.IsSupported(id, customs) && HasDiscoveredCommand(id))
             ?? Agents.Catalog(customs).FirstOrDefault(agent => HasDiscoveredCommand(agent.Id))?.Id
-            ?? "omp";
+            ?? "chipdeck";
     }
 
     private static string NormalizeProjectDir(string path) =>

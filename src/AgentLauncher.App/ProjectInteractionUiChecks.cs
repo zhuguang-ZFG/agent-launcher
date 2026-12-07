@@ -34,8 +34,8 @@ public partial class MainWindow
             if(!File.Exists(fixture))fixture=Environment.ProcessPath??Path.Combine(AppContext.BaseDirectory,"AgentLauncher.App.exe");
             Slot Project(string name) => new()
             {
-                Enabled = true, AgentId = "codex", Directory = Directory.CreateDirectory(Path.Combine(root,name)).FullName,
-                Profiles = new() { ["codex"] = new() { Executable = fixture }, ["claude"] = new() { Executable = fixture } }
+                Enabled = true, AgentId = "chipdeck", Directory = Directory.CreateDirectory(Path.Combine(root,name)).FullName,
+                Profiles = new() { ["chipdeck"] = new() { Executable = fixture }, ["claude"] = new() { Executable = fixture } }
             };
             var first = Project("前端项目 & 样例");var second = Project("接口项目");
             config = new() { Draft = new() { Project = "", Slots = [first,second] } };
@@ -74,10 +74,12 @@ public partial class MainWindow
             check("ACC-U09 rechecking the same project remains possible without refocusing",
                 config.Draft.Slots.Single(slot => slot.Id == second.Id).Enabled && Focused(Select(second.Id)));
 
-            var agent = Agent(first.Id);agent.Focus();agent.SelectedValue = "claude";
+            Edit(draft => { var legacy = draft.Slots.Single(slot => slot.Id == first.Id); legacy.Enabled = false; legacy.AgentId = "codex"; });
+            await saveTask;await commandCheckTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
+            var agent = Agent(first.Id);agent.Focus();agent.SelectedValue = "chipdeck";
             await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
-            check("ACC-U09 changing Agent retains the same project selector after asynchronous checks",
-                config.Draft.Slots.Single(slot => slot.Id == first.Id).AgentId == "claude" && Focused(Agent(first.Id)));
+            check("ACC-U09 choosing ChipDeck for a retired project retains the same project selector after asynchronous checks",
+                config.Draft.Slots.Single(slot => slot.Id == first.Id).AgentId == "chipdeck" && Focused(Agent(first.Id)));
 
             releaseCheck = new(TaskCreationOptions.RunContinuationsAsynchronously);
             commandCheckPause = releaseCheck.Task;
@@ -143,14 +145,18 @@ public partial class MainWindow
             check("ACC-U09 shell failures stay inside the project UI",!UseProjectDirectory(first.Id,false) && ErrorText.Text.StartsWith("无法打开项目文件夹"));
             openProjectDirectoryForChecks = openedPaths.Add;
             check("ACC-U09 a removed project cannot use a stale directory action",!UseProjectDirectory(Guid.NewGuid(),false) && !UseProjectDirectory(Guid.NewGuid(),true));
+            Edit(draft => draft.Slots.Single(slot => slot.Id == first.Id).AgentId = "codex");
+            await saveTask;await commandCheckTask;
 
             agent = Agent(first.Id);agent.Focus();agent.IsDropDownOpen = true;
             await CheckCommandsAsync();
-            agent.SelectedValue = "codex";
+            agent.SelectedValue = "chipdeck";
             await commandCheckTask;await saveTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check("ACC-U09 choosing an Agent after a deferred refresh updates and saves the selected project",
-                config.Draft.Slots.Single(slot => slot.Id == first.Id).AgentId == "codex" && SaveHealthy
-                && !agent.IsDropDownOpen && Equals(Agent(first.Id).SelectedValue,"codex") && Focused(Agent(first.Id)));
+                config.Draft.Slots.Single(slot => slot.Id == first.Id).AgentId == "chipdeck" && SaveHealthy
+                && !agent.IsDropDownOpen && Equals(Agent(first.Id).SelectedValue,"chipdeck") && Focused(Agent(first.Id)));
+            Edit(draft => draft.Slots.Single(slot => slot.Id == first.Id).Enabled = true);
+            await saveTask;await commandCheckTask;await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
 
             agent = Agent(first.Id);agent.Focus();agent.IsDropDownOpen = true;
             Directory.Delete(first.Directory);
@@ -219,7 +225,7 @@ public partial class MainWindow
 
             agent = Agent(first.Id);agent.Focus();agent.IsDropDownOpen = true;await CheckCommandsAsync();
             var plan = new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"popup-project",first.Directory,new(first.Directory,"popup-project"),false,
-                new(fixture,[],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:first.Id,AgentId:"codex");
+                new(fixture,[],"exe"),ResourcePolicy.AgentBudget,SourceSlotId:first.Id,AgentId:"chipdeck");
             status = new(true,"project became active",[new ControlEntry { Plan=plan,Digest=Store.Digest(plan),State="Started" }],ReviewSample());
             UpdateLaunch();await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
             check("ACC-U09 newly running projects retire an open dropdown and reject stale edits",

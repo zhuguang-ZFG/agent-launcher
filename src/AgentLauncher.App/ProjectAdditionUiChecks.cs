@@ -19,8 +19,8 @@ public partial class MainWindow
                 {
                     Slots = Enumerable.Range(0, 6).Select(index => new Slot
                     {
-                        Enabled = true, AgentId = "codex", Directory = System.IO.Path.Combine(Store.Root, "addition-project-" + index),
-                        Profiles = new() { ["codex"] = new() { Arguments = ["--preserved", index.ToString()] } }
+                        Enabled = true, AgentId = "chipdeck", Directory = System.IO.Path.Combine(Store.Root, "addition-project-" + index),
+                        Profiles = new() { ["chipdeck"] = new() { Arguments = ["--preserved", index.ToString()] } }
                     }).ToList()
                 }
             };
@@ -39,7 +39,7 @@ public partial class MainWindow
             check("F04 workbench addition deselects only a closed project with confirmed terminal attempts",
                 available.Slots.Take(5).All(slot => slot.Enabled) && !available.Slots[5].Enabled
                 && JsonSerializer.Serialize(config, Store.Json) == original);
-            var next = LocalProjectList.AddFolders(available, [System.IO.Path.Combine(Store.Root, "replacement-project")], "codex");
+            var next = LocalProjectList.AddFolders(available, [System.IO.Path.Combine(Store.Root, "replacement-project")], "chipdeck");
             check("F04 a sixth replacement project fits while original saved selection and profiles stay intact",
                 next.Slots.Count(slot => slot.Enabled) == 6 && !next.Slots[5].Enabled
                 && next.Slots[^1].Enabled && next.Slots[^1].Directory.EndsWith("replacement-project", StringComparison.Ordinal)

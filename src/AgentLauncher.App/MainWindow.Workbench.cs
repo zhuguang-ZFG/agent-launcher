@@ -1286,7 +1286,7 @@ public partial class MainWindow
             var draft = SelectedLaunchDraft();
             var enabled = draft.Slots.Count(slot => slot.Enabled);
             while (draft.Slots.Count(slot => slot.Enabled) < enabled + extra)
-                draft.Slots.Add(new Slot { Enabled = true, AgentId = draft.Slots.FirstOrDefault()?.AgentId ?? "omp" });
+                draft.Slots.Add(new Slot { Enabled = true, AgentId = draft.Slots.FirstOrDefault()?.AgentId ?? "chipdeck" });
             var decision = DecideAdmission(draft, memory, status.Entries, budgets: status.Budgets);
             if (!decision.Launchable) break;
             remaining = extra;

@@ -1,4 +1,4 @@
-#if INTEGRATION_TESTS
+﻿#if INTEGRATION_TESTS
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -19,7 +19,7 @@ public partial class MainWindow
         timer.Stop();busy=false;readOnly=false;loading=false;submittedAttempts=[];submittedRevision=-1;
         MemorySnapshot Sample()=>new(32*ResourcePolicy.GiB,28*ResourcePolicy.GiB,64*ResourcePolicy.GiB,60*ResourcePolicy.GiB,5,DateTimeOffset.UtcNow);
         Configuration Fixture()=>new(){EmbeddedTerminal=false,Draft=new(){Project=Store.Root,DirectoryMode="shared"}};
-        ControlEntry Entry(string state,int position,string kind="agent")=>new(){Plan=new(Guid.NewGuid(),Guid.NewGuid(),position,"multipane-check",Store.Root,new(Store.Root,"multipane-check"),false,new(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),kind=="git"?ResourcePolicy.GitJobMemoryLimit:ResourcePolicy.DefaultJobMemoryLimit,Kind:kind,AgentId:kind=="git"?null:"codex",PlanningBytes:kind=="git"?ResourcePolicy.DefaultGitPlanningBytes:ResourcePolicy.DefaultPlanningBytes),State=state,Detail=state};
+        ControlEntry Entry(string state,int position,string kind="agent")=>new(){Plan=new(Guid.NewGuid(),Guid.NewGuid(),position,"multipane-check",Store.Root,new(Store.Root,"multipane-check"),false,new(Path.Combine(Environment.SystemDirectory,"cmd.exe"),[],"exe"),kind=="git"?ResourcePolicy.GitJobMemoryLimit:ResourcePolicy.DefaultJobMemoryLimit,Kind:kind,AgentId:kind=="git"?null:"chipdeck",PlanningBytes:kind=="git"?ResourcePolicy.DefaultGitPlanningBytes:ResourcePolicy.DefaultPlanningBytes),State=state,Detail=state};
         void Healthy(ControlEntry[]? entries=null)=>status=new(true,"multipane-check",entries??[],Sample(),Epoch:"multipane-check");
         try
         {

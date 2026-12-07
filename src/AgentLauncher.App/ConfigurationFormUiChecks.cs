@@ -17,7 +17,7 @@ public partial class MainWindow
         timer.Stop();taskTimer.Stop();
         try
         {
-            config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots=[new(){AgentId="codex",CustomName="原名称"}];
+            config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots=[new(){AgentId="chipdeck",CustomName="原名称"}];
             Render();await SaveFormConfigurationAsync();
             async Task ExerciseForm(string label,Action open,Action<FormWindow> edit,Func<Configuration,bool> unchanged)
             {

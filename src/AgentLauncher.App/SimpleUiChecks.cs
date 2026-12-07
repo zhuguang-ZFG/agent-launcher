@@ -29,7 +29,7 @@ public partial class MainWindow
         var tasksBefore = JsonSerializer.Serialize(taskBook, Store.Json);
         try
         {
-            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "omp", Enabled = true }, new() { AgentId = "codex", Enabled = true }] } };
+            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "chipdeck", Enabled = true }, new() { AgentId = "chipdeck", Enabled = true }] } };
             var sample = new MemorySnapshot(16 * ResourcePolicy.GiB, 12 * ResourcePolicy.GiB, 32 * ResourcePolicy.GiB, 24 * ResourcePolicy.GiB, 5, DateTimeOffset.UtcNow);
             status = new(true, "simple-ui", [], sample);readOnly = false;Render();
             await commandCheckTask;
@@ -83,7 +83,7 @@ public partial class MainWindow
             var templatesWindow=OpenNamed("管理组合",()=>ReviewMenuItems(more.ContextMenu).Single(item=>item.Header as string=="管理组合").RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)));
             var settingsWindow=OpenNamed("设置",()=>ReviewFind<Button>(this).First(button=>Equals(button.Content,"设置")&&button.IsVisible).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)));
             check("ACC-U04 local advanced controls remain reachable without remote management", moreHeaders.Contains("工作目录") && moreHeaders.Contains("资源设置") && !moreHeaders.Contains("远程主机（VPS）") && moreHeaders.Contains("恢复与诊断") && moreHeaders.Contains("运行历史与导出") && moreHeaders.Contains("恢复备份") && moreHeaders.Contains("目录方式") && moreHeaders.Contains("管理组合") && workspacesOpened && templatesWindow is { } && settingsWindow is { });
-            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "恢复检查", Store.Root, new(Store.Root, "ui-test"), false, new("omp.exe", [], "exe"), 4 * ResourcePolicy.GiB, AgentId: "omp");
+            var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "恢复检查", Store.Root, new(Store.Root, "ui-test"), false, new("chipdeck.exe", [], "exe"), 4 * ResourcePolicy.GiB, AgentId: "chipdeck");
             var entry = new ControlEntry { Plan = plan, State = "Started", Detail = "已启动进程；" + ToolRecovery.BlockedMarker + "整机余量不足" };
             status = new(true, "guard-ui", [entry], sample);RenderSessionsNow();
             check("ACC-U05 a denied live tool offers a copy-only recovery action", ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制核对提示")));
@@ -120,7 +120,7 @@ public partial class MainWindow
             RenderRunningProjects();
             check("ACC-U05 exited sessions never suggest retrying in a live terminal", !ReviewFind<System.Windows.Controls.Button>(Sessions).Any(button => Equals(button.Content, "复制核对提示")) && !ReviewFind<System.Windows.Controls.Button>(ActiveSessions).Any(button => Equals(button.Content, "复制核对提示")));
             check("ACC-U08 finished attempts remove the projects-page recovery action", RunningProjectsList.Children.Count == 0);
-            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "codex", Enabled = true, Profiles = new() { ["codex"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe") } } }] } };
+            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "chipdeck", Enabled = true, Profiles = new() { ["chipdeck"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe") } } }] } };
             status = new(true, "low-memory-ui", [], sample with { Available = ResourcePolicy.GiB, At = DateTimeOffset.UtcNow });
             previewOnly = false;
             Render();QueueSave();await saveTask;await commandCheckTask;UpdateLaunch();
@@ -170,7 +170,7 @@ public partial class MainWindow
         Environment.SetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE", "1");
         try
         {
-            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "codex", Enabled = true, Directory = directory, Profiles = new() { ["codex"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.Tests.exe"), Arguments = ["--echo", output, "中文 with spaces"] } } }] } };
+            config = new() { Draft = new() { Project = Store.Root, Slots = [new() { AgentId = "chipdeck", Enabled = true, Directory = directory, Profiles = new() { ["chipdeck"] = new() { Executable = System.IO.Path.Combine(AppContext.BaseDirectory, "AgentLauncher.Tests.exe"), Arguments = ["--echo", output, "中文 with spaces"] } } }] } };
             Render();QueueSave();await saveTask;await commandCheckTask;await RefreshAsync();UpdateLaunch();
             check("ACC-U07 direct launch is ready with an explicit folder", LaunchButton.IsEnabled);
             var launchStartedAt=DateTimeOffset.UtcNow;

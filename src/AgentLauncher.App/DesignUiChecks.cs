@@ -29,20 +29,20 @@ public partial class MainWindow
             WindowState = WindowState.Normal;
             var project = Directory.CreateDirectory(Path.Combine(Store.Root, "项目", "前端工作台")).FullName;
             var longProject = Path.Combine(Store.Root, "项目", "客户管理与数据分析平台的多语言界面和自动化工作流项目");
-            var ready = new Slot { Enabled = true, AgentId = "codex", Directory = project };
-            var repair = new Slot { Enabled = false, AgentId = "claude", Directory = longProject };
-            var running = new Slot { Enabled = true, AgentId = "omp", Directory = project };
-            var uncertain = new Slot { Enabled = true, AgentId = "codex", Directory = longProject };
+            var ready = new Slot { Enabled = true, AgentId = "chipdeck", Directory = project };
+            var repair = new Slot { Enabled = false, AgentId = "chipdeck", Directory = longProject };
+            var running = new Slot { Enabled = true, AgentId = "chipdeck", Directory = project };
+            var uncertain = new Slot { Enabled = true, AgentId = "chipdeck", Directory = longProject };
             ready.Current.Executable = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.Tests.exe");
-            var activePlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "Omp", project,
+            var activePlan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "ChipDeck", project,
                 new(project, "design-running"), false, new("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget,
                 SourceSlotId: running.Id, AgentId: running.AgentId);
-            var unknownPlan = activePlan with { Id = Guid.NewGuid(), Name = "Codex", Cwd = longProject, SourceSlotId = uncertain.Id, AgentId = uncertain.AgentId };
+            var unknownPlan = activePlan with { Id = Guid.NewGuid(), Name = "ChipDeck", Cwd = longProject, SourceSlotId = uncertain.Id, AgentId = uncertain.AgentId };
             config = new() { Draft = new() { Project = "", Slots = [ready, repair, running, uncertain] } };
             taskBook = new();readOnly = false;showingManagement = false;windowMode = MainWindowMode.StartPage;
             status = new(true, "design-fixture", [new() { Plan = activePlan, State = "Running" }, new() { Plan = unknownPlan, State = "Unknown" }], ReviewSample());
             Render();await commandCheckTask;
-            const string repairReason = "未找到 Claude Code，请打开项目设置检查程序路径，或选择已安装的 Agent。";
+            const string repairReason = "未找到 ChipDeck，请打开项目设置检查程序路径，或选择已安装的 Agent。";
             chipStatus[ready.Id] = (true, "程序与目录就绪");chipStatus[repair.Id] = (false, repairReason);
             ErrorText.Text = "";ProgressText.Text = "";
             bool Fits(FrameworkElement child, FrameworkElement parent)
