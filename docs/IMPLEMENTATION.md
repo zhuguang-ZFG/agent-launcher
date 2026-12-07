@@ -3067,3 +3067,12 @@ F12 step 10 ActionState（`apps/desktop/src/workbench/action-state.ts`）：每�
 验证：`tests/platform/desktop/untrusted-content.test.ts` 8 条探针经 registerHooks + stripTypeScriptTypes 直接加载实际 .tsx 组件（非静态字符串检查），以 fetch 计数、端口调用计数与真实 renderToStaticMarkup 观测副作用：渲染含远程图片/字体的正文 fetch=0、四类端口 0 调用；阻断目标无可激活控件；外链单击 openExternal 恰一次；远程图片显式加载才 download；终端 OSC52 载荷不出现且 clipboard=0、SGR 保留、候选链接单击才 openExternal；日志 ESC 不可见且无交互元素；附件 img src 来自 readAttachment 且 code 保真。`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-2a-20261208）state=passed，五文件 2/2+3/3+6/6+8/8+6/6；tsc base/ui/desktop 三项目均退出 0。
 
 证据补齐：plan-full6（artifacts/plan-full6-20261208）在提交态重跑全量开发门禁 GATE_EXIT=0、state=passed，desktop 含 action-availability 四文件全过；a44433a 的 gate CI run 47876668248 实回执 completed/success（gh run view 确认）。限制：本套件为 Node 侧边界观测（fetch/端口计数），真实 Tauri/WebView2 包的远程请求数/剪贴板前后/协议启动次数留待 step 7/8d 实包验收；packages/ui 尚未注册 workspace（避让并行会话未提交的根锁编辑），待接入应用时随根锁扩展；本批不关闭 F12 或任何 AP。
+
+
+## 2026-12-08：F12 选择身份与声明式面板兼容（step 6/9）
+
+F12 step 6（`apps/desktop/src/workbench/selection-state.ts`）：SelectionState 绑定权威 SelectionRef（resourceId、整数 revision、可选 opaque cursor，构造即校验并冻结副本）。`load()` 携带签发时的选择身份与本地 token：选择变更（含同资源新 revision/cursor）、响应选择不匹配、dispose 后返回的晚到结果一律丢弃（state=late），不覆盖新对象；cursor 过期响应进入 recovering，value 清空且 `approvalAvailable=false`，禁止构造无对象批准按钮；仅同选择的 F07 快照可 restore，异对象/非恢复态快照拒绝；加载失败保持空态。
+
+F12 step 9（`apps/desktop/src/features/workbench/PanelRegistry.ts`）：`PanelRegistry.project()` 只读解释存储布局——视图类型限制为 list/table/key-value/meter 且仅复制 kind+source，携带 html/script 的声明不执行（投影 JSON 不含其内容）；需求来源经协商 capability 集校验，缺失项以 data:/command: 列出并给出修复说明，槽位保留不清空；布局或面板 schema 高于支持上限时整份布局只读（writable=false）、不静默降级覆盖；低于下限的面板、重复 id、损坏条目均退为带原因的占位；输入布局不被改写。
+
+验证：`tests/platform/desktop/{selection-identity,panel-compatibility}.test.ts` 15 条探针（8+7）全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-69b-20261208）state=passed，七文件 2/2+3/3+6/6+8/8+8/8+7/7+6/6 共 40；tsc base/desktop/ui 三项目退出 0。失败留档：plan-full7（artifacts/plan-full7-20261208）在编辑窗口内启动，typescript-compile 捕获当时未收窄的 PanelRegistry.ts（TS18046）而 GATE_EXIT=1——该次结果按实际失败保留；收窄修复后本地 tsc 与 desktop 套件重跑全绿，最终树的完整门禁另跑并单独记录。限制：PanelRegistry 为 F12 UI 边界 fixture，S06 真实贡献/启停/升级/崩溃实例未接；SelectionState 未接 F07 快照服务与真实视图；本批不关闭 F12 或任何 AP。
