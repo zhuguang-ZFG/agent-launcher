@@ -1,0 +1,88 @@
+[
+  {
+    "id": "terminal-transfer-requires-old-target-and-lease",
+    "contract": "TerminalWriterTransferRequest",
+    "input": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "terminal-transfer-omits-old-lease",
+    "contract": "TerminalWriterTransferRequest",
+    "input": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "expectedWriterLeaseEpoch": 2,
+      "nextWriterLease": {
+        "id": "00000000-0000-0000-0000-000000000088",
+        "epoch": 3,
+        "clientId": "00000000-0000-0000-0000-000000000089"
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "terminal-write-settlement-binds-result",
+    "contract": "TerminalWriteSettlement",
+    "input": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "terminal-write-settlement-requires-digest",
+    "contract": "TerminalWriteSettlement",
+    "input": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "valid": false
+  }
+]

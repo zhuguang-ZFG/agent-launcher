@@ -1,0 +1,424 @@
+{
+  "$defs": {
+    "ContentRef": {
+      "type": "object",
+      "properties": {
+        "artifactId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sourceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sourceRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "range": {
+          "type": "object",
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "startLine": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "endLine": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "derivedFrom": {
+          "type": "object",
+          "properties": {
+            "artifactId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "transformDigest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "artifactId",
+            "digest",
+            "transformDigest"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "artifactId",
+        "digest",
+        "mimeType",
+        "byteLength",
+        "sourceId",
+        "sourceRevision"
+      ],
+      "additionalProperties": false
+    },
+    "PromptRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 262144
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentRef"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "contextSelectionIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "modelBindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "submittedContentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "draftRef": {
+          "$ref": "#/$defs/DraftReference"
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedSessionRevision",
+        "text",
+        "attachments",
+        "contextSelectionIds",
+        "modelBindingRevision",
+        "submittedContentDigest"
+      ],
+      "additionalProperties": false
+    },
+    "PromptSubmission": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 262144
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentRef"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "contextSelectionIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "modelBindingRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "submittedContentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "draftRef": {
+          "$ref": "#/$defs/DraftReference"
+        },
+        "contextSnapshotId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "contextDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "inputOrigin": {
+          "$ref": "#/$defs/InputOrigin"
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedSessionRevision",
+        "text",
+        "attachments",
+        "contextSelectionIds",
+        "modelBindingRevision",
+        "submittedContentDigest",
+        "contextSnapshotId",
+        "contextDigest"
+      ],
+      "additionalProperties": false
+    },
+    "ContextSnapshot": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "parentContextId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "piCheckpointRef": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "modelCapabilityDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "promptSnapshotDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "messageManifestDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "toolSchemaDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentRef"
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "memoryRecallSnapshotRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DigestReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "compaction": {
+          "type": "object",
+          "properties": {
+            "parentContextId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "summaryDigest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "methodVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "required": [
+            "parentContextId",
+            "summaryDigest",
+            "methodVersion"
+          ],
+          "additionalProperties": false
+        },
+        "tokenBudget": {
+          "type": "object",
+          "properties": {
+            "inputEstimate": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "reservedOutput": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "safetyMargin": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "contextLimit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "inputEstimate",
+            "exact",
+            "reservedOutput",
+            "safetyMargin"
+          ],
+          "additionalProperties": false
+        },
+        "egressDecisionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "sessionRevision",
+        "piCheckpointRef",
+        "modelCapabilityDigest",
+        "promptSnapshotDigest",
+        "messageManifestDigest",
+        "toolSchemaDigest",
+        "sourceRefs",
+        "tokenBudget",
+        "egressDecisionId",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "EgressPolicy": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "mode": {
+          "enum": [
+            "local-only",
+            "allowed-destinations"
+          ]
+        },
+        "destinations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "providerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "endpointIdentity": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "purposes": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "chat",
+                    "embedding",
+                    "ocr",
+                    "rerank",
+                    "evaluation",
+                    "research",
+                    "model-auth",
+                    "model-catalog",
+                    "model-health"
+                  ]
+                },
+                "minItems": 1,
+                "maxItems": 9
+              }
+            },
+            "required": [
+              "providerId",
+              "endpointIdentity",
+              "purposes"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "allowedSourceScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "projectId",
+        "mode",
+        "destinations",
+        "allowedSourceScopes",
+        "permissionEpoch"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

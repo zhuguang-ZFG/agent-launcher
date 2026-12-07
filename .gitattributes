@@ -1,2 +1,7 @@
 *.cs text eol=lf
 *.xaml text eol=lf
+
+# Frozen upstream bytes and published catalog are verified by SHA-256.
+vendor/pi/** -text
+vendor/pi-model-data/** -text
+packages/contracts/schemas/*.json -text

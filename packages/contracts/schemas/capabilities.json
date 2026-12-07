@@ -1,0 +1,437 @@
+{
+  "$defs": {
+    "ApiContractRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "apiVersion": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$(?![\\s\\S])"
+        },
+        "schemaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "schemaDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "apiVersion",
+        "schemaId",
+        "schemaDigest"
+      ],
+      "additionalProperties": false
+    },
+    "BootstrapHello": {
+      "type": "object",
+      "properties": {
+        "bootstrapVersion": {
+          "const": 1
+        },
+        "protocolMajors": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "minItems": 1,
+          "maxItems": 8
+        },
+        "requiredContracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiContractRef"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "optionalContracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiContractRef"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "productVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "piVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "hostVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "runtimeManifestDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "extensionManifestDigests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Sha256"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "bootstrapVersion",
+        "protocolMajors",
+        "requiredContracts",
+        "optionalContracts",
+        "productVersion",
+        "piVersion",
+        "hostVersion",
+        "runtimeManifestDigest",
+        "extensionManifestDigests"
+      ],
+      "additionalProperties": false
+    },
+    "BootstrapAgreement": {
+      "type": "object",
+      "properties": {
+        "bootstrapVersion": {
+          "const": 1
+        },
+        "protocolVersion": {
+          "const": 1
+        },
+        "contracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiContractRef"
+          },
+          "minItems": 0,
+          "maxItems": 96
+        },
+        "clientHelloDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "hostHelloDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "negotiationDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "bootstrapVersion",
+        "protocolVersion",
+        "contracts",
+        "clientHelloDigest",
+        "hostHelloDigest",
+        "negotiationDigest"
+      ],
+      "additionalProperties": false
+    },
+    "ExtensionManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 96,
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$(?![\\s\\S])"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "platform": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "win32",
+              "darwin",
+              "linux"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 3
+        },
+        "hostApiRange": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "permissions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "configSchema": {
+          "type": "object",
+          "properties": {
+            "schemaId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "schemaId",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "requiredContracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiContractRef"
+          },
+          "minItems": 0,
+          "maxItems": 32
+        },
+        "optionalContracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiContractRef"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "migrations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "fromVersion": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$(?![\\s\\S])"
+              },
+              "toVersion": {
+                "type": "string",
+                "maxLength": 96,
+                "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$(?![\\s\\S])"
+              },
+              "contract": {
+                "$ref": "#/$defs/ApiContractRef"
+              }
+            },
+            "required": [
+              "fromVersion",
+              "toVersion",
+              "contract"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "id",
+        "version",
+        "digest",
+        "platform",
+        "hostApiRange",
+        "entry",
+        "capabilities",
+        "permissions",
+        "configSchema",
+        "requiredContracts",
+        "optionalContracts"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityDescriptor": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+            },
+            "state": {
+              "const": "available"
+            },
+            "contract": {
+              "$ref": "#/$defs/ApiContractRef"
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "contract"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "maxLength": 128,
+              "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+            },
+            "state": {
+              "enum": [
+                "not-implemented",
+                "unsupported",
+                "unavailable"
+              ]
+            },
+            "reasonCode": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "reasonCode"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ModelCapability": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "modelId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "state": {
+          "enum": [
+            "declared",
+            "unverified",
+            "available",
+            "unavailable"
+          ]
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "providerId",
+        "modelId",
+        "digest",
+        "state",
+        "features"
+      ],
+      "additionalProperties": false
+    },
+    "ToolCapability": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "schemaDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "permissionScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "state": {
+          "enum": [
+            "implemented",
+            "not-implemented",
+            "unsupported"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "schemaDigest",
+        "permissionScopes",
+        "state"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

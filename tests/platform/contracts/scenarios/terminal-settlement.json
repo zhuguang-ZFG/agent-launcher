@@ -1,0 +1,324 @@
+[
+  {
+    "id": "terminal-settles-accepted-sequence",
+    "state": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": false,
+      "lastInputSequence": 0,
+      "resizeRevision": 1
+    },
+    "clientId": "00000000-0000-0000-0000-000000000007",
+    "operationId": "00000000-0000-0000-0000-000000000050",
+    "write": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "bytesBase64": "aGk="
+    },
+    "settlement": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "frozen": true
+  },
+  {
+    "id": "terminal-settles-accepted-unknown",
+    "state": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": false,
+      "lastInputSequence": 0,
+      "resizeRevision": 1
+    },
+    "clientId": "00000000-0000-0000-0000-000000000007",
+    "operationId": "00000000-0000-0000-0000-000000000050",
+    "write": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "bytesBase64": "aGk="
+    },
+    "settlement": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "result": {
+        "writeResult": "unknown"
+      }
+    },
+    "frozen": true
+  },
+  {
+    "id": "terminal-settlement-rejects-wrong-operation",
+    "state": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": false,
+      "lastInputSequence": 0,
+      "resizeRevision": 1
+    },
+    "clientId": "00000000-0000-0000-0000-000000000007",
+    "operationId": "00000000-0000-0000-0000-000000000050",
+    "write": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "bytesBase64": "aGk="
+    },
+    "settlement": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000088",
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "error": "OperationConflict"
+  },
+  {
+    "id": "terminal-settlement-rejects-wrong-digest",
+    "state": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": false,
+      "lastInputSequence": 0,
+      "resizeRevision": 1
+    },
+    "clientId": "00000000-0000-0000-0000-000000000007",
+    "operationId": "00000000-0000-0000-0000-000000000050",
+    "write": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "bytesBase64": "aGk="
+    },
+    "settlement": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "bytesDigest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "error": "OperationConflict"
+  },
+  {
+    "id": "terminal-settlement-keeps-admission-through-writer-transfer",
+    "state": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLease": {
+        "id": "00000000-0000-0000-0000-000000000006",
+        "epoch": 2,
+        "clientId": "00000000-0000-0000-0000-000000000007"
+      },
+      "inputFrozen": false,
+      "lastInputSequence": 0,
+      "resizeRevision": 1
+    },
+    "clientId": "00000000-0000-0000-0000-000000000007",
+    "operationId": "00000000-0000-0000-0000-000000000050",
+    "write": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "bytesBase64": "aGk="
+    },
+    "settlement": {
+      "target": {
+        "rootId": "00000000-0000-0000-0000-000000000001",
+        "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+        "terminalId": "00000000-0000-0000-0000-000000000003",
+        "terminalGeneration": 0,
+        "processClaimId": "00000000-0000-0000-0000-000000000004"
+      },
+      "writerLeaseId": "00000000-0000-0000-0000-000000000006",
+      "writerLeaseEpoch": 2,
+      "operationId": "00000000-0000-0000-0000-000000000050",
+      "inputSequence": 1,
+      "bytesDigest": "8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4",
+      "result": {
+        "writeResult": "partial",
+        "writtenBytes": 1
+      }
+    },
+    "frozen": true,
+    "transfer": {
+      "snapshot": {
+        "target": {
+          "rootId": "00000000-0000-0000-0000-000000000001",
+          "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+          "terminalId": "00000000-0000-0000-0000-000000000003",
+          "terminalGeneration": 0,
+          "processClaimId": "00000000-0000-0000-0000-000000000004"
+        },
+        "cols": 80,
+        "rows": 25,
+        "phase": "running",
+        "screenStateRef": {
+          "id": "00000000-0000-0000-0000-000000000005",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "screenFormatVersion": 1,
+        "outputCursor": {
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 6
+        },
+        "writerLease": {
+          "id": "00000000-0000-0000-0000-000000000006",
+          "epoch": 2,
+          "clientId": "00000000-0000-0000-0000-000000000007"
+        },
+        "inputFrozen": false,
+        "lastInputSequence": 1,
+        "resizeRevision": 1
+      },
+      "request": {
+        "target": {
+          "rootId": "00000000-0000-0000-0000-000000000001",
+          "restoreGeneration": "00000000-0000-0000-0000-000000000002",
+          "terminalId": "00000000-0000-0000-0000-000000000003",
+          "terminalGeneration": 0,
+          "processClaimId": "00000000-0000-0000-0000-000000000004"
+        },
+        "expectedWriterLeaseId": "00000000-0000-0000-0000-000000000006",
+        "expectedWriterLeaseEpoch": 2,
+        "nextWriterLease": {
+          "id": "00000000-0000-0000-0000-000000000088",
+          "epoch": 3,
+          "clientId": "00000000-0000-0000-0000-000000000089"
+        }
+      }
+    }
+  }
+]

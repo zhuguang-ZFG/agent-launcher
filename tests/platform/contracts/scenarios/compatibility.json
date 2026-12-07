@@ -1,0 +1,188 @@
+[
+  {
+    "id": "exact-contract-intersection",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [
+        {
+          "id": "chipdeck.experimental",
+          "apiVersion": "1.0.0",
+          "schemaId": "InputEntryRequest",
+          "schemaDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "contracts": [
+      {
+        "id": "chipdeck.session",
+        "apiVersion": "1.0.0",
+        "schemaId": "SessionSnapshot",
+        "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  {
+    "id": "same-version-different-digest",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "error": "CapabilityNegotiationFailed"
+  },
+  {
+    "id": "missing-required-contract",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1,
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "error": "CapabilityNegotiationFailed"
+  },
+  {
+    "id": "unsupported-bootstrap-major",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        2
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "error": "CapabilityNegotiationFailed"
+  }
+]

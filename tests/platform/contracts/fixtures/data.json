@@ -1,0 +1,169 @@
+[
+  {
+    "id": "restore-external-locator",
+    "contract": "RestorePreviewRequest",
+    "input": {
+      "source": {
+        "kind": "external",
+        "manifestPath": "D:/offline/manifest.json"
+      },
+      "target": {
+        "path": "D:/restored"
+      },
+      "externalRefMapping": [
+        {
+          "externalRefId": "00000000-0000-0000-0000-000000000015",
+          "targetPath": null
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "id": "unknown-restore-locator",
+    "contract": "RestorePreviewRequest",
+    "input": {
+      "source": {
+        "kind": "uri",
+        "manifestPath": "D:/old"
+      },
+      "target": {
+        "path": "D:/restored"
+      },
+      "externalRefMapping": [
+        {
+          "externalRefId": "00000000-0000-0000-0000-000000000015",
+          "targetPath": null
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "id": "duplicate-external-map",
+    "contract": "RestorePreviewRequest",
+    "input": {
+      "source": {
+        "kind": "external",
+        "manifestPath": "D:/offline/manifest.json"
+      },
+      "target": {
+        "path": "D:/restored"
+      },
+      "externalRefMapping": [
+        {
+          "externalRefId": "00000000-0000-0000-0000-000000000015",
+          "targetPath": null
+        },
+        {
+          "externalRefId": "00000000-0000-0000-0000-000000000015",
+          "targetPath": null
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "id": "pending-target",
+    "contract": "DataTargetIdentity",
+    "input": {
+      "kind": "pending",
+      "canonicalPath": "D:/restored",
+      "ancestorVolumeIdentity": "volume",
+      "ancestorRealPathIdentity": "physical",
+      "relativePath": "restored",
+      "expectedAbsent": true
+    },
+    "valid": true
+  },
+  {
+    "id": "pending-target-cannot-invent-file-id",
+    "contract": "DataTargetIdentity",
+    "input": {
+      "kind": "pending",
+      "canonicalPath": "D:/restored",
+      "ancestorVolumeIdentity": "volume",
+      "ancestorRealPathIdentity": "physical",
+      "relativePath": "restored",
+      "expectedAbsent": true,
+      "fileId": "00000000-0000-0000-0000-000000000009"
+    },
+    "valid": false
+  },
+  {
+    "id": "deleted-doc-binding",
+    "contract": "DocumentBindingTransition",
+    "input": {
+      "bufferId": "00000000-0000-0000-0000-000000000005",
+      "expectedBindingRevision": 3,
+      "nextBindingRevision": 4,
+      "fromPath": "main.c",
+      "to": {
+        "state": "deleted",
+        "previousPath": "main.c"
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "wrong-binding-version",
+    "contract": "DocumentBindingTransition",
+    "input": {
+      "bufferId": "00000000-0000-0000-0000-000000000005",
+      "expectedBindingRevision": 3,
+      "nextBindingRevision": 3,
+      "fromPath": "main.c",
+      "to": {
+        "state": "deleted",
+        "previousPath": "main.c"
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "wrong-binding-state",
+    "contract": "DocumentBindingTransition",
+    "input": {
+      "bufferId": "00000000-0000-0000-0000-000000000005",
+      "expectedBindingRevision": 3,
+      "nextBindingRevision": 4,
+      "fromPath": "main.c",
+      "to": {
+        "state": "missing",
+        "previousPath": "main.c"
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "protected-preimage",
+    "contract": "ProtectedConfigurationPreimageRef",
+    "input": {
+      "schemaVersion": 1,
+      "kind": "protected-configuration-preimage",
+      "id": "00000000-0000-0000-0000-000000000001",
+      "sourceIdentityDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "originalBytesDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "byteLength": 128,
+      "ownerPrincipalRef": "00000000-0000-0000-0000-000000000002",
+      "protectionBindingRef": "00000000-0000-0000-0000-000000000003",
+      "credentialBindingRefs": [
+        "00000000-0000-0000-0000-000000000004"
+      ]
+    },
+    "valid": true
+  },
+  {
+    "id": "ordinary-content-is-not-preimage",
+    "contract": "ProtectedConfigurationPreimageRef",
+    "input": {
+      "artifactId": "00000000-0000-0000-0000-000000000001",
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mimeType": "text/plain",
+      "byteLength": 128,
+      "sourceId": "00000000-0000-0000-0000-000000000003",
+      "sourceRevision": "1"
+    },
+    "valid": false
+  }
+]

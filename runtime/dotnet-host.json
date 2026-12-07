@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "scope": "new-host-and-protocol-tests",
+  "targetFramework": "net10.0-windows",
+  "runtimeIdentifier": "win-x64",
+  "sdkVersion": "10.0.404",
+  "executableSha256": "0a1b7ca731245de1f267a9c3c4d1ef8705e0821923fcdd6e0d61c31132f51240",
+  "runtimeVersion": "10.0.15",
+  "releaseDate": "2026-11-10",
+  "supportEndDate": "2028-11-14",
+  "releaseType": "LTS",
+  "license": "MIT",
+  "metadataUrl": "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+  "archiveUrl": "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip",
+  "officialMirrorUrl": "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/10.0.404/dotnet-sdk-10.0.404-win-x64.zip",
+  "archiveByteLength": 303618098,
+  "archiveSha512": "330ddd2665b43cd2e428216a0d8ea1ac7bb19b5434fdc530e62010dc3b52823a620bf95489d628e1ed6f5122401793ee4887cca4a019122361a1231497f632ee",
+  "installation": "isolated-versioned-directory",
+  "rollForward": "disable",
+  "legacyTargetFramework": "net8.0-windows",
+  "legacySdkVersion": "8.0.419"
+}

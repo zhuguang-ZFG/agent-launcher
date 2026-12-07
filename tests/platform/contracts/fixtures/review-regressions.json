@@ -1,0 +1,199 @@
+[
+  {
+    "id": "raw-integer-reject-rounded-fraction",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":1.0000000000000001}",
+    "valid": false
+  },
+  {
+    "id": "raw-integer-reject-rounded-underflow",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":1e-400}",
+    "valid": false
+  },
+  {
+    "id": "raw-integer-accept-exact-exponent",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":10e-1}",
+    "valid": true
+  },
+  {
+    "id": "raw-integer-accept-zero-exponent",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":0e-400}",
+    "valid": true
+  },
+  {
+    "id": "raw-integer-reject-above-safe-bound",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":9007199254740992}",
+    "valid": false
+  },
+  {
+    "id": "raw-integer-accept-safe-bound",
+    "contract": "DraftReference",
+    "raw": "{\"draftId\":\"00000000-0000-0000-0000-000000000001\",\"draftRevision\":9007199254740991}",
+    "valid": true
+  },
+  {
+    "id": "raw-integer-reject-rounded-envelope-const",
+    "contract": "SessionEvent",
+    "raw": "{\"protocolVersion\":1.0000000000000001,\"eventId\":\"00000000-0000-0000-0000-000000000007\",\"streamId\":\"00000000-0000-0000-0000-000000000001\",\"streamEpoch\":\"00000000-0000-0000-0000-000000000002\",\"sequence\":7,\"sessionId\":\"00000000-0000-0000-0000-000000000003\",\"attemptId\":\"00000000-0000-0000-0000-000000000004\",\"kind\":\"state\",\"timestampUtc\":\"2026-12-05T00:00:00.000Z\",\"payload\":{\"revision\":4,\"phase\":\"idle\"}}",
+    "valid": false
+  },
+  {
+    "id": "raw-integer-reject-rounded-nested-revision",
+    "contract": "SessionEvent",
+    "raw": "{\"protocolVersion\":1,\"eventId\":\"00000000-0000-0000-0000-000000000007\",\"streamId\":\"00000000-0000-0000-0000-000000000001\",\"streamEpoch\":\"00000000-0000-0000-0000-000000000002\",\"sequence\":7,\"sessionId\":\"00000000-0000-0000-0000-000000000003\",\"attemptId\":\"00000000-0000-0000-0000-000000000004\",\"kind\":\"state\",\"timestampUtc\":\"2026-12-05T00:00:00.000Z\",\"payload\":{\"revision\":4.0000000000000001,\"phase\":\"idle\"}}",
+    "valid": false
+  },
+  {
+    "id": "authority-has-no-operation-id",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "kind": "state",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "revision": 4,
+        "phase": "idle"
+      },
+      "operationId": "00000000-0000-0000-0000-000000000009"
+    },
+    "valid": false
+  },
+  {
+    "id": "nested-binding-transition-invalid",
+    "contract": "ChangeSetEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000001",
+      "kind": "delete",
+      "path": "main.c",
+      "expectedByteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedDocuments": {
+        "source": [
+          {
+            "bufferId": "00000000-0000-0000-0000-000000000009",
+            "bufferRevision": 8,
+            "bindingRevision": 1
+          }
+        ]
+      },
+      "bindingTransitions": [
+        {
+          "bufferId": "00000000-0000-0000-0000-000000000009",
+          "expectedBindingRevision": 1,
+          "nextBindingRevision": 1,
+          "fromPath": "main.c",
+          "to": {
+            "state": "deleted",
+            "previousPath": "main.c"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "id": "nested-binding-transition-valid",
+    "contract": "ChangeSetEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000001",
+      "kind": "delete",
+      "path": "main.c",
+      "expectedByteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedDocuments": {
+        "source": [
+          {
+            "bufferId": "00000000-0000-0000-0000-000000000009",
+            "bufferRevision": 8,
+            "bindingRevision": 1
+          }
+        ]
+      },
+      "bindingTransitions": [
+        {
+          "bufferId": "00000000-0000-0000-0000-000000000009",
+          "expectedBindingRevision": 1,
+          "nextBindingRevision": 2,
+          "fromPath": "main.c",
+          "to": {
+            "state": "deleted",
+            "previousPath": "main.c"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "id": "rename-requires-destination-and-binding-expectations",
+    "contract": "ChangeSetEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000001",
+      "kind": "rename",
+      "path": "main.c",
+      "expectedByteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedDocuments": {
+        "source": []
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "rename-with-no-active-documents-declares-empty-expectations",
+    "contract": "ChangeSetEntry",
+    "input": {
+      "entryId": "00000000-0000-0000-0000-000000000001",
+      "kind": "rename",
+      "path": "main.c",
+      "destination": "moved.c",
+      "expectedByteHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expectedDocuments": {
+        "source": [],
+        "destination": []
+      },
+      "bindingTransitions": []
+    },
+    "valid": true
+  },
+  {
+    "id": "semver-numeric-prerelease-leading-zero",
+    "contract": "ApiContractRef",
+    "input": {
+      "id": "chipdeck.session",
+      "apiVersion": "1.0.0-01",
+      "schemaId": "SessionSnapshot",
+      "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": false
+  },
+  {
+    "id": "semver-alphanumeric-prerelease-leading-zero",
+    "contract": "ApiContractRef",
+    "input": {
+      "id": "chipdeck.session",
+      "apiVersion": "1.0.0-01alpha.0+001",
+      "schemaId": "SessionSnapshot",
+      "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": true
+  },
+  {
+    "id": "semver-second-numeric-identifier-leading-zero",
+    "contract": "ApiContractRef",
+    "input": {
+      "id": "chipdeck.session",
+      "apiVersion": "1.0.0-alpha.01",
+      "schemaId": "SessionSnapshot",
+      "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": false
+  }
+]

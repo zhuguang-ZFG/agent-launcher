@@ -1,0 +1,322 @@
+[
+  {
+    "id": "draft-request",
+    "contract": "CommandAvailabilityRequest",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "parametersDraft": {
+        "text": "参数"
+      },
+      "context": {
+        "callerId": "00000000-0000-0000-0000-000000000001",
+        "workspaceId": "00000000-0000-0000-0000-000000000002",
+        "contextRevision": 4,
+        "permissionEpoch": 5
+      },
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "draft-action-duplicate",
+    "contract": "CommandAvailabilityRequest",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "parametersDraft": {
+        "action": "apply"
+      },
+      "context": {
+        "callerId": "00000000-0000-0000-0000-000000000001",
+        "workspaceId": "00000000-0000-0000-0000-000000000002",
+        "contextRevision": 4,
+        "permissionEpoch": 5
+      },
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "draft-selection-mismatch",
+    "contract": "CommandAvailabilityRequest",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "parametersDraft": {
+        "text": "参数"
+      },
+      "context": {
+        "callerId": "00000000-0000-0000-0000-000000000001",
+        "workspaceId": "00000000-0000-0000-0000-000000000002",
+        "contextRevision": 5,
+        "permissionEpoch": 5
+      },
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "draft-unknown-control",
+    "contract": "CommandAvailabilityRequest",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "parametersDraft": {
+        "text": "参数"
+      },
+      "context": {
+        "callerId": "00000000-0000-0000-0000-000000000001",
+        "workspaceId": "00000000-0000-0000-0000-000000000002",
+        "contextRevision": 4,
+        "permissionEpoch": 5
+      },
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "canExecute": true
+    },
+    "valid": false
+  },
+  {
+    "id": "draft-negative-input-revision",
+    "contract": "CommandAvailabilityRequest",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "parametersDraft": {
+        "text": "参数"
+      },
+      "context": {
+        "callerId": "00000000-0000-0000-0000-000000000001",
+        "workspaceId": "00000000-0000-0000-0000-000000000002",
+        "contextRevision": 4,
+        "permissionEpoch": 5
+      },
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": -1
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "needs-input-reply",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 4,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "needs-input",
+      "reasonCode": "InvalidInput",
+      "explanation": "需要选择动作",
+      "issues": [
+        {
+          "path": "action",
+          "code": "Required",
+          "message": "请选择动作"
+        }
+      ],
+      "remedies": []
+    },
+    "valid": true
+  },
+  {
+    "id": "unavailable-reply",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 4,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "unavailable",
+      "reasonCode": "Unsupported",
+      "explanation": "需要选择动作",
+      "issues": [],
+      "remedies": []
+    },
+    "valid": true
+  },
+  {
+    "id": "needs-input-requires-field-issue",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 4,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "needs-input",
+      "reasonCode": "InvalidInput",
+      "explanation": "需要选择动作",
+      "issues": [],
+      "remedies": []
+    },
+    "valid": false
+  },
+  {
+    "id": "available-rejects-unresolved-issues",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 4,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "available",
+      "reasonCode": "InvalidInput",
+      "explanation": "需要选择动作",
+      "issues": [
+        {
+          "path": "action",
+          "code": "Required",
+          "message": "请选择动作"
+        }
+      ],
+      "remedies": []
+    },
+    "valid": false
+  },
+  {
+    "id": "reply-selection-mismatch",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 5,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "needs-input",
+      "reasonCode": "InvalidInput",
+      "explanation": "需要选择动作",
+      "issues": [
+        {
+          "path": "action",
+          "code": "Required",
+          "message": "请选择动作"
+        }
+      ],
+      "remedies": []
+    },
+    "valid": false
+  },
+  {
+    "id": "available-reply",
+    "contract": "CommandAvailability",
+    "input": {
+      "commandId": "session.mode",
+      "commandVersion": "1.0.0",
+      "definitionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "action": null,
+      "query": {
+        "queryId": "00000000-0000-0000-0000-000000000003",
+        "clientInstanceId": "00000000-0000-0000-0000-000000000004",
+        "viewId": "00000000-0000-0000-0000-000000000005",
+        "selectionRevision": 4,
+        "inputRevision": 15
+      },
+      "contextRevision": 4,
+      "contextDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parametersDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "registryRevision": 1,
+      "permissionEpoch": 6,
+      "state": "available",
+      "issues": [],
+      "remedies": []
+    },
+    "valid": true
+  }
+]

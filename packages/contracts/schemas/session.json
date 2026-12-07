@@ -1,0 +1,1046 @@
+{
+  "$defs": {
+    "Phase": {
+      "enum": [
+        "starting",
+        "idle",
+        "running",
+        "awaiting-approval",
+        "cancelling",
+        "interrupted",
+        "faulted",
+        "closed"
+      ]
+    },
+    "ApprovalSummary": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "intentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "expiresAtUtc": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "approved",
+            "rejected",
+            "expired",
+            "revoked",
+            "consumed"
+          ]
+        }
+      },
+      "required": [
+        "approvalId",
+        "operationId",
+        "intentDigest",
+        "expiresAtUtc",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "SnapshotPageReference": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "atCursor": {
+          "$ref": "#/$defs/EventCursor"
+        }
+      },
+      "required": [
+        "ref",
+        "digest",
+        "atCursor"
+      ],
+      "additionalProperties": false
+    },
+    "SessionSnapshot": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase"
+        },
+        "cursor": {
+          "$ref": "#/$defs/EventCursor"
+        },
+        "inputCapabilities": {
+          "$ref": "#/$defs/InputCapabilities"
+        },
+        "inputAccepting": {
+          "type": "boolean"
+        },
+        "admissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "inputEntries": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SessionInputEntry"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "submissions": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SubmissionAssociation"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "currentOperations": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OperationReceipt"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "pendingApprovals": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ApprovalSummary"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "terminalReceipts": {
+          "type": "object",
+          "properties": {
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/OperationReceipt"
+              },
+              "minItems": 0,
+              "maxItems": 64
+            },
+            "nextPage": {
+              "$ref": "#/$defs/SnapshotPageReference"
+            }
+          },
+          "required": [
+            "items"
+          ],
+          "additionalProperties": false
+        },
+        "contextSnapshotRef": {
+          "$ref": "#/$defs/DigestReference"
+        }
+      },
+      "required": [
+        "sessionId",
+        "revision",
+        "phase",
+        "cursor",
+        "inputCapabilities",
+        "inputAccepting",
+        "admissionEpoch",
+        "inputEntries",
+        "submissions",
+        "currentOperations",
+        "pendingApprovals",
+        "terminalReceipts"
+      ],
+      "additionalProperties": false
+    },
+    "SessionEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "kind": {
+              "const": "input-invalidated"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "admissionEpoch": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "revision",
+                "admissionEpoch"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "sequence",
+            "timestampUtc",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "kind": {
+              "enum": [
+                "ready",
+                "state"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "phase": {
+                  "$ref": "#/$defs/Phase"
+                }
+              },
+              "required": [
+                "revision",
+                "phase"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "sequence",
+            "timestampUtc",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "accepted"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "receipt": {
+                  "$ref": "#/$defs/OperationReceipt"
+                },
+                "submission": {
+                  "$ref": "#/$defs/SubmissionAssociation"
+                }
+              },
+              "required": [
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "text"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "parentPromptOperationId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "messageId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 0,
+                  "maxLength": 262144
+                }
+              },
+              "required": [
+                "parentPromptOperationId",
+                "messageId",
+                "text"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "tool-candidate"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "parentPromptOperationId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "candidateArtifactRef": {
+                  "$ref": "#/$defs/ImmutableReference"
+                }
+              },
+              "required": [
+                "parentPromptOperationId",
+                "candidateArtifactRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "model-terminal"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "parentPromptOperationId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "completionRef": {
+                  "$ref": "#/$defs/ImmutableReference"
+                }
+              },
+              "required": [
+                "parentPromptOperationId",
+                "completionRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "model-usage"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "parentPromptOperationId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "usageEvidenceRef": {
+                  "$ref": "#/$defs/ImmutableReference"
+                }
+              },
+              "required": [
+                "parentPromptOperationId",
+                "usageEvidenceRef"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "enum": [
+                "tool-start",
+                "tool-update"
+              ]
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/ToolEventSource"
+                },
+                "toolCallId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "status": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                }
+              },
+              "required": [
+                "source",
+                "toolCallId",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "tool-result"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "$ref": "#/$defs/ToolEventSource"
+                },
+                "toolCallId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "receipt": {
+                  "$ref": "#/$defs/OperationReceipt"
+                }
+              },
+              "required": [
+                "source",
+                "toolCallId",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "approval"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "approval": {
+                  "$ref": "#/$defs/ApprovalSummary"
+                }
+              },
+              "required": [
+                "approval"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "settled"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "receipt": {
+                  "$ref": "#/$defs/OperationReceipt"
+                }
+              },
+              "required": [
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "attemptId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "error"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                "diagnosticId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/OperationReceipt"
+                }
+              },
+              "required": [
+                "code",
+                "diagnosticId",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "attemptId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

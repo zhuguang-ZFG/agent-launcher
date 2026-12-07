@@ -1,0 +1,1088 @@
+{
+  "$defs": {
+    "QueryContext": {
+      "type": "object",
+      "properties": {
+        "callerId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "targetId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "contextRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "callerId",
+        "workspaceId",
+        "contextRevision",
+        "permissionEpoch"
+      ],
+      "additionalProperties": false
+    },
+    "CommandQuery": {
+      "type": "object",
+      "properties": {
+        "queryId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "clientInstanceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "viewId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "selectionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "inputRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "queryId",
+        "clientInstanceId",
+        "viewId",
+        "selectionRevision",
+        "inputRevision"
+      ],
+      "additionalProperties": false
+    },
+    "CommandAvailabilityRequest": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "commandVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "action": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parametersDraft": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "context": {
+          "$ref": "#/$defs/QueryContext"
+        },
+        "query": {
+          "$ref": "#/$defs/CommandQuery"
+        }
+      },
+      "required": [
+        "commandId",
+        "commandVersion",
+        "definitionDigest",
+        "action",
+        "parametersDraft",
+        "context",
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "CommandAvailability": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "commandVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "action": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "query": {
+          "$ref": "#/$defs/CommandQuery"
+        },
+        "contextRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "contextDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "parametersDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "registryRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "state": {
+          "enum": [
+            "available",
+            "needs-input",
+            "unavailable"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 512
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "path",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "remedies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "commandId": {
+                "type": "string",
+                "maxLength": 128,
+                "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+              },
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "commandId",
+              "parameters"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "commandId",
+        "commandVersion",
+        "definitionDigest",
+        "action",
+        "query",
+        "contextRevision",
+        "contextDigest",
+        "parametersDigest",
+        "registryRevision",
+        "permissionEpoch",
+        "state",
+        "issues",
+        "remedies"
+      ],
+      "additionalProperties": false
+    },
+    "CommandOverview": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "commandVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "status": {
+          "enum": [
+            "registered",
+            "unavailable"
+          ]
+        },
+        "actionNames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "required": [
+        "commandId",
+        "commandVersion",
+        "definitionDigest",
+        "status",
+        "actionNames"
+      ],
+      "additionalProperties": false
+    },
+    "CommandHelp": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "parameterDescriptions": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          }
+        },
+        "examples": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "invocation": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "expected": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "title",
+              "invocation",
+              "expected"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "prerequisites": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "outputDescription": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "cancellation": {
+          "type": "object",
+          "properties": {
+            "supported": {
+              "type": "boolean"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          "required": [
+            "supported",
+            "description"
+          ],
+          "additionalProperties": false
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "meaning": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              },
+              "recovery": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2048
+              }
+            },
+            "required": [
+              "code",
+              "meaning",
+              "recovery"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "relatedCommandIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "introducedIn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "summary",
+        "parameterDescriptions",
+        "examples",
+        "prerequisites",
+        "effects",
+        "outputDescription",
+        "cancellation",
+        "errors",
+        "relatedCommandIds",
+        "introducedIn"
+      ],
+      "additionalProperties": false
+    },
+    "CommandHelpResult": {
+      "type": "object",
+      "properties": {
+        "registryRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "commandVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "help": {
+          "$ref": "#/$defs/CommandHelp"
+        },
+        "overview": {
+          "$ref": "#/$defs/CommandOverview"
+        },
+        "usage": {
+          "type": "object",
+          "properties": {
+            "slash": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "cli": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "registryRevision",
+        "commandId",
+        "commandVersion",
+        "definitionDigest",
+        "help",
+        "overview",
+        "usage"
+      ],
+      "additionalProperties": false
+    },
+    "CommandDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "kind": {
+          "enum": [
+            "action",
+            "prompt",
+            "skill"
+          ]
+        },
+        "owner": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "builtin",
+                "extension"
+              ]
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "help": {
+          "$ref": "#/$defs/CommandHelp"
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "surfaces": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "slash",
+              "palette",
+              "menu",
+              "cli",
+              "agent"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "schemaId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "schemaId",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "schemaId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "schemaId",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "argumentBindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "flag": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "property": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "repeatable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "flag",
+              "property",
+              "repeatable"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "contextRequirements": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "project",
+              "target",
+              "session",
+              "device"
+            ]
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "effect": {
+          "enum": [
+            "query",
+            "workspace-write",
+            "process",
+            "hardware",
+            "configuration",
+            "action-dependent"
+          ]
+        },
+        "permissionScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "cancellable": {
+          "type": "boolean"
+        },
+        "actionPolicies": {
+          "type": "object",
+          "properties": {
+            "discriminator": {
+              "const": "action"
+            },
+            "cases": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "effects": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "query",
+                        "workspace-write",
+                        "process",
+                        "hardware",
+                        "configuration"
+                      ]
+                    },
+                    "minItems": 1,
+                    "maxItems": 5
+                  },
+                  "permissionScopes": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512
+                    },
+                    "minItems": 0,
+                    "maxItems": 64
+                  },
+                  "contextRequirements": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "project",
+                        "target",
+                        "session",
+                        "device"
+                      ]
+                    },
+                    "minItems": 0,
+                    "maxItems": 64
+                  },
+                  "cancellable": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "effects",
+                  "permissionScopes",
+                  "contextRequirements",
+                  "cancellable"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "discriminator",
+            "cases"
+          ],
+          "additionalProperties": false
+        },
+        "completionProviderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "kind",
+        "owner",
+        "title",
+        "description",
+        "help",
+        "aliases",
+        "surfaces",
+        "inputSchema",
+        "outputSchema",
+        "argumentBindings",
+        "contextRequirements",
+        "effect",
+        "permissionScopes",
+        "cancellable"
+      ],
+      "additionalProperties": false
+    },
+    "CommandInvocation": {
+      "type": "object",
+      "properties": {
+        "invocationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "commandId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "commandVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "registryRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "source": {
+          "enum": [
+            "slash",
+            "palette",
+            "menu",
+            "cli",
+            "agent"
+          ]
+        },
+        "workspaceId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "targetId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "contextRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "intentDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "invocationId",
+        "commandId",
+        "commandVersion",
+        "registryRevision",
+        "source",
+        "workspaceId",
+        "parameters",
+        "contextRevision",
+        "intentDigest"
+      ],
+      "additionalProperties": false
+    },
+    "RegistrySnapshot": {
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "definitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandDefinition"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "overviews": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CommandOverview"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "generatedAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        }
+      },
+      "required": [
+        "revision",
+        "digest",
+        "definitions",
+        "overviews",
+        "generatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "CommandPreview": {
+      "type": "object",
+      "properties": {
+        "previewId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "intentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "effectiveParameters": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "resources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "authorizationRequirements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "preparedInputRef": {
+          "type": "object",
+          "properties": {
+            "schemaId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "artifactId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "schemaId",
+            "artifactId",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "domainPlanRef": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "MemoryChangePlan",
+                "MemoryExportPlan",
+                "SystemConfigurationPlan",
+                "SystemDeploymentPlan",
+                "SystemValidationPlan",
+                "SystemEvidenceExportPlan",
+                "KnowledgeAcceptancePlan",
+                "ResearchPlan",
+                "FileClassificationRulePlan",
+                "ModelConfigurationChangePlan",
+                "ModelProbePlan",
+                "BridgeActionPlan",
+                "ProjectIntegrationPlan",
+                "ProjectIntegrationExportPlan",
+                "HostTaskPlan",
+                "SessionModeChangePlan"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            },
+            "action": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "contextBindingDigest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "digest",
+            "action",
+            "contextBindingDigest"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "previewId",
+        "intentDigest",
+        "definitionDigest",
+        "effectiveParameters",
+        "resources",
+        "permissionEpoch",
+        "authorizationRequirements",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "CommandResult": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "valueSchemaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "value": {},
+        "artifactIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "resourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 0,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "kind",
+        "summary",
+        "valueSchemaId",
+        "value",
+        "artifactIds",
+        "resourceRefs"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "foundation": [
+    { "suite": "source", "owner": "F03", "evidencePhase": "pre-publication", "scenarios": { "AP20.01": ["frozen-inputs-and-offline-rebuild"], "AP20.02": ["movable-source-sdk-and-compatibility-probe"], "AP20.04": ["pinned-source-and-notices"] } },
+    { "suite": "contracts", "owner": "F04", "evidencePhase": "pre-publication", "scenarios": { "AP02.02": ["envelope-and-settlement"], "AP02.03": ["event-reset"], "AP02.05": ["operation-identity"], "AP02.06": ["cursor-order"], "AP02.07": ["authority-identity"], "AP02.08": ["context-admission"], "AP12.04": ["terminal-identity"], "AP22.02": ["protocol-rejection"] } },
+    { "suite": "operations", "owner": "F05", "evidencePhase": "pre-publication", "scenarios": { "AP02.05": ["journal-recovery-and-no-replay"], "AP19.06": ["revocation-before-dispatch"], "AP16.02": ["unknown-operation-recovery"], "AP16.03": ["duplicate-side-effect-denied"] } },
+    { "suite": "host", "owner": "F06", "evidencePhase": "pre-publication", "scenarios": { "AP02.07": ["single-root-owner-and-shared-authority"], "AP12.04": ["conpty-claims-and-root-drain"], "AP05.05": ["shared-resource-claims"], "AP13.06": ["shared-capacity-reservation"] } },
+    { "suite": "sessions", "owner": "F07", "evidencePhase": "pre-publication", "scenarios": { "AP02.02": ["concurrent-prompt-admission"], "AP02.03": ["runtime-cancel-and-recovery"], "AP02.06": ["snapshot-cursor-reconnect"], "AP12.04": ["terminal-recovery"], "AP12.07": ["input-receipt"], "AP16.02": ["session-recovery"], "AP13.04": ["local-resume"] } },
+    { "suite": "context-egress", "owner": "F08", "evidencePhase": "pre-publication", "scenarios": { "AP02.08": ["sealed-context"], "AP09.05": ["atomic-budget"], "AP09.06": ["dispatch-egress"], "AP15.06": ["revoked-source-denied"] } },
+    { "suite": "runtime", "owner": "F09", "evidencePhase": "pre-publication", "scenarios": { "AP02.01": ["local-pi-sdk-turn"], "AP02.03": ["real-sdk-cancel"], "AP02.08": ["actual-context-snapshot"], "AP21.05": ["effective-prompt"], "AP16.04": ["initial-modes"] } },
+    { "suite": "data-lifecycle", "owner": "F10", "evidencePhase": "pre-publication", "scenarios": { "AP13.05": ["consistent-backup-and-restore"], "AP13.06": ["capacity-and-retention"], "AP16.02": ["restore-identity"] } },
+    { "suite": "commands-cli", "owner": "F11", "evidencePhase": "pre-publication", "scenarios": { "AP22.01": ["shared-command-authority"], "AP22.02": ["json-and-exit-status"], "AP25.01": ["registry-and-admission"], "AP25.02": ["command-help-and-input"] } },
+    { "suite": "desktop", "owner": "F12", "evidencePhase": "pre-publication", "scenarios": { "AP12.01": ["supported-layouts"], "AP12.02": ["real-pointer-and-keyboard"], "AP12.03": ["large-view-input"], "AP12.04": ["desktop-terminal-and-exit"], "AP12.05": ["layout-and-ime"], "AP12.06": ["selection-identity"], "AP12.07": ["durable-draft-admission"], "AP12.08": ["action-states"], "AP12.09": ["bounded-ui-feedback"], "AP13.07": ["first-start-and-terminal"], "AP25.02": ["slashed-input"] } },
+    { "suite": "package", "owner": "F13", "evidencePhase": "pre-publication", "scenarios": { "AP13.01": ["exact-package-gate"], "AP13.03": ["independent-package-entry"], "AP13.07": ["clean-windows-start"], "AP20.01": ["published-source-identity"], "AP20.02": ["complete-product-relocation"], "AP20.04": ["package-source-evidence"] } }
+  ],
+  "fullProduct": { "owner": "S16", "requirements": null }
+}

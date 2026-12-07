@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "ModelRequestLink": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "parentPromptOperationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "attemptId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "requestOrdinal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "previousModelOperationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "contextSnapshotRef": {
+          "$ref": "#/$defs/DigestReference"
+        },
+        "modelBindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "admissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "requestDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "operationId",
+        "parentPromptOperationId",
+        "sessionId",
+        "attemptId",
+        "requestOrdinal",
+        "contextSnapshotRef",
+        "modelBindingRef",
+        "admissionEpoch",
+        "requestDigest"
+      ],
+      "additionalProperties": false
+    },
+    "ToolEventSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "model"
+            },
+            "sourceModelOperationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "parentPromptOperationId": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "sourceModelOperationId",
+            "parentPromptOperationId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "agent-runtime"
+            },
+            "bridgeCallRef": {
+              "$ref": "#/$defs/ImmutableReference"
+            }
+          },
+          "required": [
+            "kind",
+            "bridgeCallRef"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

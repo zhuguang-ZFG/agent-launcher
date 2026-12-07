@@ -1,0 +1,635 @@
+[
+  {
+    "id": "same-watermark",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ],
+        "nextPage": {
+          "ref": "00000000-0000-0000-0000-000000000005",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "atCursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 6
+          }
+        }
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "wrong-page-watermark",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ],
+        "nextPage": {
+          "ref": "00000000-0000-0000-0000-000000000005",
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "atCursor": {
+            "streamId": "00000000-0000-0000-0000-000000000001",
+            "streamEpoch": "00000000-0000-0000-0000-000000000002",
+            "sequence": 7
+          }
+        }
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "interrupted-is-current",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "interrupted"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "interrupted-cannot-be-terminal",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "interrupted"
+          }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "duplicate-current-operation",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          },
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "old-ui-connection-field",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      },
+      "connectionState": "disconnected"
+    },
+    "valid": false
+  },
+  {
+    "id": "wrong-submission-session",
+    "contract": "SessionSnapshot",
+    "input": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": [
+          {
+            "sessionId": "00000000-0000-0000-0000-000000000088",
+            "draftId": "00000000-0000-0000-0000-000000000022",
+            "draftRevision": 4,
+            "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "operationId": "00000000-0000-0000-0000-000000000009"
+          }
+        ]
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "prompt-submission-associated",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "accepted",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "accepted"
+        },
+        "submission": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "draftId": "00000000-0000-0000-0000-000000000022",
+          "draftRevision": 4,
+          "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operationId": "00000000-0000-0000-0000-000000000009"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "operation-id-mismatch",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000008",
+      "kind": "settled",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "succeeded"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "accepted-cannot-be-succeeded",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "accepted",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "succeeded"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "wrong-accepted-submission",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "accepted",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "accepted"
+        },
+        "submission": {
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "draftId": "00000000-0000-0000-0000-000000000022",
+          "draftRevision": 4,
+          "submittedContentDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "operationId": "00000000-0000-0000-0000-000000000010"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "operation-event-attempt-required",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "settled",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "succeeded"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "settled-pending-is-invalid",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "settled",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "running"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "settled-v1",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "settled",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "succeeded"
+        }
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "unknown-session-event",
+    "contract": "SessionEvent",
+    "input": {
+      "protocolVersion": 1,
+      "eventId": "00000000-0000-0000-0000-000000000007",
+      "streamId": "00000000-0000-0000-0000-000000000001",
+      "streamEpoch": "00000000-0000-0000-0000-000000000002",
+      "sequence": 7,
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "kind": "future",
+      "timestampUtc": "2026-12-05T00:00:00.000Z",
+      "payload": {
+        "receipt": {
+          "operationId": "00000000-0000-0000-0000-000000000009",
+          "state": "succeeded"
+        }
+      }
+    },
+    "valid": false
+  },
+  {
+    "id": "first-model-request",
+    "contract": "ModelRequestLink",
+    "input": {
+      "schemaVersion": 1,
+      "operationId": "00000000-0000-0000-0000-000000000010",
+      "parentPromptOperationId": "00000000-0000-0000-0000-000000000009",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "requestOrdinal": 1,
+      "contextSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "admissionEpoch": 2,
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": true
+  },
+  {
+    "id": "later-model-needs-previous",
+    "contract": "ModelRequestLink",
+    "input": {
+      "schemaVersion": 1,
+      "operationId": "00000000-0000-0000-0000-000000000010",
+      "parentPromptOperationId": "00000000-0000-0000-0000-000000000009",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "requestOrdinal": 2,
+      "contextSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "admissionEpoch": 2,
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": false
+  },
+  {
+    "id": "model-operation-must-differ-from-parent",
+    "contract": "ModelRequestLink",
+    "input": {
+      "schemaVersion": 1,
+      "operationId": "00000000-0000-0000-0000-000000000009",
+      "parentPromptOperationId": "00000000-0000-0000-0000-000000000009",
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "requestOrdinal": 1,
+      "contextSnapshotRef": {
+        "id": "00000000-0000-0000-0000-000000000012",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "modelBindingRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "admissionEpoch": 2,
+      "requestDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "valid": false
+  },
+  {
+    "id": "bridge-tool-source",
+    "contract": "ToolEventSource",
+    "input": {
+      "kind": "agent-runtime",
+      "bridgeCallRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "valid": true
+  },
+  {
+    "id": "bridge-cannot-pretend-model-source",
+    "contract": "ToolEventSource",
+    "input": {
+      "kind": "agent-runtime",
+      "bridgeCallRef": {
+        "id": "00000000-0000-0000-0000-000000000005",
+        "version": "1.0.0",
+        "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "sourceModelOperationId": "00000000-0000-0000-0000-000000000005"
+    },
+    "valid": false
+  }
+]

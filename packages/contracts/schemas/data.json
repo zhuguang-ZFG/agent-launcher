@@ -1,0 +1,767 @@
+{
+  "$defs": {
+    "DataRootIdentity": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "canonicalPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "volumeIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "realPathIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "rootId",
+        "canonicalPath",
+        "volumeIdentity",
+        "realPathIdentity"
+      ],
+      "additionalProperties": false
+    },
+    "BackupSourceLocator": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "catalog"
+            },
+            "backupId": {
+              "$ref": "#/$defs/Uuid"
+            }
+          },
+          "required": [
+            "kind",
+            "backupId"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "external"
+            },
+            "manifestPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "kind",
+            "manifestPath"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "BackupScope": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "selectedDomains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "selectedProjectIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "sourceInclusion": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "externalReferencePolicy": {
+          "enum": [
+            "reference-only",
+            "include-selected"
+          ]
+        }
+      },
+      "required": [
+        "rootId",
+        "selectedDomains",
+        "selectedProjectIds",
+        "sourceInclusion",
+        "externalReferencePolicy"
+      ],
+      "additionalProperties": false
+    },
+    "BackupPreviewRequest": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "$ref": "#/$defs/BackupScope"
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "scope",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "RestorePreviewRequest": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "$ref": "#/$defs/BackupSourceLocator"
+        },
+        "target": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false
+        },
+        "externalRefMapping": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "externalRefId": {
+                "$ref": "#/$defs/Uuid"
+              },
+              "targetPath": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "externalRefId",
+              "targetPath"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "source",
+        "target",
+        "externalRefMapping"
+      ],
+      "additionalProperties": false
+    },
+    "DataTargetIdentity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "empty-directory"
+            },
+            "canonicalPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "volumeIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "realPathIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "expectedEmpty": {
+              "const": true
+            }
+          },
+          "required": [
+            "kind",
+            "canonicalPath",
+            "volumeIdentity",
+            "realPathIdentity",
+            "expectedEmpty"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "owned-staging"
+            },
+            "canonicalPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "volumeIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "realPathIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "ownerOperationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "expectedRevision": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "kind",
+            "canonicalPath",
+            "volumeIdentity",
+            "realPathIdentity",
+            "ownerOperationId",
+            "expectedRevision"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "pending"
+            },
+            "canonicalPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "ancestorVolumeIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "ancestorRealPathIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "relativePath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "expectedAbsent": {
+              "const": true
+            }
+          },
+          "required": [
+            "kind",
+            "canonicalPath",
+            "ancestorVolumeIdentity",
+            "ancestorRealPathIdentity",
+            "relativePath",
+            "expectedAbsent"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "RestoreSourceSnapshot": {
+      "type": "object",
+      "properties": {
+        "locator": {
+          "$ref": "#/$defs/BackupSourceLocator"
+        },
+        "manifestPathIdentity": {
+          "type": "object",
+          "properties": {
+            "canonicalPath": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            },
+            "volumeIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "realPathIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "canonicalPath",
+            "volumeIdentity",
+            "realPathIdentity"
+          ],
+          "additionalProperties": false
+        },
+        "backupId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "backupManifestHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "fileManifestDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "relativePath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "realPathIdentity": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              "hash": {
+                "$ref": "#/$defs/Sha256"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "relativePath",
+              "realPathIdentity",
+              "hash",
+              "size"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 256
+        },
+        "scope": {
+          "$ref": "#/$defs/BackupScope"
+        },
+        "excludedScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "minItems": 0,
+          "maxItems": 64
+        },
+        "currentReadAuthorization": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "locator",
+        "manifestPathIdentity",
+        "backupId",
+        "backupManifestHash",
+        "fileManifestDigest",
+        "files",
+        "scope",
+        "excludedScopes",
+        "currentReadAuthorization"
+      ],
+      "additionalProperties": false
+    },
+    "HostAuthorityDescriptor": {
+      "type": "object",
+      "properties": {
+        "authorityId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "machineIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "authorityEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "bootIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "coordinatorProcessIdentity": {
+          "$ref": "#/$defs/ProcessIdentity"
+        },
+        "coordinationStoreIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "resourceNamespaceVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "protocolVersion": {
+          "const": 1
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "ready",
+            "draining",
+            "recovery-required"
+          ]
+        }
+      },
+      "required": [
+        "authorityId",
+        "machineIdentity",
+        "authorityEpoch",
+        "bootIdentity",
+        "coordinatorProcessIdentity",
+        "coordinationStoreIdentity",
+        "resourceNamespaceVersion",
+        "protocolVersion",
+        "endpoint",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ProcessIdentity": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "startedAt": {
+          "$ref": "#/$defs/UtcTimestamp"
+        },
+        "executableDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "pid",
+        "startedAt",
+        "executableDigest"
+      ],
+      "additionalProperties": false
+    },
+    "RootOwnerBinding": {
+      "type": "object",
+      "properties": {
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "ownerEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "userSid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "hostAuthorityId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "authorityEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootClaimId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "rootId",
+        "restoreGeneration",
+        "ownerId",
+        "ownerEpoch",
+        "userSid",
+        "hostAuthorityId",
+        "authorityEpoch",
+        "rootClaimId"
+      ],
+      "additionalProperties": false
+    },
+    "SharedResourceClaim": {
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "hostAuthorityId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "authorityEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "resourceKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "resourceIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "rootId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "ownerSid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "fencingToken": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "claimClass": {
+          "enum": [
+            "execution",
+            "resource-reservation"
+          ]
+        },
+        "state": {
+          "enum": [
+            "held",
+            "unknown",
+            "released"
+          ]
+        }
+      },
+      "required": [
+        "claimId",
+        "hostAuthorityId",
+        "authorityEpoch",
+        "resourceKind",
+        "resourceIdentity",
+        "rootId",
+        "restoreGeneration",
+        "operationId",
+        "ownerSid",
+        "fencingToken",
+        "claimClass",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "OwnerDescriptor": {
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "dataRoot": {
+          "$ref": "#/$defs/DataRootIdentity"
+        },
+        "userSid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "logonSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "bootIdentity": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "processIdentity": {
+          "$ref": "#/$defs/ProcessIdentity"
+        },
+        "ownerEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "restoreGeneration": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "hostAuthorityId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "authorityEpoch": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "hostClaimId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "protocolVersion": {
+          "const": 1
+        },
+        "productVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "state": {
+          "enum": [
+            "starting",
+            "ready",
+            "draining",
+            "recovery-required"
+          ]
+        }
+      },
+      "required": [
+        "ownerId",
+        "dataRoot",
+        "userSid",
+        "logonSessionId",
+        "bootIdentity",
+        "processIdentity",
+        "ownerEpoch",
+        "restoreGeneration",
+        "hostAuthorityId",
+        "authorityEpoch",
+        "hostClaimId",
+        "protocolVersion",
+        "productVersion",
+        "endpoint",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "ProtectedConfigurationPreimageRef": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "protected-configuration-preimage"
+        },
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sourceIdentityDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "originalBytesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "ownerPrincipalRef": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "protectionBindingRef": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "credentialBindingRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Uuid"
+          },
+          "minItems": 0,
+          "maxItems": 128
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "kind",
+        "id",
+        "sourceIdentityDigest",
+        "originalBytesDigest",
+        "byteLength",
+        "ownerPrincipalRef",
+        "protectionBindingRef",
+        "credentialBindingRefs"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

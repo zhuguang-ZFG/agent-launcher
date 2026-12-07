@@ -1,0 +1,266 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text.Json;
+using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Terminals;
+
+namespace AgentLauncher.Host.Transport;
+
+internal sealed record AuthorityDescription(
+    HostAuthorityDescriptor Descriptor, ProcessEvidence Process, bool ExecutionAvailable);
+internal sealed record DescribeRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch);
+internal sealed record DescribeResponse(int ProtocolVersion, string Nonce, AuthorityDescription Description);
+internal sealed record TerminalPipeBinding(ProcessEvidence Workspace, string ClientId, ConPtySession Session, byte[]? LaunchKey = null);
+internal sealed record TerminalPipeRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
+    PendingTerminalWrite Reservation, JsonElement Payload);
+internal sealed record TerminalPipeQuery(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
+    PendingTerminalWrite Reservation);
+internal sealed record TerminalPipeResponse(int ProtocolVersion, string Nonce, string OperationId, JsonElement? Result, string? Error);
+
+/// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
+internal sealed class AuthorityPipeServer : IDisposable
+{
+    private readonly HostAuthority authority;
+    private readonly ProcessEvidence[] allowedClients;
+    private readonly TerminalPipeBinding? terminal;
+    private readonly NamedPipeServerStream pipe;
+    private readonly CancellationTokenSource stop = new();
+    private readonly Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply;
+    private readonly Task serving;
+
+    internal string Endpoint { get; }
+
+    internal AuthorityPipeServer(HostAuthority authority, IReadOnlyList<ProcessEvidence> allowedClients, TerminalPipeBinding? terminal = null,
+        Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply = null)
+    {
+        this.authority = authority;
+        this.allowedClients = allowedClients.ToArray();
+        if (this.allowedClients.Length == 0 || this.allowedClients.Any(client => client.UserSid != authority.Process.UserSid))
+            throw new ContractError("HostAuthorityUnavailable");
+        if (terminal is not null && (!this.allowedClients.Contains(terminal.Workspace) || !terminal.Session.BelongsTo(authority)))
+            throw new ContractError("OwnerIdentityMismatch");
+        this.terminal = terminal;
+        this.dropWriteReply = dropWriteReply;
+        authority.VerifyDiscovery();
+        Endpoint = terminal?.LaunchKey is null ? authority.Descriptor.Endpoint : "ChipDeck-Terminal-" + Guid.NewGuid().ToString("N");
+        pipe = new NamedPipeServerStream(Endpoint, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance,
+            4096, 4096);
+        serving = ServeAsync();
+    }
+
+    private async Task ServeAsync()
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            var accepted = false;
+            try
+            {
+                await pipe.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
+                accepted = true;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                var peer = NativeIdentity.PipePeer(pipe, serverSide: true);
+                if (!allowedClients.Contains(peer)) throw new ContractError("OwnerIdentityMismatch");
+                string? expectedNonce = null;
+                if (terminal is { LaunchKey: { } key } && terminal.Workspace == peer)
+                {
+                    var challenge = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token, 32).ConfigureAwait(false);
+                    if (challenge.Length != 32 || NativeIdentity.PipePeer(pipe, serverSide: true) != peer)
+                        throw new ContractError("OwnerIdentityMismatch");
+                    await AuthorityPipeFrame.WriteAsync(pipe, HMACSHA256.HashData(key, challenge), deadline.Token).ConfigureAwait(false);
+                    expectedNonce = Convert.ToHexStringLower(challenge);
+                }
+                var frame = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token,
+                    terminal?.Workspace == peer ? WireJson.MaxFrameBytes : AuthorityJson.MaxBytes).ConfigureAwait(false);
+                var payload = WireJson.Parse(frame);
+                if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String)
+                    throw new ContractError("InvalidContract");
+                if (NativeIdentity.PipePeer(pipe, serverSide: true) != peer) throw new ContractError("OwnerIdentityMismatch");
+                if (expectedNonce is not null && (!payload.TryGetProperty("nonce", out var nonce) ||
+                    nonce.ValueKind != JsonValueKind.String || nonce.GetString() != expectedNonce))
+                    throw new ContractError("OwnerIdentityMismatch");
+                byte[] response;
+                if (name.GetString() == "describe" && frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<DescribeRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    authority.VerifyDiscovery();
+                    response = AuthorityJson.Bytes(new DescribeResponse(1, request.Nonce,
+                        new(authority.Descriptor, authority.Process, authority.ExecutionAvailable)));
+                }
+                else if (name.GetString() == "terminal.write" && terminal is { } bound && bound.Workspace == peer)
+                {
+                    var request = AuthorityJson.Read<TerminalPipeRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    var reply = DispatchTerminal(request.Nonce, request.Reservation.OperationId,
+                        () => bound.Session.WriteCommitted(bound.ClientId, request.Reservation, request.Payload));
+                    if (dropWriteReply is not null && reply.Error is null)
+                    {
+                        await dropWriteReply(request.Reservation, deadline.Token).ConfigureAwait(false);
+                        continue;
+                    }
+                    response = AuthorityJson.Bytes(reply);
+                }
+                else if (name.GetString() == "terminal.queryWrite" && frame.Length <= AuthorityJson.MaxBytes &&
+                    terminal is { } queryBinding && queryBinding.Workspace == peer)
+                {
+                    var request = AuthorityJson.Read<TerminalPipeQuery>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    response = AuthorityJson.Bytes(DispatchTerminal(request.Nonce, request.Reservation.OperationId,
+                        () => queryBinding.Session.QueryWrite(queryBinding.ClientId, request.Reservation)));
+                }
+                else throw new ContractError("InvalidContract");
+                await AuthorityPipeFrame.WriteAsync(pipe, response, deadline.Token).ConfigureAwait(false);
+                // Keep the OS peer connected while the client verifies the response.
+                // The client closes after its final identity check; no second command is accepted.
+                _ = await pipe.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false);
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException or ContractError or
+                System.ComponentModel.Win32Exception or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                // Refuse the connection without leaking another user's descriptor or accepting another command.
+            }
+            finally
+            {
+                // EOF or a failed write can leave an accepted server in Broken,
+                // where IsConnected is false but Disconnect is still required.
+                if (accepted && !stop.IsCancellationRequested) pipe.Disconnect();
+            }
+        }
+    }
+
+    private static TerminalPipeResponse DispatchTerminal(string nonce, string operationId, Func<TerminalWriteResult> dispatch)
+    {
+        try
+        {
+            return new(1, nonce, operationId, Contracts.ToJson(dispatch()), null);
+        }
+        catch (ContractError error)
+        {
+            // The authenticated peer gets the exact refusal, not a fabricated zero-byte result.
+            return new(1, nonce, operationId, null, error.Code);
+        }
+    }
+
+    private void ValidateEnvelope(int version, string nonce, string authorityId, string epoch)
+    {
+        if (version != 1 || nonce.Length != 64 || !nonce.All(char.IsAsciiHexDigit)) throw new ContractError("InvalidContract");
+        if (authorityId != authority.Descriptor.AuthorityId || epoch != authority.Descriptor.AuthorityEpoch)
+            throw new ContractError("OwnerEpochStale");
+    }
+
+    public void Dispose()
+    {
+        stop.Cancel();
+        try { serving.GetAwaiter().GetResult(); }
+        finally
+        {
+            pipe.Dispose();
+            stop.Dispose();
+        }
+    }
+}
+
+internal static class AuthorityPipeClient
+{
+    internal static Task<AuthorityDescription> DescribeAsync(
+        HostAuthorityDescriptor expected, ProcessEvidence trustedServer, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new DescribeRequest(1, "describe", nonce,
+                expected.AuthorityId, expected.AuthorityEpoch)), token), (bytes, nonce) =>
+        {
+            var response = AuthorityJson.Read<DescribeResponse>(bytes);
+            if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.Description.Descriptor != expected ||
+                response.Description.Process != trustedServer || response.Description.ExecutionAvailable)
+                throw new ContractError("OwnerIdentityMismatch");
+            return response.Description;
+        }, cancellationToken);
+
+    internal static Task<TerminalWriteResult> WriteCommittedAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
+        ContractRegistry registry, PendingTerminalWrite reservation, JsonElement payload, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, JsonSerializer.SerializeToUtf8Bytes(new TerminalPipeRequest(1, "terminal.write", nonce,
+                expected.AuthorityId, expected.AuthorityEpoch, reservation, payload), AuthorityJson.Options), token, WireJson.MaxFrameBytes),
+            (bytes, nonce) => ReadTerminalResponse(registry, reservation, bytes, nonce), cancellationToken);
+
+    internal static Task<TerminalWriteResult> QueryWriteAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
+        ContractRegistry registry, PendingTerminalWrite reservation, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new TerminalPipeQuery(1, "terminal.queryWrite", nonce,
+                expected.AuthorityId, expected.AuthorityEpoch, reservation)), token),
+            (bytes, nonce) => ReadTerminalResponse(registry, reservation, bytes, nonce), cancellationToken);
+
+    private static TerminalWriteResult ReadTerminalResponse(ContractRegistry registry, PendingTerminalWrite reservation, byte[] bytes, string nonce)
+    {
+        var response = AuthorityJson.Read<TerminalPipeResponse>(bytes);
+        if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.OperationId != reservation.OperationId)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (response.Result is { } result && response.Error is null)
+        {
+            var outcome = Contracts.Read<TerminalWriteResult>(registry.Validate("TerminalWriteResult", result));
+            TerminalChecks.RequireWriteCount(outcome, reservation.ByteLength);
+            return outcome;
+        }
+        if (response.Result is null && response.Error is { Length: > 0 } code) throw new ContractError(code);
+        throw new ContractError("InvalidContract");
+    }
+
+    private static async Task<T> ExchangeAsync<T>(HostAuthorityDescriptor expected, ProcessEvidence trustedServer, TimeSpan timeout,
+        Func<Stream, string, CancellationToken, Task> send, Func<byte[], string, T> readResponse, CancellationToken cancellationToken)
+    {
+        if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromSeconds(5) || expected.ProtocolVersion != 1 ||
+            expected.BootIdentity != trustedServer.BootIdentity || expected.CoordinatorProcessIdentity != trustedServer.Identity ||
+            string.IsNullOrWhiteSpace(expected.Endpoint) || expected.Endpoint.Length > 128 ||
+            expected.Endpoint.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-'))
+            throw new ContractError("OwnerIdentityMismatch");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        using var pipe = new NamedPipeClientStream(".", expected.Endpoint, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        try
+        {
+            NativeIdentity.Verify(trustedServer);
+            await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
+            if (NativeIdentity.PipePeer(pipe, serverSide: false) != trustedServer) throw new ContractError("OwnerIdentityMismatch");
+            var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            await send(pipe, nonce, deadline.Token).ConfigureAwait(false);
+            var response = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token).ConfigureAwait(false);
+            if (NativeIdentity.PipePeer(pipe, serverSide: false) != trustedServer)
+                throw new ContractError("OwnerIdentityMismatch");
+            NativeIdentity.Verify(trustedServer);
+            return readResponse(response, nonce);
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or
+            System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            throw new ContractError("HostAuthorityUnavailable");
+        }
+    }
+}
+
+internal static class AuthorityPipeFrame
+{
+    internal static async Task<byte[]> ReadAsync(Stream stream, CancellationToken token, int maxBytes = AuthorityJson.MaxBytes)
+    {
+        var header = new byte[4];
+        await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        var length = BinaryPrimitives.ReadInt32LittleEndian(header);
+        if (length <= 0 || length > maxBytes) throw new ContractError("FrameTooLarge");
+        var bytes = new byte[length];
+        await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        return bytes;
+    }
+
+    internal static async Task WriteAsync(Stream stream, byte[] bytes, CancellationToken token, int maxBytes = AuthorityJson.MaxBytes)
+    {
+        if (bytes.Length == 0 || bytes.Length > maxBytes) throw new ContractError("FrameTooLarge");
+        var header = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
+        await stream.WriteAsync(header, token).ConfigureAwait(false);
+        await stream.WriteAsync(bytes, token).ConfigureAwait(false);
+        await stream.FlushAsync(token).ConfigureAwait(false);
+    }
+}
