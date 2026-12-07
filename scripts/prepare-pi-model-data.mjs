@@ -5,7 +5,7 @@ import { registerHooks } from 'node:module';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { verifyPiSource } from './lib/pi-source.mjs';
+import { isGeneratedPiDirectory, verifyPiSource } from './lib/pi-source.mjs';
 
 const repository = fileURLToPath(new URL('../', import.meta.url));
 const models = 'https://models.dev/experimental/v2.0/api.json';
@@ -207,7 +207,8 @@ export async function preparePiModelData(root, lockPath, destination) {
     if (rel === '' || (!isAbsolute(rel) && rel !== '..' && !/^\.\.[\\/]/.test(rel) && !/^artifacts[\\/]/.test(rel))) {
         throw new Error('Pi catalog generation must not write into the repository source');
     }
-    cpSync(piRoot, destination, { recursive: true, force: false, errorOnExist: true });
+    cpSync(piRoot, destination, { recursive: true, force: false, errorOnExist: true,
+        filter: source => !isGeneratedPiDirectory(relative(piRoot, source).split('\\').join('/')) });
     await generate(destination, catalog);
     verifyOutputs(destination, catalog);
     return { piRoot: destination, commit: pin.commit, catalogKind: catalog.kind ?? 'raw-responses',

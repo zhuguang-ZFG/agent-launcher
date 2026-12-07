@@ -29,12 +29,17 @@ function verifyDigest(bytes, expected, description) {
     }
 }
 
+export function isGeneratedPiDirectory(relativePath) {
+    const name = relativePath.slice(relativePath.lastIndexOf('/') + 1);
+    return name === 'node_modules' || name === 'dist' || relativePath === 'packages/ai/src/providers/data';
+}
+
 function sourcePaths(root, paths, path = '') {
     for (const entry of readdirSync(join(root, path), { withFileTypes: true })) {
         const relative = path + entry.name;
         if (entry.isDirectory()) {
             // The vendored tree is built in place; npm and tsc outputs are not part of the frozen release archive.
-            if (entry.name === 'node_modules' || entry.name === 'dist' || relative === 'packages/ai/src/providers/data') continue;
+            if (isGeneratedPiDirectory(relative)) continue;
             sourcePaths(root, paths, relative + '/');
         } else if (entry.isFile()) paths.push(relative);
         else throw new Error(`Non-regular Pi source entry: ${relative}`);
