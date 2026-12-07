@@ -3124,4 +3124,4 @@ F12 step 4a-i 工作台壳层（`apps/desktop/src/features/workbench/workbench-l
 
 F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 对照与 ChipDeck token/字体/图标来源按实际文件登记（`workbench.css` 变量、Segoe UI/Cascadia 字体栈、`docs/assets/chipdeck/manifest.json` 四源图标与 wordmark、`preview.html` 核对）；三条交互原型均为合成夹具——首次工程检查（F12.3a 探针 + 原型 E-01 静态检查）、混合双目标证据导航（E-02/E-03 evidence 视图 + F12.6a）、并行待处理（F12.6a 16 条混合快照），失败/受阻/退出返回逐条对应 unavailable/gap/blocked/refused 与证据返回快照。记录任务脚本 A/B/C、对象/状态/下一步辨识；参与者求助点/误操作/耗时字段明确留空（未做参与者测试，不以自测代替），已知待修问题只列夹具走查发现（真实组件未接线、4a-i 间谍初稿缺陷已修、S11 联调）。
 
-验证：仅新增文档；全量门禁 plan-full14（artifacts/plan-full14-20261208，树 183afc4）GATE_EXIT=0、39 项检查全过（desktop 85/85）。CI 留档：1675e18（run 47886730097）completed success；6c54af2 与 183afc4 的运行在撰写时仍在进行或未触发，结论另批记录。限制：文档记录合成行为，不构成可用性验收；真实服务接入后按同脚本复验并补第 5 节数据；不关闭 F12 或任何 AP。
+验证：仅新增文档；全量门禁 plan-full14（artifacts/plan-full14-20261208，树 183afc4）GATE_EXIT=0、39 项检查全过（desktop 85/85）。CI 留档：1675e18（run 47886730097）、6c54af2（run 47889958795）与 07e3608（run 47891642295）均 completed success。限制：文档记录合成行为，不构成可用性验收；真实服务接入后按同脚本复验并补第 5 节数据；不关闭 F12 或任何 AP。
