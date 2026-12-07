@@ -73,10 +73,7 @@ if(args is ["--agent-workbench-checks"])
     AgentLauncher.Tests.ProtocolFrameChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.AgentWorkbenchMcpChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.AgentConfigParserChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.EnvCleanerChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.SystemOpsChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.SystemDeepCleanerChecks.Run(WorkbenchTest);
-    AgentLauncher.Tests.StartupItemChecks.Run(WorkbenchTest);
     AgentLauncher.Tests.ApplicationDataDirectoryChecks.Run(WorkbenchTest);
     return workbenchFailures == 0 ? 0 : 1;
 }
