@@ -3099,3 +3099,22 @@ F12 step 4a 模式夹具（`apps/desktop/src/features/agent/mode-state.ts`）：
 F12 step 3a 只读工程检查（`apps/desktop/src/features/workbench/project-check.ts`）：`ProjectCheck.check(profile)` 对合成工程画像逐目标给出带 id 的结论——可识别且适配器就绪为 checked，未知格式为 format-unknown（详情「无法识别」类文案），缺适配器为 adapter-missing（详情明示「不安装工具」），不猜格式、不代装工具；返回的 scope 行显式声明「未写入工程文件」「未访问设备」等只读边界。工程画像服务未接入时返回 unavailable 并写明原因（「工程画像服务未接入…不以空的通过报告代替」），空目标画像仍报告只读范围而非空通过；不可读画像（空、formatVersion 非法）一律拒绝。`skip()` 为显式跳过，重进时重新执行只读检查。ForbiddenPorts（runHook/vendorTool/install/model/device/egress/writeFile）由调用方注入，测试以抛错间谍断言整个检查路径零副作用。
 
 验证：`tests/platform/desktop/workbench-journeys.test.ts` 6 条探针全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-3a-20261208）state=passed，十一文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6 共 65；tsc base/desktop/ui 退出 0。全量门禁：plan-full11（artifacts/plan-full11-20261208，树 f17960f）GATE_EXIT=0、38 项检查全过（desktop 十一文件 65/65），pending 套件仍为 host/sessions/context-egress/runtime/data-lifecycle/commands-cli/package。CI 收尾：e326e60 run 47881684769 success、3571faa run 47882769534 success，确认 3a4a3b5 的 R13 fixture 就绪失败为既有测试的 CI 时序抖动（详见 step 5 批次留档）；b9dd420/74d7978 的运行在撰写时仍在进行，结论另批记录。限制：工程画像与 UI 组件均为夹具边界，真实工程画像服务与 Workbench 组件未接线；缺能力以 serviceAvailable 模拟；本批不关闭 F12 或任何 AP。
+
+
+## 2026-12-08：F12 需我处理与分组结论夹具（step 6a）
+
+F12 step 6a 注意力夹具（`apps/desktop/src/features/workbench/task-attention.ts`）：`needsMe()` 只按权威任务状态筛 waiting-approval，标记已读不解除待处理；`groupOutcome()` 仅当组内全部目标覆盖且全部通过才返回 passed，单项通过/失败/等待/未知/未完成分别列出，不以单项通过冒充整组通过。`freezeScope()` 冻结执行范围后查看第三目标不改范围，同名目标以 id 区分、未知目标拒绝；`openApproval()` 支持多窗口同批准，任一窗口解除即让另一窗口条目失效；`reconnect()` 后未同步前 `act()` 拒绝（「重连后尚未同步；请先完成同步再操作。」），键盘返回工作台保留选择与冻结范围且不产生新批准；`closeNotification()` 与导航不产生批准或设备动作（AttentionPorts 间谍零调用）；`projectTimeline()` 只对齐有效时间段，失效与缺段单独列出而不猜对齐。
+
+验证：探针并入 `tests/platform/desktop/workbench-journeys.test.ts`（该文件 6→13 条）；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-6a-20261208）state=passed，十一文件 72/72；tsc base/desktop/ui 退出 0；全量门禁 plan-full12（artifacts/plan-full12-20261208，树 14e0def）GATE_EXIT=0、38 项检查全过。限制：React 组件/真实通知中心未接线，时间段时间戳为合成夹具；不关闭 F12 或任何 AP。
+
+## 2026-12-08：F12 模式绑定受阻与 unknown 显示夹具（step 4b）
+
+F12 step 4b 轮次账本（`apps/desktop/src/features/agent/binding-outcomes.ts`）：`RoundLedger` 在提交时冻结轮次的模式绑定，配置成功 `applyBinding()` 只影响后续轮次，旧在途轮保留原绑定与草稿/配对；`markBindingStale()` 记录旧绑定与当前生效绑定且不改写既有结论（后续再切换也不回写旧记录的 original binding）；被拒绝工具 `rejectTool()` 保留配对结果（「未执行、不重放」）且轮次回到非 busy 的 tool-rejected，仍可正常收尾；已派发 unknown `markUnknown()` 保留核对/取消动作，`navigate()` 切页不改变轮次，`canSubmitNew()` 在有 unknown 时给出阻塞原因而不是自动重提、收尾后恢复允许；未知查询返回 null/空对空账本保持安全。
+
+验证：`tests/platform/desktop/binding-outcomes.test.ts` 6 条探针全过；`-Suite desktop`（artifacts/flash-F12-4b-4ai-20261208）state=passed，十二文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6+20/20+6/6+6/6 共 85；tsc base/desktop/ui 退出 0；全量门禁 plan-full13（artifacts/plan-full13-20261208，树 2b5517e）GATE_EXIT=0、39 项检查全过（desktop 十二文件 85/85）。限制：账本为 UI 边界夹具，真实会话事件流与重连重投影未接线；不关闭 F12 或任何 AP。
+
+## 2026-12-08：F12 工作台主流程壳层与入口迁移夹具（step 4a-i）
+
+F12 step 4a-i 工作台壳层（`apps/desktop/src/features/workbench/workbench-layout.ts`）：宽幅五区（左工程/目标、中央代码/拓扑/波形/I/O、侧区 Agent、底部任务证据）全部停靠，窄幅仅 Agent 收为浮层、证据仍在底部，键盘顺序 cover 全部区域；命令面板直接投影 CLI 注册表，未知查询拒绝而不猜命令。页面/主题/目标切换与打开原始证据后返回都保留草稿/焦点/布局（返回恢复打开前快照）；专业面板随当前对象展开，缺波形服务只给可解释缺项；混合工程故障→Diff 审查→复验在无真实服务与指针证据时如实受阻、不产出成功回执。入口迁移登记旧入口→新落点（编辑器/画像/设置/任务/连接/构建/存储）→原 commandId，`validateMigration()` 拒绝工具箱/运营中心落点与注册表外命令；未选目标时格式化/环境检查/端口诊断/受控构建缓存清理零运营调用（端口间谍零计数）。
+
+验证：探针并入 `tests/platform/desktop/workbench-journeys.test.ts`（该文件再 +7 条，13→20）；desktop 十二文件 85/85（artifacts/flash-F12-4b-4ai-20261208）；tsc 0/0/0；plan-full13（树 2b5517e）GATE_EXIT=0、39 项检查全过（desktop 十二文件 85/85）。CI 收尾：b9dd420（run 47884873224）与 74d7978（run 47885590692）均 completed success；1675e18 的运行在撰写时仍在进行，结论另批记录。限制：真实维护服务联调按计划留 S11，壳层为夹具边界不将入口合并算功能通过；不关闭 F12 或任何 AP。
