@@ -27,19 +27,21 @@ public partial class MainWindow
             config.Draft.Project=changedProject;
             check("UX17 changing project cannot redirect old attempt change review",ChangeWorkspaces(slot,[first])[0].Path==first.Plan.Cwd);
             check("UX17 unlaunched slot changes use current configured directory",ChangeWorkspaces(slot,[])[0].Path==config.Draft.Project);
-            var quickBook=new TaskBook();var quickDraft=new Draft{Project=source,Slots=[slot.Copy()]};
-            var imported=TaskBookOps.EnqueueQuickLaunch(quickBook,quickDraft,[new QuickLaunchItem(slot.Id,source,PhysicalDirectory.Workspace(source),command,AgentProbe.Fingerprint(command))],"");
-            var quickEntry=quickBook.Queue.Single();
-            var quickPlan=first.Plan with{Id=Guid.NewGuid(),SourceSlotId=imported.Single()};
+            var quickBook=new TaskBook();
+            var quickTask=TaskBookOps.Create(quickBook,"快速导入任务",source,slot.AgentId,new AgentProfile{Executable=fixture},"",[],"shared",null,0);
+            // Old books may still carry frozen quick-launch provenance; the retired import path no longer writes it.
+            quickTask.QuickLaunch=new QuickLaunchSource(new string('a',64),slot.Id,1,PhysicalDirectory.Workspace(source).Key,source,false);
+            var quickEntry=TaskBookOps.Enqueue(quickBook,quickTask.Id,command,AgentProbe.Fingerprint(command));
+            var quickPlan=first.Plan with{Id=Guid.NewGuid(),SourceSlotId=quickTask.Id};
             var quickControl=new ControlEntry{Plan=quickPlan,Digest=Store.Digest(quickPlan),Created=DateTimeOffset.UtcNow};
             var quickRun=TaskBookOps.StartRun(quickBook,quickEntry,quickPlan.Id,quickPlan.BatchId,quickPlan.Workspace.Key,workspacePath:quickPlan.Cwd);
             check("UX17 queued launch resolves original slot through task provenance",ChangeWorkspaces(slot,[quickControl],quickBook).Single().Path==quickPlan.Cwd&&quickPlan.SourceSlotId!=slot.Id);
-            TaskBookOps.Edit(quickBook,imported.Single(),task=>task.Project=changedProject);
+            TaskBookOps.Edit(quickBook,quickTask.Id,task=>task.Project=changedProject);
             check("UX17 editing quick task cannot erase frozen original slot mapping",quickBook.Tasks.Single().QuickLaunch is null&&quickRun.SourceSlotId==slot.Id&&ChangeWorkspaces(slot,[quickControl],quickBook).Single().Path==quickPlan.Cwd);
             quickRun.State="Completed";
             var history=new TaskHistoryArchive(1,DateTimeOffset.UtcNow,[quickBook.Tasks.Single().Copy()],[quickRun.Copy()],[quickControl]);
             check("UX17 migrated quick task history preserves original slot review mapping",ChangeWorkspaces(slot,[quickControl],new TaskBook(),[history]).Single().Path==quickPlan.Cwd);
-            var unknown=new TaskBook{Attempts=[new TaskRun{AttemptId=Guid.NewGuid(),TaskId=imported.Single(),SourceSlotId=slot.Id}]};
+            var unknown=new TaskBook{Attempts=[new TaskRun{AttemptId=Guid.NewGuid(),TaskId=quickTask.Id,SourceSlotId=slot.Id}]};
             var refused=false;try{ChangeWorkspaces(slot,[],unknown);}catch(IOException){refused=true;}
             check("UX17 known attempt without directory never falls back to source project",refused);
             config.EmbeddedTerminal=true;RenderLaunchPreview([slot]);

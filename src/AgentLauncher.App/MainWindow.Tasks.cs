@@ -74,7 +74,7 @@ public partial class MainWindow
     {
         UpdateTaskPolling();
         renderingTasks = true;
-        try { RenderTaskCards(); } finally { renderingTasks = false; UpdateQuickQueueButton(); RenderSessions(); RenderRail(); UpdateLaunch(); }
+        try { RenderTaskCards(); } finally { renderingTasks = false; RenderSessions(); RenderRail(); UpdateLaunch(); }
     }
 
     private void UpdateTaskPolling()
@@ -111,9 +111,9 @@ public partial class MainWindow
         var hold = TaskUsability.OrderedQueue(book).FirstOrDefault(entry => InQueueScope(entry.TaskId) && !entry.Deferred && entry.Detail.Length > 0);
         QueueStatusText.Text = queueEnabled ? hold is null ? $"队列运行中 · 每 {TaskPollSeconds} 秒检查一次" : $"队列等待：{hold.Detail}" : "队列已暂停";
         QueueToggleButton.Content = queueEnabled ? "暂停队列" : "执行队列";
-        QueueToggleButton.IsEnabled = !closeRequested && !quickQueueImporting && !queueEditing;
+        QueueToggleButton.IsEnabled = !closeRequested && !queueEditing;
         TaskConcurrency.SelectedIndex = Math.Clamp(book.MaxRunning - 1, 0, ResourcePolicy.MaxSlots - 1);
-        TaskConcurrency.IsEnabled = !closeRequested && !quickQueueImporting;
+        TaskConcurrency.IsEnabled = !closeRequested;
         RenderQueueEntries(book);
         if (!queueEnabled && book.Queue.Count > 0)
         {
@@ -129,23 +129,7 @@ public partial class MainWindow
         && (search.Length == 0 || task.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Project.Contains(search, StringComparison.OrdinalIgnoreCase) || task.Note.Contains(search, StringComparison.OrdinalIgnoreCase) || Agents.Get(task.AgentId).Name.Contains(search, StringComparison.OrdinalIgnoreCase)))
             .OrderByDescending(task => task.Priority).ThenBy(task => task.UpdatedAt).ToArray();
         if (visible.Length == 0 && book.Tasks.Count > 0) { TaskEmptyText.Text = "当前范围没有匹配任务，可更换范围或清空搜索。"; TaskEmptyText.Visibility = Visibility.Visible; }
-        foreach (var block in TaskListGrouping.Build(visible))
-        {
-            if (block.CompareGroupId is { } groupId)
-            {
-                var states = block.Tasks.Select(task => TaskCardState(task, book.Queue.FirstOrDefault(entry => entry.TaskId == task.Id), TaskBookOps.LastRun(book, task.Id))).GroupBy(state => state, StringComparer.Ordinal)
-                    .Select(group => $"{group.Key} {group.Count()}");
-                var header = new TextBlock
-                {
-                    Text = $"对比组 {groupId} · {block.Tasks.Length} 个候选 · {string.Join(" · ", states)}",
-                    FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(2, 4, 2, 6), Foreground = (System.Windows.Media.Brush)FindResource("Muted")
-                };
-                AutomationProperties.SetAutomationId(header, $"TaskCompareGroup-{groupId}");
-                TaskList.Children.Add(header);
-            }
-            foreach (var task in block.Tasks) TaskList.Children.Add(TaskCardView(book, task));
-        }
+        foreach (var task in visible) TaskList.Children.Add(TaskCardView(book, task));
     }
 
     private static string TaskCardState(TaskCard task, QueueEntry? queued, TaskRun? last)
@@ -217,9 +201,6 @@ public partial class MainWindow
             dequeue.Click += async (_, _) => await GuardAsync(async () => { if (await UpdateTasksAsync(editor => TaskBookOps.Dequeue(editor, task.Id), "移出队列失败")) QueueStatusText.Text = "已移出队列。"; });
             actions.Children.Add(dequeue);
         }
-        var compare = TaskButton("复制为对比组 " + task.Name, "复制为对比组");
-        compare.Click += async (_, _) => await GuardAsync(() => CopyAsCompareGroupAsync(task.Id));
-        actions.Children.Add(compare);
         if (last is { State: "Review" })
         {
             var complete = TaskButton("完成验收 " + task.Name, "标记完成");
@@ -282,7 +263,7 @@ public partial class MainWindow
 
     private async Task ToggleQueueAsync()
     {
-        if (closeRequested || quickQueueImporting || queueEditing || readOnly || taskBook is null) return;
+        if (closeRequested || queueEditing || readOnly || taskBook is null) return;
         if (!queueEnabled)
         {
             queueEditing = true;
@@ -501,7 +482,7 @@ public partial class MainWindow
                 if(!result.Ok||result.Entries is not [var retained])continue;
                 entry=retained;
             }
-            if (entry is null || entry.Plan.RemoteExecution is not null) continue;
+            if (entry is null || IsRemotePlan(entry.Plan)) continue;
             if(!AttemptIdentity.Matches(run,entry))throw new InvalidDataException("任务尝试身份与监控结果不一致，已保留运行状态，请人工核对。");
             if (TaskOutcome.From(entry!) is { } outcome)
             {

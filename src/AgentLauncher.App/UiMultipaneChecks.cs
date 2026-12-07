@@ -32,7 +32,7 @@ public partial class MainWindow
             Healthy([Entry("Pending",1),Entry("Started",2),Entry("Creating",3),Entry("Unknown",4),Entry("Started",0,"git"),Entry("Settled",5)]);Render();
             await commandCheckTask;await saveTask;
             UpdateMultipaneSummary();UpdateLaunch();
-            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(3))&&LaunchButton.Content as string==StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
+            check("ACC-S01 selection summary replaces the retired four-count card",config.Draft.Slots.Count==16&&config.Draft.Slots.Count(s=>s.Enabled)==3&&FindName("ConfiguredCountValue")==null&&FindName("EnabledCountValue")==null&&FindName("ReservedCountValue")==null&&FindName("StartedCountValue")==null&&FindName("CreatedPendingText")==null&&LaunchHint.Text.Contains(LocalSurface.SelectionLine(3))&&LaunchButton.Content as string==LocalSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled),false)&&CountReadySelected()==3);
             status=new(false,"offline",Memory:Sample());UpdateLaunch();
             check("ACC-S01 unavailable status never reports a launchable configuration",!LaunchButton.IsEnabled&&LaunchHint.Text.Contains("正在等待后台检查就绪"));
             Healthy([..Enumerable.Range(1,ResourcePolicy.MaxConcurrentAgents).Select(i=>Entry("Started",i))]);UpdateLaunch();

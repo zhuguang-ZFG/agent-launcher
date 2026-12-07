@@ -273,13 +273,6 @@ public static class TaskBookOps
         return task;
     }
 
-    /// <summary>
-    /// Creates one queued task per enabled draft slot from frozen resolved inputs. The whole import is validated and staged
-    /// before the book changes, so a bad later item, capacity limit, or duplicate active import leaves the book untouched.
-    /// </summary>
-    public static IReadOnlyList<Guid> EnqueueQuickLaunch(TaskBook book, Draft draft, IReadOnlyList<QuickLaunchItem> items, string worktreeRoot, bool resetConcurrency = false) =>
-        QuickLaunchQueue.Enqueue(book, draft, items, worktreeRoot, resetConcurrency);
-
     public static void EnsureTaskCapacity(TaskBook book, int additional)
     {
         if (book.Tasks.Count + additional > TaskSchema.MaxStoredTasks) throw new InvalidDataException("活动文件的任务记录已满；请打开历史与诊断维护归档。排队、未验收或缺少退出证明的任务会保留。");

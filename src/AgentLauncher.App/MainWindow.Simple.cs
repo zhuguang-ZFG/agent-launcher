@@ -67,7 +67,7 @@ public partial class MainWindow
     {
         var mode = string.IsNullOrWhiteSpace(config.Draft.DirectoryMode) ? "isolated" : config.Draft.DirectoryMode;
         var note = DirectoryModeHelp();
-        if (mode == "shared") note += "\n\n" + LaunchSurface.SharedDirectoryRisk;
+        if (mode == "shared") note += "\n\n" + LocalSurface.SharedDirectoryRisk;
         return new FormWindow(this, "目录方式",
             [("mode", "同项目目录策略", mode, false)],
             note,

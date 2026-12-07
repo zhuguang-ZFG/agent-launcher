@@ -41,7 +41,7 @@ public partial class MainWindow
             throw new IOException("UI fixture cleanup requires an isolated test root.");
 
         timer.Stop(); memoryTimer.Stop(); queueEnabled = false; taskTimer.Stop(); queueCancellation?.Cancel();
-        await Task.WhenAll(launchTask, cancelTask, quickQueueTask, queuePumpTask, commandCheckTask, saveTask);
+        await Task.WhenAll(launchTask, cancelTask, queuePumpTask, commandCheckTask, saveTask);
         ReviewKillMonitor();
 
         var recordPath = Store.FilePath("custody.json");

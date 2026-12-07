@@ -157,7 +157,7 @@ internal static class Program
         // Queue only the spawn transaction; release it as soon as Started is durable, so Agents still run in parallel.
         using var startup=new Mutex(false,Store.RootJob+"-startup");var startupOwned=false;
         ProtectedProcess? child=null;Job? root=null;Job? pool=null;Job? job=null;JobMemoryWatch? memoryWatch=null;var resumeIntent=false;var claimCreated=false;int? memoryOffender=null;
-        LaunchItem? plan=null;
+        LaunchItem? plan=null;var retiredRemoteGrant=false;
         PaneCloseStop? closeStop=null;
         OmpMemoryGuard? toolGuard=null;Admission? observedToolDecision=null;var observedHandshake=false;
         JobMemoryEvidence? exitMemory=null;int? poolOffender=null;Guid? panePoolId=null;DateTimeOffset? poolNoticeAt=null;string poolNoticeDetail="";string? memoryNotificationError=null;var poolCheck=Stopwatch.StartNew();
@@ -179,8 +179,15 @@ internal static class Program
             try{startupOwned=startup.WaitOne(TimeSpan.FromSeconds(60));}catch(AbandonedMutexException){startupOwned=true;}
             if(!startupOwned)throw new IOException("同一监控器的启动队列等待超时，尚未创建 Agent；请在运行记录中核对。");
             var grant=Ipc.SendAsync(new("begin",Guid.NewGuid(),Attempt:id)).GetAwaiter().GetResult();
-            if(!grant.Ok||grant.Entries is not {Length:1})throw new IOException(grant.Message);
+            if(!grant.Ok||grant.Entries is not {Length:1})
+            {
+                retiredRemoteGrant=grant.Message==ExecutionSupport.LocalOnlyMessage;
+                throw new IOException(grant.Message);
+            }
             var entry=grant.Entries[0];plan=entry.Plan;
+            // An old monitor can still grant remote authority through the same pipe protocol. Refuse at the execution
+            // boundary and leave its old receipt untouched: retirement proves nothing about remote exit.
+            retiredRemoteGrant=plan.Command.Adapter=="remote";
             ExecutionSupport.RequireLocal(plan);
             if(plan.Kind!="git"&&!Agents.IsSupported(plan.AgentId))throw new IOException("Agent 类型已移除，请选择当前受支持的本机 Agent。");
             root=new Job(Store.RootJob,openOnly:true);job=new Job(Store.JobName(id),openOnly:true);
@@ -242,7 +249,7 @@ internal static class Program
             try
             {
                 // Only this claim owner may publish evidence. A duplicate runner must not overwrite a live attempt's receipt.
-                if(claimCreated&&child is null&&!resumeIntent)Write("FailedBeforeStart",0,0,null,"未启动："+error.Message);
+                if(claimCreated&&child is null&&!resumeIntent&&!retiredRemoteGrant)Write("FailedBeforeStart",0,0,null,"未启动："+error.Message);
                 if(child!=null&&!resumeIntent){child.AbortBeforeResume();Write("FailedBeforeStart",child.Process.Id,child.CreationTime,null,"未运行的进程已回收："+error.Message);}
             }
             finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
@@ -697,6 +704,9 @@ internal sealed partial class Monitor : IDisposable
                 }
                 var receipt=ReadReceipt(e.Plan.Id);
                 if(receipt?.Phase is "Exited" or "Finished" && e.ExitCode!=receipt.ExitCode){e.ExitCode=receipt.ExitCode;changed=true;}
+                // Retired remote attempts never had a local Job: a missing handle or receipt cannot prove remote exit.
+                // Keep their evidence unknown instead of settling it or blocking new local launches.
+                if(e.Plan.Command.Adapter=="remote"&&receipt?.Phase is not "FailedBeforeStart"){reconcileOffered=true;continue;}
                 
                 // 嵌入式窗格的 pane Worker（RunPane）已退出而回执仍停在 Started：它不会再写任何回执。保持非终态与占用，不猜测退出码（不写 255）。
                 // 只有 terminal-host 写过 embedded.json 的尝试才适用本分支；普通 run 的窗格退出由 Job/custody 排水路径如实结算（UX12）。
@@ -1148,7 +1158,8 @@ internal sealed partial class Monitor : IDisposable
             return BuildStatus(null) with{Ok=false,Message="缺少有效的核对释放说明（1–2048 字），未释放占用。"};
         var before=ledger.Entries.Select(entry=>(Entry:entry,entry.State,entry.Detail,entry.StopError)).ToArray();
         var settled=0;var refusals=new List<string>();
-        foreach(var e in ledger.Entries.Where(e=>!Store.IsTerminal(e)&&e.State!="Pending").ToArray())
+        // Retired remote attempts never had a local Job or receipt: they are not lost local jobs and must stay unknown.
+        foreach(var e in ledger.Entries.Where(e=>!Store.IsTerminal(e)&&e.State!="Pending"&&e.Plan.Command.Adapter!="remote").ToArray())
         {
             using var gate=new Mutex(false,Store.AttemptLock(e.Plan.Id));bool own;
             try{own=gate.WaitOne(0);}catch(AbandonedMutexException){own=true;}
@@ -1262,7 +1273,8 @@ internal sealed partial class Monitor : IDisposable
         WaitForPool(ready,id);
         var pool=new Job(Store.PoolName(id),openOnly:true);
         File.WriteAllText(release,"1");
-        helper.Process.WaitForExit(5000);
+        // The helper belongs to the pool job until it exits; returning early would leave a live member behind.
+        if(!helper.Process.WaitForExit(5000)||helper.Process.ExitCode!=0)throw new IOException("资源池助手未正常退出，已停止准备。");
         pools[id]=pool;WatchPool(id,pool);
         return pool;
     }

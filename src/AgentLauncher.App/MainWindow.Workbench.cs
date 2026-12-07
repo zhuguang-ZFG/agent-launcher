@@ -72,7 +72,6 @@ public partial class MainWindow
         LaunchOptionsExpander.Visibility = Visibility.Collapsed;
         ConfigurationToolsExpander.Visibility = Visibility.Collapsed;
         SessionExpander.Visibility = Visibility.Collapsed;
-        QueueQuickButton.Visibility = Visibility.Collapsed;
         EmbeddedPanel.Visibility = Visibility.Collapsed;
         ShowTerminalsButton.Visibility = Visibility.Collapsed;
         if (!workbench) ChooseProjectButton.Visibility = Visibility.Visible;
@@ -319,7 +318,7 @@ public partial class MainWindow
         AutomationProperties.SetName(titleBar, plan.Name + " 标题");
         var exitReason = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10) };
         exitReason.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
-        var restartButton = new Button { Content = StartPageSurface.RestartPane, Style = (Style)FindResource("ChipButton"), MinHeight = 30, Padding = new Thickness(14, 4, 14, 4), HorizontalAlignment = HorizontalAlignment.Left };
+        var restartButton = new Button { Content = LocalSurface.RestartPane, Style = (Style)FindResource("ChipButton"), MinHeight = 30, Padding = new Thickness(14, 4, 14, 4), HorizontalAlignment = HorizontalAlignment.Left };
         AutomationProperties.SetName(restartButton, plan.Name + " 重新启动");
         var overlayStack = new StackPanel();
         overlayStack.Children.Add(exitReason);
@@ -499,7 +498,7 @@ public partial class MainWindow
         WorkbenchProjectTitle.ToolTip = projects.Length == 0 ? null : string.Join("\n", projects);
         WorkbenchCapacity.Text = "运行中 " + CountActiveWorkbenchPanes() + " / 最多 " + WorkbenchLayout.MaxPanes;
         WorkbenchResource.Text = ResourceObservationText();
-        BackToStartButton.Content = StartPageSurface.BackToStart;
+        BackToStartButton.Content = LocalSurface.BackToStart;
         BackToStartButton.Visibility = WorkbenchLayout.ShowBackToStart(windowMode, CountActiveWorkbenchPanes()) ? Visibility.Visible : Visibility.Collapsed;
         UpdateWorkbenchAddButton();
         UpdateAttentionJumpButton();
@@ -552,7 +551,7 @@ public partial class MainWindow
                 string badge;
                 try
                 {
-                    badge = await Task.Run(() => CodeEditors.FormatGitPaneBadge(WorkspaceInsights.ReadChanges(directory)));
+                    badge = await Task.Run(() => CodeEditors.FormatGitPaneBadge(LocalWorkspaceChanges.ReadChanges(directory)));
                 }
                 catch (Exception e) when (e is System.IO.IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
                 {
@@ -605,13 +604,20 @@ public partial class MainWindow
         ApplyWindowMode();
     }
 
+    private void UpdateWorkbenchAddButton()
+    {
+        var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
+        AddPaneButton.IsEnabled = windowMode == MainWindowMode.Workbench && !full;
+        AddPaneButton.ToolTip = full ? LocalSurface.CapDenied : "添加项目、打开命令行";
+    }
+
     private void AddPaneClick(object sender, RoutedEventArgs e)
     {
         if (windowMode != MainWindowMode.Workbench) return;
         var full = workbenchPanes.Count >= WorkbenchLayout.MaxPanes;
-        if (full && !CanBroadcastWorkbenchInput())
+        if (full)
         {
-            ErrorText.Text = StartPageSurface.CapDenied;
+            ErrorText.Text = LocalSurface.CapDenied;
             UpdateWorkbenchAddButton();
             return;
         }
@@ -622,9 +628,6 @@ public partial class MainWindow
         var openShellHere = new MenuItem { Header = "在当前窗格目录打开命令行", IsEnabled = !full && (workbenchPanes.Count > 0 || !string.IsNullOrWhiteSpace(config.Draft.Project)) };
         openShellHere.Click += (_, _) => OpenCompanionShell();
         menu.Items.Add(openShellHere);
-        var broadcast = new MenuItem { Header = BroadcastActionTitle, IsEnabled = CanBroadcastWorkbenchInput() };
-        broadcast.Click += async (_, _) => await GuardAsync(OpenWorkbenchBroadcastAsync);
-        menu.Items.Add(broadcast);
         menu.Items.Add(new Separator());
         foreach (var slot in AddableWorkbenchSlots())
         {
@@ -968,7 +971,7 @@ public partial class MainWindow
         pane.ExitOverlay.Visibility = exited ? Visibility.Visible : Visibility.Collapsed;
         if (exited && embeddedViews.TryGetValue(pane.Id, out var embedded)) SetConnectingHint(embedded, false);
         pane.ExitReasonText.Text = pane.ExitReason;
-        pane.RestartButton.Content = StartPageSurface.RestartPane;
+        pane.RestartButton.Content = LocalSurface.RestartPane;
         var brush = status switch
         {
             WorkbenchPaneStatus.Running => "StatusOk",
@@ -985,7 +988,7 @@ public partial class MainWindow
         for (var i = 0; i < workbenchPanes.Count; i++)
         {
             var pane = workbenchPanes[i];
-            var remote = pane.Plan.RemoteExecution is not null;
+            var remote = IsRemotePlan(pane.Plan);
             pane.TitleText.Text = pane.Plan.Name;
             SetPaneProjectTitle(pane);
             var tip = pane.Plan.Name + "\n" + PaneWorkingDirectory(pane.Plan);
@@ -1145,7 +1148,7 @@ public partial class MainWindow
         }
         if (config.EmbeddedTerminal && replace is null && workbenchPanes.Count + slots.Count > WorkbenchLayout.MaxPanes)
         {
-            ErrorText.Text = StartPageSurface.CapDenied;
+            ErrorText.Text = LocalSurface.CapDenied;
             UpdateWorkbenchChrome();
             return Task.CompletedTask;
         }
@@ -1194,7 +1197,7 @@ public partial class MainWindow
     private void ShowPartialLaunchNotice(int started, int requested, string reason)
     {
         if (started < 1 || started >= requested) return;
-        WorkbenchNotice.Text = StartPageSurface.PartialLaunchLine(started, requested - started, reason);
+        WorkbenchNotice.Text = LocalSurface.PartialLaunchLine(started, requested - started, reason);
         WorkbenchNotice.SetResourceReference(TextBlock.ForegroundProperty, "WarningInk");
     }
 
@@ -1299,7 +1302,7 @@ public partial class MainWindow
         if (slot is null) return false;
         if (enable)
         {
-            if (!IsSlotReady(slot) || !StartPageSurface.CanSelect(config.Draft.Slots.Count(item => item.Enabled && item.Id != id && IsSlotReady(item)), IsSlotReady(slot)))
+            if (!IsSlotReady(slot) || !LocalSurface.CanSelect(config.Draft.Slots.Count(item => item.Enabled && item.Id != id && IsSlotReady(item)), IsSlotReady(slot)))
             {
                 if (IsSlotReady(slot)) capDeniedSticky = true;
                 if (chip is not null && chip.IsChecked != false)

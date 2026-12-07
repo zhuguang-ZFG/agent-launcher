@@ -46,7 +46,7 @@ public partial class MainWindow
             check("F04 removing the last project exposes an enabled undo action", UndoProjectRemovalButton.IsVisible && UndoProjectRemovalButton.IsEnabled
                 && undoRemovals.Count == removalCountBefore + 1);
             check("F04 the removal notice beside the list names the removed project", ProjectRemovalNotice.IsVisible
-                && ProjectRemovalText.Text == StartPageSurface.RemovalLine(ProjectName(directories[0]), undoRemovals.Count));
+                && ProjectRemovalText.Text == LocalSurface.RemovalLine(ProjectName(directories[0]), undoRemovals.Count));
             UndoProjectRemovalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));await saveTask;await commandCheckTask;
             check("F04 visible undo restores the removed project identity configuration and inherited folder", config.Draft.Slots.SingleOrDefault(slot => slot.Id == legacyId) is { } restored
                 && JsonSerializer.Serialize(restored, Store.Json) == JsonSerializer.Serialize(legacyBefore, Store.Json)

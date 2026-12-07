@@ -36,9 +36,9 @@ public partial class MainWindow
     {
         var previousStatus = status;var previousMode = windowMode;var previousManagement = showingManagement;
         var previousProgress = ProgressText.Text;var previousTimer = timer.IsEnabled;timer.Stop();
-        var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "重新挂接焦点夹具", Store.Root,
+        var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "终端焦点夹具", Store.Root,
             new(Store.Root, "mixed-terminal-fixture"), false, new("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget,
-            AgentId: "codex", RemoteExecution: new("fixture.invalid", 22, "test", "test", "codex", "/project", [], null, null));
+            AgentId: "codex");
         var referencePath = Store.FilePath(Path.Combine("attempts", plan.Id.ToString("N"), "terminal.json"));
         var markerPath = Store.FilePath(Path.Combine("attempts", plan.Id.ToString("N"), "embedded.json"));
         try
@@ -62,30 +62,12 @@ public partial class MainWindow
             status = new(true, "mixed-terminal-fixture", [new() { Plan = plan, State = "Disconnected" }], ReviewSample());
             ApplyWindowMode();OpenEmbedded(plan, connect: false, attachPane: false);
             var oldView = embeddedViews[plan.Id];
-            Store.Save(referencePath, original);
-            var failed = false;
-            try { await SubmitPanesAsync(Path.Combine(Store.Root, "missing-terminal-" + Guid.NewGuid().ToString("N") + ".exe"), [plan], "vertical", reattach: true); }
-            catch (Exception error) when (error is IOException or InvalidDataException) { failed = error.Message.Contains("本机"); }
-            check("R42 retired remote reattach preserves the old embedded view and focus reference", failed
-                && ReferenceEquals(embeddedViews.GetValueOrDefault(plan.Id), oldView) && Store.Read<TerminalPaneReference>(referencePath) == original);
-
-            var previousCapture = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE");
-            var previousExit = Environment.GetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE_EXIT");
-            try
-            {
-                Environment.SetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE", Path.Combine(Store.Root, "rejected-reattach-" + plan.Id.ToString("N")));
-                Environment.SetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE_EXIT", "23");
-                failed = false;
-                try { await SubmitPanesAsync(Path.Combine(AppContext.BaseDirectory, "AgentLauncher.Tests.exe"), [plan], "vertical", reattach: true); }
-                catch (Exception error) when (error is IOException or InvalidDataException) { failed = error.Message.Contains("本机"); }
-                check("R42 remote reattach is refused before Terminal submission", failed
-                    && ReferenceEquals(embeddedViews.GetValueOrDefault(plan.Id), oldView) && Store.Read<TerminalPaneReference>(referencePath) == original);
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE", previousCapture);
-                Environment.SetEnvironmentVariable("AGENT_LAUNCHER_TERMINAL_FIXTURE_EXIT", previousExit);
-            }
+            var remotePlan = plan with { Id = Guid.NewGuid(), Command = plan.Command with { Adapter = "remote" } };
+            var refused = false;
+            try { await SubmitPanesAsync(Path.Combine(Store.Root, "missing-terminal-" + Guid.NewGuid().ToString("N") + ".exe"), [remotePlan], "vertical"); }
+            catch (Exception error) when (error is IOException or InvalidDataException) { refused = error.Message.Contains("本机"); }
+            check("R42 retired remote plans are refused before any pane opens", refused
+                && ReferenceEquals(embeddedViews.GetValueOrDefault(plan.Id), oldView) && !embeddedViews.ContainsKey(remotePlan.Id));
 
             Store.Save(referencePath, current);
             await FocusTerminalAsync(plan.BatchId, plan.Id);

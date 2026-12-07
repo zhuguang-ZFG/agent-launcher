@@ -71,7 +71,7 @@ public partial class MainWindow
             ToggleButton Chip(Guid id) => FindLogical(AgentChipPanel).OfType<ToggleButton>().Single(c => Equals(c.Tag, id));
             var toggle = Chip(nextId); toggle.Focus();
             ((IToggleProvider)new ToggleButtonAutomationPeer(toggle)).Toggle();
-            check("UX11 sidebar UIA toggle updates selection without navigating or launching", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && selectedSlotId == sourceId && config.Draft.Revision == revision + 1 && LaunchHint.Text.Contains(StartPageSurface.SelectionLine(2)) && ReferenceEquals(status, originalStatus) && ReferenceEquals(taskBook, originalBook));
+            check("UX11 sidebar UIA toggle updates selection without navigating or launching", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && selectedSlotId == sourceId && config.Draft.Revision == revision + 1 && LaunchHint.Text.Contains(LocalSurface.SelectionLine(2)) && ReferenceEquals(status, originalStatus) && ReferenceEquals(taskBook, originalBook));
             check("UX11 sidebar toggle retains keyboard focus after render", Keyboard.FocusedElement is ToggleButton focused && Equals(focused.Tag, nextId));
             NavigateToSlot(nextId);
             check("UX11 sidebar navigation does not toggle checkbox", config.Draft.Slots.Single(s => s.Id == nextId).Enabled && config.Draft.Revision == revision + 1 && selectedSlotId == nextId);

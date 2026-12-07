@@ -12,8 +12,6 @@ internal static class TaskStopChecks
         if(Environment.GetEnvironmentVariable("AGENT_LAUNCHER_FAKE_SAMPLE")!="1")throw new IOException("Stop checks require a fake sample.");
         Directory.CreateDirectory(Store.Root);var cwd=Store.FilePath("stop-cwd");Directory.CreateDirectory(cwd);
         var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";Store.Save(Store.FilePath("configuration.json"),config);
-        SshAgent.PreferGitSshTools();var oldPath=Environment.GetEnvironmentVariable("PATH");
-        Environment.SetEnvironmentVariable("PATH",AppContext.BaseDirectory+Path.PathSeparator+oldPath);
         var workers=new List<Process>();var plans=new List<LaunchItem>();var results=new List<object>();var failures=0;
         var ownedMonitors=new List<Process>();
         void Assert(bool ok,string message){if(!ok)throw new Exception(message);}
@@ -64,7 +62,7 @@ internal static class TaskStopChecks
             await Test("R42 local stop capability leaves retained remote stop intent untouched",async()=>
             {
                 var remote=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"retained-remote",cwd,PhysicalDirectory.Workspace(cwd),true,
-                    new("codex",[],"remote"),0,AgentId:"codex",RemoteExecution:new("retired.invalid",22,"fixture","fixture","codex","/legacy",[],null,null));
+                    new("codex",[],"remote"),0,AgentId:"codex");
                 var retained=new ControlEntry{Plan=remote,Digest=Store.Digest(remote),State="Disconnected",StopRequestedAt=DateTimeOffset.UtcNow.AddMinutes(-1),Detail="retained remote stop outcome is unknown"};
                 var expected=JsonSerializer.Serialize(retained,Store.Json);
                 Store.Save(Store.FilePath("control.json"),new Ledger{BootId=Store.BootId(),Entries=[retained]});
@@ -293,7 +291,7 @@ internal static class TaskStopChecks
         }
         finally
         {
-            foreach(var plan in plans.Where(p=>p.RemoteExecution is null))try{using var job=new Job(Store.JobName(plan.Id),openOnly:true);Native.Check(Native.TerminateJobObject(job.Handle,1));}catch(System.ComponentModel.Win32Exception){}
+            foreach(var plan in plans)try{using var job=new Job(Store.JobName(plan.Id),openOnly:true);Native.Check(Native.TerminateJobObject(job.Handle,1));}catch(System.ComponentModel.Win32Exception){}
             foreach(var process in workers){try{if(!process.HasExited){process.Kill();process.WaitForExit(3000);}}catch(InvalidOperationException){}process.Dispose();}
             try
             {
@@ -307,7 +305,7 @@ internal static class TaskStopChecks
             }
             catch(Exception error)when(error is IOException or ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException){}
             foreach(var monitor in ownedMonitors){try{if(!monitor.HasExited){monitor.Kill();monitor.WaitForExit(3000);}}catch(InvalidOperationException){}monitor.Dispose();}
-            Environment.SetEnvironmentVariable("PATH",oldPath);Store.Save(Store.FilePath(cutover?"legacy-cutover-results.json":"task-stop-results.json"),results);
+            Store.Save(Store.FilePath(cutover?"legacy-cutover-results.json":"task-stop-results.json"),results);
         }
         Console.WriteLine($"RESULT {results.Count-failures} passed, {failures} failed. {Store.Root}");return failures==0?0:1;
     }

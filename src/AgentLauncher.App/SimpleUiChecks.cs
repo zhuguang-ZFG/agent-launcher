@@ -124,7 +124,7 @@ public partial class MainWindow
             status = new(true, "low-memory-ui", [], sample with { Available = ResourcePolicy.GiB, At = DateTimeOffset.UtcNow });
             previewOnly = false;
             Render();QueueSave();await saveTask;await commandCheckTask;UpdateLaunch();
-            check("ACC-U06 unlimited low memory keeps immediate launch available without memory waiting", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && !LaunchHint.Text.Contains("等待资源") && RailResourceText.Text.Contains("内存不限额"));
+            check("ACC-U06 unlimited low memory keeps immediate launch available without memory waiting", LaunchButton.IsEnabled && LaunchButton.IsVisible && !LaunchHint.Text.Contains("等待资源") && RailResourceText.Text.Contains("内存不限额"));
             foreach(var unavailable in new MemorySnapshot?[]{null,MissingResourceSample(),sample with{At=DateTimeOffset.UtcNow.AddMinutes(-1)}})
             {
                 status=new(true,"telemetry unavailable",[],unavailable);RenderRailResource();UpdateLaunch();
@@ -134,10 +134,10 @@ public partial class MainWindow
             check("ACC-U06 unlimited mode still blocks an unavailable monitor",!LaunchButton.IsEnabled);
             status=new(true,"low-memory-ui",[],sample with{Available=ResourcePolicy.GiB,At=DateTimeOffset.UtcNow});
             config.Draft.Resource = new() { Mode = "conservative" };UpdateLaunch();
-            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed && moreHeaders.Contains("加入并执行") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
+            check("ACC-U06 explicitly retained legacy conservative policy keeps its original admission behavior", !LaunchButton.IsEnabled && LaunchButton.IsVisible && !moreHeaders.Contains("加入并执行") && LaunchHint.Text.Contains("可用内存") && LaunchHint.Text.Contains("等待资源"));
             config.Draft.Resource = new ResourceSettings();
             status = new(true, "recovered-memory-ui", [], sample with { At = DateTimeOffset.UtcNow });UpdateLaunch();
-            check("ACC-U06 recovered memory restores immediate launch", LaunchButton.IsEnabled && LaunchButton.IsVisible && QueueQuickButton.Visibility == Visibility.Collapsed);
+            check("ACC-U06 recovered memory restores immediate launch", LaunchButton.IsEnabled && LaunchButton.IsVisible);
             if (screenshotFolder is not null)
             {
                 SessionExpander.IsExpanded = false;TaskExpander.IsExpanded = false;ContentScroll.ScrollToTop();UpdateLayout();

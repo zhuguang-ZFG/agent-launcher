@@ -12,6 +12,7 @@ public partial class MainWindow
     // 对标 claude-squad / agent-deck 的“已安装即可用”：扫描一次本机 CLI，把结果填进空白且未勾选的槽位。
     // 只改完全空白的默认槽位；有备注、目录、程序配置或远程主机的槽位一律保留。
     private bool addingInstalledAgents;
+    private static string CatalogId(string id) => id == "qodercli" ? "qoder" : id;
     private bool CanFillInstalledAgents => CanEditSlots && !addingInstalledAgents;
 
     private async Task AddInstalledAgentsAsync()
@@ -41,14 +42,14 @@ public partial class MainWindow
         if (found.Length == 0) { ProgressText.Text = "没有找到可用的本机 Agent 命令。"; await CheckCommandsAsync(); return; }
 
         var taskCounts = taskBook?.Tasks
-            .GroupBy(task => RemoteAgentMaintenance.CatalogId(task.AgentId))
+            .GroupBy(task => CatalogId(task.AgentId))
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase)
             ?? new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var catalogOrder = catalog.Select((agent, index) => (agent.Id, index))
             .ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.OrdinalIgnoreCase);
         var present = config.Draft.Slots
             .Where(slot => slot.Enabled || !IsBlankSlot(slot))
-            .Select(slot => RemoteAgentMaintenance.CatalogId(slot.AgentId))
+            .Select(slot => CatalogId(slot.AgentId))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var blankSlots = config.Draft.Slots.Where(IsBlankSlot).ToList();
         var ranked = installs.Keys
@@ -65,7 +66,7 @@ public partial class MainWindow
         {
             if (present.Contains(agentId)) continue;
             var same = blankSlots.FirstOrDefault(slot =>
-                string.Equals(RemoteAgentMaintenance.CatalogId(slot.AgentId), agentId, StringComparison.OrdinalIgnoreCase));
+                string.Equals(CatalogId(slot.AgentId), agentId, StringComparison.OrdinalIgnoreCase));
             if (same is null) continue;
             targets.Add((same.Id, agentId));
             blankSlots.Remove(same);

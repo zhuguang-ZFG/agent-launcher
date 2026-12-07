@@ -56,17 +56,17 @@ public partial class MainWindow
             TaskSearch.Text = "";
             var compareQueueBefore = taskBook.Queue.Select(entry => entry.Sequence).ToArray();
             RenderTasks();
-            var compareHeader = TaskList.Children.OfType<TextBlock>().SingleOrDefault(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}");
             var compareCards = TaskList.Children.OfType<Border>().ToArray();
-            check("UX18 interleaved comparison candidates render together under one visible-state summary", compareHeader is not null && compareHeader.Text.Contains("2 个候选") && compareHeader.Text.Contains("已完成 1") && compareHeader.Text.Contains("失败 1")
-                && compareCards.Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A", "任务卡片 UX18 候选 B", "任务卡片 UX18 普通任务"]));
-            check("UX18 group notes hide only the valid marker and malformed prefixes remain ordinary notes", compareCards.Length == 3
-                && ReviewFind<TextBlock>(compareCards[0]).Any(text => text.Text == "备注：A 原备注")
-                && ReviewFind<TextBlock>(compareCards[1]).Any(text => text.Text == "备注：B 原备注")
-                && ReviewFind<TextBlock>(compareCards[2]).Any(text => text.Text == "备注：[对比组 12345] 普通备注")
+            Border CompareCard(string name) => compareCards.Single(card => AutomationProperties.GetName(card) == "任务卡片 " + name);
+            // Compare groups are retired; notes saved by the old feature keep their marker out of the card text.
+            check("retired comparison notes hide only the valid marker and malformed prefixes remain ordinary notes", compareCards.Length == 3
+                && !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text)?.StartsWith("TaskCompareGroup-", StringComparison.Ordinal) == true)
+                && ReviewFind<TextBlock>(CompareCard("UX18 候选 A")).Any(text => text.Text == "备注：A 原备注")
+                && ReviewFind<TextBlock>(CompareCard("UX18 候选 B")).Any(text => text.Text == "备注：B 原备注")
+                && ReviewFind<TextBlock>(CompareCard("UX18 普通任务")).Any(text => text.Text == "备注：[对比组 12345] 普通备注")
                 && taskStore.Load().Tasks.Single(task => task.Id == compareFirst.Id).Note == $"[对比组 {compareGroupId}] A 原备注"
                 && taskStore.Load().Tasks.Single(task => task.Id == compareSecond.Id).Note == $"[对比组 {compareGroupId}] B 原备注");
-            check("UX18 existing task actions and queue sequence stay unchanged", ReviewFind<Button>(compareCards[0]).Any(button => AutomationProperties.GetName(button) == "加入队列 UX18 候选 A")
+            check("existing task actions and queue sequence stay unchanged", ReviewFind<Button>(CompareCard("UX18 候选 A")).Any(button => AutomationProperties.GetName(button) == "加入队列 UX18 候选 A")
                 && taskStore.Load().Queue.Select(entry => entry.Sequence).SequenceEqual(compareQueueBefore));
             var agentColorCases = new (string AgentId, string ResourceKey)[]
             {
@@ -90,7 +90,7 @@ public partial class MainWindow
             taskBook = compareBook;
             RenderTasks();
             TaskSearch.Text = "UX18 候选 A";
-            check("UX18 one visible comparison candidate renders without a group header", !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text) == $"TaskCompareGroup-{compareGroupId}")
+            check("one visible task search result renders without a group header", !TaskList.Children.OfType<TextBlock>().Any(text => AutomationProperties.GetAutomationId(text)?.StartsWith("TaskCompareGroup-", StringComparison.Ordinal) == true)
                 && TaskList.Children.OfType<Border>().Select(card => AutomationProperties.GetName(card)).SequenceEqual(["任务卡片 UX18 候选 A"]));
             TaskSearch.Text = "";
 
@@ -249,7 +249,6 @@ public partial class MainWindow
             checks.Add(name);
         }
         await RunTaskUsabilityChecksAsync(Check, folder);
-        await RunQuickQueueChecksAsync(Check);
         Store.Save(Path.Combine(folder, "usability-checks.json"), new { passed = checks, Dpi = VisualTreeHelper.GetDpi(this).PixelsPerInchX });
         closing=true;Close();
     }

@@ -4,7 +4,7 @@ using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Windows;
 
-if(args.Length==0||args.Length>0&&args[0] is "--unlimited-memory-checks" or "--unlimited-memory-fixture" or "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--terminal-reattach-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--remote-execution-integration" or "--sync-reliability-checks" or "--sync-reliability-integration" or "--workspace-sync" or "--remote-startup-e2e" or "--remote-live" or "--remote-live-memory" or "--remote-live-reattach" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
+if(args.Length==0||args.Length>0&&args[0] is "--unlimited-memory-checks" or "--unlimited-memory-fixture" or "--local-execution-checks" or "--task-claim-archive-checks" or "--managed-stop-api-checks" or "--task-stop-checks" or "--repair-checks" or "--live-startup" or "--integration" or "--terminal-batch-checks" or "--parallel-batch-checks" or "--startup-queue-checks" or "--admission-integration" or "--live-memory-soak" or "--live-memory-child" or "--delivery-capability-check" or "--omp-handshake-checks" or "--startup-gate" or "-w" or "--check-test-isolation")
 {
     try{AgentLauncher.Tests.TestIsolation.Require();}
     catch(Exception error)when(error is not OutOfMemoryException){Console.Error.WriteLine("REFUSED: "+error.Message);return 78;}
@@ -56,13 +56,6 @@ if(args is ["--omp-handshake-checks"])
     void HandshakeTest(string name,Action action){try{action();Console.WriteLine("PASS "+name);}catch(Exception error){handshakeFailures++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
     MemoryAdmissionChecks.RunHandshakeChecks(HandshakeTest,handshakeRoot);return handshakeFailures==0?0:1;
 }
-if(args is ["--terminal-reattach-checks"])
-{
-    var reattachPassed=0;var reattachFailed=0;
-    void ReattachTest(string name,Action action){try{action();reattachPassed++;Console.WriteLine("PASS "+name);}catch(Exception error){reattachFailed++;Console.WriteLine("FAIL "+name+": "+error.Message);}}
-    AgentLauncher.Tests.TerminalReattachChecks.Run(ReattachTest);
-    Console.WriteLine($"RESULT {reattachPassed} passed, {reattachFailed} failed.");return reattachFailed==0?0:1;
-}
 if(args is ["--agent-workbench-checks"])
 {
     AgentLauncher.Tests.TestIsolation.Require();
@@ -110,28 +103,6 @@ if(args is ["--terminal-batch-checks"]) return await Integration.RunAsync(termin
 if(args is ["--parallel-batch-checks"]) return await Integration.RunAsync(terminalOnly:true,directBatch:true);
 if(args is ["--startup-queue-checks"]) return await Integration.RunAsync(startupOnly:true);
 if(args is ["--admission-integration"]) return await AdmissionIntegration.RunAsync();
-if(args is ["--remote-execution-integration"])return await RemoteExecutionIntegration.RunAsync();
-if(args is ["--sync-review-checks"])return await AgentLauncher.Tests.SyncReviewChecks.RunAsync();
-if(args is ["--sync-reliability-checks"])
-{
-    var syncPassed=0;var syncFailed=0;
-    void SyncTest(string name,Action action){try{action();syncPassed++;Console.WriteLine("PASS "+name);}catch(Exception e){syncFailed++;Console.WriteLine("FAIL "+name+": "+e.Message);}}
-    AgentLauncher.Tests.SyncReliabilityChecks.Run(SyncTest,(value,message)=>{if(!value)throw new Exception(message);});
-    Console.WriteLine($"RESULT {syncPassed} passed, {syncFailed} failed.");return syncFailed==0?0:1;
-}
-if(args.Length is 3 or 4&&args.Take(3).SequenceEqual(new[]{"sync","list","--long"}))
-    return await AgentLauncher.Tests.SyncReliabilityChecks.WriteListFixtureAsync(args.Length==4?args[3]:null);
-#if INTEGRATION_TESTS
-if(args is ["--sync-reliability-integration"])return await SyncReliabilityIntegration.RunAsync();
-#endif
-if(args is ["--remote-maintenance-checks"])return await AgentLauncher.Tests.RemoteMaintenanceChecks.RunAsync();
-if(args is ["--workspace-sync"])return await WorkspaceSyncIntegration.RunAsync();
-if(args is ["--remote-host-editor-checks"]){var editorFailures=0;void EditorTest(string name,Action action){try{action();Console.WriteLine("PASS "+name);}catch(Exception e){editorFailures++;Console.WriteLine("FAIL "+name+": "+e.Message);}}AgentLauncher.Tests.RemoteHostEditorChecks.Run(EditorTest,(value,message)=>{if(!value)throw new Exception(message);});return editorFailures==0?0:1;}
-if(args is ["--launch-surface-checks"]) return AgentLauncher.Tests.LaunchSurfaceChecks.Run();
-if(args is ["--remote-startup-e2e"])return await RemoteE2EIntegration.RunAsync();
-if(args is ["--remote-live",var liveHost,var liveSshUser,var liveAgentUser,var liveDir,var liveKey,var liveArgs,var liveTimeout])return await RemoteLiveChecks.RunAsync(liveHost,liveSshUser,liveAgentUser,liveDir,liveKey,liveArgs,liveTimeout);
-if(args is ["--remote-live-memory",var memHost,var memSshUser,var memAgentUser,var memDir,var memKey,var memScenario,var memMib,var memTimeout])return await RemoteLiveChecks.RunMemoryAsync(memHost,memSshUser,memAgentUser,memDir,memKey,memScenario,memMib,memTimeout);
-if(args is ["--remote-live-reattach",var reHost,var reSshUser,var reAgentUser,var reDir,var reKey,var reTimeout])return await RemoteLiveChecks.RunReattachAsync(reHost,reSshUser,reAgentUser,reDir,reKey,reTimeout);
 if(args is ["--allocate-commit",var mib]) return MemoryFixture.Allocate(int.Parse(mib));
 if(args is ["--allocate-hold",var holdMib,var holdMs]) return MemoryFixture.AllocateHold(int.Parse(holdMib),int.Parse(holdMs));
 if(args is ["--memory-cycle",var memoryPrefix]) return MemoryFixture.Cycle(memoryPrefix);
@@ -413,15 +384,6 @@ Test("P02 Job memory evidence survives child exit and never invents crash cause"
 });
 IdleWorkingSetChecks.Run(Test,Assert);
 SlotConvenienceChecks.Run(Test,Assert);
-AgentLauncher.Tests.RemoteExecutionChecks.Run(Test,Assert);
-AgentLauncher.Tests.RemoteReliabilityChecks.Run(Test,Assert);
-AgentLauncher.Tests.SyncReliabilityChecks.Run(Test,Assert);
-Test("R45 live harness rejects bad scenario and limit",()=>{
-    foreach(var scenario in new[]{"","SCOPE","root","scope oom"}){var rejected=false;try{RemoteLiveChecks.GuardLive(scenario,"512");}catch(IOException){rejected=true;}Assert(rejected,"非法 scenario 被接受："+scenario);}
-    foreach(var limit in new[]{"","abc","255","65537","0","-512","512.5"}){var rejected=false;try{RemoteLiveChecks.GuardLive("scope",limit);}catch(IOException){rejected=true;}Assert(rejected,"非法内存上限被接受："+limit);}
-    foreach(var scenario in new[]{"scope","oom","nonroot"}){RemoteLiveChecks.GuardLive(scenario,"512");RemoteLiveChecks.GuardLive(scenario,"256");RemoteLiveChecks.GuardLive(scenario,"65536");}
-});
-AgentLauncher.Tests.RemoteHostEditorChecks.Run(Test,Assert);
 Test("W1 idle working-set trim reclaims physical and preserves data on page-in",()=>{
  using var root=new Job(@"Local\AL-trim-root-"+Guid.NewGuid(),root:true);using var job=new Job(@"Local\AL-trim-child-"+Guid.NewGuid(),512*ResourcePolicy.MiB);
  var prefix=Path.Combine(temp,"trim-"+Guid.NewGuid().ToString("N"));
@@ -615,11 +577,8 @@ ResourcePolicyChecks.RunPoolAccounting(Test);
 ResourcePolicyChecks.RunAuthorityFixes(Test);
 ConfigurationReviewChecks.Run(Test,temp);
 AgentLauncher.Tests.PaneLayoutChecks.Run(Test);
-AgentLauncher.Tests.TerminalReattachChecks.Run(Test);
 AgentLauncher.Tests.WorkbenchLayoutChecks.Run(Test);
-AgentLauncher.Tests.StartPageSurfaceChecks.Run(Test);
 AgentLauncher.Tests.PathDisplayChecks.Run(Test);
-AgentLauncher.Tests.ProjectLaunchListChecks.Run(Test);
 AgentLauncher.Tests.ThemeTokensChecks.Run(Test);
 AgentLauncher.Tests.TaskChecks.Run(Test,temp);
 AgentLauncher.Tests.TaskUsabilityChecks.Run(Test,temp);

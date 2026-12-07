@@ -30,8 +30,6 @@ try {
   Remove-Item Env:AGENT_LAUNCHER_FAKE_SAMPLE -ErrorAction SilentlyContinue
   & (Join-Path $runtime 'AgentLauncher.Tests.exe')
   if($LASTEXITCODE -ne 0){throw 'Native/model tests failed'}
-  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --sync-review-checks
-  if($LASTEXITCODE -ne 0){throw 'Sync review checks failed'}
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --agent-workbench-checks
   if($LASTEXITCODE -ne 0){throw 'Agent workbench and retired-entry checks failed'}
   $env:AGENT_LAUNCHER_FAKE_SAMPLE='1'
@@ -51,12 +49,12 @@ try {
   if($cutoverExit -ne 0){throw 'Legacy cutover checks failed'}
   foreach($suite in @('unlimited-memory','local-execution','task-claim-archive','task-stop','admission-integration','startup-queue','parallel-batch','terminal-batch','integration')){
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-'+$suite+'-'+[guid]::NewGuid().ToString('N'))
-    $testArgument=if($suite -in @('integration','admission-integration','remote-execution-integration','remote-startup-e2e','sync-reliability-integration')){'--'+$suite}else{'--'+$suite+'-checks'}
+    $testArgument=if($suite -in @('integration','admission-integration')){'--'+$suite}else{'--'+$suite+'-checks'}
     try { & (Join-Path $runtime 'AgentLauncher.Tests.exe') $testArgument }
     finally {
     $diagnostics=Join-Path $artifactDirectory ('ci-diagnostics/'+$suite)
     New-Item -ItemType Directory -Path $diagnostics -Force | Out-Null
-    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','unlimited-memory-results.json','task-stop-results.json','admission-integration-results.json','remote-execution-integration-results.json','remote-e2e-results.json','attempts')){
+    foreach($name in @('control.json','control.json.bak','monitor-pid.json','monitor-error.json','monitor-native-error.json','terminal-16-diagnostics.json','integration-results.json','unlimited-memory-results.json','task-stop-results.json','admission-integration-results.json','attempts')){
       $source=Join-Path $env:AGENT_LAUNCHER_TEST_ROOT $name
       if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $diagnostics -Recurse -Force}
     }

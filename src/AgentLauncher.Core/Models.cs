@@ -280,8 +280,6 @@ public sealed record Response(bool Ok, string Message, ControlEntry[]? Entries =
 
 public sealed record ArchivedAttempt(int SchemaVersion,Guid AttemptId,string Digest,ControlEntry Entry);
 public sealed record AttemptStopIntent(Guid AttemptId,string Digest,DateTimeOffset At);
-public sealed record RemoteStopProtocol(Guid AttemptId,string Digest,int Version=1);
-public sealed record RemoteCompletionEvidence(Guid AttemptId,string Digest,DateTimeOffset At,int Version=1);
 
 // R28 操作员核对释放：Judgment 取值 Running（仍在）/ Gone（已不在）/ Unknown（无法判断）。
 // 结束本地 SSH 不能证明远程进程已退出；只有 Gone + 释放原因 + Confirmed（二次确认）才允许释放 Disconnected 远程条目。
@@ -291,16 +289,5 @@ public sealed record OperatorReleaseRecord(int SchemaVersion,Guid AttemptId,stri
 // R33 操作员确认重新挂接。与 OperatorRelease 分开：确认释放不得变成挂接，挂接也不得把尝试终态化。
 // Confirmed 为 false 时监视器拒绝且不探活。成功证据在 attempts/<id>/operator-reattach.json，账本保持非终态。
 public sealed record OperatorReattach(bool Confirmed);
-public sealed record OperatorReattachRecord(int SchemaVersion,Guid AttemptId,string Host,string RemoteDirectory,string SyncMode,string? SyncSession,string Probe,bool Confirmed,DateTimeOffset At,string Digest);
-
-// A1/B3 工作区同步证据（attempts/<id>/）：sync-session.json 在 Mutagen 会话创建后持久化会话名（名字含随机 GUID，
-// 无法从配置反推；App 重启后据此按名匹配 mutagen sync list）。sync-final.json 在远程会话终态时（flush 成功/失败后）
-// 写入；会话终止后徽章不再显示「未同步」，而是回退到该记录（synced→已同步，其余 fail-closed→同步有问题）。
-public sealed record SyncSessionRecord(int SchemaVersion,string Name,string LocalPath,string RemotePath,DateTimeOffset At);
-public sealed record SyncFinalRecord(int SchemaVersion,string State,string Detail,DateTimeOffset At)
-{
-    public const string Synced="synced";
-    public const string Problem="problem";
-}
 
 public sealed record PoolLimitNotice(Guid PoolId,int Pid,DateTimeOffset At);

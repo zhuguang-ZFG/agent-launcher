@@ -216,10 +216,9 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\queue
             var identityDraft = new Draft { Project = root, DirectoryMode = "shared", Slots = [
                 new() { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new() { Executable = shim } } },
                 new() { Enabled = true, AgentId = "codex", Profiles = new() { ["codex"] = new() { Executable = otherShim } } }] };
-            var captured = CaptureQuickQueue(identityDraft, "").Items;
-            check("CR-N04 quick queue keeps distinct package identities on one Node runtime", captured.Count == 2
-                && captured[0].Command.Executable == captured[1].Command.Executable && captured[0].ProgramFingerprint != captured[1].ProgramFingerprint
-                && captured.All(item => item.ProgramFingerprint == AgentProbe.Fingerprint(item.Command)));
+            var captured = identityDraft.Slots.Select(slot => Commands.Resolve(slot.AgentId, slot.Profiles[slot.AgentId])).ToArray();
+            check("CR-N04 distinct package identities on one Node runtime keep distinct fingerprints", captured.Length == 2
+                && captured[0].Executable == captured[1].Executable && AgentProbe.Fingerprint(captured[0]) != AgentProbe.Fingerprint(captured[1]));
             foreach (var delivery in new[] { "manual", "interactive", "automatic" })
             {
                 Guid recoveryId = default;

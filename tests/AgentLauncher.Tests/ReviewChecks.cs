@@ -315,23 +315,6 @@ internal static class ReviewChecks
             Assert(Encoding.UTF8.GetString(capture.Output).Contains(marker),"父进程输出丢失");
             Assert(watch.Elapsed<TimeSpan.FromSeconds(6),"捕获被孙进程持有的管道挂住（"+watch.Elapsed.TotalSeconds.ToString("0.0",CultureInfo.InvariantCulture)+"s）");
         });
-
-        test("R31 ssh toolchain derives Git usr/bin from the resolved git.exe",()=>
-        {
-            var layout=Path.Combine(fixtureRoot,"gitssh-"+Guid.NewGuid().ToString("N"));
-            var cmd=Path.Combine(layout,"cmd");var usrBin=Path.Combine(layout,"usr","bin");
-            Directory.CreateDirectory(cmd);Directory.CreateDirectory(usrBin);
-            File.WriteAllText(Path.Combine(cmd,"git.exe"),"fixture");
-            File.WriteAllText(Path.Combine(usrBin,"ssh-agent.exe"),"fixture");
-            var original=Environment.GetEnvironmentVariable("PATH");
-            try
-            {
-                Environment.SetEnvironmentVariable("PATH",cmd);
-                var bin=SshAgent.GitSshBinDirectory();
-                Assert(bin==usrBin,"未从 git.exe 位置推导 usr/bin："+(bin??"null"));
-            }
-            finally{Environment.SetEnvironmentVariable("PATH",original);}
-        });
     }
 }
 

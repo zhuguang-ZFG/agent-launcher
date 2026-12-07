@@ -179,21 +179,6 @@ public partial class MainWindow : Window
             using(var process=Process.GetCurrentProcess()){process.Refresh();Store.Save(path+".json",new{Width=ActualWidth,Height=ActualHeight,Dpi=dpi.PixelsPerInchX,PrivateBytes=process.PrivateMemorySize64,WorkingSet=process.WorkingSet64,LaunchEnabled=LaunchButton.IsEnabled,Error=ErrorText.Text});}
             closing=true;Close();
         }
-        if(arguments is ["--screenshot-demo",var demoPath])
-        {
-            // 诊断截图：内存注入示例 VPS（文档 IP，无密钥）+ 本机/VPS 两槽位，展示来源徽章与远程 agent 候选；不写真实配置。
-            var host=new RemoteHost(Guid.NewGuid(),"示例 VPS","203.0.113.10",22,"root","agent",new[]{"omp","codex","claude"},null);
-            config.RemoteHosts=new List<RemoteHost>{host};
-            config.Theme="light";
-            config.Draft.Project=Store.Root;
-            var vps=new Slot{Enabled=true,AgentId="omp",RemoteHostId=host.Id,RemoteDirectory="/home/agent/work/demo"};
-            config.Draft.Slots=new List<Slot>{new(){Enabled=true,AgentId="omp"},vps};
-            readOnly=false;ApplyTheme();Render();NavigateToSlot(vps.Id);
-            await Task.Delay(700);UpdateLayout();
-            var dpi=VisualTreeHelper.GetDpi(this);var bitmap=new RenderTargetBitmap((int)(ActualWidth*dpi.DpiScaleX),(int)(ActualHeight*dpi.DpiScaleY),dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);bitmap.Render(this);
-            var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using(var file=File.Create(demoPath))encoder.Save(file);
-            closing=true;Close();
-        }
 #endif
     }
     private bool ShouldSkipStartupBackgroundServices()
@@ -202,7 +187,7 @@ public partial class MainWindow : Window
         if (closing || closeRequested || backgroundFixtureForChecks) return true;
         if (arguments.Length > 0 && arguments[0] is "--installed-agents-check" or "--design-check"
             or "--background-check" or "--idle-check" or "--usability-check" or "--embedded-check"
-            or "--embedded-stage" or "--ui-check" or "--screenshot" or "--screenshot-demo")
+            or "--embedded-stage" or "--ui-check" or "--screenshot")
             return true;
 #endif
         return closing || closeRequested;
@@ -306,7 +291,7 @@ public partial class MainWindow : Window
             ApplyWindowMode();
             DirectoryMode.SelectedIndex=config.Draft.DirectoryMode switch{"prepared"=>1,"shared"=>2,_=>0};Layout.SelectedIndex=config.Draft.Layout=="horizontal"?1:0;
             DirectoryHelp.Text=DirectoryModeHelp();
-            SharedDirectoryRiskText.Text=LaunchSurface.SharedDirectoryRisk;
+            SharedDirectoryRiskText.Text=LocalSurface.SharedDirectoryRisk;
             SharedDirectoryRisk.Visibility=config.Draft.DirectoryMode=="shared"?Visibility.Visible:Visibility.Collapsed;
             Templates.Items.Clear();Templates.Items.Add(new ComboBoxItem{Content="套用组合方案…",IsEnabled=false});
             Templates.Items.Add(new ComboBoxItem{Content="上次用的组合",Tag=TemplateAction.LastEdited,IsEnabled=config.LastEdited!=null,ToolTip="最近一次切换组合前的配置"});
@@ -503,9 +488,8 @@ public partial class MainWindow : Window
     private TextBlock CreateSourceBadge(Slot slot)
     {
         var badge=new TextBlock{FontSize=11,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
-        var host=RemoteHostForSlot(slot);
         if(!IsRemoteSlot(slot)){badge.Text="🖥 本机";badge.SetResourceReference(TextBlock.ForegroundProperty,"Muted");badge.ToolTip="在本机启动此 Agent";AutomationProperties.SetName(badge,"来源：本机");}
-        else{badge.Text="远程配置已停用";badge.SetResourceReference(TextBlock.ForegroundProperty,"WarningInk");badge.ToolTip=LocalOnlyMessage+(host is null?"":"\n原主机："+host.Name);AutomationProperties.SetName(badge,"来源：远程配置已停用");}
+        else{badge.Text="远程配置已停用";badge.SetResourceReference(TextBlock.ForegroundProperty,"WarningInk");badge.ToolTip=LocalOnlyMessage;AutomationProperties.SetName(badge,"来源：远程配置已停用");}
         return badge;
     }
     private sealed class MenuButton : ContentControl
@@ -608,13 +592,13 @@ public partial class MainWindow : Window
                 }
                 // A resolved CLI must not be reported as "ready" next to a directory failure.
                 var directory=string.IsNullOrWhiteSpace(slot.Directory)?draft.Project:slot.Directory;
-                if(string.IsNullOrWhiteSpace(directory)){detail=commandReady?StartPageSurface.DirectoryMissing:detail+" · 未设置工作目录";ready=false;}
+                if(string.IsNullOrWhiteSpace(directory)){detail=commandReady?LocalSurface.DirectoryMissing:detail+" · 未设置工作目录";ready=false;}
                 else
                 {
                     try{await Task.Run(()=>PhysicalDirectory.Resolve(directory));}
                     catch(Exception e)when(e is not OutOfMemoryException)
                     {
-                        detail=commandReady?StartPageSurface.DirectoryUnavailable:detail+" · 目录不可用";ready=false;
+                        detail=commandReady?LocalSurface.DirectoryUnavailable:detail+" · 目录不可用";ready=false;
                         if(slot.Enabled)errors.Add($"第 {position} 项目录不可用：{e.Message}");
                     }
                 }
@@ -636,20 +620,12 @@ public partial class MainWindow : Window
         catch(Exception e)when(e is not OutOfMemoryException){commandsChecking=false;validationError="命令/目录检查中断："+e.Message;}
         finally{commandsRunning=false;UpdateLaunch();}
     }
-    private string? PlaceLabel(Slot slot)
-    {
-        if(!IsRemoteSlot(slot))return null;
-        if(slot.RemoteHostId is not Guid id)return "远程配置已停用";
-        var name=config.RemoteHosts.FirstOrDefault(h=>h.Id==id)?.Name;
-        return "远程已停用"+(string.IsNullOrWhiteSpace(name)?"":" · "+name);
-    }
     private void UpdateLaunch()
     {
         var launchDraft=SelectedLaunchDraft();
         var selected=launchDraft.Slots.Where(slot=>slot.Enabled).ToArray();
         var count=selected.Length;
         var notReady=selected.Where(slot=>!IsSlotReady(slot)).ToArray();
-        var places=launchDraft.Slots.Where(s=>s.Enabled).Select(PlaceLabel).ToArray();
         var admission=DecideAdmission(launchDraft,status?.Memory,status?.Entries,budgets:status?.Budgets);
         var admissionBlockedReason=status?.AdmissionHardBlockedReason;var admissionBlocked=!string.IsNullOrWhiteSpace(admissionBlockedReason);
         var admissionPressureBlocked=status?.AdmissionPressure==true&&LaunchesConservatively;
@@ -659,21 +635,20 @@ public partial class MainWindow : Window
         var concurrencyBlocked=ConcurrencyBlocked(launchDraft.Slots.Count(s=>s.Enabled));
         var selectionReady=notReady.Length==0;
         var starting=busy||checkingLaunch||launchCancellation!=null;
-        LaunchButton.Content=StartPageSurface.LaunchButtonText(count,starting);
-        var targetTip=LaunchSurface.TargetTooltip(places);
-        LaunchButton.ToolTip=targetTip.Length>0?targetTip:"Ctrl+Enter · 启动已勾选项";
+        LaunchButton.Content=LocalSurface.LaunchButtonText(count,starting);
+        LaunchButton.ToolTip="Ctrl+Enter · 启动已勾选项";
         LaunchButton.IsEnabled=!closeRequested&&!busy&&!queuePumping&&!launchFinalizing&&launchCancellation==null&&cancelTask.IsCompleted&&!readOnly&&!commandsChecking&&count>0&&!missing&&!pendingProject&&(admission.Launchable||IsPreviewStale)&&!admissionBlocked&&!admissionPressureBlocked&&!concurrencyBlocked&&status?.Ok==true&&selectionReady&&submittedRevision!=config.Draft.Revision&&submittedAttempts.Length==0&&SaveHealthy;
         if(windowMode==MainWindowMode.StartPage)
         {
-            var hasProject=ProjectLaunchList.VisibleSlots(config.Draft).Any(slot=>!string.IsNullOrWhiteSpace(ProjectDirectory(config.Draft,slot)));
+            var hasProject=LocalProjectList.VisibleSlots(config.Draft).Any(slot=>!string.IsNullOrWhiteSpace(ProjectDirectory(config.Draft,slot)));
             var parts=new List<string>();
-            var disabled=StartPageSurface.DisabledReason(hasProject,count);
+            var disabled=LocalSurface.DisabledReason(hasProject,count);
             if(disabled.Length>0)parts.Add(count==0&&config.Draft.Slots.Any(s=>s.Enabled&&SlotIsRunning(s.Id))?"已选项目仍有运行占用，请查看下方状态":disabled);
-            parts.Add(StartPageSurface.SelectionLine(count));
-            if(commandsChecking&&status?.Memory is null)parts.Add(StartPageSurface.CheckingCapacity);
-            else parts.Add(StartPageSurface.CapacityLine(RemainingCapacity(count)));
+            parts.Add(LocalSurface.SelectionLine(count));
+            if(commandsChecking&&status?.Memory is null)parts.Add(LocalSurface.CheckingCapacity);
+            else parts.Add(LocalSurface.CapacityLine(RemainingCapacity(count)));
             if(ErrorText.Text.Length>0)parts.Insert(0,ErrorText.Text);
-            if(capDeniedSticky)parts.Add(StartPageSurface.CapDenied);
+            if(capDeniedSticky)parts.Add(LocalSurface.CapDenied);
             if(pendingProject)parts.Add("项目路径输入尚未应用；请按 Enter 或移开焦点完成校验");
             if(readOnly)parts.Add("当前配置只读，已禁止启动与保存");
             else if(admissionBlocked)parts.Add(admissionBlockedReason!);
@@ -694,7 +669,6 @@ public partial class MainWindow : Window
             UpdateWorkbenchChrome();
         }
         ReconcileButton.Visibility=status?.ReconcileOffered==true&&!busy?Visibility.Visible:Visibility.Collapsed;
-        UpdateQuickQueueButton();
         UpdateMultipaneSummary();UpdateSimpleStatus();UpdatePollingInterval();RenderRunningProjects();
     }
     // Text and foreground resource key for LaunchHint. Blocking states get WarningInk, running states Muted, a launchable
@@ -788,7 +762,7 @@ public partial class MainWindow : Window
     private void RenderSessions()
     {
         ProjectRemovalNotice.Visibility=undoRemovals.Count>0?Visibility.Visible:Visibility.Collapsed;
-        if(undoRemovals.Count>0)ProjectRemovalText.Text=StartPageSurface.RemovalLine(RemovedProjectName(undoRemovals[0].Slot),undoRemovals.Count);
+        if(undoRemovals.Count>0)ProjectRemovalText.Text=LocalSurface.RemovalLine(RemovedProjectName(undoRemovals[0].Slot),undoRemovals.Count);
         UndoProjectRemovalButton.IsEnabled=CanEditSlots;
         var entries=status?.Entries??[];var signature=string.Join("|",entries.Select(e=>$"{e.Plan.Id}:{e.State}:{e.Detail}:{(e.State=="Pending"&&DateTimeOffset.UtcNow-e.Created>TimeSpan.FromSeconds(10))}:{(e.State=="Settled"&&e.Plan.Kind=="agent"&&FindLinkedRun(e.Plan.Id)!=null)}"));
         var blockedTools=entries.Count(ToolRecovery.CanOffer);
@@ -802,7 +776,7 @@ public partial class MainWindow : Window
         var visible=agents.Where(e=>!Store.IsTerminal(e)||history.Contains(e)).ToArray();
         var live=visible.Where(e=>!Store.IsTerminal(e)).ToArray();
         ActiveNow.Visibility=live.Length>0?Visibility.Visible:Visibility.Collapsed;
-        ActiveNowHint.Text=live.Any(e=>e.Plan.RemoteExecution!=null)
+        ActiveNowHint.Text=live.Any(e=>IsRemotePlan(e.Plan))
             ?"旧远程记录保留原状态，请在原主机手动核对。关闭窗口会停止本机任务。"
             :"尚未结束的条目都在这里。进程出现后，Agent 是否就绪看终端。关闭窗口会停止受管任务；如需继续运行，请选择「后台运行」。";
         if(visible.Length==0&&undoRemovals.Count==0)Sessions.Children.Add(new TextBlock{Text="尚无启动记录。关闭窗口会停止任务；如需继续运行，请选择「后台运行」。",Foreground=(Brush)FindResource("Muted")});

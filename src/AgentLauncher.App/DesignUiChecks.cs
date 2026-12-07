@@ -124,7 +124,7 @@ public partial class MainWindow
                 check("ACC-U10 " + variant + " complete repair reason wraps inside its project", Fits(reason, repairRow));
                 var repairFix = FindLogical(repairRow).OfType<Button>().SingleOrDefault(button => AutomationProperties.GetName(button) == "修复项目 " + repair.Id);
                 check("ACC-U16 " + variant + " a checked failure names its state and offers the matching repair",
-                    FindLogical(repairRow).OfType<TextBlock>().Any(text => text.Text == StartPageSurface.NeedsRepair)
+                    FindLogical(repairRow).OfType<TextBlock>().Any(text => text.Text == LocalSurface.NeedsRepair)
                     && repairFix is { IsVisible: true } && Equals(repairFix.Content, "程序与参数…") && Fits(repairFix, repairRow));
                 var repairPath = FindLogical(repairRow).OfType<TextBlock>().Single(text => PathLabelFor(text, longProject));
                 check("ACC-U16 " + variant + " long project paths keep the drive and final folder inside the row",

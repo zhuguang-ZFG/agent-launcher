@@ -35,7 +35,7 @@ public partial class MainWindow
         try
         {
             var initialWindowState = WindowState; var initiallyActive = IsActive; var initiallyVisible = IsVisible;
-            var pendingAtEntry = new { Launch = !launchTask.IsCompleted, Queue = !queuePumpTask.IsCompleted, QuickQueue = !quickQueueTask.IsCompleted, Cancel = !cancelTask.IsCompleted, queuePumping, config.MinimizeAfterLaunch };
+            var pendingAtEntry = new { Launch = !launchTask.IsCompleted, Queue = !queuePumpTask.IsCompleted, Cancel = !cancelTask.IsCompleted, queuePumping, config.MinimizeAfterLaunch };
             // RaiseEvent bypasses the native visibility/activation prerequisites of a real rail click.
             // Establish them before exercising navigation; never repair focus after the click under test.
             Show(); WindowState = WindowState.Normal; Activate();

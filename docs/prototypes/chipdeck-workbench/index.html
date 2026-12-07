@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
+    <meta name="description" content="芯舟 ChipDeck 工程工作台的交互原型，所有工程、Agent 回应与复验均来自本地固定夹具。">
     <title>芯舟 · ChipDeck — 工程工作台交互原型</title>
     <link rel="icon" type="image/svg+xml" href="../../assets/chipdeck/icon-small.svg">
     <link rel="stylesheet" href="workbench.css">
@@ -16,7 +17,7 @@
             <span>芯舟 <b>ChipDeck</b></span>
         </button>
         <span class="prototype-label">交互设计原型</span>
-        <button class="command-trigger" data-action="commands"><span aria-hidden="true">⌕</span> 跳转到工程、任务或证据 <kbd>Ctrl K</kbd></button>
+        <button class="command-trigger" data-action="commands" aria-keyshortcuts="Control+K"><span aria-hidden="true">⌕</span> 跳转到工程、任务或证据 <kbd>Ctrl K</kbd></button>
         <div class="app-actions">
             <button class="icon-button" data-action="layout" id="layout-button" aria-label="切换专注布局" title="切换专注布局">▥</button>
             <button class="icon-button" data-action="theme" id="theme-button" aria-label="切换深色主题" title="切换主题">◐</button>
@@ -72,7 +73,7 @@
             <form id="composer" class="composer">
                 <label for="agent-draft">补充任务上下文</label>
                 <textarea id="agent-draft" rows="3" placeholder="例如：先核对时钟，不修改 PLC 输出…" spellcheck="false"></textarea>
-                <div class="composer-footer"><span id="draft-status">本页草稿 · Ctrl Enter 提交</span><button class="send-button" id="send-draft" type="submit" aria-label="提交到本页模拟对话">↑</button></div>
+                <div class="composer-footer"><span id="draft-status">本页草稿 · Ctrl Enter 提交</span><button class="send-button" id="send-draft" type="submit" aria-label="提交到本页模拟对话" aria-keyshortcuts="Control+Enter">↑</button></div>
             </form>
         </aside>
 

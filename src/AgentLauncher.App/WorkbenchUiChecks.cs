@@ -63,7 +63,7 @@ public partial class MainWindow
                 && !LaunchOptionsExpander.IsVisible);
             check("start page has a single launch button with the approved label",
                 LaunchButton.IsVisible
-                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
+                && Equals(LaunchButton.Content, LocalSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
                 && !LaunchHint.Text.Contains("预览不是")
                 && !LaunchHint.Text.Contains("启动授权"));
             check("agent chips live on the start page", AgentChipPanel.IsVisible && ReviewFind<ToggleButton>(AgentChipPanel).Count(chip => chip.Tag is Guid) == 7);
@@ -97,11 +97,11 @@ public partial class MainWindow
             check("seventh ready agent can now be selected",
                 CountReadySelected() == 7
                 && config.Draft.Slots[6].Enabled
-                && !LaunchHint.Text.Contains(StartPageSurface.CapDenied));
+                && !LaunchHint.Text.Contains(LocalSurface.CapDenied));
             UpdateLaunch();
             check("expanded selection stays available after a later refresh",
                 CountReadySelected() == 7
-                && !LaunchHint.Text.Contains(StartPageSurface.CapDenied));
+                && !LaunchHint.Text.Contains(LocalSurface.CapDenied));
 
             var chips = ReviewFind<ToggleButton>(AgentChipPanel).Where(chip => chip.Tag is Guid).ToArray();
             var projectRows = AgentChipPanel.Children.OfType<FrameworkElement>().ToArray();
@@ -196,7 +196,7 @@ public partial class MainWindow
                 windowMode == MainWindowMode.StartPage
                 && StartPagePanel.Visibility == Visibility.Visible
                 && WorkbenchPanel.Visibility == Visibility.Collapsed
-                && Equals(LaunchButton.Content, StartPageSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
+                && Equals(LaunchButton.Content, LocalSurface.LaunchButtonText(SelectedLaunchDraft().Slots.Count(slot=>slot.Enabled), false))
                 && ErrorBanner.IsVisible
                 && ErrorText.IsVisible
                 && ErrorText.Text.Contains("零启动原因")
@@ -207,7 +207,6 @@ public partial class MainWindow
                 Guid.NewGuid(), Guid.NewGuid(), position, name, Store.Root,
                 new WorkspaceIdentity(Store.Root, "workbench-" + position), false,
                 new CommandSpec("fixture.exe", [], "exe"), ResourcePolicy.AgentBudget);
-            await CheckWorkbenchNavigationAndBroadcastAsync(check, resize, FakePlan, folder);
             var entries = new ControlEntry[]
             {
                 new() { Plan = FakePlan(1, "工作台甲"), State = "Started", Detail = "已启动进程" },
@@ -267,7 +266,7 @@ public partial class MainWindow
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             check("partial admission explains the shortfall on the workbench",
                 WorkbenchNotice.IsVisible
-                && WorkbenchNotice.Text == StartPageSurface.PartialLaunchLine(1, 1, "内存不足"));
+                && WorkbenchNotice.Text == LocalSurface.PartialLaunchLine(1, 1, "内存不足"));
 
             FrameworkElement? PaneRoot(string name)
             {
@@ -306,7 +305,7 @@ public partial class MainWindow
             stopRootA = PaneRoot("停止甲");
             check("interrupting an unconnected pane never invents an exit or offers restart",
                 stopButton is not null && workbenchPanes.Single(pane => pane.Id == stopA.Id).Status != WorkbenchPaneStatus.Exited
-                && HasButton(stopRootA, "中断") && !HasButton(stopRootA, StartPageSurface.RestartPane)
+                && HasButton(stopRootA, "中断") && !HasButton(stopRootA, LocalSurface.RestartPane)
                 && ErrorText.Text.Contains("尚未连接"));
             status = new(true, "workbench-ui", [new() { Plan = stopA, State = "Settled", Detail = "退出码 1" }, new() { Plan = stopB, State = "Started" }], status?.Memory);
             SyncWorkbenchPanesFromStatus();
@@ -316,7 +315,7 @@ public partial class MainWindow
                 && WorkbenchPanel.Visibility == Visibility.Visible
                 && StartPagePanel.Visibility == Visibility.Collapsed
                 && VisibleHostTiles() == 2
-                && HasButton(stopRootA, StartPageSurface.RestartPane));
+                && HasButton(stopRootA, LocalSurface.RestartPane));
             ErrorText.Text = "";
 
             SetWorkbenchPaneStatusForChecks(stopB.Id, WorkbenchPaneStatus.Exited, "已退出");
@@ -327,7 +326,7 @@ public partial class MainWindow
                 && WorkbenchPanel.Visibility == Visibility.Visible
                 && StartPagePanel.Visibility == Visibility.Collapsed
                 && BackToStartButton.IsVisible
-                && Equals(BackToStartButton.Content, StartPageSurface.BackToStart));
+                && Equals(BackToStartButton.Content, LocalSurface.BackToStart));
 
             BackToStartButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
@@ -358,9 +357,9 @@ public partial class MainWindow
             check("Waiting and Pressure panes stay active so the return button stays hidden",
                 windowMode == MainWindowMode.Workbench
                 && !BackToStartButton.IsVisible
-                && HasButton(PaneRoot("退出丙"), StartPageSurface.RestartPane)
-                && !HasButton(PaneRoot("等待甲"), StartPageSurface.RestartPane)
-                && !HasButton(PaneRoot("压力乙"), StartPageSurface.RestartPane));
+                && HasButton(PaneRoot("退出丙"), LocalSurface.RestartPane)
+                && !HasButton(PaneRoot("等待甲"), LocalSurface.RestartPane)
+                && !HasButton(PaneRoot("压力乙"), LocalSurface.RestartPane));
 
             ResetWorkbenchForChecks();
             var capPlans = Enumerable.Range(1, WorkbenchLayout.MaxPanes).Select(index => FakePlan(index, "满格" + index)).ToArray();
@@ -370,7 +369,7 @@ public partial class MainWindow
             check("AddPaneButton is disabled at the pane limit including an exited unclosed tile",
                 VisibleHostTiles() == WorkbenchLayout.MaxPanes
                 && !AddPaneButton.IsEnabled
-                && ((AddPaneButton.ToolTip as string) ?? "").Contains(StartPageSurface.CapDenied));
+                && ((AddPaneButton.ToolTip as string) ?? "").Contains(LocalSurface.CapDenied));
 
             ResetWorkbenchForChecks();
             var maxA = FakePlan(1, "铺满甲");
@@ -407,7 +406,7 @@ public partial class MainWindow
             check("an interrupted pane stays running while the monitor still reports it running",
                 windowMode == MainWindowMode.Workbench
                 && livePane.Status == WorkbenchPaneStatus.Running
-                && !HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane)
+                && !HasButton(PaneRoot("停后同步"), LocalSurface.RestartPane)
                 && HasButton(PaneRoot("停后同步"), "中断"));
             foreach (var uncertain in new[] { "Unknown", "Disconnected", "Exited", "Reattaching" })
             {
@@ -415,13 +414,13 @@ public partial class MainWindow
                 SyncWorkbenchPanesFromStatus();
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
                 check("an unconfirmed " + uncertain + " pane stays active without a restart action", livePane.Status == WorkbenchPaneStatus.Waiting
-                    && !HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane) && !BackToStartButton.IsVisible);
+                    && !HasButton(PaneRoot("停后同步"), LocalSurface.RestartPane) && !BackToStartButton.IsVisible);
             }
             status = new(true, "workbench-ui", [new() { Plan = live, State = "Settled", Detail = "全部受管进程已退出" }], status?.Memory);
             SyncWorkbenchPanesFromStatus();
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
             check("only a confirmed terminal ledger state offers restart after an interrupt", livePane.Status == WorkbenchPaneStatus.Exited
-                && HasButton(PaneRoot("停后同步"), StartPageSurface.RestartPane) && !HasButton(PaneRoot("停后同步"), "中断"));
+                && HasButton(PaneRoot("停后同步"), LocalSurface.RestartPane) && !HasButton(PaneRoot("停后同步"), "中断"));
             ErrorText.Text = "";
 
             ResetWorkbenchForChecks();
@@ -895,12 +894,12 @@ public partial class MainWindow
                 && narrowStopButton is not null
                 && windowMode == MainWindowMode.Workbench
                 && focusedPaneId == workbenchPanes[0].Id
-                && !HasButton(PaneRoot("窄列1"), StartPageSurface.RestartPane)
+                && !HasButton(PaneRoot("窄列1"), LocalSurface.RestartPane)
                 && HasButton(PaneRoot("窄列1"), "中断"));
             status = new(true, "workbench-ui", [new() { Plan = workbenchPanes[0].Plan, State = "Settled", Detail = "已退出" }], status?.Memory);
             SyncWorkbenchPanesFromStatus();
             await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-            check("a confirmed narrow pane exit exposes its clickable restart action", HasButton(PaneRoot("窄列1"), StartPageSurface.RestartPane)
+            check("a confirmed narrow pane exit exposes its clickable restart action", HasButton(PaneRoot("窄列1"), LocalSurface.RestartPane)
                 && !HasButton(PaneRoot("窄列1"), "中断") && windowMode == MainWindowMode.Workbench);
             ResetWorkbenchForChecks();
             var slashRoot = System.IO.Path.Combine(Store.Root, "slash-root");

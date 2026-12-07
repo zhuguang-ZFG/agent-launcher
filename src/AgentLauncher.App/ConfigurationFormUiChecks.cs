@@ -16,11 +16,9 @@ public partial class MainWindow
         var original=config;var wasPolling=timer.IsEnabled;var wasPumping=taskTimer.IsEnabled;
         Guid? fixtureSlotId=null;
         timer.Stop();taskTimer.Stop();
-        var host=new RemoteHost(Guid.NewGuid(),"原主机","fixture.invalid",22,"user","agent",["codex"],null);
         try
         {
             config=new Configuration();config.Draft.Project=Store.Root;config.Draft.Slots=[new(){AgentId="codex",CustomName="原名称"}];
-            config.RemoteHosts=[host];
             Render();await SaveFormConfigurationAsync();
             async Task ExerciseForm(string label,Action open,Action<FormWindow> edit,Func<Configuration,bool> unchanged)
             {
@@ -67,8 +65,6 @@ public partial class MainWindow
             var reopened=CreateSettingsDialog();
             try{check("ET39 再次打开设置恢复已保存的终端配色",reopened.ReadValue("terminalTheme")=="light");}finally{reopened.Close();}
             await ExerciseForm("template",()=>SaveTemplateClick(this,new RoutedEventArgs()),form=>form.SetValue("name","取消的组合"),value=>!value.Templates.ContainsKey("取消的组合"));
-
-            check("R42 local form saves preserve legacy remote host records",System.Text.Json.JsonSerializer.Serialize(Store.Read<Configuration>(configPath)!.RemoteHosts.Single(),Store.Json)==System.Text.Json.JsonSerializer.Serialize(host,Store.Json));
         }
         finally
         {

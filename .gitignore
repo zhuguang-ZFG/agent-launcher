@@ -18,3 +18,9 @@ artifacts/
 !/vendor/pi/apps/p2/plugins/artifacts/
 !/vendor/pi/apps/p2/test/fixtures/pre-files-data/data/artifacts/
 !/vendor/pi/apps/p2/test/fixtures/v1-data/data/artifacts/
+
+# finesse local build log
+docs/prototypes/chipdeck-workbench/.finesse/
+
+# NuGet restore migration caches
+NuGet/

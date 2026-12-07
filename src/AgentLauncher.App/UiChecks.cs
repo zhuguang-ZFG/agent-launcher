@@ -224,7 +224,7 @@ public partial class MainWindow
         // Regression: UIA TogglePattern (Narrator/assistive tech) raises Checked/Unchecked without Click; both must drive Edit.
         var toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
-        Check("automation toggle updates Draft and summary",config.Draft.Slots[0].Enabled&&LaunchHint.Text.Contains(StartPageSurface.SelectionLine(1)));
+        Check("automation toggle updates Draft and summary",config.Draft.Slots[0].Enabled&&LaunchHint.Text.Contains(LocalSurface.SelectionLine(1)));
         toggle=(System.Windows.Automation.Provider.IToggleProvider)new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(Find<ToggleButton>(AgentChipPanel).First(chip=>chip.Tag is Guid));
         toggle.Toggle();
         Check("automation toggle reverts cleanly",!config.Draft.Slots[0].Enabled&&config.Draft.Slots.All(slot=>!slot.Enabled));
@@ -302,7 +302,8 @@ public partial class MainWindow
         {
             Width=width;Height=height;
             var deadline=Stopwatch.StartNew();var settled=0;
-            while(deadline.Elapsed<TimeSpan.FromSeconds(2))
+            // CI runners can take >2s to deliver WM_SIZE after heavy suites; 5s stays bounded but avoids flakes.
+            while(deadline.Elapsed<TimeSpan.FromSeconds(5))
             {
                 // A Render callback can run before the native WM_SIZE message. Drain input and layout before measuring.
                 await Dispatcher.InvokeAsync(UpdateLayout,DispatcherPriority.ApplicationIdle);
@@ -438,7 +439,6 @@ public partial class MainWindow
         await RunChangeWorkspaceArchiveChecksAsync(Check);
         await RunConfigurationFormFailureChecksAsync(Check);
         await RunTaskChecksAsync(Check);
-        await RunQuickQueueChecksAsync(Check);
         ResetWorkbenchForChecks();
         ReviewUiChecks.Run(Check);
         await RunReviewUiChecksAsync(Check);
@@ -452,7 +452,6 @@ public partial class MainWindow
         await RunMixedTerminalUiChecksAsync(Check);
         await RunWorkbenchLifecycleUiChecksAsync(Check);
         await RunTaskStopUiChecksAsync(Check);
-        await RunQueuedProjectIdentityChecksAsync(Check);
         await RunProjectInteractionUiChecksAsync(Check);
         await RunProjectFeedbackUiChecksAsync(Check);
         await RunLaunchSubsetUiChecksAsync(Check);
@@ -473,9 +472,6 @@ public partial class MainWindow
             taskBook=new(){Revision=1,Tasks=[new(){Id=railTaskId,Revision=1,Name="rail-queue-probe",Project=Store.Root}],Queue=[new(){Id=Guid.NewGuid(),TaskId=railTaskId,TaskRevision=1,Priority=1,Sequence=1,EnqueuedAt=DateTimeOffset.UtcNow,Project=Store.Root}]};
             RenderTasks();
             Check("rail queue follows task render",FindLogical<TextBlock>(RailQueue).Any(t=>t.Text.Contains("rail-queue-probe")));
-            // P4 compare-group wiring: queued tasks are refused before any dialog or write.
-            var compareButton=Find<Button>(TaskList).FirstOrDefault(b=>AutomationProperties.GetName(b)=="复制为对比组 rail-queue-probe");
-            if(compareButton!=null){ErrorText.Text="";compareButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Check("queued task is refused from compare grouping",ErrorText.Text.Contains("正在队列中"));}
             status=new(true,"rail probe",[new(){Plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"rail-session-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("cmd.exe",[],"exe"),ResourcePolicy.AgentBudget,AgentId:"omp"),State="Started"}],new MemorySnapshot(16UL*ResourcePolicy.GiB,7UL*ResourcePolicy.GiB,32UL*ResourcePolicy.GiB,20UL*ResourcePolicy.GiB,12.5,DateTimeOffset.UtcNow));
             RenderMonitorStatus();
             Check("rail sessions follow monitor refresh",FindLogical<TextBlock>(RailSessions).Any(t=>t.Text.Contains("rail-session-probe")));
@@ -484,7 +480,7 @@ public partial class MainWindow
             if(focusButton!=null){ProgressText.Text="";focusButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));for(var i=0;i<50&&ProgressText.Text.Length==0;i++)await Task.Delay(100);Check("missing terminal window reports instead of failing",ProgressText.Text.Contains("未找到该批次"));}
             // Retired remote records remain read-only and unknown; no action launches or mutates a remote task.
             var releaseAttempt=Guid.NewGuid();
-            status=new(true,"legacy remote history",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp",RemoteExecution:new RemoteExecutionSpec("release.example.com",22,"root","agent","omp","/home/agent/work",[],null,null)),State="Disconnected",Detail="旧远程状态待人工核对"}]);
+            status=new(true,"legacy remote history",[new(){Plan=new LaunchItem(releaseAttempt,Guid.NewGuid(),1,"remote-release-probe",Store.Root,PhysicalDirectory.Workspace(Store.Root),false,new("omp",[],"remote"),0,AgentId:"omp"),State="Disconnected",Detail="旧远程状态待人工核对"}]);
             RenderMonitorStatus();
             Check("R42 legacy remote history exposes no remote mutation",Find<Button>(ActiveSessions).All(button=>!AutomationProperties.GetName(button).Contains("释放")&&!AutomationProperties.GetName(button).Contains("重新挂接"))&&status.Entries![0].State=="Disconnected");
             var narrowWidth=Width;Width=650;

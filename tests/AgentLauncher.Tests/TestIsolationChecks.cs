@@ -98,7 +98,7 @@ internal static class TestIsolationChecks
             // Only a test build may exercise actual dispatch modes. Its root override is verified
             // above, so even a future missing guard stays inside this test-owned directory.
             Assert(hooksConfirmed, "Refusing to probe stateful dispatch because this Windows assembly did not confirm test-root hooks");
-            foreach (var arguments in new string[][] { [], ["--sync-reliability-checks"], ["--repair-checks"], ["--integration"], ["-w", "fixture"], ["--startup-gate"], ["--misspelled-test-mode"] })
+            foreach (var arguments in new string[][] { [], ["--task-stop-checks"], ["--repair-checks"], ["--integration"], ["-w", "fixture"], ["--startup-gate"], ["--misspelled-test-mode"] })
             {
                 var requested = Path.Combine(root, "invalid-mode-root-" + Guid.NewGuid().ToString("N"));
                 var result = Probe(requested, arguments);

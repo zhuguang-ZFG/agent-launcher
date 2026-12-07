@@ -948,23 +948,16 @@ endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\{ENTR
             try{await Preparer().PrepareAsync(d,_=>{},_=>Task.FromResult(false),CancellationToken.None);Assert(false,"unsupported preparation record accepted");}catch(IOException e){Assert(e.Message.Contains("版本不支持"),e.Message);}
             Assert(File.ReadAllBytes(prepPath).SequenceEqual(unsupported),"unsupported preparation record was rewritten");
         });
-        await Test("F09/R23 retired remote preparation refuses before worktrees while legacy mapping remains readable",async()=>{
+        await Test("F09/R23 retired remote preparation refuses before worktrees",async()=>{
             var repo=Path.Combine(Store.Root,"tiny-repo");
-            var host=new RemoteHost(Guid.NewGuid(),"test","first.invalid",22,"root","agent",["omp"],null,WorkspaceSyncMode.Mutagen,MemoryLimitMib:2048);
-            var config=new Configuration{RemoteHosts=[host]};
-            var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=host.Id,RemoteDirectory="/work/two"}]};
+            var draft=new Draft{Project=repo,Slots=[new(){Enabled=true,RemoteHostId=Guid.NewGuid(),RemoteDirectory="/work/one"},new(){Enabled=true,RemoteHostId=Guid.NewGuid(),RemoteDirectory="/work/two"}]};
             var preparer=Preparer();
-            var before=JsonSerializer.Serialize(new{config,draft},Store.Json);
+            var before=JsonSerializer.Serialize(draft,Store.Json);
             var priorRecords=Directory.GetFiles(Store.FilePath("preparations"),"*.json").ToHashSet();
-            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default,configuration:config);throw new Exception("retired remote preparation was accepted");}
+            try{await preparer.PrepareAsync(draft,_=>{},_=>Task.FromResult(false),default);throw new Exception("retired remote preparation was accepted");}
             catch(IOException e){Assert(e.Message==ExecutionSupport.LocalOnlyMessage,e.Message);}
-            Assert(before==JsonSerializer.Serialize(new{config,draft},Store.Json),"retirement rewrote legacy remote metadata");
+            Assert(before==JsonSerializer.Serialize(draft,Store.Json),"retirement rewrote legacy remote metadata");
             Assert(priorRecords.SetEquals(Directory.GetFiles(Store.FilePath("preparations"),"*.json")),"retired preparation created worktree authority");
-            var localMapping=Path.Combine(repo,"legacy checkout");
-            Assert(RemoteWorkspaceMappingHelper.DeriveRemoteDirectory(localMapping)=="~/work/legacy-checkout","legacy project mapping changed");
-            Assert(RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("/work/one")&&RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("~/work/two")&&!RemoteWorkspaceMappingHelper.IsValidRemoteDirectory("relative"),"legacy directory validation changed");
-            var arguments=RemoteWorkspaceMappingHelper.BuildSyncArguments(localMapping,host,"/work/one",dryRun:true);
-            Assert(arguments.Contains("--dry-run")&&!arguments.Contains("--delete")&&arguments[^1]=="root@first.invalid:/work/one/", "read-only legacy mapping changed or gained delete authority");
         });
         var validationDraft=new Draft{Project=cwd,DirectoryMode="shared"};
         for(var i=0;i<validationDraft.Slots.Count;i++){var slot=validationDraft.Slots[i];slot.Enabled=i is 1 or 3;slot.Profiles[slot.AgentId]=new(){Executable=Environment.ProcessPath!,Arguments=["--hold","100"]};}

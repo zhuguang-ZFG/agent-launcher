@@ -17,7 +17,7 @@ public partial class MainWindow
 
     private async Task ContinueQueueAsync()
     {
-        if (queueEnabled || queueEditing || quickQueueImporting || closeRequested || readOnly || taskBook is null) return;
+        if (queueEnabled || queueEditing || closeRequested || readOnly || taskBook is null) return;
         queueEditing = true;
         try
         {

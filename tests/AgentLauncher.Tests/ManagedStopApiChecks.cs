@@ -50,24 +50,21 @@ internal static class ManagedStopApiChecks
             });
         }
 
-        foreach(var legacyAdapterOnly in new[]{false,true})
+        await Test("R42 console close refuses retired remote authority before inbox or IPC",async()=>
         {
-            await Test("R42 console close refuses retired remote authority before inbox or IPC: "+(legacyAdapterOnly?"adapter":"plan"),async()=>
-            {
-                await using var monitor=new MonitorFixture();
-                var entry=monitor.ReadEntry();
-                entry.Plan=entry.Plan with{Command=new("codex",[],"remote"),RemoteExecution=legacyAdapterOnly?null:new("retired.invalid",22,"fixture","fixture","codex","/legacy",[],null,null)};
-                entry.Digest=Store.Digest(entry.Plan);monitor.SaveEntry(entry);
-                var before=File.ReadAllBytes(Store.FilePath("control.json"));
-                var type=System.Reflection.Assembly.Load("AgentLauncher.Worker").GetType("AgentLauncher.Worker.PaneCloseStop")!;
-                using var handler=(IDisposable)Activator.CreateInstance(type,[monitor.Id])!;
-                var callback=(Delegate)type.GetField("handler",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(handler)!;
-                callback.DynamicInvoke(2U);
-                Assert(!File.Exists(Store.FilePath(Path.Combine("attempts",monitor.Id.ToString("N"),"stop-request.json"))),"retired remote console close published stop intent for an old monitor");
-                Assert(monitor.Requests.Count==0,"retired remote console close contacted the monitor");
-                Assert(before.SequenceEqual(File.ReadAllBytes(Store.FilePath("control.json"))),"retired remote console close changed retained authority");
-            });
-        }
+            await using var monitor=new MonitorFixture();
+            var entry=monitor.ReadEntry();
+            entry.Plan=entry.Plan with{Command=new("codex",[],"remote")};
+            entry.Digest=Store.Digest(entry.Plan);monitor.SaveEntry(entry);
+            var before=File.ReadAllBytes(Store.FilePath("control.json"));
+            var type=System.Reflection.Assembly.Load("AgentLauncher.Worker").GetType("AgentLauncher.Worker.PaneCloseStop")!;
+            using var handler=(IDisposable)Activator.CreateInstance(type,[monitor.Id])!;
+            var callback=(Delegate)type.GetField("handler",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!.GetValue(handler)!;
+            callback.DynamicInvoke(2U);
+            Assert(!File.Exists(Store.FilePath(Path.Combine("attempts",monitor.Id.ToString("N"),"stop-request.json"))),"retired remote console close published stop intent for an old monitor");
+            Assert(monitor.Requests.Count==0,"retired remote console close contacted the monitor");
+            Assert(before.SequenceEqual(File.ReadAllBytes(Store.FilePath("control.json"))),"retired remote console close changed retained authority");
+        });
 
         await Test("R42 replacing a local-capable peer with v1 cannot reinterpret stop-all",async()=>
         {

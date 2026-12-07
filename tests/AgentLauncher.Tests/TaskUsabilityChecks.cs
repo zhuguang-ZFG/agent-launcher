@@ -75,15 +75,15 @@ internal static class TaskUsabilityChecks
             TaskBookOps.SetDeferred(book, high.Id, false);
             Assert(TaskUsability.OrderedQueue(book)[0].Id == high.Id && high.Sequence == frozen.Sequence, "resume changed identity or ordering");
         });
-        test("UX05 batch import preserves global concurrency and old queue intent", () =>
+        test("UX05 new queue intent preserves global concurrency and unrelated queue entries", () =>
         {
             var book = new TaskBook { MaxRunning = 4 };
             var existing = Create(book, "已有任务"); var old = TaskBookOps.Enqueue(book, existing.Id, command, fingerprint);
-            var slot = new Slot { Enabled = true, AgentId = "codex" };
-            var draft = new Draft { Project = temp, DirectoryMode = "shared", Slots = [slot] };
-            var ids = TaskBookOps.EnqueueQuickLaunch(book, draft, [new(slot.Id, temp, new(temp, "workspace"), command, fingerprint)], "", resetConcurrency: false);
+            var added = Create(book, "新增任务");
+            TaskBookOps.Enqueue(book, added.Id, command, fingerprint);
+            var ids = new[] { added.Id };
             book.LastDispatchTaskIds = ids.ToList();
-            Assert(book.MaxRunning == 4 && book.Queue.Any(entry => entry.Id == old.Id) && !ids.Contains(existing.Id), "batch import modified the unrelated queue");
+            Assert(book.MaxRunning == 4 && book.Queue.Any(entry => entry.Id == old.Id) && !ids.Contains(existing.Id), "new queue intent modified the unrelated queue");
             var copy = book.Copy(); copy.Validate();
             Assert(copy.LastDispatchTaskIds!.SequenceEqual(ids), "batch scope was not retained across persistence copies");
         });

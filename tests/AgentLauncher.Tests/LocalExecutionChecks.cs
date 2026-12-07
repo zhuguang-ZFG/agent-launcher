@@ -15,7 +15,7 @@ internal static class LocalExecutionChecks
         var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource.Mode="practical";Store.Save(Store.FilePath("configuration.json"),config);
         await RejectLegacyMonitorRemoteGrantAsync(cwd);
         LaunchItem Remote(string name)=>new(Guid.NewGuid(),Guid.NewGuid(),1,name,cwd,PhysicalDirectory.Workspace(cwd),true,
-            new("codex",[],"remote"),0,AgentId:"codex",RemoteExecution:new("retired.invalid",22,"fixture","fixture","codex","/"+name,[],null,null));
+            new("codex",[],"remote"),0,AgentId:"codex");
         var oldRemote=Remote("old-remote");
         var legacy=new ControlEntry{Plan=oldRemote,Digest=Store.Digest(oldRemote),State="Disconnected",Epoch="old",Detail="retained unknown remote history"};
         Store.Save(Store.FilePath("control.json"),new Ledger{BootId=Store.BootId(),Entries=[legacy]});
@@ -94,7 +94,7 @@ internal static class LocalExecutionChecks
         foreach(var mode in new[]{"run","embedded-pane"})
         {
             var plan=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"old-monitor-remote",cwd,PhysicalDirectory.Workspace(cwd),true,
-                new("codex",[],"remote"),0,AgentId:"codex",RemoteExecution:new("retired.invalid",22,"fixture","fixture","codex","/legacy",[],null,null));
+                new("codex",[],"remote"),0,AgentId:"codex");
             var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Disconnected",Epoch="old",Detail="remote execution is unknown"};
             var ledgerPath=Store.FilePath("control.json");Store.Save(ledgerPath,new Ledger{BootId=Store.BootId(),Entries=[entry]});
             Store.Save(Store.ReceiptPath(plan.Id),new Receipt("Disconnected",17,19,255,"retained old remote evidence",DateTimeOffset.UtcNow));
