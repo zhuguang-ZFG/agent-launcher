@@ -102,8 +102,8 @@ internal sealed class HostedProcess : IDisposable
         if (terminal is not null && stdio is not null) throw new ArgumentException("A process cannot have both ConPTY and inherited stdio.");
         RequireAbsolute(command.Executable, nameof(command));
         RequireAbsolute(cwd, nameof(cwd));
-        if (command.Adapter != "exe" || command.EncryptedEnvironment is not null || command.CodexBinding is not null)
-            throw new ArgumentException("Only direct executable commands without legacy configuration bindings are supported.", nameof(command));
+        if (command.Adapter != "exe")
+            throw new ArgumentException("Only direct executable commands are supported.", nameof(command));
         if (command.Arguments is null || command.Arguments.Any(argument => argument is null || argument.Contains('\0')))
             throw new ArgumentException("Arguments must be an array of strings without NUL.", nameof(command));
         if (executableSha256 is null || executableSha256.Length != 64 || !executableSha256.All(char.IsAsciiHexDigit))

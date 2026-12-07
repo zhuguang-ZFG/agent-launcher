@@ -472,6 +472,7 @@ public partial class MainWindow
         }
         if (data?.GetData(DataFormats.Bitmap) is BitmapSource bitmap)
         {
+            var directory = screenshotDirectory ?? Path.Combine(Store.Root, "screenshots");
             var frame = BitmapFrame.Create(bitmap);
             frame.Freeze();
             var saved = await Task.Run(() =>
@@ -480,12 +481,21 @@ public partial class MainWindow
                 encoder.Frames.Add(frame);
                 using var bytes = new MemoryStream();
                 encoder.Save(bytes);
-                return TerminalPasteStore.SavePngBytes(bytes.GetBuffer().AsSpan(0, (int)bytes.Length), screenshotDirectory);
+                return SaveScreenshot(bytes.GetBuffer().AsSpan(0, (int)bytes.Length), directory);
             });
             await PastePathsAsync(view, [saved], "已保存截图并填入路径：" + saved);
             return;
         }
         view.Status.Text = "剪贴板中没有可粘贴的文本、文件或截图。";
+    }
+
+    private static string SaveScreenshot(ReadOnlySpan<byte> png, string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        stream.Write(png);
+        return path;
     }
 
     private static async Task PastePathsAsync(PaneView view, string[] paths, string success)

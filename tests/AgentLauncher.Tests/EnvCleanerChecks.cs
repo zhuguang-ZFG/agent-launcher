@@ -109,7 +109,7 @@ internal static class EnvCleanerChecks
             }
         });
 
-        test("D03 strictly preserves .git, .claude, .codex, api-hub.json, WebView2 Cookies and Local Storage", () =>
+        test("D03 strictly preserves .git, .claude, .codex, WebView2 Cookies and Local Storage", () =>
         {
             var root = CreateTempFixtureRoot("protected");
             try
@@ -121,7 +121,6 @@ internal static class EnvCleanerChecks
                 var gitDir = Path.Combine(workspaceRoot, ".git");
                 var claudeDir = Path.Combine(workspaceRoot, ".claude");
                 var codexDir = Path.Combine(workspaceRoot, ".codex");
-                var apiHubFile = Path.Combine(workspaceRoot, "api-hub.json");
                 var sourceFile = Path.Combine(workspaceRoot, "Program.cs");
                 var nestedGitInBin = Path.Combine(workspaceRoot, "bin", ".git");
 
@@ -132,7 +131,6 @@ internal static class EnvCleanerChecks
                 WriteSizedFile(Path.Combine(gitDir, "HEAD"), 32, staleTime);
                 WriteSizedFile(Path.Combine(claudeDir, "settings.json"), 32, staleTime);
                 WriteSizedFile(Path.Combine(codexDir, "config.toml"), 32, staleTime);
-                WriteSizedFile(apiHubFile, 64, staleTime);
                 WriteSizedFile(sourceFile, 64, staleTime);
                 WriteSizedFile(Path.Combine(nestedGitInBin, "HEAD"), 32, staleTime);
                 Directory.SetLastWriteTimeUtc(Path.Combine(workspaceRoot, "bin"), staleTime);
@@ -173,17 +171,15 @@ internal static class EnvCleanerChecks
                     new("forged-git", CleanerLevel.BuildCache, "forged", gitDir, 32, 1, now),
                     new("forged-claude", CleanerLevel.BuildCache, "forged", claudeDir, 32, 1, now),
                     new("forged-codex", CleanerLevel.BuildCache, "forged", codexDir, 32, 1, now),
-                    new("forged-apihub", CleanerLevel.TempSafe, "forged", apiHubFile, 64, 1, now),
                     new("forged-cookies", CleanerLevel.BrowserCache, "forged", cookiesDir, 128, 1, now),
                     new("forged-ls", CleanerLevel.BrowserCache, "forged", localStorageDir, 128, 1, now)
                 };
 
                 var exec = EnvCleanerService.Execute(forged, dryRun: false);
-                Assert(exec.SkippedProtected >= 6, $"expected >= 6 protected skips, got {exec.SkippedProtected}");
+                Assert(exec.SkippedProtected >= 5, $"expected >= 5 protected skips, got {exec.SkippedProtected}");
                 Assert(File.Exists(Path.Combine(gitDir, "HEAD")), ".git must survive");
                 Assert(File.Exists(Path.Combine(claudeDir, "settings.json")), ".claude must survive");
                 Assert(File.Exists(Path.Combine(codexDir, "config.toml")), ".codex must survive");
-                Assert(File.Exists(apiHubFile), "api-hub.json must survive");
                 Assert(File.Exists(sourceFile), "Program.cs must survive");
                 Assert(File.Exists(Path.Combine(cookiesDir, "Cookies")), "Cookies must survive");
                 Assert(File.Exists(Path.Combine(localStorageDir, "leveldb.log")), "Local Storage must survive");

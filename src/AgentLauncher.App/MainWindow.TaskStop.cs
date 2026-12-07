@@ -38,7 +38,6 @@ public partial class MainWindow
             await StopManagedTasksAsync();
             unverifiedExitError=null;
             await GuardAsync(()=>Task.WhenAll(projectStopTasks.Values.ToArray()));
-            await DisposeApiHubAsync();
             closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
         }
         catch(Exception error)when(error is not OutOfMemoryException)
@@ -54,7 +53,6 @@ public partial class MainWindow
 #endif
             if(exitAnyway==MessageBoxResult.Yes)
             {
-                await DisposeApiHubAsync();
                 closing=true;await Dispatcher.InvokeAsync(Close,DispatcherPriority.Background);
                 return;
             }

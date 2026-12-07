@@ -7,36 +7,6 @@ internal static class SystemOpsChecks
 {
     public static void Run(Action<string, Action> test)
     {
-        test("H2.5 proxy kernel discovery finds mihomo and sing-box in temp dirs and skips non-matching files", () =>
-        {
-            var root = CreateTempTestRoot();
-            try
-            {
-                var dirA = Path.Combine(root, "dirA");
-                var dirB = Path.Combine(root, "dirB");
-                Directory.CreateDirectory(dirA);
-                Directory.CreateDirectory(dirB);
-
-                var mihomoPath = Path.Combine(dirA, "mihomo.exe");
-                var singBoxPath = Path.Combine(dirB, "sing-box.exe");
-                var otherPath = Path.Combine(dirA, "other.exe");
-                File.WriteAllBytes(mihomoPath, []);
-                File.WriteAllBytes(singBoxPath, []);
-                File.WriteAllBytes(otherPath, []);
-
-                var missingDir = Path.Combine(root, "missing");
-                var kernels = SystemOpsService.DiscoverProxyKernels([dirA, dirA, dirB, missingDir]);
-
-                Require(kernels.Count == 2, $"expected 2 kernels, got {kernels.Count}");
-                Require(kernels.Any(k => k.Name == "mihomo" && k.Kind == "mihomo" && string.Equals(k.ExecutablePath, mihomoPath, StringComparison.OrdinalIgnoreCase)), "mihomo kernel discovered");
-                Require(kernels.Any(k => k.Name == "sing-box" && k.Kind == "sing-box" && string.Equals(k.ExecutablePath, singBoxPath, StringComparison.OrdinalIgnoreCase)), "sing-box kernel discovered");
-            }
-            finally
-            {
-                TryDeleteDirectory(root);
-            }
-        });
-
         test("H2.6 hosts group preview/apply preserves user lines, updates group, and creates .bak backup", () =>
         {
             var root = CreateTempTestRoot();
@@ -138,43 +108,6 @@ internal static class SystemOpsChecks
             {
                 TryDeleteDirectory(root);
             }
-        });
-
-        test("H2.6 unified schedule summary counts pending check-ins and formats Chinese summary", () =>
-        {
-            var settings = new HubAutoCheckInSettings
-            {
-                Enabled = true,
-                IntervalMinutes = 180,
-                CheckInOnStartup = true
-            };
-
-            var now = DateTimeOffset.UtcNow;
-            var accounts = new[]
-            {
-                new HubAccount { Name = "done-today", Enabled = true, LastStatus = "签到成功", LastCheckedAt = now },
-                new HubAccount { Name = "pending-1", Enabled = true, LastStatus = "未检查", LastCheckedAt = null },
-                new HubAccount { Name = "pending-yesterday", Enabled = true, LastStatus = "签到成功", LastCheckedAt = now.AddDays(-1) },
-                new HubAccount { Name = "disabled", Enabled = false, LastStatus = "未检查", LastCheckedAt = null }
-            };
-
-            var summary = SystemOpsService.SummarizeSchedule(settings, accounts, dueFlashcards: 7, cleanerCandidates: 4);
-            Require(summary.AutoCheckInEnabled, "auto check-in enabled");
-            Require(summary.PendingCheckInCount == 2, $"expected 2 pending check-ins, got {summary.PendingCheckInCount}");
-            Require(summary.DueFlashcardCount == 7, "due flashcard count");
-            Require(summary.CleanerCandidateCount == 4, "cleaner candidate count");
-            Require(summary.SummaryText.Contains("自动签到已开启", StringComparison.Ordinal), "summary mentions enabled check-in");
-            Require(summary.SummaryText.Contains("待签到账号 2 个", StringComparison.Ordinal), "summary mentions pending count");
-            Require(summary.SummaryText.Contains("待复习闪卡 7 张", StringComparison.Ordinal), "summary mentions flashcards");
-            Require(summary.SummaryText.Contains("可清理项 4 项", StringComparison.Ordinal), "summary mentions cleaner");
-
-            var disabledSummary = SystemOpsService.SummarizeSchedule(
-                new HubAutoCheckInSettings { Enabled = false },
-                accounts,
-                dueFlashcards: 0,
-                cleanerCandidates: 0);
-            Require(!disabledSummary.AutoCheckInEnabled, "auto check-in disabled");
-            Require(disabledSummary.SummaryText.Contains("自动签到未开启", StringComparison.Ordinal), "summary mentions disabled check-in");
         });
     }
 

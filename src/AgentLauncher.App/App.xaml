@@ -4,27 +4,6 @@
  xmlns:local="clr-namespace:AgentLauncher.App">
  <Application.Resources>
   <BooleanToVisibilityConverter x:Key="BooleanVisibility"/>
-  <Style x:Key="ApiHubListItem" TargetType="ListViewItem">
-   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-   <Setter Property="Padding" Value="10,8"/><Setter Property="Margin" Value="0"/><Setter Property="MinHeight" Value="36"/><Setter Property="FocusVisualStyle" Value="{DynamicResource FocusRing}"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListViewItem">
-    <Border x:Name="Row" Background="Transparent" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="0,0,0,1" CornerRadius="0" Padding="{TemplateBinding Padding}">
-     <Grid>
-      <Border x:Name="ActiveBar" Width="3" CornerRadius="1.5" Background="Transparent" HorizontalAlignment="Left" Margin="-6,2,0,2"/>
-      <GridViewRowPresenter Content="{TemplateBinding Content}" Columns="{Binding View.Columns,RelativeSource={RelativeSource AncestorType=ListView}}"/>
-     </Grid>
-    </Border>
-    <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource HeaderSurface}"/></Trigger>
-     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Selected}"/><Setter TargetName="ActiveBar" Property="Background" Value="{DynamicResource Accent}"/></Trigger>
-    </ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
-  </Style>
-  <Style x:Key="ApiHubColumnHeader" TargetType="GridViewColumnHeader">
-   <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Background" Value="{DynamicResource HeaderSurface}"/><Setter Property="Padding" Value="10,8"/>
-   <Setter Property="FontSize" Value="12"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="FontWeight" Value="SemiBold"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="GridViewColumnHeader"><Border Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/></Border></ControlTemplate></Setter.Value></Setter>
-  </Style>
   <SolidColorBrush x:Key="Page" Color="#F6F8FA"/>
   <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="HeaderSurface" Color="#F6F8FA"/>
@@ -113,18 +92,6 @@
    <Setter Property="Background" Value="{DynamicResource HeaderSurface}"/>
    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
    <Setter Property="BorderThickness" Value="0,0,0,1"/>
-   <Setter Property="Padding" Value="12,8"/>
-  </Style>
-  <Style x:Key="ApiHubCard" TargetType="Border">
-   <Setter Property="Background" Value="{DynamicResource Surface}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
-   <Setter Property="BorderThickness" Value="1"/>
-   <Setter Property="CornerRadius" Value="6"/>
-   <Setter Property="Padding" Value="12"/>
-  </Style>
-  <Style x:Key="ApiHubSectionCard" TargetType="Border" BasedOn="{StaticResource ApiHubCard}">
-   <Setter Property="Background" Value="{DynamicResource HeaderSurface}"/>
-   <Setter Property="BorderBrush" Value="{DynamicResource SubtleLine}"/>
    <Setter Property="Padding" Value="12,8"/>
   </Style>
   <Style x:Key="MetricTile" TargetType="Border">
@@ -256,27 +223,6 @@
      <Setter Property="Foreground" Value="{DynamicResource PrimaryPressed}"/>
     </Trigger>
    </Style.Triggers>
-  </Style>
-  <Style x:Key="ApiHubNavTab" TargetType="TabItem">
-   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
-   <Setter Property="Background" Value="Transparent"/>
-   <Setter Property="Padding" Value="14,10"/>
-   <Setter Property="FontSize" Value="13.5"/>
-   <Setter Property="FontWeight" Value="Medium"/>
-   <Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}"/>
-   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
-    <Grid Margin="0,0,6,0">
-     <Border x:Name="TabChrome" Background="{TemplateBinding Background}" CornerRadius="6" Margin="0,2,0,4">
-      <ContentPresenter ContentSource="Header" Margin="{TemplateBinding Padding}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-     </Border>
-     <Border x:Name="Indicator" Height="2" CornerRadius="1" Background="Transparent" VerticalAlignment="Bottom" Margin="4,0,4,0"/>
-    </Grid>
-    <ControlTemplate.Triggers>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabChrome" Property="Background" Value="{DynamicResource Raised}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Trigger>
-     <Trigger Property="IsSelected" Value="True"><Setter TargetName="Indicator" Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
-    </ControlTemplate.Triggers>
-   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="SidebarNavTab" TargetType="TabItem">
    <Setter Property="Foreground" Value="{DynamicResource Muted}"/>

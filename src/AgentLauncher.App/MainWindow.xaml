@@ -55,8 +55,6 @@
          <MenuItem Header="目录方式" Click="DirectoryModeClick"/>
         </MenuItem>
         <MenuItem Header="高级功能">
-         <MenuItem Header="账号与网关" Click="ApiHubClick"/>
-         <MenuItem Header="工程工具箱" Click="WorkbenchCenterClick"/>
          <MenuItem Header="管理组合" Click="ManageTemplatesClick"/>
          <MenuItem Header="加入并执行" Click="QueueQuickClick"/>
          <MenuItem Header="恢复与诊断" Click="TaskRecoveryClick"/>
@@ -91,8 +89,6 @@
       <TextBlock x:Name="StartPageNavigationLabel" Text="工作空间" FontSize="11" Foreground="{DynamicResource Muted}" Margin="10,0,0,10"/>
       <WrapPanel x:Name="StartPageNavigationItems" Orientation="Vertical">
        <ToggleButton x:Name="ProjectHomeButton" Content="项目启动" IsChecked="True" Style="{StaticResource WorkspaceNavButton}" HorizontalContentAlignment="Left" MinWidth="162" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="ProjectHomeClick" KeyboardNavigation.TabIndex="97" AutomationProperties.Name="项目启动" ToolTip="选择项目与 Agent，查看本机运行状态"/>
-       <Button x:Name="ApiHubButton" Content="账号与网关" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinWidth="150" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="ApiHubClick" KeyboardNavigation.TabIndex="98" AutomationProperties.AutomationId="ApiHub" AutomationProperties.Name="账号与网关" ToolTip="管理账号、本地网关、客户端配置与 MCP 工具"/>
-       <Button x:Name="WorkbenchCenterButton" Content="工程工具箱" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinWidth="150" MinHeight="34" Padding="12,6" Margin="0,0,0,4" Click="WorkbenchCenterClick" KeyboardNavigation.TabIndex="99" AutomationProperties.AutomationId="WorkbenchCenter" AutomationProperties.Name="工程工具箱" ToolTip="开发协作、网络与系统、硬件和学习工具"/>
       </WrapPanel>
       <Border x:Name="StartPageNavigationFootnote" BorderBrush="{DynamicResource SubtleLine}" BorderThickness="0,1,0,0" Margin="8,16,8,0" Padding="0,12,0,0"><TextBlock Text="本机项目与 Agent" FontSize="11" Foreground="{DynamicResource Muted}" TextWrapping="Wrap"/></Border>
      </StackPanel>
@@ -194,7 +190,6 @@
     <Border x:Name="WorkbenchNavigation" Background="{DynamicResource RailSurface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="8,12" Panel.ZIndex="1">
      <DockPanel>
       <DockPanel DockPanel.Dock="Top" Margin="8,0,4,10"><Button x:Name="WorkbenchNavigationClose" DockPanel.Dock="Right" Content="收起" Click="WorkbenchNavigationToggleClick" Style="{StaticResource QuietButton}" FontSize="11" Padding="5,2" MinHeight="24" AutomationProperties.Name="收起会话导航"/><TextBlock x:Name="WorkbenchNavigationCount" Text="会话" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/></DockPanel>
-      <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,8,0,0"><StackPanel><Button Content="账号与网关" Click="ApiHubClick" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinHeight="32" AutomationProperties.Name="工作台账号与网关"/><Button Content="工程工具箱" Click="WorkbenchCenterClick" Style="{StaticResource QuietButton}" HorizontalContentAlignment="Left" MinHeight="32" AutomationProperties.Name="工作台工程工具箱"/></StackPanel></Border>
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="WorkbenchNavigationList"/></ScrollViewer>
      </DockPanel>
     </Border>

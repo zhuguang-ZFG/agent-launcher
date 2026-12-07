@@ -14,7 +14,6 @@ public partial class MainWindow
         var prior = taskStore.Load(); var priorDraft = config.Draft.Copy();
         try
         {
-            await RunApiTaskBindingChecksAsync(check);
             Store.Save(taskStore.FilePath, new TaskBook()); await LoadTasksAsync();
             var fixture = Path.Combine(AppContext.BaseDirectory, "AgentLauncher.App.exe");
             config.Draft.Project = Store.Root;

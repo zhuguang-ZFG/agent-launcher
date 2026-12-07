@@ -119,12 +119,6 @@ public partial class MainWindow : Window
             catch(Exception e)when(e is not OutOfMemoryException){Store.Save(System.IO.Path.Combine(discoveryFolder,"discovery-exception.json"),new{Error=e.ToString()});Application.Current.Shutdown(1);}
             return;
         }
-        if(arguments is ["--api-hub-check",var hubFolder])
-        {
-            try{await initialDiscovery;await RunApiHubChecksAsync(hubFolder);Application.Current.Shutdown(0);}
-            catch(Exception e)when(e is not OutOfMemoryException){Store.Save(System.IO.Path.Combine(hubFolder,"api-hub-exception.json"),new{Error=e.ToString()});Application.Current.Shutdown(1);}
-            return;
-        }
         if(arguments is ["--design-check",var designFolder])
         {
             try{await RunDesignChecksOnlyAsync(designFolder);}
@@ -198,13 +192,12 @@ public partial class MainWindow : Window
             closing=true;Close();
         }
 #endif
-        if (!ShouldSkipStartupBackgroundServices()) await TryAutoStartApiHubAsync();
     }
     private bool ShouldSkipStartupBackgroundServices()
     {
 #if INTEGRATION_TESTS
         if (closing || closeRequested || backgroundFixtureForChecks) return true;
-        if (arguments.Length > 0 && arguments[0] is "--installed-agents-check" or "--api-hub-check" or "--design-check"
+        if (arguments.Length > 0 && arguments[0] is "--installed-agents-check" or "--design-check"
             or "--background-check" or "--idle-check" or "--usability-check" or "--embedded-check"
             or "--embedded-stage" or "--ui-check" or "--screenshot" or "--screenshot-demo")
             return true;
@@ -1115,17 +1108,16 @@ public partial class MainWindow : Window
             var fields=new List<(string Key,string Label,string Value,bool Multiline)>();
             fields.Add(("name","分工名称（留空使用 Agent 名称）",slot.CustomName??"",false));
             fields.AddRange([("exe","程序路径（留空自动查找）",profile.Executable,false),("args","启动参数","",false),("cwd","覆盖工作目录（留空继承项目）",slot.Directory,false),("note","分工备注（不会自动发给 Agent）",slot.Note,true)]);
-            if(profile.EncryptedEnvironment is not null)fields.Add(("clearApiBinding","解除 API 绑定："+(profile.ApiBindingName??"已绑定配置"),"false",false));
             
             var actions=new Dictionary<string,Action<Window>>();
             actions["重新检查版本"]=window=>probeTask=ProbeAsync((FormWindow)window);
             actions["套用预设…"]=window=>{var form=(FormWindow)window;if(form.ReadValue("exe").Trim()!=probedPath||!form.ReadArguments("args").SequenceEqual(probedArguments)){form.SetNote("程序路径或参数已改变，请先重新检查版本。");return;}if(presets.Count>0)ApplyPreset(window,presets);};
             var choices=new Dictionary<string,(string Id,string Label)[]>();
-            var dialog=new FormWindow(this,$"{Agents.Get(slot.AgentId).Name} · 参数与目录",fields.ToArray(),"可以直接编辑和保存。正在后台检查版本，取消不修改配置。",suggestions:new(){["exe"]=[..discovered]},argumentLists:new(){["args"]=profile.Arguments},actions:actions,choices:choices,bools:["clearApiBinding"]);
+            var dialog=new FormWindow(this,$"{Agents.Get(slot.AgentId).Name} · 参数与目录",fields.ToArray(),"可以直接编辑和保存。正在后台检查版本，取消不修改配置。",suggestions:new(){["exe"]=[..discovered]},argumentLists:new(){["args"]=profile.Arguments},actions:actions,choices:choices);
             dialog.SetActionEnabled("套用预设…",false);
             dialog.Loaded+=(_,_)=>probeTask=ProbeAsync(dialog);
             dialog.Closed+=(_,_)=>probeCancellation.Cancel();
-            dialog.ApplyAsync=async form=>{if(revision!=config.Draft.Revision)throw new IOException("配置已改变，请核对新配置后重试；当前输入保留。");var original=config.Draft.Copy();var manuallyEdited=config.ManuallyEdited;var originalPresetEdits=presetEditedSlots.ToHashSet();if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==id);var updated=profile.Copy();updated.Executable=form.Values["exe"].Trim();updated.Arguments=form.ArgumentValues["args"];if(form.Values.GetValueOrDefault("clearApiBinding")=="true"){if(updated.CodexBinding is not null)updated.Arguments=LaunchEnvironment.WithoutProfile(updated.Arguments);updated.EncryptedEnvironment=null;updated.ApiBindingName=null;updated.CodexBinding=null;}else if(updated.CodexBinding is {} binding){updated.Arguments=[..LaunchEnvironment.WithoutProfile(updated.Arguments),"--profile",binding.ProfileName];}target.Profiles[target.AgentId]=updated;target.CustomName=string.IsNullOrWhiteSpace(form.Values["name"])?null:form.Values["name"].Trim();target.Directory=form.Values["cwd"].Trim();if(form.Values.GetValueOrDefault("inheritDirectory")=="true")target.RequiresDirectory=false;target.Note=form.Values["note"];
+            dialog.ApplyAsync=async form=>{if(revision!=config.Draft.Revision)throw new IOException("配置已改变，请核对新配置后重试；当前输入保留。");var original=config.Draft.Copy();var manuallyEdited=config.ManuallyEdited;var originalPresetEdits=presetEditedSlots.ToHashSet();if(!Edit(d=>{var target=d.Slots.Single(s=>s.Id==id);var updated=profile.Copy();updated.Executable=form.Values["exe"].Trim();updated.Arguments=form.ArgumentValues["args"];target.Profiles[target.AgentId]=updated;target.CustomName=string.IsNullOrWhiteSpace(form.Values["name"])?null:form.Values["name"].Trim();target.Directory=form.Values["cwd"].Trim();if(form.Values.GetValueOrDefault("inheritDirectory")=="true")target.RequiresDirectory=false;target.Note=form.Values["note"];
             }))throw new IOException(ErrorText.Text.Length>0?ErrorText.Text:"配置当前不可保存。");revision=config.Draft.Revision;await SaveFormConfigurationAsync(()=>{RestoreDraftAfterFailedForm(original,manuallyEdited,originalPresetEdits);revision=config.Draft.Revision;});return true;};
             dialog.ShowDialog();
             await probeTask;
@@ -1343,7 +1335,7 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
-    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("terminal","终端窗口",config.EmbeddedTerminal?"embedded":"external",false),("terminalPath","Windows Terminal 路径（留空自动查找）",config.TerminalPath,false),("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("terminalTheme","终端配色",TerminalThemes.Get(config.TerminalTheme).Id,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["terminal"]=[("embedded","内置工作台（推荐）"),("external","Windows Terminal")],["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["terminalTheme"]=[("slate","墨蓝灰（默认）"),("light","柔和浅色"),("classic","经典黑")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["账号与网关"]=window=>_=GuardAsync(()=>OpenApiHubAsync(window)),["自定义 Agent"]=ManageCustomAgents,["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates});
+    private FormWindow CreateSettingsDialog()=>new(this,"设置",[("terminal","终端窗口",config.EmbeddedTerminal?"embedded":"external",false),("terminalPath","Windows Terminal 路径（留空自动查找）",config.TerminalPath,false),("worktree","独立目录存放位置（留空使用默认位置）",config.WorktreeDirectory,false),("theme","主题",config.Theme,false),("terminalTheme","终端配色",TerminalThemes.Get(config.TerminalTheme).Id,false),("scale","文字与控件大小",config.TextScalePercent.ToString(),false),("minimize","启动全部确认后最小化窗口",config.MinimizeAfterLaunch.ToString().ToLowerInvariant(),false),("notify","会话状态变化时显示桌面通知",(config.NotifyOnSessionEvents??true).ToString().ToLowerInvariant(),false)],$"配置位置：{configPath}\n更改独立目录位置只影响新准备，不移动或删除已有目录。当前为技术预览版，性能门禁尚未全部验证。",new(){["terminal"]=[("embedded","内置工作台（推荐）"),("external","Windows Terminal")],["theme"]=[("system","跟随系统"),("light","浅色"),("dark","深色")],["terminalTheme"]=[("slate","墨蓝灰（默认）"),("light","柔和浅色"),("classic","经典黑")],["scale"]=[("100","100% · 标准"),("125","125% · 较大"),("150","150% · 最大")]},["minimize","notify"],actions:new(){["自定义 Agent"]=ManageCustomAgents,["诊断与导出"]=ShowDiagnostics,["管理最近项目"]=ManageRecentProjects,["管理组合"]=ManageTemplates});
     private async void SettingsClick(object sender,RoutedEventArgs e)=>await GuardAsync(()=>
     {
         if(applyingSettings)return Task.CompletedTask;applyingSettings=true;
@@ -1548,5 +1540,4 @@ public partial class MainWindow : Window
         if(closeRequested)return;
         _=StopAndExitAsync();
     }
-    private void WorkbenchCenterClick(object sender,RoutedEventArgs e)=>new WorkbenchCenterWindow(this).ShowDialog();
 }

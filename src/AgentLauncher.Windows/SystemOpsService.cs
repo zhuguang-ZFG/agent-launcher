@@ -14,90 +14,6 @@ public static class SystemOpsService
     public static string SystemHostsFilePath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
 
-    private static readonly (string FileName, string Name, string Kind)[] KnownProxyKernels =
-    [
-        ("mihomo.exe", "mihomo", "mihomo"),
-        ("sing-box.exe", "sing-box", "sing-box")
-    ];
-
-    public static IReadOnlyList<ProxyKernelInfo> DiscoverProxyKernels(IEnumerable<string>? searchDirs = null)
-    {
-        var dirs = new List<string>();
-        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        void TryAddDir(string? rawDir)
-        {
-            if (string.IsNullOrWhiteSpace(rawDir))
-                return;
-
-            var trimmed = rawDir.Trim().Trim('"');
-            if (trimmed.Length == 0)
-                return;
-
-            string fullDir;
-            try
-            {
-                if (!Path.IsPathFullyQualified(trimmed))
-                    return;
-                fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trimmed));
-            }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
-            {
-                return;
-            }
-
-            if (!seenDirs.Add(fullDir))
-                return;
-
-            if (IsDirectorySafeToScan(fullDir))
-                dirs.Add(fullDir);
-        }
-
-        if (searchDirs is not null)
-        {
-            foreach (var dir in searchDirs)
-                TryAddDir(dir);
-        }
-        else
-        {
-            var pathEnv = Environment.GetEnvironmentVariable("PATH");
-            if (!string.IsNullOrWhiteSpace(pathEnv))
-            {
-                foreach (var segment in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                    TryAddDir(segment);
-            }
-        }
-
-        var results = new List<ProxyKernelInfo>();
-        var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var dir in dirs)
-        {
-            foreach (var (fileName, name, kind) in KnownProxyKernels)
-            {
-                var candidate = Path.Combine(dir, fileName);
-                try
-                {
-                    var info = new FileInfo(candidate);
-                    if (!info.Exists)
-                        continue;
-                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
-                        continue;
-
-                    var fullCandidate = Path.GetFullPath(candidate);
-                    if (seenFiles.Add(fullCandidate))
-                        results.Add(new ProxyKernelInfo(name, fullCandidate, kind));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Skip inaccessible entries during read-only discovery.
-                }
-            }
-        }
-
-        return results;
-    }
-
     public static string PreviewHostsGroup(
         string hostsPath,
         string groupName,
@@ -169,48 +85,6 @@ public static class SystemOpsService
 
             return true;
         });
-    }
-
-    public static UnifiedScheduleSummary SummarizeSchedule(
-        HubAutoCheckInSettings autoCheckIn,
-        IEnumerable<HubAccount> accounts,
-        int dueFlashcards,
-        int cleanerCandidates)
-    {
-        ArgumentNullException.ThrowIfNull(autoCheckIn);
-        ArgumentNullException.ThrowIfNull(accounts);
-
-        var today = DateTimeOffset.UtcNow.ToLocalTime().Date;
-        var pendingCheckInCount = 0;
-
-        foreach (var account in accounts)
-        {
-            if (account is null || !account.Enabled)
-                continue;
-
-            var checkedToday = account.LastCheckedAt is { } lastChecked
-                && lastChecked.ToLocalTime().Date == today
-                && IsSucceededStatus(account.LastStatus ?? string.Empty);
-
-            if (!checkedToday)
-                pendingCheckInCount++;
-        }
-
-        var normalizedDueFlashcards = Math.Max(0, dueFlashcards);
-        var normalizedCleanerCandidates = Math.Max(0, cleanerCandidates);
-
-        var checkInPart = autoCheckIn.Enabled
-            ? $"自动签到已开启（每 {autoCheckIn.IntervalMinutes} 分钟），待签到账号 {pendingCheckInCount} 个"
-            : $"自动签到未开启，待签到账号 {pendingCheckInCount} 个";
-
-        var summaryText = $"{checkInPart}；待复习闪卡 {normalizedDueFlashcards} 张；可清理项 {normalizedCleanerCandidates} 项。";
-
-        return new UnifiedScheduleSummary(
-            autoCheckIn.Enabled,
-            pendingCheckInCount,
-            normalizedDueFlashcards,
-            normalizedCleanerCandidates,
-            summaryText);
     }
 
     private static bool IsDirectorySafeToScan(string fullDir)
@@ -416,12 +290,6 @@ public static class SystemOpsService
         using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
         return reader.ReadToEnd();
     }
-
-    private static bool IsSucceededStatus(string status) =>
-        status.Contains("签到成功", StringComparison.Ordinal) ||
-        status.Contains("今日已签到", StringComparison.Ordinal) ||
-        status.Contains("Succeeded", StringComparison.OrdinalIgnoreCase) ||
-        status.Contains("AlreadyChecked", StringComparison.OrdinalIgnoreCase);
 
     private static T WithFileLock<T>(string path, Func<T> operation)
     {

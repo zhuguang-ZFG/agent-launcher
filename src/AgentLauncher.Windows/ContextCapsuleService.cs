@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using AgentLauncher.Core;
 
@@ -34,7 +35,7 @@ public static class ContextCapsuleService
 
         if (request.IncludeGitSummary && !string.IsNullOrWhiteSpace(request.ProjectDirectory))
         {
-            var summary = GitWorkspaceService.GetRepoSummary(request.ProjectDirectory);
+            var summary = ReadGitSummary(request.ProjectDirectory);
             if (summary.IsGitRepo)
             {
                 includedSections.Add("GitSummary");
@@ -141,6 +142,67 @@ public static class ContextCapsuleService
         sb.AppendLine("3. 给出明确的审查结论（通过 / 需修改）以及按严重程度排列的问题清单。");
 
         return sb.ToString().TrimEnd();
+    }
+
+    private sealed record GitSummaryInfo(bool IsGitRepo, string CurrentBranch, int ChangedFileCount, string? DiffStatSummary, IReadOnlyList<GitWorktreeInfo> Worktrees);
+    private sealed record GitWorktreeInfo(string WorktreePath, string BranchName, bool IsMain);
+
+    private static GitSummaryInfo ReadGitSummary(string directory)
+    {
+        try
+        {
+            var dir = Path.GetFullPath(directory);
+            if (!Directory.Exists(dir) || RunGit(dir, "rev-parse --is-inside-work-tree") is null)
+                return new(false, "", 0, null, []);
+
+            var branch = RunGit(dir, "rev-parse --abbrev-ref HEAD")?.Trim() ?? "";
+            var changed = RunGit(dir, "status --porcelain")?.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length ?? 0;
+            var diffStat = RunGit(dir, "diff --stat")?.Trim();
+            var worktrees = new List<GitWorktreeInfo>();
+            var porcelain = RunGit(dir, "worktree list --porcelain");
+            if (!string.IsNullOrEmpty(porcelain))
+            {
+                string? worktreePath = null, branchName = null;
+                foreach (var line in porcelain.Split('\n').Select(l => l.TrimEnd('\r')))
+                {
+                    if (line.StartsWith("worktree ", StringComparison.Ordinal)) { Flush(); worktreePath = line["worktree ".Length..]; }
+                    else if (line.StartsWith("branch refs/heads/", StringComparison.Ordinal)) branchName = line["branch refs/heads/".Length..];
+                    else if (line.Length == 0) Flush();
+                }
+                Flush();
+                void Flush()
+                {
+                    if (worktreePath is null) return;
+                    worktrees.Add(new(worktreePath, branchName ?? "(detached)", worktrees.Count == 0));
+                    worktreePath = null; branchName = null;
+                }
+            }
+            return new(true, branch, changed, string.IsNullOrEmpty(diffStat) ? null : diffStat, worktrees);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            return new(false, "", 0, null, []);
+        }
+    }
+
+    private static string? RunGit(string workingDirectory, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo("git", arguments)
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        });
+        if (process is null) return null;
+        var stdout = process.StandardOutput.ReadToEnd();
+        if (!process.WaitForExit(5000))
+        {
+            try { process.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            return null;
+        }
+        return process.ExitCode == 0 ? stdout : null;
     }
 
     private static string? ResolveHardwarePinoutMarkdown(ContextCapsuleRequest request)

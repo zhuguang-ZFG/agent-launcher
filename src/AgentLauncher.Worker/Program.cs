@@ -15,8 +15,6 @@ internal static class Program
             // Early refusal diagnostics precede pane setup and must retain Chinese on non-Chinese Windows hosts.
             Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             if(args is ["mcp"])return WorkbenchAgentBridge.RunMcpStdioServer();
-            if(args is ["clash-proxy-watchdog",var leaseToken]){ClashProxyLease.WatchOwnerAsync(leaseToken).GetAwaiter().GetResult();return 0;}
-            if(args is ["clash-profile-watchdog",var profileToken]){ClashRuntimeProfile.WatchOwnerAsync(profileToken).GetAwaiter().GetResult();return 0;}
             if(args.Length>=1&&args[0]=="tool")return WorkbenchAgentBridge.RunCliToolCommand(args);
             if(args is ["terminal-host",_,"reattach"] or ["pane",_,"reattach"])throw new IOException(ExecutionSupport.LocalOnlyMessage);
             if(args is ["terminal-host",var hostId,var mode] && Guid.TryParse(hostId,out var hosted) && mode is "start" or "reattach")
@@ -158,7 +156,6 @@ internal static class Program
         ProtectedProcess? child=null;SshRunnerBackend? sshChild=null;Job? root=null;Job? pool=null;Job? job=null;JobMemoryWatch? memoryWatch=null;var resumeIntent=false;var claimCreated=false;int? memoryOffender=null;
         LaunchItem? plan=null;string? remoteHost=null;var retiredRemoteGrant=false;
         PaneCloseStop? closeStop=null;
-        IDisposable? bindingLease=null;
         OmpMemoryGuard? toolGuard=null;Admission? observedToolDecision=null;var observedHandshake=false;
         JobMemoryEvidence? exitMemory=null;int? poolOffender=null;Guid? panePoolId=null;DateTimeOffset? poolNoticeAt=null;string poolNoticeDetail="";string? memoryNotificationError=null;var poolCheck=Stopwatch.StartNew();
         // Limit recovery: kernel notices fire once per crossing episode (measured: six refusals, one notice),
@@ -218,8 +215,7 @@ internal static class Program
             if(plan.RemoteExecution is null)JobCustody.Retain(plan);
             LaunchEvidence.CaptureBaseline(plan);
             if(interactive)TerminalAppearance.WritePaneHeading(plan);
-            Dictionary<string,string>? guardEnvironment=ApiLaunchEnvironment.Decrypt(plan.Command);
-            bindingLease=ApiLaunchEnvironment.LockConfiguration(plan.Command,guardEnvironment);
+            Dictionary<string,string>? guardEnvironment=null;
             
             // 远程执行：跳过本地 MemoryGuard（远程进程无法加载 Windows 端 guard）
             if(plan.RemoteExecution is null)
@@ -323,7 +319,7 @@ internal static class Program
                 if(child!=null&&!resumeIntent){child.AbortBeforeResume();Write("FailedBeforeStart",child.Process.Id,child.CreationTime,null,"未运行的进程已回收："+error.Message);}
                 if(sshChild!=null&&!resumeIntent){sshChild.Abort();Write("FailedBeforeStart",0,0,null,"未运行的 SSH 会话已回收："+error.Message);}
             }
-            finally{bindingLease?.Dispose();closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
+            finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
             throw;
         }
         finally{if(startupOwned)startup.ReleaseMutex();mutex.ReleaseMutex();}
@@ -391,7 +387,7 @@ internal static class Program
 #endif
             return exit;
         }
-        finally{bindingLease?.Dispose();closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
+        finally{closeStop?.Dispose();toolGuard?.Dispose();memoryWatch?.Dispose();child?.Dispose();sshChild?.Dispose();job?.Dispose();pool?.Dispose();root?.Dispose();}
         JobMemoryEvidence? MemoryEvidence()=>job?.QueryMemory() is {} evidence?evidence with{LimitReached=memoryOffender!=null,OffendingProcessId=memoryOffender,NotificationError=memoryNotificationError}:null;
         JobMemoryEvidence? PoolEvidence()=>pool?.QueryMemory() is {} evidence?evidence with{LimitReached=poolOffender!=null,OffendingProcessId=poolOffender}:null;
         void ObserveMemory(bool forcePool=false)
@@ -1667,9 +1663,7 @@ internal sealed partial class Monitor : IDisposable
             var queued=book.Queue.SingleOrDefault(candidate=>candidate.Id==claim.EntryId);
             if(queued?.Deferred==true)throw new IOException("排队项已暂缓，不能使用旧预约启动；请核对原记录。");
             if(queued is null||queued.TaskId!=entry.Plan.SourceSlotId||queued.Command.Executable!=entry.Plan.Command.Executable
-                ||queued.Command.Adapter!=entry.Plan.Command.Adapter||!queued.Command.Arguments.SequenceEqual(entry.Plan.Command.Arguments)
-                ||!LaunchEnvironment.Equal(queued.Command.EncryptedEnvironment,entry.Plan.Command.EncryptedEnvironment)
-                ||queued.Command.CodexBinding!=entry.Plan.Command.CodexBinding)
+                ||queued.Command.Adapter!=entry.Plan.Command.Adapter||!queued.Command.Arguments.SequenceEqual(entry.Plan.Command.Arguments))
                 throw new IOException("任务程序的冻结记录缺失或已变化，已保留预约，请核对后重新入队。");
             fingerprint=queued.ProgramFingerprint;
         }
@@ -1694,8 +1688,7 @@ internal sealed partial class Monitor : IDisposable
         var plan=items[0];
         if(task.Revision!=queued.TaskRevision||plan.SourceSlotId!=task.Id||plan.Kind!="agent"||plan.AgentId!=queued.AgentId||plan.RetryOf!=null
             ||plan.Shared!=(queued.DirectoryMode=="shared")||plan.Command.Executable!=queued.Command.Executable||plan.Command.Adapter!=queued.Command.Adapter
-            ||!plan.Command.Arguments.SequenceEqual(queued.Command.Arguments)||!LaunchEnvironment.Equal(plan.Command.EncryptedEnvironment,queued.Command.EncryptedEnvironment)
-            ||plan.Command.CodexBinding!=queued.Command.CodexBinding||AgentProbe.Fingerprint(plan.Command)!=queued.ProgramFingerprint)
+            ||!plan.Command.Arguments.SequenceEqual(queued.Command.Arguments)||AgentProbe.Fingerprint(plan.Command)!=queued.ProgramFingerprint)
             throw new IOException("队列预约与冻结的任务或程序不一致。");
         if(book.Attempts.Count(run=>!run.Terminal)>=book.MaxRunning)throw new IOException("队列并发上限已满。");
         var source=PhysicalDirectory.Workspace(PhysicalDirectory.Resolve(queued.Project).Path);

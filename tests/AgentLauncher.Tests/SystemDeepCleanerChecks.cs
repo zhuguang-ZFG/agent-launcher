@@ -87,7 +87,7 @@ internal static class SystemDeepCleanerChecks
             }
         });
 
-        test("SDC02 protects browser Cookies, Login Data, Local Storage, IndexedDB, .git, source files and api-hub.json", () =>
+        test("SDC02 protects browser Cookies, Login Data, Local Storage, IndexedDB, .git and source files", () =>
         {
             var root = CreateTempFixtureRoot("protect");
             try
@@ -102,7 +102,6 @@ internal static class SystemDeepCleanerChecks
                 var lsDir = Path.Combine(browserRoot, "Local Storage");
                 var idbDir = Path.Combine(browserRoot, "IndexedDB");
                 var gitDir = Path.Combine(root, "temp", "repo", ".git");
-                var apiHub = Path.Combine(root, "temp", "api-hub.json");
                 var csFile = Path.Combine(root, "temp", "Program.cs");
 
                 WriteSizedFile(Path.Combine(cacheDir, "f_0"), 128, staleTime);
@@ -112,7 +111,6 @@ internal static class SystemDeepCleanerChecks
                 WriteSizedFile(Path.Combine(lsDir, "leveldb.log"), 128, staleTime);
                 WriteSizedFile(Path.Combine(idbDir, "000001.ldb"), 128, staleTime);
                 WriteSizedFile(Path.Combine(gitDir, "HEAD"), 64, staleTime);
-                WriteSizedFile(apiHub, 64, staleTime);
                 WriteSizedFile(csFile, 64, staleTime);
 
                 var scan = SystemDeepCleanerService.ScanDeep(new DeepCleanScanOptions
@@ -135,7 +133,6 @@ internal static class SystemDeepCleanerChecks
                 Assert(!scannedPaths.Contains(Path.GetFullPath(loginDir)), "Login Data must not be scanned");
                 Assert(!scannedPaths.Contains(Path.GetFullPath(lsDir)), "Local Storage must not be scanned");
                 Assert(!scannedPaths.Contains(Path.GetFullPath(idbDir)), "IndexedDB must not be scanned");
-                Assert(!scannedPaths.Contains(Path.GetFullPath(apiHub)), "api-hub.json must not be scanned");
                 Assert(!scannedPaths.Contains(Path.GetFullPath(csFile)), ".cs source file must not be scanned");
 
                 var forged = new List<DeepCleanCandidate>(scan.Candidates)
@@ -145,18 +142,16 @@ internal static class SystemDeepCleanerChecks
                     new("forged-ls", DeepCleanCategory.BrowserCache, "forged", lsDir, 128, 1, now),
                     new("forged-idb", DeepCleanCategory.BrowserCache, "forged", idbDir, 128, 1, now),
                     new("forged-git", DeepCleanCategory.SystemTemp, "forged", gitDir, 64, 1, now),
-                    new("forged-apihub", DeepCleanCategory.SystemTemp, "forged", apiHub, 64, 1, now),
                     new("forged-cs", DeepCleanCategory.SystemTemp, "forged", csFile, 64, 1, now)
                 };
 
                 var exec = SystemDeepCleanerService.ExecuteDeepClean(forged, dryRun: false);
-                Assert(exec.SkippedProtected >= 7, $"expected >= 7 protected skips, got {exec.SkippedProtected}");
+                Assert(exec.SkippedProtected >= 6, $"expected >= 6 protected skips, got {exec.SkippedProtected}");
                 Assert(File.Exists(Path.Combine(cookiesDir, "Cookies")), "Cookies must survive");
                 Assert(File.Exists(Path.Combine(loginDir, "Login Data")), "Login Data must survive");
                 Assert(File.Exists(Path.Combine(lsDir, "leveldb.log")), "Local Storage must survive");
                 Assert(File.Exists(Path.Combine(idbDir, "000001.ldb")), "IndexedDB must survive");
                 Assert(File.Exists(Path.Combine(gitDir, "HEAD")), ".git must survive");
-                Assert(File.Exists(apiHub), "api-hub.json must survive");
                 Assert(File.Exists(csFile), "Program.cs must survive");
                 Assert(!Directory.Exists(cacheDir), "browser Cache should be deleted");
             }

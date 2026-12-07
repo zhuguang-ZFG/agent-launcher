@@ -32,8 +32,8 @@ try {
   if($LASTEXITCODE -ne 0){throw 'Native/model tests failed'}
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --sync-review-checks
   if($LASTEXITCODE -ne 0){throw 'Sync review checks failed'}
-  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --api-hub-checks
-  if($LASTEXITCODE -ne 0){throw 'Account, browser and gateway checks failed'}
+  & (Join-Path $runtime 'AgentLauncher.Tests.exe') --agent-workbench-checks
+  if($LASTEXITCODE -ne 0){throw 'Agent workbench and retired-entry checks failed'}
   $env:AGENT_LAUNCHER_FAKE_SAMPLE='1'
   $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-repairs-'+[guid]::NewGuid().ToString('N'))
   & (Join-Path $runtime 'AgentLauncher.Tests.exe') --repair-checks
@@ -60,11 +60,6 @@ try {
   }
   Remove-Item Env:AGENT_LAUNCHER_FAKE_SAMPLE
   if(-not $SkipUi){
-    $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-api-hub-'+[guid]::NewGuid().ToString('N'))
-    $hubReport=Join-Path $artifactDirectory 'api-hub-ui'
-    $p=Start-Process (Join-Path $runtime 'AgentLauncher.App.exe') -WindowStyle Hidden -ArgumentList '--api-hub-check',('"'+$hubReport+'"') -PassThru
-    if(-not $p.WaitForExit(60000)){$p.Kill();throw 'Account and gateway UI check timed out'}
-    if($p.ExitCode -ne 0 -or -not(Test-Path (Join-Path $hubReport 'api-hub-ui.json')) -or -not(Get-Content (Join-Path $hubReport 'api-hub-ui.json') -Raw | ConvertFrom-Json).Passed){throw 'Account and gateway UI check failed'}
     $env:AGENT_LAUNCHER_TEST_ROOT=Join-Path $env:TEMP ('AgentLauncher-tests-ui-'+[guid]::NewGuid().ToString('N'))
     $report=Join-Path $artifactDirectory 'ui'
     $progressPath=Join-Path $report 'ui-progress.json'

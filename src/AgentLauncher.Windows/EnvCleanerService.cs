@@ -19,8 +19,6 @@ public static class EnvCleanerService
 
     private static readonly HashSet<string> ProtectedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "api-hub.json",
-        "api-hub.json.bak",
         "Cookies",
         "Cookies-journal"
     };

@@ -90,7 +90,7 @@ public partial class MainWindow
                 var contentAt = StartPageScroll.TranslatePoint(new Point(), StartPageWorkspace);
                 var sidebar = StartPagePanel.ActualWidth >= 1040;
                 check("ACC-U07 " + variant + " workspace navigation stays visible beside or above the project list",
-                    Fits(ProjectHomeButton, StartPageNavigation) && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation)
+                    Fits(ProjectHomeButton, StartPageNavigation)
                     && (sidebar ? contentAt.X >= navigationAt.X + StartPageNavigation.ActualWidth - 1
                         : contentAt.Y >= navigationAt.Y + StartPageNavigation.ActualHeight - 1));
                 if (sidebar)
@@ -102,8 +102,7 @@ public partial class MainWindow
                         && StartPageScroll.ActualWidth >= viewportBeforeCollapse + 179 && AgentChipPanel.Children.Count == 2);
                     StartPageNavigationToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-                    check("WS04 expanding project navigation restores reachable account and tools actions", Fits(ApiHubButton, StartPageNavigation)
-                        && Fits(WorkbenchCenterButton, StartPageNavigation) && Math.Abs(StartPageScroll.ActualWidth - viewportBeforeCollapse) < 1);
+                    check("WS04 expanding project navigation restores reachable project actions", Fits(ProjectHomeButton, StartPageNavigation) && Math.Abs(StartPageScroll.ActualWidth - viewportBeforeCollapse) < 1);
                 }
                 foreach (var row in AgentChipPanel.Children.OfType<Border>())
                 {
@@ -147,12 +146,10 @@ public partial class MainWindow
                     ((SolidColorBrush)FindLogical(unknownRow).OfType<Ellipse>().Single().Fill).Color == ((SolidColorBrush)FindResource("StatusWait")).Color
                     && FindLogical(unknownRow).OfType<TextBlock>().Any(text => text.Text.Contains("状态待确认")));
                 var launchAt = LaunchButton.TranslatePoint(new Point(), this);
-                var apiAt = ApiHubButton.TranslatePoint(new Point(), this);
                 StartPageScroll.ScrollToBottom();await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
                 CaptureQuickActions(this, Path.Combine(folder, "running-" + variant + ".png"));
                 check("ACC-U07 " + variant + " scrolling preserves the launch action position", (LaunchButton.TranslatePoint(new Point(), this) - launchAt).Length < 1);
-                check("ACC-U07 " + variant + " scrolling keeps account and tools navigation reachable", (ApiHubButton.TranslatePoint(new Point(), this) - apiAt).Length < 1
-                    && Fits(ApiHubButton, StartPageNavigation) && Fits(WorkbenchCenterButton, StartPageNavigation));
+                check("ACC-U07 " + variant + " scrolling keeps project navigation reachable", Fits(ProjectHomeButton, StartPageNavigation));
                 var draftBeforeHome = System.Text.Json.JsonSerializer.Serialize(config.Draft, Store.Json);
                 var previousSuppressLaunch = suppressLaunchForChecks;
                 var previousLaunchClicks = startPageLaunchClicksForChecks;

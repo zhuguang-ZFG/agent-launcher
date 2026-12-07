@@ -8,10 +8,10 @@ internal static class AgentWorkbenchMcpChecks
 {
     public static void Run(Action<string, Action> test)
     {
-        test("MCP01 exposes all 21 workbench and cleaner tools with valid JSON schemas", () =>
+        test("MCP01 exposes 7 retained workbench tools with valid JSON schemas", () =>
         {
             var tools = WorkbenchAgentBridge.GetToolDefinitions();
-            Assert(tools.Count == 21, $"expected 21 tools, got {tools.Count}");
+            Assert(tools.Count == 7, $"expected 7 tools, got {tools.Count}");
             foreach (var t in tools)
             {
                 Assert(!string.IsNullOrWhiteSpace(t.Name), "tool name required");
@@ -30,7 +30,6 @@ internal static class AgentWorkbenchMcpChecks
                 """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workbench_protocol_parse_hex","arguments":{"hexInput":"01 03 00 00 00 0A C5 CD","endianness":"BigEndian","checkTrailingModbusCrc":true}}}""",
                 """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workbench_embedded_crash_analyze","arguments":{"logText":"HardFault_Handler at PC=0x08001234"}}}""",
                 """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"workbench_dev_redact_text","arguments":{"text":"Bearer sk-secret-1234567890"}}}""",
-                """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"workbench_learning_prompt","arguments":{"topic":"Modbus CRC16","mode":"socratic"}}}""",
                 """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"nonexistent_tool","arguments":{}}}"""
             ]);
 
@@ -40,14 +39,14 @@ internal static class AgentWorkbenchMcpChecks
             Assert(exit == 0, $"expected exit 0, got {exit}");
 
             var lines = writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            Assert(lines.Length == 7, $"expected 7 responses (notification produces none), got {lines.Length}");
+            Assert(lines.Length == 6, $"expected 6 responses (notification produces none), got {lines.Length}");
 
             var initResp = JsonNode.Parse(lines[0])!.AsObject();
             Assert(initResp["result"]?["serverInfo"]?["name"]?.GetValue<string>() == "agent-launcher-workbench", "serverInfo name mismatch");
 
             var listResp = JsonNode.Parse(lines[1])!.AsObject();
             var toolArray = listResp["result"]?["tools"]?.AsArray();
-            Assert(toolArray is not null && toolArray.Count == 21, "tools/list count mismatch");
+            Assert(toolArray is not null && toolArray.Count == 7, "tools/list count mismatch");
 
             var hexResp = JsonNode.Parse(lines[2])!.AsObject();
             Assert(hexResp["result"]?["isError"]?.GetValue<bool>() == false, "hex tool should succeed");
@@ -62,10 +61,7 @@ internal static class AgentWorkbenchMcpChecks
             var redactText = redactResp["result"]?["content"]?[0]?["text"]?.GetValue<string>() ?? "";
             Assert(!redactText.Contains("sk-secret-1234567890", StringComparison.Ordinal), "redacted output must not expose secret");
 
-            var learnResp = JsonNode.Parse(lines[5])!.AsObject();
-            Assert(learnResp["result"]?["isError"]?.GetValue<bool>() == false, "learning tool should succeed");
-
-            var unknownResp = JsonNode.Parse(lines[6])!.AsObject();
+            var unknownResp = JsonNode.Parse(lines[5])!.AsObject();
             Assert(unknownResp["result"]?["isError"]?.GetValue<bool>() == true, "unknown tool should return isError=true");
         });
 
@@ -103,37 +99,39 @@ internal static class AgentWorkbenchMcpChecks
             finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
         });
 
-        test("MCP04 execution refuses a zero age threshold before scanning", () =>
+        test("MCP04 retired cleaner, security, Clash, API Hub and toolbox tools have no MCP or CLI dispatch", () =>
         {
-            var (ok, _) = WorkbenchAgentBridge.ExecuteTool("workbench_deep_clean_execute", new JsonObject { ["minAgeDays"] = 0, ["dryRun"] = false });
-            Assert(!ok, "Agent execution accepted a zero age threshold");
-        });
-
-        test("MCP04 execution refuses a real delete before scanning", () =>
-        {
-            var (ok, text) = WorkbenchAgentBridge.ExecuteTool("workbench_deep_clean_execute", new JsonObject { ["dryRun"] = false });
-            Assert(!ok && text.Contains("不能直接删除", StringComparison.Ordinal), "Agent execution deleted or accepted a non-preview cleanup");
-        });
-
-        test("MCP03 cleaner dryRun, proxy parse and MCP config snippet work end-to-end", () =>
-        {
-            var (okProxy, proxyText) = WorkbenchAgentBridge.ExecuteTool("workbench_proxy_parse", new JsonObject
+            string[] removed = ["workbench_deep_clean_scan", "workbench_deep_clean_execute", "workbench_security_audit", "workbench_proxy_parse", "workbench_proxy_discover_kernels", "workbench_apihub_status", "workbench_apihub_check_in_summary",
+                "workbench_schematic_parse", "workbench_dev_doctor", "workbench_dev_listening_ports", "workbench_git_tech_stack", "workbench_learning_prompt", "workbench_serial_send_read", "workbench_learning_sm2_schedule"];
+            var definitions = WorkbenchAgentBridge.GetToolDefinitions();
+            Assert(removed.All(name => definitions.All(tool => tool.Name != name)), "Retired tools still advertised");
+            foreach (var name in removed)
             {
-                ["content"] = "ss://YWVzLTI1Ni1nY206cGFzcw@1.2.3.4:8388#DemoNode"
-            });
-            Assert(okProxy && proxyText.Contains("DemoNode", StringComparison.Ordinal), "proxy parse failed");
+                // Invalid old parameter types must never reach a retired implementation.
+                var (ok, text) = WorkbenchAgentBridge.ExecuteTool(name, new JsonObject { ["minAgeDays"] = "not-an-int", ["dryRun"] = false });
+                Assert(!ok && text == "未知工具：" + name, "Retired implementation evaluated parameters");
+                var response = JsonNode.Parse(WorkbenchAgentBridge.HandleJsonRpcLine(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call",
+                    ["params"] = new JsonObject { ["name"] = name, ["arguments"] = new JsonObject() }
+                }.ToJsonString())!);
+                Assert(response?["result"]?["isError"]?.GetValue<bool>() == true, "Retired MCP tool accepted");
+                var original = Console.Out;
+                using var output = new StringWriter();
+                try
+                {
+                    Console.SetOut(output);
+                    Assert(WorkbenchAgentBridge.RunCliToolCommand(["tool", name, "{}"]) == 1, "Retired CLI tool accepted");
+                }
+                finally { Console.SetOut(original); }
+                Assert(output.ToString().Contains("未知工具：" + name, StringComparison.Ordinal), "Missing retired CLI failure");
+            }
+        });
 
+        test("MCP03 retained tools and MCP config snippet work end-to-end", () =>
+        {
             var snippet = WorkbenchAgentBridge.BuildMcpClientConfigSnippet(@"C:\Tools\AgentLauncher.Worker.exe");
             Assert(snippet.Contains("agent-launcher-workbench", StringComparison.Ordinal) && snippet.Contains("\"mcp\"", StringComparison.Ordinal), "MCP snippet invalid");
-
-            var (okSm2, sm2Text) = WorkbenchAgentBridge.ExecuteTool("workbench_learning_sm2_schedule", new JsonObject
-            {
-                ["topic"] = "DMA",
-                ["question"] = "HT vs TC?",
-                ["answer"] = "Half vs Full",
-                ["grade"] = "Good"
-            });
-            Assert(okSm2 && sm2Text.Contains("\"intervalDays\": 1", StringComparison.Ordinal), "SM-2 schedule failed");
 
             var tempHosts = Path.Combine(Path.GetTempPath(), $"AgentLauncher-tests-hosts-{Guid.NewGuid():N}");
             Directory.CreateDirectory(tempHosts);
@@ -153,21 +151,6 @@ internal static class AgentWorkbenchMcpChecks
             {
                 if (Directory.Exists(tempHosts)) Directory.Delete(tempHosts, recursive: true);
             }
-
-            var (okBaud, baudText) = WorkbenchAgentBridge.ExecuteTool("workbench_serial_send_read", new JsonObject
-            {
-                ["portName"] = "COM200",
-                ["baudRate"] = 1199,
-                ["command"] = "AT"
-            });
-            Assert(!okBaud && baudText.Contains("波特率", StringComparison.Ordinal) && !baudText.Contains("无法打开串口", StringComparison.Ordinal), "agent serial open skipped baud validation");
-            var (okSerial, serialText) = WorkbenchAgentBridge.ExecuteTool("workbench_serial_send_read", new JsonObject
-            {
-                ["portName"] = "COM200",
-                ["baudRate"] = 115200,
-                ["command"] = new string('A', Win32SerialSession.MaxSendBytes)
-            });
-            Assert(!okSerial && serialText.Contains("字节", StringComparison.Ordinal) && !serialText.Contains("无法打开串口", StringComparison.Ordinal), "agent serial send accepted an oversized command");
         });
     }
 

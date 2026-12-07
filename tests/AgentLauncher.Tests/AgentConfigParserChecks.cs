@@ -235,19 +235,6 @@ internal static class AgentConfigParserChecks
                 Assert(pi.ActiveModel == "newapi/deepseek-v4.1-flash", $"pi model mismatch: {pi.ActiveModel}");
                 Assert(pi.McpServerCount == 1, $"pi mcp count expected 1, got {pi.McpServerCount}");
                 Assert(pi.ParsedFields["packageCount"] == "1" && pi.ParsedFields["skills"] == "1", "pi package/skills count mismatch");
-
-                // Extended ecosystem checks (OMP modelRoles, Pi MCP import/export, plugins scan)
-                AgentEcosystemExtendedService.UpdateOmpModelRole("commit", "zg-newapi/fast-model", tempRoot);
-                var updatedRoles = AgentEcosystemExtendedService.ReadOmpModelRoles(tempRoot);
-                Assert(updatedRoles["commit"] == "zg-newapi/fast-model", "OMP modelRole update failed");
-
-                var importedMcp = AgentEcosystemExtendedService.ImportPiMcpServers(Path.Combine(tempRoot, ".pi", "agent", "mcp.json"));
-                Assert(importedMcp.Count == 1 && importedMcp[0].Name == "memory", "Pi MCP import failed");
-                var exportedCount = AgentEcosystemExtendedService.ExportToPiMcpJson(Path.Combine(tempRoot, ".pi", "agent", "mcp-out.json"), importedMcp);
-                Assert(exportedCount == 1 && File.Exists(Path.Combine(tempRoot, ".pi", "agent", "mcp-out.json")), "Pi MCP export failed");
-
-                var plugins = AgentEcosystemExtendedService.ListPluginsAndExtensions(Path.Combine(tempRoot, ".claude"), tempRoot);
-                Assert(plugins.Any(p => p.Client == "omp" && p.Name == "omp-cache-optimizer") && plugins.Any(p => p.Client == "pi" && p.Name == "npm:pi-web-access"), "Plugins scan for OMP/Pi failed");
             }
             finally
             {

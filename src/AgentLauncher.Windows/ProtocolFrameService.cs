@@ -152,7 +152,7 @@ public sealed class SerialPortLeaseCoordinator
 
     public bool TryAcquire(string portName, string owner, out SerialPortLease? lease)
     {
-        var normalizedPort = Win32SerialSession.ValidateComPortName(portName);
+        var normalizedPort = NormalizeComPortName(portName);
         var normalizedOwner = ValidateOwner(owner);
 
         var slot = _slots.GetOrAdd(normalizedPort, static _ => new PortSlot());
@@ -169,7 +169,7 @@ public sealed class SerialPortLeaseCoordinator
 
     public async Task<SerialPortLease> AcquireAsync(string portName, string owner, CancellationToken ct = default)
     {
-        var normalizedPort = Win32SerialSession.ValidateComPortName(portName);
+        var normalizedPort = NormalizeComPortName(portName);
         var normalizedOwner = ValidateOwner(owner);
 
         var slot = _slots.GetOrAdd(normalizedPort, static _ => new PortSlot());
@@ -181,14 +181,26 @@ public sealed class SerialPortLeaseCoordinator
 
     public bool IsLeased(string portName)
     {
-        var normalizedPort = Win32SerialSession.ValidateComPortName(portName);
+        var normalizedPort = NormalizeComPortName(portName);
         return _slots.TryGetValue(normalizedPort, out var slot) && slot.Gate.CurrentCount == 0;
     }
 
     public string? GetCurrentOwner(string portName)
     {
-        var normalizedPort = Win32SerialSession.ValidateComPortName(portName);
+        var normalizedPort = NormalizeComPortName(portName);
         return _slots.TryGetValue(normalizedPort, out var slot) ? slot.CurrentOwner : null;
+    }
+
+    private static string NormalizeComPortName(string portName)
+    {
+        if (string.IsNullOrWhiteSpace(portName))
+            throw new ArgumentException("串口号不能为空，例如 COM3。", nameof(portName));
+        var trimmed = portName.Trim();
+        if (trimmed.StartsWith(@"\\.\", StringComparison.Ordinal)) trimmed = trimmed[4..];
+        if (!trimmed.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || trimmed.Length is < 4 or > 7 ||
+            !trimmed[3..].All(char.IsAsciiDigit))
+            throw new ArgumentException($"无效串口号：{portName}；仅支持 COM 加数字。", nameof(portName));
+        return "COM" + trimmed[3..];
     }
 
     private static string ValidateOwner(string owner)

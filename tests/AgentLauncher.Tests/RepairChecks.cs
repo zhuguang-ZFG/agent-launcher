@@ -412,38 +412,6 @@ internal static class RepairChecks
             }
             finally{Store.Save(taskPath,new TaskBook());}
         });
-        Test("F15 Worker refuses changed API binding after reservation without consuming queue authority",()=>
-        {
-            var protector=new ApiHubStore(Path.Combine(Store.Root,"api-environment-repair"));
-            var originalEnvironment=new Dictionary<string,string>{{"OPENAI_API_KEY",protector.Protect(JsonSerializer.Serialize("original-fixture-token"))}};
-            var binding=new CodexProfileBinding("fixture",Path.Combine(cwd,"fixture.config.toml"),new string('A',64));
-            var command=new CommandSpec(Environment.ProcessPath!,["--profile","fixture","--hold","1"],"exe"){EncryptedEnvironment=originalEnvironment,CodexBinding=binding};
-            var book=new TaskBook();var task=TaskBookOps.Create(book,"API activation",cwd,"codex",new AgentProfile(),"",[],"shared",null,0);
-            var queued=TaskBookOps.Enqueue(book,task.Id,command,AgentProbe.Fingerprint(command));
-            var plan=Item() with{Command=command,SourceSlotId=task.Id};
-            var entry=new ControlEntry{Plan=plan,Digest=Store.Digest(plan),State="Pending"};
-            var ledger=new Ledger{BootId=Store.BootId(),Entries=[entry],TaskClaims=[new(queued.Id,plan.Id)]};
-            var taskPath=Store.FilePath("tasks.json");
-            try
-            {
-                using var monitor=Monitor(ledger);
-                Store.Save(taskPath,book);Call(monitor,"ValidateTaskProgram",entry);
-                foreach(var changed in new[]
-                {
-                    command with{EncryptedEnvironment=new(){{"OPENAI_API_KEY",protector.Protect(JsonSerializer.Serialize("replacement-fixture-token"))}}},
-                    command with{CodexBinding=binding with{Sha256=new string('B',64)}}
-                })
-                {
-                    queued.Command=changed;
-                    Store.Save(taskPath,book);var taskBytes=File.ReadAllBytes(taskPath);var before=JsonSerializer.Serialize(ledger,Store.Json);var refused=false;
-                    try{Call(monitor,"ValidateTaskProgram",entry);}catch(IOException error){refused=error.Message.Contains("冻结");}
-                    Assert(refused,"activation accepted an API environment or profile changed after reservation");
-                    Assert(before==JsonSerializer.Serialize(ledger,Store.Json)&&taskBytes.SequenceEqual(File.ReadAllBytes(taskPath)),"API drift rejection changed retained authority");
-                    Assert(Get<Dictionary<Guid,Job>>(monitor,"jobs").Count==0,"API drift rejection created a job");
-                }
-            }
-            finally{Store.Save(taskPath,new TaskBook());}
-        });
         Test("UX06 Worker rejects deferred reservation and frozen begin before creating authority",()=>
         {
             var taskPath=Store.FilePath("tasks.json");

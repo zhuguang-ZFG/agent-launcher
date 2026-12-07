@@ -31,8 +31,6 @@ public static class SystemDeepCleanerService
 
     private static readonly HashSet<string> ProtectedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "api-hub.json",
-        "api-hub.json.bak",
         "Cookies",
         "Cookies-journal",
         "Login Data",

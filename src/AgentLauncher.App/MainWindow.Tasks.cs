@@ -302,7 +302,7 @@ public partial class MainWindow
 
     private AgentProfile ConfiguredTaskProfile(string agentId) =>
         config.Draft.Slots.Where(slot => !IsRemoteSlot(slot)).OrderByDescending(slot => slot.Enabled && slot.AgentId == agentId)
-            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0 || profile.EncryptedEnvironment is not null))?.Copy() ?? new();
+            .Select(slot => slot.Profiles.GetValueOrDefault(agentId)).FirstOrDefault(profile => profile is not null && (profile.Executable.Length > 0 || profile.Arguments.Length > 0))?.Copy() ?? new();
 
     private async Task NewTaskAsync()
     {
@@ -347,7 +347,7 @@ public partial class MainWindow
                 var form = (FormWindow)owner; var profile = ConfiguredTaskProfile(form.ReadValue("agent"));
                 selectedProfile = profile.Copy(); selectedProfileAgent = form.ReadValue("agent");
                 form.SetValue("exe", profile.Executable); form.SetArguments("args", profile.Arguments);
-                form.SetNote("已继承当前槽位的所选 Agent 程序、参数和 API 绑定。保存前可继续修改；留空程序会自动查找。");
+                form.SetNote("已继承当前槽位的所选 Agent 程序与参数。保存前可继续修改；留空程序会自动查找。");
             } });
         dialog.ApplyAsync = async form =>
         {
@@ -357,8 +357,6 @@ public partial class MainWindow
             var executable = form.Values["exe"].Trim();
             if (executable.Length > 0 && (!Path.IsPathFullyQualified(executable) || !File.Exists(executable))) throw new InvalidDataException("Agent 程序必须是存在的绝对文件路径，或留空自动查找。");
             var agent = form.Values["agent"];
-            if (agent != selectedProfileAgent && selectedProfile.EncryptedEnvironment is not null)
-                throw new InvalidDataException("所选 Agent 已改变，请先点击「继承所选 Agent 配置」，避免将原 API 绑定用于其他客户端。");
             var profile = agent == selectedProfileAgent ? selectedProfile.Copy() : new AgentProfile();
             profile.Executable = executable; profile.Arguments = [.. form.ArgumentValues["args"]];
             var acceptance = form.Values["acceptance"].Split('\n').Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
