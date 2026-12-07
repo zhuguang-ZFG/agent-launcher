@@ -10,6 +10,8 @@ New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
 if($LASTEXITCODE -ne 0){throw 'Launcher entry checks failed'}
 & node --test (Join-Path $root 'tests/test-runner-artifacts.test.mjs')
 if($LASTEXITCODE -ne 0){throw 'Test artifact routing checks failed'}
+& node --test @(Get-ChildItem (Join-Path $root 'apps/cli/test') -Filter '*.test.mjs' | ForEach-Object FullName)
+if($LASTEXITCODE -ne 0){throw 'ChipDeck CLI tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.TerminalModel.Tests/AgentLauncher.TerminalModel.Tests.csproj') -c Release
 if($LASTEXITCODE -ne 0){throw 'Embedded terminal model tests failed'}
 & dotnet run --project (Join-Path $root 'tests/AgentLauncher.ManualRelay.Tests/AgentLauncher.ManualRelay.Tests.csproj') -c Release
