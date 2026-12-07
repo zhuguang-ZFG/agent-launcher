@@ -1,0 +1,11 @@
+{
+  "name": "@chipdeck/embedded-tools",
+  "version": "0.1.0-alpha.1",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test ../../tests/platform/embedded-tools/elf.test.ts ../../tests/platform/embedded-tools/intel-hex.test.ts ../../tests/platform/embedded-tools/inspect.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

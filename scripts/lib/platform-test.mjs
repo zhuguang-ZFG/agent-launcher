@@ -33,6 +33,11 @@ const suites = new Map([
         'tests/platform/desktop/action-availability.test.ts',
         'tests/platform/desktop/binding-outcomes.test.ts',
     ]],
+    ['embedded-tools', [
+        'tests/platform/embedded-tools/elf.test.ts',
+        'tests/platform/embedded-tools/intel-hex.test.ts',
+        'tests/platform/embedded-tools/inspect.test.ts',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
@@ -212,6 +217,22 @@ try {
         const webview2 = evaluateWebView2(root);
         report.desktop = { state: 'passed', webview2, openItems: webview2.state === 'ready' ? [] : [webview2.reason] };
         report.pending = report.pending.filter(({ suite }) => suite !== 'desktop');
+    }
+    if (values.suite === 'embedded-tools' || values.suite === 'all') {
+        for (const file of suites.get('embedded-tools')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required embedded-tools test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/embedded-tools/elf.test.ts', 'embedded-tools-elf.tap'],
+            ['tests/platform/embedded-tools/intel-hex.test.ts', 'embedded-tools-intel-hex.tap'],
+            ['tests/platform/embedded-tools/inspect.test.ts', 'embedded-tools-inspect.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.embeddedTools = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'embedded-tools');
     }
     report.state = 'passed';
     report.exitCode = 0;
