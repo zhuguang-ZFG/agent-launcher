@@ -3125,3 +3125,13 @@ F12 step 4a-i 工作台壳层（`apps/desktop/src/features/workbench/workbench-l
 F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 对照与 ChipDeck token/字体/图标来源按实际文件登记（`workbench.css` 变量、Segoe UI/Cascadia 字体栈、`docs/assets/chipdeck/manifest.json` 四源图标与 wordmark、`preview.html` 核对）；三条交互原型均为合成夹具——首次工程检查（F12.3a 探针 + 原型 E-01 静态检查）、混合双目标证据导航（E-02/E-03 evidence 视图 + F12.6a）、并行待处理（F12.6a 16 条混合快照），失败/受阻/退出返回逐条对应 unavailable/gap/blocked/refused 与证据返回快照。记录任务脚本 A/B/C、对象/状态/下一步辨识；参与者求助点/误操作/耗时字段明确留空（未做参与者测试，不以自测代替），已知待修问题只列夹具走查发现（真实组件未接线、4a-i 间谍初稿缺陷已修、S11 联调）。
 
 验证：仅新增文档；全量门禁 plan-full14（artifacts/plan-full14-20261208，树 183afc4）GATE_EXIT=0、39 项检查全过（desktop 85/85）。CI 留档：1675e18（run 47886730097）、6c54af2（run 47889958795）与 07e3608（run 47891642295）均 completed success。限制：文档记录合成行为，不构成可用性验收；真实服务接入后按同脚本复验并补第 5 节数据；不关闭 F12 或任何 AP。
+
+
+## 2026-12-08：E12 固件检查的 Intel HEX 分段回绕修正与门禁注册
+
+审查提出的两处问题已修复并接入证据：
+
+1. Intel HEX 分段地址回绕（`packages/embedded-tools/src/analysis/intel-hex.ts`）：type 02 基址下的数据记录偏移跨过 0xffff 时，此前按连续地址计算，会误报地址范围并漏检重叠。现按分段窗口语义拆成两段——基址 0x10000、偏移 0xffff、2 字节得到 0x1ffff 与 0x10000 各 1 字节；`dataBytes`、相邻合并、重叠拒绝与段数上限行为不变。type 04 线性基址保持连续语义，32 位溢出仍拒绝。
+2. 解析器测试接入持续门禁（`scripts/lib/platform-test.mjs`、`.github/workflows/ci.yml`）：`tests/platform/embedded-tools/{elf,intel-hex,inspect}.test.ts` 此前只能手动执行。现注册为独立 suite `embedded-tools`（`--suite embedded-tools`，并随 `--suite all` 执行），CI 新增 `embedded-tools` 作业（Windows runner、固定 Node 24.14.0、不安装依赖），解析回归不能随旧门禁全绿合入。
+
+验证：新增 3 条回归用例（分段回绕拆分、回绕尾部相邻合并与重叠拒绝、线性基址保持连续）；修复前镜像复跑 intel-hex 17 条中 2 条失败，修复后 elf 20/20、intel-hex 17/17、inspect 5/5 共 42/42；`--suite embedded-tools`（artifacts/embedded-tools-gate-20261208）state=passed；tsc base 与 packages/embedded-tools 退出 0；全量门禁 plan-full15（artifacts/plan-full15-20261208，树 845fa44）GATE_EXIT=0、42 项检查全过。限制：仍为纯字节算法夹具，未注册为模型可调用的 `firmware.inspect`，未接 UI/CLI/Host；不关闭 E11/E12 或任何 AP。
