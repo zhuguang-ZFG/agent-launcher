@@ -632,6 +632,7 @@ internal static class AuthorityProvisioningChecks
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
+            try { Console.Error.WriteLine(error); } catch (IOException) { }
             if (control is not null) File.WriteAllText(Path.Combine(control, "failure.txt"), error.ToString());
             return 1;
         }

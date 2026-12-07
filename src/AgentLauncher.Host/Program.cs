@@ -18,12 +18,13 @@ internal static class Program
             Console.WriteLine($"ChipDeck Host {version}");
             return 0;
         }
-        if (args is ["--help"] or ["authority", "--help"])
+        if (args is ["--help"] or ["authority", "--help"] or ["bootstrap", "--help"])
         {
             Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
             Console.WriteLine("apply/resume 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划。repair 尚未交付。");
+            Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
             Console.WriteLine("authority serve 仅供固定 Windows SCM 服务调用；服务生命周期就绪不表示根或资源准入已开放。");
             return 0;
         }
@@ -45,6 +46,7 @@ internal static class Program
             return result.ExitCode;
         }
         if (args is ["authority", "apply" or "resume", ..]) return RunApplyOrResume(args, version);
+        if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
         if (args is ["authority", "serve"]) return CoordinatorServiceRuntime.Run(version);
         if (args is ["--diagnostics"])
         {
@@ -147,6 +149,40 @@ internal static class Program
         var result = resume
             ? AuthorityApply.Resume(operationId!, planDigest!, registry, version)
             : AuthorityApply.Apply(plan!, operationId!, planDigest!, registry, version);
+        Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+        return result.ExitCode;
+    }
+
+    private static int RunBootstrap(string[] args, string version)
+    {
+        string? planDigest = null, operationId = null;
+        var consent = false;
+        for (var index = 2; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--help" when index == 2 && args.Length == 3:
+                    Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan");
+                    Console.WriteLine("在已预览机器计划并明确同意后，经一次可见 UAC 调用固定 authority apply 辅助进程；拒绝授权返回 MachineProvisioningRequired。");
+                    return 0;
+                case "--accept-machine-plan" when !consent:
+                    consent = true;
+                    break;
+                case "--plan-digest" when planDigest is null && index + 1 < args.Length:
+                    planDigest = args[++index];
+                    break;
+                case "--operation-id" when operationId is null && index + 1 < args.Length:
+                    operationId = args[++index];
+                    break;
+                default:
+                    Console.Error.WriteLine("未知、重复或缺少取值的选项：" + args[index]);
+                    return 2;
+            }
+        }
+        operationId ??= Guid.NewGuid().ToString("D");
+        var registry = Protocol.ContractRegistry.LoadEmbedded();
+        var result = BootstrapProvisioning.Provision(operationId, planDigest, consent,
+            BootstrapProvisioning.ProductionHooks(registry, version));
         Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
         return result.ExitCode;
     }

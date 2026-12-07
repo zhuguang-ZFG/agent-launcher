@@ -70,7 +70,8 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--provisioning-child") return AuthorityProvisioningChecks.RunChild(args[1..]);
         if (args is ["--provisioning-checks", "--scratch", var provisioningScratch, "--schemas", var provisioningSchemas])
         {
-            var provisioningChecks = AuthorityProvisioningChecks.Run(ValidateScratch(provisioningScratch), provisioningSchemas);
+            var provisioningChecks = AuthorityProvisioningChecks.Run(ValidateScratch(provisioningScratch), provisioningSchemas)
+                .Concat(BootstrapProvisioningChecks.Run(ValidateScratch(provisioningScratch))).ToList();
             var provisioningFailures = provisioningChecks.Count(check => !check.Passed);
             Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = provisioningChecks.Count,
                 passed = provisioningChecks.Count - provisioningFailures, failed = provisioningFailures, skipped = 0, setupError = (string?)null,
@@ -1228,6 +1229,7 @@ internal static class Program
                 additionalChecks.AddRange(CoordinatorPayloadInspectionChecks.Run(scratch));
                 additionalChecks.AddRange(AuthorityPlanningChecks.Run());
                 additionalChecks.AddRange(AuthorityProvisioningChecks.Run(scratch, args[5]));
+                additionalChecks.AddRange(BootstrapProvisioningChecks.Run(scratch));
                 additionalChecks.AddRange(ProvisioningStoreCreatorChecks.Run(scratch));
                 additionalChecks.AddRange(CoordinatorServiceProcessProofChecks.Run(scratch));
                 additionalChecks.AddRange(CoordinatorServiceInstallationChecks.Run(scratch));

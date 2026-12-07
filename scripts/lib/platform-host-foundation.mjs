@@ -214,6 +214,11 @@ const requiredOwnershipTests = [
     'F06 provisioning resume refuses a live writer, another plan or operation, and post-handoff records',
     'F06 stored payload revalidation re-proves the original staged closure and refuses drift',
     'F06 apply and resume entry validation never touches machine state',
+    'F06 bootstrap requires consent, an accepted digest and a reviewable plan before any elevation',
+    'F06 bootstrap refuses elevated and non-interactive sessions without observing or launching',
+    'F06 bootstrap pins the plan bytes and launches the fixed helper exactly once',
+    'F06 bootstrap maps UAC denial and helper failure without replay',
+    'F06 bootstrap refuses an unpackaged entry without requesting elevation',
     'F06 provisioning creator fixes protected administrator owner group and service metadata rights',
     'F06 provisioning creator refuses descriptor owner group protection and ordinary writer drift',
     'F06 provisioning retained parent creates expected absent leaf with original physical identity only',
@@ -410,6 +415,16 @@ try {
     run('authority-plan-reject-path', hostSdk, [host, 'authority', 'plan', '--path', scratch], hostStage, () => null, 2);
     run('authority-plan-reject-service', hostSdk, [host, 'authority', 'plan', '--service', 'alternate'], hostStage, () => null, 2);
     run('authority-plan-reject-action', hostSdk, [host, 'authority', 'plan', '--action', 'run-command'], hostStage, () => null, 2);
+    run('bootstrap-reject-unknown', hostSdk, [host, 'bootstrap', 'provision', '--unknown-option'], hostStage, () => null, 2);
+    run('bootstrap-invalid-operation-id', hostSdk, [host, 'bootstrap', 'provision', '--accept-machine-plan',
+        '--plan-digest', 'a'.repeat(64), '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('bootstrap-consent-required', hostSdk, [host, 'bootstrap', 'provision', '--plan-digest', 'a'.repeat(64)], hostStage, text => {
+        const value = JSON.parse(text);
+        if (value.schemaVersion !== 1 || value.state !== 'machine-provisioning-required' || value.error !== 'ConsentRequired' ||
+            value.helperExitCode !== null)
+            throw new Error('bootstrap without consent did not refuse before observation or elevation');
+        return value;
+    }, 11);
     mkdirSync(scratch);
     const nativeArgs = [join(hostOutput, 'AgentLauncher.Host.Tests.dll'), '--node', process.execPath, '--scratch', scratch];
     if (values.ownership) {
