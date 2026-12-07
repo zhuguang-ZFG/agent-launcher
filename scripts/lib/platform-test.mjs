@@ -23,6 +23,7 @@ const suites = new Map([
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
         'tests/platform/desktop/bridge-isolation.test.ts',
+        'tests/platform/desktop/action-availability.test.ts',
     ]],
 ]);
 
@@ -185,6 +186,7 @@ try {
             ['tests/platform/desktop/dependency-lock.test.ts', 'desktop-dependency-lock.tap'],
             ['tests/platform/desktop/runtime-pins.test.ts', 'desktop-runtime-pins.tap'],
             ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
+            ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Desktop bridge and pin probes', timeout: 30_000 });
             report.checks.push(check);
