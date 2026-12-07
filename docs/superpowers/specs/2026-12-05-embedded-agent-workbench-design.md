@@ -207,7 +207,7 @@ Rust候选默认通过Host管理的独立辅助进程接入，复用原CommandEn
 - 协议 accepted 只表示接受；Pi `agent_end` 不是最终空闲。SDK `agent_settled` 且确实 idle 后才能标本轮结束。工具结果、模型回答、板卡验收是不同结果。
 - 每会话首版只允许一个 prompt，忙时拒绝并保留草稿；后续由S10实现显式queue/steer及独立InputEntry。接受旧draftRevision不能清除新草稿；队列消费新建prompt操作，原请求摘要不变。重复 OperationId 返回原结果，不重新推理/烧录。
 - 取消先持久关闭输入/子任务准入，再 `session.clearQueue()`、`await session.abort()` 并核对 idle及所属TaskRunTree后代。失败/超时/unknown不能报全部停止；终端和退出生命周期见公共§2.3，显式强停需确认原Job排空才释放执行权。
-- UI 导航、收起、正常关闭到后台保持任务；停止并退出须等待权威停止。恢复不能自动重放 prompt、文件写入、烧录或设备命令。
+- UI 导航、收起、正常关闭到后台保持任务；停止并退出须等待权威停止。恢复不能自动重放 prompt、文件写入、烧录或设备命令。**关窗对照：** 本条是芯舟 / ChipDeck 现行合同；旧 WPF 关闭主窗口默认停止任务（见 [UI-DESIGN](../../UI-DESIGN.md)、[CONTRACTS C15](../../CONTRACTS.md)）。两套禁止混用。
 
 ### 4.2 进程协议与存储
 
