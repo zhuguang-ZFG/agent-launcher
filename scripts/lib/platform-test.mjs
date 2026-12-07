@@ -29,6 +29,7 @@ const suites = new Map([
         'tests/platform/desktop/panel-compatibility.test.ts',
         'tests/platform/desktop/brand-help.test.ts',
         'tests/platform/desktop/modes.test.ts',
+        'tests/platform/desktop/workbench-journeys.test.ts',
         'tests/platform/desktop/action-availability.test.ts',
     ]],
 ]);
@@ -198,6 +199,7 @@ try {
             ['tests/platform/desktop/panel-compatibility.test.ts', 'desktop-panel-compatibility.tap'],
             ['tests/platform/desktop/brand-help.test.ts', 'desktop-brand-help.tap'],
             ['tests/platform/desktop/modes.test.ts', 'desktop-modes.tap'],
+            ['tests/platform/desktop/workbench-journeys.test.ts', 'desktop-workbench-journeys.tap'],
             ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Desktop bridge and pin probes', timeout: 30_000 });
