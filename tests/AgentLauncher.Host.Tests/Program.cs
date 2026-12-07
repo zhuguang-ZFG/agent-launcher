@@ -24,6 +24,13 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--provisioning-apply-checks", "--scratch", var applyScratch, "--schemas", var applySchemas])
+        {
+            var checks = ProvisioningApplyChecks.Run(ValidateScratch(applyScratch), applySchemas);
+            var failures = checks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { total = checks.Count, failed = failures, checks }, Json));
+            return failures == 0 && checks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--command-boundary-checks"])
         {
             var checks = HostCommandBoundaryChecks.Run();
@@ -1223,6 +1230,7 @@ internal static class Program
                 Require(checks.Count > 0, "No ownership checks were discovered.");
                 cases.AddRange(checks.Select(check => new CaseResult(check.Name, check.Passed, 0, check.Error, check.Evidence)));
                 var additionalChecks = new List<OwnershipCheckResult>();
+                additionalChecks.AddRange(ProvisioningApplyChecks.Run(scratch, args[5]));
                 additionalChecks.AddRange(HostCommandBoundaryChecks.Run());
                 additionalChecks.AddRange(AuthorityPathObservationChecks.Run(scratch));
                 additionalChecks.AddRange(CoordinatorServiceInspectionChecks.Run(scratch));

@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Diagnostics;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Protocol;
 
@@ -36,51 +35,20 @@ internal static class AuthorityApply
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
         if (!IsCanonicalOperationId(operationId) || !IsSha256(planDigest))
             return Invalid(operationId ?? "", planDigest ?? "", "操作 ID 或计划摘要无效。");
-        if (frozenPlan is null || frozenPlan.PlanDigest != planDigest || frozenPlan.Plan is null ||
-            WireJson.Digest(AuthorityJson.Bytes(frozenPlan.Plan)) != planDigest)
-            return Invalid(operationId, planDigest, "计划文件与其摘要或规范内容不一致。");
-
-        var store = FixedCoordinationStore.ObserveForPlan();
-        if (store.State == "present") return ObserveOriginal(operationId, planDigest, registry, productVersion);
-        if (store.State != "absent")
-            return Failure(operationId, planDigest, "unavailable", "HostAuthorityUnavailable", null, null, null,
-                "固定机器存储无法完整观察；未执行任何写入。", ImmutableArray<PlanBlocker>.Empty);
-
-        HostAuthority? authority = null;
-        CoordinatorServiceStartLease? startup = null;
-        try
-        {
-            authority = HostAuthority.CreateFixedProvisioning(frozenPlan, operationId, registry, productVersion);
-            var intent = authority.BeginPayloadStaging(operationId, planDigest);
-            var proof = ProvisioningPayloadStageProof.Create(intent);
-            try { intent = authority.CompletePayloadStaging(operationId, planDigest, proof); }
-            catch { proof.Dispose(); throw; }
-            intent = authority.BeginScmCreation(operationId, planDigest);
-            var install = CoordinatorServiceScmWriter.Install(intent.FrozenPlan.TargetPayload.PayloadDigest!);
-            if (install.State != "created-stopped" || install.Proof is not { IsNative: true } registration)
-                return Abort(authority, InstallFailure(operationId, planDigest, install, "scm-create-intent", 4));
-            try { authority.CompleteScmRegistration(operationId, planDigest, registration); }
-            catch { registration.Dispose(); throw; }
-            startup = authority.PrepareFixedCoordinatorServiceStart(operationId, planDigest);
-            authority = null;
-            CoordinatorServiceStartResult start;
-            try { start = startup.Start(); }
-            finally { startup.Dispose(); startup = null; }
-            var service = ObserveServiceSettled();
-            var requested = start.State == "start-requested";
-            return new(1, operationId, planDigest, requested ? "start-requested" : "RecoveryRequired",
-                "handoff-pending", 6, service.State, start, requested ? null : start.Error ?? "ServiceStartOutcomeUnknown",
-                requested
-                    ? "固定服务启动请求已沿原创建句柄只发出一次；原记录停留在 handoff-pending，由固定服务继续写入预置回执。"
-                    : "固定服务启动结果未知或失败；禁止重放，须以原操作查询和修复。",
-                ImmutableArray<PlanBlocker>.Empty, null);
-        }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            startup?.Dispose();
-            authority?.Dispose();
-            return FailureFrom(error, operationId, planDigest, registry, productVersion);
-        }
+        var outcome = HostAuthority.ApplyFixedProvisioning(frozenPlan, operationId, planDigest, registry, productVersion);
+        if (outcome.FailedStage == "validate-request")
+            return Invalid(operationId, planDigest, "计划文件与已接受的完整冻结计划不一致。");
+        if (outcome.QueryOnly) return ObserveOriginal(operationId, planDigest, registry, productVersion);
+        var requested = outcome.State == "start-requested";
+        return new(1, operationId, planDigest, requested ? "start-requested" : "RecoveryRequired",
+            null, null, "unavailable", requested ? new("start-requested", null, null, true) : null, outcome.Error,
+            requested
+                ? "固定服务启动请求已沿原创建句柄只发出一次；当前持久阶段与服务健康请用原操作查询。"
+                : "首次预置在步骤 " + outcome.FailedStage + " 中断；" +
+                    (outcome.OutcomeUnknown ? "副作用可能已发生，" : "未发出创建请求，") +
+                    (outcome.CleanupFailed ? "保留句柄清理也未完整返回，" : "") +
+                    "请保留现场并查询原操作，禁止自动重放。",
+            ImmutableArray<PlanBlocker>.Empty, null);
     }
 
     internal static AuthorityApplyResult Resume(string operationId, string planDigest, ContractRegistry registry,
@@ -237,7 +205,8 @@ internal static class AuthorityApply
     private static AuthorityApplyResult FailureFrom(Exception error, string operationId, string planDigest,
         ContractRegistry registry, string productVersion)
     {
-        var code = error is ContractError contract ? contract.Code : "ApplyFailed";
+        var code = error is ContractError { Code: "ResourceBusy" or "OwnerRecoveryRequired" or "HostAuthorityUnavailable" or "AccessDenied" } contract
+            ? contract.Code : "HostCommandOutcomeUnknown";
         var state = code switch
         {
             "ResourceBusy" => "busy",
@@ -262,7 +231,7 @@ internal static class AuthorityApply
         }
         catch (Exception inspectError) when (inspectError is not OutOfMemoryException) { }
         return Failure(operationId, planDigest, state, code, phase, revision, null,
-            detail + " (" + error.Message + ")", ImmutableArray<PlanBlocker>.Empty);
+            detail, ImmutableArray<PlanBlocker>.Empty);
     }
 
     private static AuthorityApplyResult Abort(HostAuthority authority, AuthorityApplyResult failure)
@@ -281,18 +250,6 @@ internal static class AuthorityApply
     private static AuthorityApplyResult Invalid(string operationId, string planDigest, string detail) =>
         new(1, operationId, planDigest, "invalid-plan", null, null, "unavailable", null, "InvalidRequest", detail,
             ImmutableArray<PlanBlocker>.Empty, null);
-
-    private static ServiceObservation ObserveServiceSettled()
-    {
-        var deadline = Stopwatch.StartNew();
-        var observed = CoordinatorServiceInspection.Observe();
-        while (observed.State is "start-pending" or "stop-pending" && deadline.Elapsed < TimeSpan.FromSeconds(10))
-        {
-            Thread.Sleep(250);
-            observed = CoordinatorServiceInspection.Observe();
-        }
-        return observed;
-    }
 
     internal static bool IsCanonicalOperationId(string? value) =>
         value is { Length: 36 } && Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty && id.ToString("D") == value;

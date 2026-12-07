@@ -11,6 +11,18 @@ import { proposedOutput } from './platform-build.mjs';
 // execution admission, terminal receipts and root drain have their own evidence.
 const root = realpathSync.native(fileURLToPath(new URL('../../', import.meta.url)));
 const requiredTests = [
+    'F06 first apply requires the exact accepted plan before observation or effects',
+    'F06 first apply stages and hands off once without claiming service readiness',
+    'F06 first apply fault at every boundary stops effects and preserves query only replay',
+    'F06 first apply reads every original phase without creating restarting or repairing',
+    'F06 first apply refuses conflicting original identity and frozen plan without writes',
+    'F06 first apply unavailable original never falls through to fresh creation',
+    'F06 first apply SCM refusal retains original stage and prevents handoff or start',
+    'F06 first apply failed or uncertain startup stays nonready and never retries',
+    'F06 first apply cleanup faults cannot report success or hide the original failed step',
+    'F06 first apply cancellation after an effect remains recovery required with no replay',
+    'F06 first apply fatal memory fault propagates after cleanup without replacement',
+    'F06 fixed first apply rejects synthetic paths without reaching machine creation',
     'F06 command boundary preserves normal exits without extra diagnostics',
     'F06 command boundary contains ordinary faults without disclosure or replay',
     'F06 command boundary preserves known recovery refusal without raw details',
