@@ -45,6 +45,7 @@ const suites = new Map([
     ]],
     ['sessions', [
         'tests/platform/sessions/input-admission.test.ts',
+        'tests/platform/sessions/receipt-identity.test.ts',
         'tests/platform/sessions/reconnect.test.ts',
         'tests/platform/sessions/recovery.test.ts',
         'tests/platform/sessions/history.test.ts',
@@ -269,6 +270,7 @@ try {
         }
         for (const [file, tap] of [
             ['tests/platform/sessions/input-admission.test.ts', 'sessions-input-admission.tap'],
+            ['tests/platform/sessions/receipt-identity.test.ts', 'sessions-receipt-identity.tap'],
             ['tests/platform/sessions/reconnect.test.ts', 'sessions-reconnect.tap'],
             ['tests/platform/sessions/recovery.test.ts', 'sessions-recovery.tap'],
             ['tests/platform/sessions/history.test.ts', 'sessions-history.tap'],

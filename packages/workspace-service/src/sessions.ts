@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ContractError } from "../../contracts/src/index.ts";
+import { ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
     OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
@@ -71,13 +71,14 @@ export class SessionService {
     async submit(admission: PromptAdmission): Promise<{ receipt: OperationReceipt; resumed: boolean }> {
         const { sessionId, operationId, submission } = admission;
         if (submission.sessionId !== sessionId || submission.operationId !== operationId) throw new ContractError("InvalidContract");
-        const existing = this.#store.submissionDigest(operationId);
+        const existing = this.#store.submission(operationId);
         if (existing !== undefined) {
-            if (existing !== submission.submittedContentDigest) throw new ContractError("OperationConflict");
+            if (existing.sessionId !== sessionId || existing.contentDigest !== submission.submittedContentDigest) throw new ContractError("OperationConflict");
             const receipt = this.#store.receipt(operationId) as OperationReceipt | undefined;
             if (!receipt) throw new ContractError("ResultUnknown");
             return { receipt, resumed: true };
         }
+        if (this.#store.receipt(operationId)) throw new ContractError("OperationConflict");
         const state = this.#store.inspect(sessionId);
         if (this.#active.has(sessionId) || !state.inputAccepting || state.currentOperations.items.length > 0 ||
             (state.phase !== "idle" && state.phase !== "starting")) {
@@ -111,6 +112,14 @@ export class SessionService {
             if (!settled) throw new ContractError("ResultUnknown");
             return { receipt: settled, resumed: false };
         }
+        try {
+            validateContract("OperationReceipt", receipt);
+            if (receipt.operationId !== operationId) throw new ContractError("OperationConflict");
+        } catch (error) {
+            this.#active.delete(sessionId);
+            this.#markInterrupted(sessionId, attemptId);
+            throw error;
+        }
         this.#active.delete(sessionId);
         if (!terminal(receipt.state)) {
             this.#markInterrupted(sessionId, attemptId);
@@ -122,6 +131,7 @@ export class SessionService {
 
     /** 取消走独立控制；未获权威终态时保留 cancelling，不假报 cancelled。 */
     async cancel(sessionId: Uuid, operationId: Uuid): Promise<OperationReceipt | undefined> {
+        if (this.#store.submission(operationId)?.sessionId !== sessionId) throw new ContractError("OperationConflict");
         const active = this.#active.get(sessionId);
         if (!active || active.operationId !== operationId) {
             const receipt = this.#store.receipt(operationId) as OperationReceipt | undefined;
@@ -135,13 +145,14 @@ export class SessionService {
         ], { inputAccepting: false });
         const receipt = await this.#runtime.cancel({ sessionId, attemptId: active.attemptId, operationId });
         if (!receipt) return undefined;
-        if (!terminal(receipt.state)) throw new ContractError("OperationConflict");
+        validateContract("OperationReceipt", receipt);
+        if (receipt.operationId !== operationId || !terminal(receipt.state)) throw new ContractError("OperationConflict");
         if (this.#active.get(sessionId)?.operationId !== operationId) {
             return this.#store.receipt(operationId) as OperationReceipt;
         }
         this.#active.delete(sessionId);
         this.#settle(sessionId, active.attemptId, receipt);
-        return receipt;
+        return this.#store.receipt(operationId) as OperationReceipt;
     }
 
     /** Host/运行时中断后只标记权威未知态并冻结输入，不重放、不自动结算。 */
