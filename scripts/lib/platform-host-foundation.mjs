@@ -299,6 +299,7 @@ const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, Sy
     ProgramFiles: process.env.ProgramFiles, 'ProgramFiles(x86)': process.env['ProgramFiles(x86)'], ProgramW6432: process.env.ProgramW6432,
     ComSpec: process.env.ComSpec, ProgramData: stage, ALLUSERSPROFILE: stage, USERPROFILE: stage,
     APPDATA: stage, LOCALAPPDATA: stage, TEMP: stage, TMP: stage,
+    NUGET_PACKAGES: join(stage, 'nuget-packages'),
     PATH: dirname(process.execPath) + ';' + join(process.env.SystemRoot, 'System32'),
     DOTNET_CLI_HOME: stage, DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1',
     DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false', DOTNET_NOLOGO: '1', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1',
