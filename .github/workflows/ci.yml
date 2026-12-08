@@ -147,9 +147,29 @@ jobs:
       - name: Authenticated root control client
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite host-control --scope development --artifacts artifacts/host-control-gate
-      - name: Isolated Host ownership and real workspace control
+      - name: Isolated Host ownership and real workspace control as a standard user
         shell: pwsh
-        run: node scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $userName = 'ChipDeckHostCI'
+          $password = ConvertTo-SecureString (([Guid]::NewGuid().ToString('N')) + 'Aa1!') -AsPlainText -Force
+          New-LocalUser -Name $userName -Password $password -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Users' -Member $userName
+          $principal = "$($env:COMPUTERNAME)\${userName}"
+          & icacls.exe $env:GITHUB_WORKSPACE /grant "${principal}:(OI)(CI)M" /T /C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary standard user access to the isolated workspace' }
+          $artifactDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/host-foundation-gate'
+          New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
+          $stdout = Join-Path $artifactDirectory 'standard-user.stdout.log'
+          $stderr = Join-Path $artifactDirectory 'standard-user.stderr.log'
+          $node = (Get-Command node).Source
+          $arguments = 'scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate'
+          $credential = [PSCredential]::new($principal, $password)
+          $process = Start-Process -FilePath $node -ArgumentList $arguments -Credential $credential -LoadUserProfile `
+            -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+          Get-Content -LiteralPath $stdout
+          Get-Content -LiteralPath $stderr
+          if ($process.ExitCode -ne 0) { throw "Host ownership gate failed as standard user with exit code $($process.ExitCode)" }
       - name: Preserve Host validation evidence
         if: always()
         uses: actions/upload-artifact@v4
