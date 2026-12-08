@@ -361,6 +361,7 @@ try {
     if (process.versions.node !== nodePin.version || hash(process.execPath) !== nodePin.executableSha256) throw new Error('Pinned Node is required');
     if (realpathSync.native(hostSdk) !== resolve(hostSdk) || hash(hostSdk) !== pin.executableSha256) throw new Error('Pinned independent Host SDK is required');
     const frozen = inputs();
+    const frozenCanonical = new Map(frozen.map(input => [input.path, canonicalTextHash(join(root, input.path))]));
     writeFileSync(join(output, 'inputs.json'), JSON.stringify(frozen, null, 2) + '\n', { flag: 'wx' });
     report.inputsSha256 = hash(join(output, 'inputs.json'));
     const legacyStage = join(stage, 'sdk8');
@@ -484,7 +485,7 @@ try {
         const beforeSha256 = beforeByPath.get(path) ?? null;
         const afterSha256 = afterByPath.get(path) ?? null;
         return beforeSha256 === afterSha256 ? [] : [{ path, beforeSha256, afterSha256,
-            beforeCanonicalSha256: beforeSha256 === null ? null : canonicalTextHash(join(root, path)),
+            beforeCanonicalSha256: frozenCanonical.get(path) ?? null,
             afterCanonicalSha256: afterSha256 === null ? null : canonicalTextHash(join(root, path)) }];
     });
     if (report.inputChanges.length > 0) throw new Error('Host inputs changed during validation');
