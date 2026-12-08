@@ -160,12 +160,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary standard user access to the isolated workspace' }
           $launchDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/host-foundation-launcher'
           New-Item -ItemType Directory -Path $launchDirectory -Force | Out-Null
+          $temporaryDirectory = Join-Path $launchDirectory 'temp'
+          New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
           $stdout = Join-Path $launchDirectory 'standard-user.stdout.log'
           $stderr = Join-Path $launchDirectory 'standard-user.stderr.log'
           $node = (Get-Command node).Source
-          $arguments = 'scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate'
+          $wrapper = Join-Path $launchDirectory 'run-host-foundation-as-standard-user.ps1'
+          $runnerScript = @'
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = Join-Path $PSScriptRoot 'temp'
+          $env:TMP = $env:TEMP
+          Set-Location $env:GITHUB_WORKSPACE
+          & $env:CHIPDECK_NODE scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate
+          exit $LASTEXITCODE
+          '@
+          Set-Content -LiteralPath $wrapper -Value $runnerScript -Encoding utf8NoBOM
+          $env:CHIPDECK_NODE = $node
           $credential = [PSCredential]::new($principal, $password)
-          $process = Start-Process -FilePath $node -ArgumentList $arguments -Credential $credential -LoadUserProfile `
+          $pwsh = Join-Path $PSHOME 'pwsh.exe'
+          $arguments = "-NoLogo -NoProfile -File `"$wrapper`""
+          $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -Credential $credential -LoadUserProfile `
             -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
           Get-Content -LiteralPath $stdout
           Get-Content -LiteralPath $stderr
