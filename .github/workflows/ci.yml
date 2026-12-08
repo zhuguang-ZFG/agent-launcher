@@ -158,10 +158,10 @@ jobs:
           $principal = "$($env:COMPUTERNAME)\${userName}"
           & icacls.exe $env:GITHUB_WORKSPACE /grant "${principal}:(OI)(CI)M" /T /C | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary standard user access to the isolated workspace' }
-          $artifactDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/host-foundation-gate'
-          New-Item -ItemType Directory -Path $artifactDirectory -Force | Out-Null
-          $stdout = Join-Path $artifactDirectory 'standard-user.stdout.log'
-          $stderr = Join-Path $artifactDirectory 'standard-user.stderr.log'
+          $launchDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/host-foundation-launcher'
+          New-Item -ItemType Directory -Path $launchDirectory -Force | Out-Null
+          $stdout = Join-Path $launchDirectory 'standard-user.stdout.log'
+          $stderr = Join-Path $launchDirectory 'standard-user.stderr.log'
           $node = (Get-Command node).Source
           $arguments = 'scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate'
           $credential = [PSCredential]::new($principal, $password)
@@ -177,6 +177,7 @@ jobs:
           name: host-foundation-diagnostics
           path: |
             artifacts/host-control-gate/
+            artifacts/host-foundation-launcher/
             artifacts/host-foundation-gate/*.json
             artifacts/host-foundation-gate/*.log
             artifacts/host-foundation-gate/native-evidence/
