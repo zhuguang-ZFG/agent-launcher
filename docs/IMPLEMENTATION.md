@@ -3149,3 +3149,16 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 6. 门禁注册（`scripts/lib/platform-test.mjs`、`.github/workflows/ci.yml`）：`tests/platform/cli/{onboarding,terminal,output}.test.ts` 注册为独立 suite `commands-cli`（随 `--suite all` 执行），CI 新增 `commands-cli` 作业（Windows runner、固定 Node 24.14.0、不安装依赖）。
 
 验证：新增 12 条真实子进程探针（onboarding 5、terminal 4、output 3），覆盖 TTY/重定向首页与零伪造就绪、`--data-root` 绝对路径与文件拒绝、project list 与 agent sessions 只读、会话控制参数范围与互斥、BOM/非法编码/超限/空输入零执行、文本与 typed JSON 区别、JSON stdout 单文档、退出码 0/1/2/3/4/5、冻结提交的完成重放/未知不重放/摘要冲突；测试发现并修复 `TextDecoder` 默认吞前导 BOM 导致 BOM 输入未被拒绝的缺陷（改为字节层判定）。`--suite commands-cli`（artifacts/commands-cli-gate-20261208-cmds）onboarding 5/5、terminal 4/4、output 3/3 共 12/12、state=passed；tsc base 退出 0；apps/cli 单测 31/31；runtime gate-report 11/11、source-baseline 13/13；全量门禁 plan-full16（artifacts/plan-full16-20261208，树 3bfcb79）GATE_EXIT=0、45 项检查全过。限制：TTY 分支仅以注入 ctx 验证，真实终端的中文/多行/IME/键盘与工具批准未实测；无持久 accepted 服务，Ctrl+C 权威 130 与 detach/status/cancel 未交付；F11 dependsOn F09/F10 仍未满足；不关闭 F11 或任何 AP。
+
+
+## 2026-12-08：F07 会话事件存储、准入与崩溃恢复基础
+
+按 [flash-foundation F07](superpowers/plans/2026-12-05-flash-foundation.md) 交付会话与终端的无宿主基础件：
+
+1. 持久会话事件流（`packages/workspace-service/src/events.ts`）：会话流写入 SQLite（`DatabaseSync`，独占打开、单事务完成事件+快照+游标），重放与实时订阅同序；慢消费者有界队列；分页固定在同一水位（≤1 MiB，末页省略 `nextPage`）；`receiptOfEvent` 返回事件携带的权威回执；`sessions()` 只读列出 sessionId/phase（不借此恢复任何执行权）；`receipt(operationId)` 供准入重放。
+2. 会话准入（`packages/workspace-service/src/sessions.ts`）：同会话单在途提示（第二条 ResourceBusy，草稿游标不变）；重复 OperationId 同摘要直接回放 accepted 回执而不二次启动，异摘要 OperationConflict；取消以权威回执为准且幂等；start/cancel 竞态以提交后 active 复核与已落库回执收口，避免双结；旧 attempt 的迟到事件忽略；input-invalidated 使接收端 CursorExpired 并按代次重同步（AP12.07）。
+3. 崩溃恢复（`packages/workspace-service/src/lifecycle/recovery.ts`）：重启后把 running/cancelling/awaiting-approval 冻结为 interrupted（写 input-invalidated 事件、代次+1、批准事件置 expired、inputAccepting=false），已认领未 ready → idle；重复恢复幂等；未归属的 running 会话不可再提交（ResourceBusy）。
+4. 终端屏幕解析（`packages/workspace-service/src/terminals/screen.ts`，`screenFormatVersion 1`）：单一增量解析器维护主/备用缓冲、光标与保存位、模式、滚动区域；跨分段的半个 UTF-8 码点与半个 CSI/OSC 保存在 `pending`/`pendingBytes`，可随重连快照继续；屏幕摘要为规范 JSON 的 SHA-256（AP12.04）。
+5. 终端输出回放（`packages/workspace-service/src/terminals/output.ts`）：字节位移游标 `{streamId, streamEpoch, sequence}`，滚动缓冲有界（默认 256 KiB）；只返回与游标连续的字节，缺口返回 `truncated` 要求调用方重取屏幕，跨流/跨代抛 StreamReset（AP02.06）。
+
+验证：sessions 13/13（input-admission 5、reconnect 4、recovery 4）、terminals/reconnect 4/4；全量开发门禁 plan-full17c（artifacts/plan-full17c-20261208，树 cc1ca9d）GATE_EXIT=0、state=passed（含 tsc base 与既有各套件）。限制：`sessions` 套件尚未注册进平台门禁——终端 input/shutdown 服务与 SessionIndex 8e/8f 未交付，不用部分覆盖冒充门禁通过；终端目前只交付屏/回放与 F06 绑定输入路径，服务级输入与真实命名管道夹具待下一批；未做 ConPTY 实包宿主验证；F07 dependsOn F06（host 套件仍 pending）；不关闭 F07 或任何 AP。
