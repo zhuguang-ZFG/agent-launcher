@@ -35,8 +35,8 @@ internal static class AuthorityProvisioningChecks
             var intent = fixture.Authority.PrepareProvisioning(fixture.Plan, fixture.OperationId);
             var bytes = Record(fixture.Directory);
             var record = JsonNode.Parse(bytes)!;
-            Require(record["schemaVersion"]!.GetValue<int>() == 15 && record["coordinationKind"]!.GetValue<string>() == "provisioning",
-                "Provisioning did not advance the original authority record to its explicit v15 state.");
+            Require(record["schemaVersion"]!.GetValue<int>() == 16 && record["coordinationKind"]!.GetValue<string>() == "provisioning",
+                "Provisioning did not advance the original authority record to its explicit v16 state.");
             Require(intent.SchemaVersion == 2 && intent.Revision == 1 && intent.Phase == "intent-recorded" && intent.HandoffNonce is null,
                 "The initial provisioning phase has an invalid revision or nonce.");
             Require(intent.OperationId == fixture.OperationId && intent.PlanDigest == fixture.Plan.PlanDigest &&

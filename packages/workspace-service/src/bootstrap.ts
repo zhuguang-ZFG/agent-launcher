@@ -5,6 +5,7 @@ import { parseFrame } from "../../contracts/src/json.ts";
 import { bindWorkspaceOwner } from "./lifecycle/owner.ts";
 import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
+import { bindRootControl, type BoundRootControl } from "./lifecycle/root-drain.ts";
 
 const header = Buffer.alloc(4);
 
@@ -31,6 +32,7 @@ function readFrame(limit: number, allowEof = false): JsonValue | undefined {
 
 function respond(value: unknown): void {
     const bytes = Buffer.from(canonicalize(value));
+    if (bytes.length > 1024 * 1024) throw new ContractError("FrameTooLarge");
     header.writeUInt32LE(bytes.length);
     for (const part of [header, bytes]) {
         for (let offset = 0; offset < part.length;) {
@@ -44,22 +46,38 @@ function respond(value: unknown): void {
 try {
     const { binding, nonce, claimId, store } = bindWorkspaceOwner(readFrame(65_536));
     let terminal: BoundTerminal | undefined;
+    let root: BoundRootControl | undefined;
     try {
         respond({ protocolVersion: 1, nonce, owner: binding, claimId, pid: process.pid });
-        const terminalBinding = readFrame(65_536, true);
-        if (terminalBinding !== undefined) {
-            terminal = bindTerminal(terminalBinding, binding, store);
-            respond({ result: null });
-            for (;;) {
-                const request = readFrame(1024 * 1024, true);
-                if (request === undefined) break;
-                let result;
-                try { result = { result: await terminal.dispatch(request) }; }
-                catch (error) { result = { error: error instanceof ContractError ? error.code : "HostAuthorityUnavailable" }; }
-                respond(result);
-            }
+        for (;;) {
+            const request = readFrame(1024 * 1024, true);
+            if (request === undefined) break;
+            let result;
+            try {
+                const name = request && typeof request === "object" && !Array.isArray(request) ? request.name : undefined;
+                if (typeof name === "string" && name.startsWith("root.") && Buffer.byteLength(canonicalize(request)) > 65_536) {
+                    throw new ContractError("FrameTooLarge");
+                }
+                if (name === "root.attach") {
+                    if (root) throw new ContractError("OperationConflict");
+                    root = bindRootControl(request, binding, claimId);
+                    result = { result: null };
+                } else if (name === undefined) {
+                    if (terminal) throw new ContractError("OperationConflict");
+                    terminal = bindTerminal(request, binding, store);
+                    result = { result: null };
+                } else if (name === "root.beginDrain" || name === "root.queryDrain") {
+                    if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    result = { result: await root.dispatch(request) };
+                } else {
+                    if (!terminal) throw new ContractError("HostAuthorityUnavailable");
+                    result = { result: await terminal.dispatch(request) };
+                }
+            } catch (error) { result = { error: error instanceof ContractError ? error.code : "HostAuthorityUnavailable" }; }
+            respond(result);
         }
     } finally {
+        root?.dispose();
         terminal?.dispose();
         store.close();
     }

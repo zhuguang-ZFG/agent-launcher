@@ -19,6 +19,7 @@ const suites = new Map([
     ['source', [baseline, publishedCatalog, compatibility]],
     ['contracts', []],
     ['operations', []],
+    ['host-control', ['tests/platform/host/root-drain.test.ts']],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
@@ -155,6 +156,16 @@ try {
         throw new Error(report.host.error);
     }
     if (values.suite !== 'all' && !suites.has(values.suite)) throw new Error(`Unknown or not implemented suite: ${values.suite}`);
+    if (values.suite === 'host-control' || values.suite === 'all') {
+        for (const file of suites.get('host-control')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required Host control test missing: ${file}`);
+            const check = runSourceCheck(artifactDir, { file, tap: 'host-root-drain.tap',
+                name: 'Authenticated root drain control client', timeout: 120_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.hostControl = { state: 'passed', scope: 'internal-root-drain-barrier-and-query' };
+    }
     if (values.suite === 'source' || values.suite === 'all') {
     for (const file of suites.get('source')) {
         if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required source test missing: ${file}`);

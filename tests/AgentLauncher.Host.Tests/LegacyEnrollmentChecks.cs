@@ -33,7 +33,7 @@ internal static class LegacyEnrollmentChecks
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "enrolled attempt", project,
             PhysicalDirectory.Workspace(project), false, new(node, [script, counter], "exe"), 0,
             PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode);
-        var historyPlan = plan with { Id = Guid.NewGuid(), BatchId = Guid.NewGuid(), Name = "retained revoked history", Shared = true, AgentId = "codex" };
+        var historyPlan = plan with { Id = Guid.NewGuid(), BatchId = Guid.NewGuid(), Name = "retained revoked history", Shared = true, AgentId = "chipdeck" };
         // A retained queue claim may outlive its pruned display row. It is synthetic fixture history,
         // distinct from the actual reservation/revocation performed below.
         var retainedClaim = new TaskReservationClaim(Guid.NewGuid(), Guid.NewGuid());

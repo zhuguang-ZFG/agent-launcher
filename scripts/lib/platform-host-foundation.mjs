@@ -92,6 +92,14 @@ const requiredTests = [
     'F06 step2 harness crash drains Node descendants and preserves another tree',
 ];
 const requiredOwnershipTests = [
+    'F06 root drain persists original operation and freezes exact claims without stopping writer',
+    'F06 root drain rejects identity and operation collisions while other roots remain available',
+    'F06 root drain owner publication failure preserves barrier and original control',
+    'F06 root drain intent publication failure preserves barrier and original control',
+    'F06 root drain lost reply queries the original intent without repeating begin',
+    'F06 root drain recovery reads the original intent and refuses reopening or corrupt records',
+    'F06 root drain preflights record capacity before closing admission',
+    'F06 root drain authenticates the actual Node peer and rejects altered or oversized requests',
     'F06 ownership actual process token and boot identities reject forged evidence',
     'F06 ownership directory aliases retain one physical identity and exclusive lock',
     'F06 ownership hardlinked metadata and traversal cannot alter an external sentinel',

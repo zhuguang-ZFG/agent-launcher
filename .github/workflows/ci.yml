@@ -123,3 +123,42 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite sessions --scope development --artifacts artifacts/sessions-gate
 
+  host-foundation:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.419"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Install the isolated pinned Host SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content -Raw runtime/dotnet-host.json | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'chipdeck-host-sdk.zip'
+          Invoke-WebRequest $pin.officialMirrorUrl -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne $pin.archiveByteLength) { throw 'Host SDK archive length mismatch' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $pin.archiveSha512) { throw 'Host SDK archive SHA512 mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath "artifacts/toolchains/dotnet-$($pin.sdkVersion)"
+      - name: Authenticated root control client
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite host-control --scope development --artifacts artifacts/host-control-gate
+      - name: Isolated Host ownership and real workspace control
+        shell: pwsh
+        run: node scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate
+      - name: Preserve Host validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-foundation-diagnostics
+          path: |
+            artifacts/host-control-gate/
+            artifacts/host-foundation-gate/*.json
+            artifacts/host-foundation-gate/*.log
+            artifacts/host-foundation-gate/native-evidence/
+          if-no-files-found: ignore
+

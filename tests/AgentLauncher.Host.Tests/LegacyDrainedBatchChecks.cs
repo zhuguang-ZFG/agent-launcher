@@ -35,10 +35,10 @@ internal static class LegacyDrainedBatchChecks
         var plans = Enumerable.Range(0, 2).Select(index => new LaunchItem(Guid.NewGuid(), batchId, index + 1,
             "enrolled batch member " + index, project, PhysicalDirectory.Workspace(project), true,
             new(node, [script, counters[index]], "exe"), 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode)
-            { AgentId = "codex" }).ToArray();
+            { AgentId = "chipdeck" }).ToArray();
         var historyPlan = new LaunchItem(Guid.NewGuid(), batchId, 1, "retained revoked history", project,
             PhysicalDirectory.Workspace(project), true, new(node, [script, Path.Combine(directory, "counter-history.txt")], "exe"), 0,
-            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "codex" };
+            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "chipdeck" };
         var retainedClaim = new TaskReservationClaim(Guid.NewGuid(), scenario == "claim-member" ? plans[0].Id : Guid.NewGuid());
         var archivedClaim = new TaskReservationClaim(Guid.NewGuid(), scenario == "archived-member" ? plans[0].Id : Guid.NewGuid());
         var archiveBytes = JsonSerializer.SerializeToUtf8Bytes(new
