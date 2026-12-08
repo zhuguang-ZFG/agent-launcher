@@ -5,3 +5,4 @@
 vendor/pi/** -text
 vendor/pi-model-data/** -text
 packages/contracts/schemas/*.json -text
+packages/prompt-system/resources/** -text
