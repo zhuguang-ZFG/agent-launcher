@@ -2,14 +2,15 @@
 // 不完整集合不能成功、writer 最后退出；真实临时 SQLite，受控 runtime 不访问模型。
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { ContractError } from "../../../packages/contracts/src/index.ts";
 import type {
-    OperationReceipt, RootOwnerBinding, SubmissionAssociation, TerminalSnapshot, TerminalTarget, Uuid,
+    OperationReceipt, RootOwnerBinding, SubmissionAssociation, TerminalControlState, TerminalSnapshot, TerminalTarget,
+    TerminalWriteRequest, Uuid,
 } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { recoverSessions } from "../../../packages/workspace-service/src/lifecycle/recovery.ts";
@@ -18,7 +19,12 @@ import {
     RootAdmissionGate, ShutdownCoordinator, terminalTailWatermarks,
 } from "../../../packages/workspace-service/src/lifecycle/shutdown.ts";
 import type { RootOperationLedger, StopRootInput, TerminalTail } from "../../../packages/workspace-service/src/lifecycle/shutdown.ts";
+import { OperationDispatcher, type DispatcherOptions } from "../../../packages/workspace-service/src/operations/dispatcher.ts";
+import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
+import type { CommittedTerminalWrite } from "../../../packages/workspace-service/src/operations/terminal.ts";
+import type { AuthorizationBinding, OperationIntent, OperationRequest } from "../../../packages/workspace-service/src/operations/types.ts";
 import { SessionService, type PromptRuntime } from "../../../packages/workspace-service/src/sessions.ts";
+import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
 import { TerminalService } from "../../../packages/workspace-service/src/terminals/service.ts";
 
 const binding: RootOwnerBinding = {
@@ -534,4 +540,163 @@ test("AP12.04 reopen keeps the drain fence and inspection stays read-only", { ti
         sessionId: f.sessionId, operationId: next, prompt: "重开", submission: f.submission(next),
     }), { code: "ResourceBusy" });
     assert.deepEqual(host.requests.slice(exchanged), ["root.queryDrain"]);
+});
+
+// F07 8d 根准入栅栏是 F05 与终端写的唯一线性化点：关闭后新提交同步拒绝、在途提交在准入事务内取消、
+// 已有操作只读重放不受影响、终端写不再预留或调用适配器。真实临时 SQLite，不访问模型。
+
+const fenceAt = "2026-12-09T12:00:00.000Z";
+const fenceContext = {
+    binding: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration },
+    scopeId: "fence-session", actor: "fixture-user",
+};
+const fenceDefinition: OperationIntent = {
+    name: "counter.increment", parameters: { count: 1 }, resourceKeys: ["counter:1", "counter:2"],
+    definitionDigest: digest, configurationDigest: digest, preconditions: { document: 3 },
+    credential: {
+        id: "fixture-account", provider: "fixture", principalIdentity: "account-a", bindingRevision: 2,
+        scope: ["counter.read", "counter.write"], storeKind: "fixture",
+    },
+};
+
+/** Real F05 store/dispatcher wired to the same RootAdmissionGate as the shutdown coordinator. */
+function fenceFixture(t: TestContext, overrides: Partial<DispatcherOptions> = {}) {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-f07-fence-"));
+    const database = join(directory, "workspace.sqlite");
+    const store = WorkspaceStore.create(database, fenceContext.binding);
+    const gate = new RootAdmissionGate();
+    t.after(() => {
+        store.close();
+        rmSync(directory, { recursive: true, force: true });
+    });
+    store.transaction(state => {
+        state.policies.push({
+            scopeId: fenceContext.scopeId, epoch: 1, grantVersion: 1, principals: [fenceContext.actor],
+            allowedCapabilities: [fenceDefinition.name, "counter-use"],
+            allowedResourceKeys: ["counter:1", "counter:2", "counter:3"],
+            revokedCapabilities: [], revokedSources: [], canRead: true, canDispatch: true,
+        });
+        state.credentials.push({ ...structuredClone(fenceDefinition.credential!), secretVersion: 1, valid: true });
+    });
+    let effects = 0;
+    const trusted = structuredClone(fenceDefinition);
+    const dispatcher = new OperationDispatcher(store, {
+        now: () => fenceAt,
+        checkCurrent: () => trusted,
+        effect: input => ({ operationId: input.operationId, state: "succeeded", result: { count: ++effects } }),
+        fence: gate,
+        ...overrides,
+    });
+    function request(kind: "approval" | "scope-grant" = "approval"): OperationRequest {
+        return {
+            operationId: randomUUID(), intent: structuredClone(fenceDefinition),
+            authorizationBinding: kind === "approval" ? { kind: "approval", approvalId: randomUUID() } :
+                { kind: "scope-grant", scopeId: fenceContext.scopeId, grantVersion: 1, approvedEpoch: 1 },
+        };
+    }
+    function approve(input: OperationRequest): void {
+        const authorizationBinding = input.authorizationBinding;
+        if (authorizationBinding.kind !== "approval") throw new Error("only approval bindings need an approval");
+        const frozen = freezeOperationRequest(input);
+        store.transaction(state => state.approvals.push({
+            approvalId: authorizationBinding.approvalId, operationId: input.operationId, intentDigest: frozen.intentDigest,
+            resourceKeys: frozen.intent.resourceKeys, permissionSnapshot: { scopeId: fenceContext.scopeId, epoch: 1 },
+            expiresAtUtc: "2026-12-09T12:01:00.000Z", actor: fenceContext.actor, state: "approved",
+        }));
+    }
+    return { store, gate, dispatcher, request, approve, effects: () => effects };
+}
+
+test("AP12.04 a closed root fence refuses a new F05 operation before any journal write", { timeout: 20_000 }, async t => {
+    const f = fenceFixture(t);
+    f.gate.close(randomUUID());
+    const input = f.request("scope-grant");
+
+    await assert.rejects(f.dispatcher.submit(fenceContext, input), { code: "ResourceBusy" });
+
+    assert.equal(f.effects(), 0);
+    assert.equal(f.dispatcher.status(fenceContext, input.operationId), undefined);
+    assert.deepEqual(f.store.read().operations, []);
+    assert.deepEqual(f.store.read().holds, []);
+});
+
+test("AP12.04 a fence closed during beforeAdmission cancels the held operation and replays cancelled", { timeout: 20_000 }, async t => {
+    const held = Promise.withResolvers<void>();
+    const reached = Promise.withResolvers<void>();
+    const f = fenceFixture(t, {
+        beforeAdmission: async () => { reached.resolve(); await held.promise; },
+    });
+    const input = f.request("approval");
+    f.approve(input);
+
+    const pending = f.dispatcher.submit(fenceContext, input);
+    await reached.promise;
+    assert.equal(f.gate.closed, false);
+    f.gate.close(randomUUID());
+    held.resolve();
+
+    const receipt = await pending;
+    assert.deepEqual(receipt, { operationId: input.operationId, state: "cancelled" });
+    assert.equal(f.effects(), 0);
+    const state = f.store.read();
+    assert.equal(state.operations.length, 1);
+    assert.equal(state.operations[0].phase, "result");
+    assert.deepEqual(state.operations[0].history.map(entry => entry.kind),
+        ["prepared", "authorized", "cancellation", "result"]);
+    assert.deepEqual(state.approvals.map(item => item.state), ["cancelled"]);
+    assert.deepEqual(state.holds, []);
+
+    // The frozen operation replays read-only after the fence closed; nothing re-executes.
+    const replay = await f.dispatcher.submit(fenceContext, input);
+    assert.deepEqual(replay, receipt);
+    assert.equal(f.effects(), 0);
+    assert.deepEqual(f.store.read().operations[0].receipt, receipt);
+});
+
+test("AP12.04 a closed root fence refuses terminal writes before reservation or adapter calls", { timeout: 20_000 }, async t => {
+    const target: TerminalTarget = {
+        rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID(),
+    };
+    const writerLeaseId = randomUUID();
+    const clientId = randomUUID();
+    const resourceKey = `terminal:${target.rootId}:${target.restoreGeneration}:${target.terminalId}:` +
+        `${target.terminalGeneration}:${target.processClaimId}`;
+    let states = 0;
+    const writes: Array<{ committed: CommittedTerminalWrite; clientId: string }> = [];
+    const live: TerminalControlState = {
+        target, writerLease: { id: writerLeaseId, epoch: 1, clientId },
+        inputFrozen: false, lastInputSequence: 0, resizeRevision: 0,
+    };
+    const f = fenceFixture(t, {
+        terminal: {
+            getState: () => { states++; return live; },
+            write(committed, _request, writeClientId) {
+                writes.push({ committed, clientId: writeClientId });
+                return { writeResult: "written", writtenBytes: committed.byteLength };
+            },
+        },
+    });
+    f.store.transaction(state => {
+        state.policies[0].allowedCapabilities.push("terminal.write");
+        state.policies[0].allowedResourceKeys.push(resourceKey);
+    });
+    const bytes = Buffer.from("hello", "utf8");
+    const write: TerminalWriteRequest = {
+        target, writerLeaseId, writerLeaseEpoch: 1, inputSequence: 1,
+        bytesDigest: createHash("sha256").update(bytes).digest("hex"), bytesBase64: bytes.toString("base64"),
+    };
+    const authorizationBinding: AuthorizationBinding = {
+        kind: "scope-grant", scopeId: fenceContext.scopeId, grantVersion: 1, approvedEpoch: 1,
+    };
+    f.gate.close(randomUUID());
+
+    await assert.rejects(
+        f.dispatcher.submitTerminalWrite({ ...fenceContext, clientId }, randomUUID(), write, authorizationBinding, digest, digest),
+        { code: "ResourceBusy" });
+
+    assert.equal(states, 0);
+    assert.equal(writes.length, 0);
+    assert.deepEqual(f.store.read().operations, []);
+    assert.deepEqual(f.store.read().holds, []);
 });

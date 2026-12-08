@@ -3214,3 +3214,13 @@ AuthorityPipe 复用真实 Windows peer 核对、私有启动 key 的 HMAC 证�
 首次完整隔离 Host 门禁265项中246通过、19失败：18项旧夹具用已退役codex身份创建可执行历史，1项预置断言仍要求authority v15。仅把四份夹具中的可执行身份改为现行chipdeck（实际命令仍为隔离Node），并把版本断言同步为16；保留全部旧进程/claim/保全断言。完整重跑265/265通过、零失败/跳过、退出0且隔离清理通过，证据为 `artifacts/root-drain-control-20261208/host-foundation-corrected/host-foundation-report.json`。独立审查已核对这五份夹具仅含身份和版本修正，未削弱断言。CI新增固定.NET8/.NET10/Node的隔离Host作业，固定SDK归档长度与SHA512后执行新控制套件及完整ownership门禁；原完整Host成品门禁仍保持未满足。本批提交、PR及远端CI尚待交付，成功回执后补；不提前推进依赖阶段。
 
 范围：本批只交F06步骤8b内部屏障/原操作查询子范围，不关闭完整F06/F07/AP12.04。会话输入与停止屏障排序、F05/session跨账本ID约束、子任务结算、尾部输出保存、最终writer退出及可恢复停止回执仍为F07步骤8d后续。完整崩溃点恢复、SCM/第二SID与公开Host start未验收。下一步只读准备见 `artifacts/root-drain-control-20261208/f07-preparation/report.md`。接管原150路径仅三份相关文档更新，其余既有更名/监控/技能改动保持；未切生产配置或选中运行包。
+
+## 2026-12-09：F07 8d F05 根准入栅栏与 writer 停止复核
+
+F07 8d 的 F05 侧缺口：`OperationDispatcher` 不消费 `RootAdmissionGate`。新增可选 `fence`（`AdmissionFence`，类型来自 `sessions.ts`）；`#submit` 在既有操作只读重放与摘要校验之后、任何 journal 写入之前，栅栏关闭即以 `ResourceBusy` 拒绝新操作。普通操作在 `beforeAdmission` 等待后的最终准入事务内、终端写在唯一准入事务内再次复核同一栅栏：关闭时对原记录执行 `OperationJournal.cancelBeforeDispatch`，跳过 approve/admit/effect；终端写不再预留或调用适配器。既有操作（含已结算回执）在栅栏关闭后仍可只读重放。
+
+新增 3 项 shutdown 回归（真实临时 SQLite + 真实 Dispatcher）：关闭后新 F05 操作零记录零效果；`beforeAdmission` 期间关闭栅栏的在途请求以 cancelled 结算、批准转 cancelled、同 ID 重放同回执且零效果；关闭后终端写零预留零适配器调用。shutdown 16/16（原 13 + 新 3）、dispatcher 22/22、operations authorization 6/6、capacity 3/3。
+
+对已提交的 writer-stop/settlement（`e869be7`）批次在当前树复跑完整隔离 ownership 门禁：`artifacts/f07-8d-fence-005228/host-foundation-report.json` 退出 0、276/276 原生检查、零失败/跳过、`inputChanges` 0、清理通过；含契约 8d §5 六项 `F07 writer stop ...` requiredTests 全过。`fullHostSuitePassed=false`、`authorityReady=false` 为既有公开准入口径。
+
+限制：`ShutdownCoordinator`/`RootAdmissionGate` 尚未在产品组装（bootstrap/lifecycle/owner/recovery 无实例）；`bindTerminal` 未传入栅栏；`renameSession`/`setSessionArchived` 未消费栅栏；反向 OperationId 预留（普通操作复用已持久 `RootDrainIntent` 的 ID）仍未实现，当前只有 shutdown→普通操作方向的冲突探测。公开 Host start、跨 SID、真实两根本地停止仍开放；生产配置与选中包未切换。
