@@ -3184,3 +3184,17 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 6. 门禁注册：`tests/platform/sessions/history.test.ts` 与输入、重连、恢复、终端服务/输入测试一起注册为 sessions 套件（`--suite all` 内含），CI 新增 sessions 作业（Windows runner、固定 Node 24.14.0、不安装依赖）。
 
 验证：history 5/5（分页与游标过期、rename/archive CAS 与原操作回执、过滤/LIKE 转义/更新日期区间、磁盘损坏后重建、跨根拒绝与只读惰性）；sessions 套件 25/25（input-admission 5、reconnect 4、recovery 4、history 5、terminals service 3、input 4）；全量开发门禁 plan-full21（artifacts/plan-full21，树 a975e1d）GATE_EXIT=0、51 项检查全过（含 tsc base、契约与 Host 冻结摘要、Host 136/136）。限制：当前 Windows SID/读取权与 ProjectRootBinding 授权由调用方/Host（F06 身份层）承担，本包只提供 root 绑定内的索引与只读查询；conversation-only 分支与完整消息边界留 F09/F12；F07 其余 shutdown（依赖 F06 屏障）与 agent-runtime 事件映射未交付；不关闭 F07 或任何 AP。
+
+## 2026-12-08：Codex 接管与 F07 回执/索引一致性修复
+
+用户明确要求停止 Qoder CLI 并由 Codex 接手。核对进程身份后停止 qodercli-1.1.107 PID9068（09:58，Asia/Shanghai），随后确认退出并清理其独占 CI 观察进程树；未停止其他 Agent 或生产任务。接管时 HEAD 为 9f8462b，150 个已有修改路径、二进制补丁与未跟踪文件已保存在 `artifacts/codex-takeover-20261208/baseline-manifest.json` 及 baseline/。合并工作区缺失的 16 段已提交实施记录和 16 条交接记录，保留并发 Embit 更名、监控规格和技能候选。
+
+本轮 F07（AP02.02/.03/.06）修复原有会话服务的三个实际反例：跨会话 OperationId 重放泄露原会话结果；迟到 settled 覆盖持久回执而快照仍保留原成功；journal 中间/尾部事件缺失时索引重建仍发布正常结果。现在 prompt 重放/取消核对原 session 与内容摘要；metadata 重放核对原事件和 expectedRevision；runtime start/cancel 回执校验 schema 与原操作身份，错误回执保持原操作未结算。持久回执只消费 reducer 的权威投影，操作归属取快照/metadata，旧 attempt 的被忽略事件不占归属；跨会话工具回执拒绝，取消返回原持久终态。索引重建核对事件 schema、连续序号、session/stream/epoch 与最终 cursor/next_sequence，损坏时事务回滚，不发布新索引。SQLite schema 保持 v2。
+
+新增 receipt-identity.test.ts 的 12 项回归并接入 sessions 平台门禁和既有 CI 作业。红测首批 8 失败/1 通过，补充同类 2 失败，独立复审发现的原始事件归属反例 1 失败；最终注册 sessions 套件 37/37、根 TypeScript 检查退出0、门禁报告回归11/11。证据 `artifacts/codex-takeover-20261208/{session-review,session-fix,sessions-final}`。修复前绿测保留为历史，不代替最终树结果。
+
+旧集成内存测试同时修复夹具：原 1400 MiB bytearray/逐页触碰改为真实 VirtualAlloc 提交，保留1536 MiB cap、1400 MiB baseline、700 MiB spike、85%阈值/四样本策略和15秒启动期限；release/rehold/finish握手及Started/实际Job commit断言避免阶段定时竞争。Tests完整编译通过，原测试lambda精确抽取后在真实隔离Worker/Job通过1/1，10/10分配拒绝，最终Finished/exit0且LimitReached保留。旧失败CI 47960117111与随后旧树成功CI 47965424642均留证；没有页故障计数，换页仅为已有同类证据支持的解释。独立复核无阻断，证据 `artifacts/codex-takeover-20261208/ci-pressure`。未用单例替代完整CI，本批提交后的CI状态另记。
+
+并行分工为 ci_pressure（旧夹具）、session_fix（F07三文件）、session_review 与 runtime_dependencies（独立复现/复核），共享门禁/文档与Git仅主Agent维护，构建/GUI串行。F06已存在BeginRootDrain/DrainRoot，不从头重写；下一阶段补认证Node→Host根屏障/查询、原OperationId持久停止意图及writer退出顺序，随后F07 shutdown。F08上下文/预算准入仍是F09 SDK集成的实际前置。真实管理员/第二SID、模型、硬件、正式包及全产品验收保持开放；生产配置和选中运行包未切换。
+
+独立最终复审：runtime_dependencies 核对三文件摘要并独立复跑新增回归12/12，无阻断；早先reviewer确认的归属反例已修并保留原失败证据。

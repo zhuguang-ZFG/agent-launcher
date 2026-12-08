@@ -374,6 +374,14 @@ export class SessionEventStore {
         let state = snapshotOf(row as Record<string, unknown>);
         let sequence = Number(row!.next_sequence);
         const events: SessionEvent[] = [];
+        const projectedReceipts = new Map<Uuid, OperationReceipt>();
+        const projectedSubmissions = new Set<Uuid>();
+        const receiptOwners = new Map<Uuid, { sessionId: Uuid; metadata: boolean }>();
+        const receiptSnapshots = store.prepare("SELECT session_id, snapshot, snapshot_checksum FROM streams WHERE " +
+            "EXISTS (SELECT 1 FROM json_each(snapshot, '$.currentOperations.items') WHERE json_extract(value, '$.operationId') = ?) OR " +
+            "EXISTS (SELECT 1 FROM json_each(snapshot, '$.terminalReceipts.items') WHERE json_extract(value, '$.operationId') = ?)");
+        const receiptMetadata = store.prepare("SELECT session_id FROM events WHERE kind = 'metadata' " +
+            "AND json_extract(payload, '$.payload.receipt.operationId') = ?");
         for (const input of inputs) {
             const event = validateContract("SessionEvent", {
                 protocolVersion: 1, eventId: randomUUID(),
@@ -381,6 +389,29 @@ export class SessionEventStore {
                 sessionId, sequence: sequence++, timestampUtc: new Date().toISOString(),
                 ...structuredClone(input),
             });
+            const receiptApplies = event.kind === "metadata" || ("attemptId" in event && event.attemptId === state.attemptId);
+            const indexed = receiptOfEvent(event);
+            if (indexed && receiptApplies) {
+                let owner = receiptOwners.get(indexed.operationId);
+                if (!owner && this.receipt(indexed.operationId)) {
+                    // Raw events also contain deliberately ignored old attempts.
+                    // Only a validated authoritative projection can establish ownership.
+                    const snapshots = receiptSnapshots.all(indexed.operationId, indexed.operationId);
+                    const metadata = receiptMetadata.all(indexed.operationId);
+                    corrupt(snapshots.length + metadata.length === 1);
+                    if (snapshots.length) {
+                        const original = snapshotOf(snapshots[0]);
+                        corrupt(original.sessionId === snapshots[0].session_id);
+                        owner = { sessionId: original.sessionId, metadata: false };
+                    } else {
+                        owner = { sessionId: metadata[0].session_id as string, metadata: true };
+                    }
+                }
+                if (owner && (owner.sessionId !== sessionId || owner.metadata || event.kind === "metadata")) {
+                    throw new ContractError("OperationConflict");
+                }
+                receiptOwners.set(indexed.operationId, { sessionId, metadata: event.kind === "metadata" });
+            }
             if (event.kind === "input-invalidated") {
                 state = {
                     ...state,
@@ -391,6 +422,23 @@ export class SessionEventStore {
                 };
             } else {
                 state = reduceSession(state, event);
+            }
+            if (indexed && receiptApplies) {
+                // The reducer can ignore a late or regressive receipt. Persist its
+                // authoritative projection, never the unconditionally received payload.
+                const projected = event.kind === "metadata" ? indexed.receipt :
+                    state.terminalReceipts.items.find(item => item.operationId === indexed.operationId) ??
+                    state.currentOperations.items.find(item => item.operationId === indexed.operationId);
+                if (projected) projectedReceipts.set(event.eventId, projected);
+            }
+            if (event.kind === "accepted" && event.payload.submission && receiptApplies &&
+                state.submissions.items.some(item => item.operationId === event.operationId)) {
+                const association = event.payload.submission;
+                const existing = this.submission(association.operationId);
+                if (existing && (existing.sessionId !== association.sessionId || existing.contentDigest !== association.submittedContentDigest)) {
+                    throw new ContractError("OperationConflict");
+                }
+                if (!existing) projectedSubmissions.add(event.eventId);
             }
             events.push(event);
         }
@@ -409,9 +457,9 @@ export class SessionEventStore {
         for (const event of events) {
             insert.run(event.streamId, event.streamEpoch, event.sequence, event.sessionId, event.eventId,
                 event.kind, Math.floor((event.sequence - 1) / segmentCapacity), canonicalize(event));
-            const indexed = receiptOfEvent(event);
-            if (indexed) receipt.run(indexed.operationId, canonicalize(indexed.receipt));
-            if (event.kind === "accepted" && event.payload.submission) {
+            const projected = projectedReceipts.get(event.eventId);
+            if (projected) receipt.run(projected.operationId, canonicalize(projected));
+            if (event.kind === "accepted" && event.payload.submission && projectedSubmissions.has(event.eventId)) {
                 const association = event.payload.submission;
                 submission.run(association.operationId, association.sessionId, association.submittedContentDigest);
             }
@@ -551,9 +599,11 @@ export class SessionEventStore {
         patch: { title: string } | { archived: boolean }): OperationReceipt {
         const existing = this.receipt(operationId);
         if (existing) {
-            const result = existing.result as Record<string, unknown> | undefined;
-            const matches = result?.sessionId === sessionId &&
-                ("title" in patch ? result.title === patch.title : result.archived === patch.archived);
+            const original = this.#db.prepare("SELECT payload FROM events WHERE kind = 'metadata' " +
+                "AND json_extract(payload, '$.operationId') = ? LIMIT 1").get(operationId);
+            const event = original === undefined ? undefined : JSON.parse(original.payload as string) as Extract<SessionEvent, { kind: "metadata" }>;
+            const matches = event?.sessionId === sessionId && event.payload.revision === expectedRevision + 1 &&
+                ("title" in patch ? event.payload.title === patch.title : event.payload.archived === patch.archived);
             if (!matches) throw new ContractError("OperationConflict");
             return existing;
         }
@@ -582,7 +632,7 @@ export class SessionEventStore {
         return this.#write(store => {
             const metas = store.prepare("SELECT session_id, project_id, target_id, title, created_at FROM session_meta ORDER BY session_id")
                 .all() as Array<Record<string, unknown>>;
-            const streams = store.prepare("SELECT session_id, stream_id, stream_epoch, snapshot, snapshot_checksum FROM streams")
+            const streams = store.prepare("SELECT session_id, stream_id, stream_epoch, next_sequence, snapshot, snapshot_checksum FROM streams")
                 .all() as Array<Record<string, unknown>>;
             const metaById = new Map(metas.map(row => [row.session_id as string, row]));
             corrupt(streams.length === metas.length && streams.every(stream => metaById.has(stream.session_id as string)));
@@ -601,9 +651,13 @@ export class SessionEventStore {
                 const createdAt = meta.created_at as string;
                 let archivedAt: string | null = null;
                 let updatedAt = createdAt;
+                let sequence = 0;
                 for (const row of readEvents.all(stream.stream_id as string, stream.stream_epoch as string)) {
-                    const event = JSON.parse(row.payload as string) as SessionEvent;
-                    corrupt(event.sequence === Number(row.sequence));
+                    let event: SessionEvent;
+                    try { event = validateContract("SessionEvent", JSON.parse(row.payload as string)); }
+                    catch { throw new ContractError("StateCorrupt"); }
+                    corrupt(event.sequence === ++sequence && event.sequence === Number(row.sequence) &&
+                        event.sessionId === stream.session_id && event.streamId === stream.stream_id && event.streamEpoch === stream.stream_epoch);
                     if (event.kind === "metadata") {
                         if (event.payload.revision !== revision + 1) throw new ContractError("StateCorrupt");
                         revision = event.payload.revision;
@@ -618,7 +672,9 @@ export class SessionEventStore {
                     }
                     updatedAt = event.timestampUtc;
                 }
-                corrupt(revision === snapshot.revision && snapshot.sessionId === stream.session_id);
+                corrupt(revision === snapshot.revision && snapshot.sessionId === stream.session_id &&
+                    snapshot.cursor.streamId === stream.stream_id && snapshot.cursor.streamEpoch === stream.stream_epoch &&
+                    snapshot.cursor.sequence === sequence && Number(stream.next_sequence) === sequence + 1);
                 insertIndex.run(stream.session_id, projectId, targetId, title, createdAt, updatedAt, archivedAt, revision,
                     snapshot.cursor.streamId, snapshot.cursor.streamEpoch, snapshot.cursor.sequence);
             }
@@ -746,8 +802,13 @@ export class SessionEventStore {
     }
 
     submissionDigest(operationId: Uuid): string | undefined {
-        const row = this.#db.prepare("SELECT content_digest FROM submissions WHERE operation_id = ?").get(operationId);
-        return row === undefined ? undefined : row.content_digest as string;
+        return this.submission(operationId)?.contentDigest;
+    }
+
+    submission(operationId: Uuid): { sessionId: Uuid; contentDigest: string } | undefined {
+        this.#requireOpen();
+        const row = this.#db.prepare("SELECT session_id, content_digest FROM submissions WHERE operation_id = ?").get(operationId);
+        return row === undefined ? undefined : { sessionId: row.session_id as string, contentDigest: row.content_digest as string };
     }
 
     #stream(sessionId: Uuid): Record<string, unknown> | undefined {

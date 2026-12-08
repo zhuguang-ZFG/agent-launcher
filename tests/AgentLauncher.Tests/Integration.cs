@@ -203,44 +203,58 @@ internal static class Integration
         await Test("Pane memory warning latches hit history and tracks commit-based recovery and rebound",async()=>{
             var ready=Path.Combine(Store.Root,"alloc-pressure.ready");var go=Path.Combine(Store.Root,"alloc-pressure.go");
             var quiet=Path.Combine(Store.Root,"alloc-pressure.quiet");var released=Path.Combine(Store.Root,"alloc-pressure.released");var rehold=Path.Combine(Store.Root,"alloc-pressure.rehold");
-            var stats=Path.Combine(Store.Root,"alloc-pressure.stats");
+            var stats=Path.Combine(Store.Root,"alloc-pressure.stats");var releaseNow=Path.Combine(Store.Root,"alloc-pressure.release-now");
+            var reholdNow=Path.Combine(Store.Root,"alloc-pressure.rehold-now");var finish=Path.Combine(Store.Root,"alloc-pressure.finish");
             // The fixture child must be a native-style allocator: measured evidence shows .NET children get no
             // kernel limit notice (0/6 refusals notified) while python does (1 notice per crossing episode).
+            // Commit without touching every page: the assertion observes Job commit, not physical residency.
+            // Phase acknowledgements keep the fixture alive until each recovery/rebound assertion has observed it.
             var script=Path.Combine(Store.Root,"alloc-pressure.py");
             File.WriteAllText(script,"""
-import os,sys,time
-ready,go,quiet,released,rehold,stats=sys.argv[1:7]
-base=bytearray(1400*1024*1024)
-for i in range(0,len(base),4096): base[i]=1
+import os,sys,time,ctypes
+ready,go,quiet,released,rehold,stats,release_now,rehold_now,finish=sys.argv[1:10]
+k=ctypes.windll.kernel32
+k.VirtualAlloc.restype=ctypes.c_void_p
+k.VirtualAlloc.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_uint,ctypes.c_uint]
+k.VirtualFree.argtypes=[ctypes.c_void_p,ctypes.c_size_t,ctypes.c_uint]
+def commit(mib):
+    return k.VirtualAlloc(None,mib*1024*1024,0x3000,0x04) or None
+def release(p):
+    if p and not k.VirtualFree(p,0,0x8000): sys.exit(5)
+def wait_for(path):
+    end=time.monotonic()+60
+    while not os.path.exists(path):
+        if time.monotonic()>=end: sys.exit(6)
+        time.sleep(0.05)
+base=commit(1400)
+if not base: sys.exit(3)
 open(ready,'w').write('ready')
-while not os.path.exists(go): time.sleep(0.05)
+wait_for(go)
 attempts=0;refused=0;end=time.time()+5
 while time.time()<end:
     attempts+=1
-    try:
-        spike=bytearray(700*1024*1024)
-        for i in range(0,len(spike),4096): spike[i]=1
-    except MemoryError:
-        refused+=1
-    spike=None
+    spike=commit(700)
+    if spike is None: refused+=1
+    else: release(spike)
     time.sleep(0.5)
 open(stats,'w').write('attempts=%d;refused=%d'%(attempts,refused))
 open(quiet,'w').write('quiet')
-time.sleep(3)
-base=None
+wait_for(release_now)
+release(base);base=None
 open(released,'w').write('released')
-time.sleep(3)
-base=bytearray(1400*1024*1024)
-for i in range(0,len(base),4096): base[i]=1
+wait_for(rehold_now)
+base=commit(1400)
+if not base: sys.exit(4)
 open(rehold,'w').write('rehold')
-time.sleep(2)
+wait_for(finish)
+release(base)
 """);
             // Freeze a custom 1536 MiB per-item cap into configuration so the begin recheck accepts the entry budget.
             var original=Store.Read<Configuration>(Store.FilePath("configuration.json"));
             var settings=new ResourceSettings{Mode="custom",JobMemoryLimit=1536*ResourcePolicy.MiB,PlanningBytes=ResourcePolicy.MinPlanningBytes,Pool=ResourcePolicy.PoolIndependent};
             var config=new Configuration();config.Draft.Project=cwd;config.Draft.Resource=settings;Store.Save(Store.FilePath("configuration.json"),config);
             var python=(Environment.GetEnvironmentVariable("PATH")??"").Split(';').Select(dir=>Path.Combine(dir,"python.exe")).FirstOrDefault(File.Exists)??throw new Exception("python.exe not on PATH");
-            var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"alloc pressure fixture",cwd,PhysicalDirectory.Workspace(cwd),false,new CommandSpec(python,[script,ready,go,quiet,released,rehold,stats],"exe"),1536*ResourcePolicy.MiB) with{PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,AgentId="chipdeck"};
+            var item=new LaunchItem(Guid.NewGuid(),Guid.NewGuid(),1,"alloc pressure fixture",cwd,PhysicalDirectory.Workspace(cwd),false,new CommandSpec(python,[script,ready,go,quiet,released,rehold,stats,releaseNow,reholdNow,finish],"exe"),1536*ResourcePolicy.MiB) with{PlanningBytes=settings.PlanningBytes,ResourceMode=settings.Mode,AgentId="chipdeck"};
             try
             {
             var reserve=await Ipc.SendAsync(new("reserve",Guid.NewGuid(),[item]));Assert(reserve.Ok,reserve.Message);
@@ -249,9 +263,10 @@ time.sleep(2)
             {
             var wait=Stopwatch.StartNew();
             while((!File.Exists(ready)||Store.Read<Receipt>(Store.ReceiptPath(item.Id))?.Phase!="Started")&&!runner.HasExited&&wait.Elapsed<TimeSpan.FromSeconds(15))await Task.Delay(25);
-            Assert(File.Exists(ready)&&Store.Read<Receipt>(Store.ReceiptPath(item.Id))?.Phase=="Started","pressure fixture pane did not start with baseline held");
+            Assert(File.Exists(ready)&&Store.Read<Receipt>(Store.ReceiptPath(item.Id))?.Phase=="Started","pressure fixture pane did not start with baseline held; ready="+File.Exists(ready)+" receipt="+JsonSerializer.Serialize(Store.Read<Receipt>(Store.ReceiptPath(item.Id)),Store.Json));
             using var job=new Job(Store.JobName(item.Id),openOnly:true);
             Assert(job.QueryMemory() is{LimitBytes:1536*ResourcePolicy.MiB},"monitor-created pane job lacks the entry budget as its kernel cap");
+            Assert(job.QueryCurrentCommit()>1536*ResourcePolicy.MiB*85/100,"baseline commit did not exceed the unchanged recovery threshold");
             File.WriteAllText(go,"go");
             // Retry phase: kernel posts a limit notice only once per crossing episode (probe evidence), so the
             // assertions cover the latch itself—not a per-refusal stream the kernel does not provide.
@@ -269,36 +284,41 @@ time.sleep(2)
             Assert(sawLimitHit,"limit hit was never latched; last detail="+(lastDetail??"<none>"));
             // Hold phase: the 1400 MiB baseline stays above the 85% threshold, so no recovery note may appear
             // until the fixture actually releases; this pins recovery to the commit level, not to time passing.
-            var releasedWait=Stopwatch.StartNew();var sawRecoveryBeforeRelease=false;
-            while(!File.Exists(released)&&releasedWait.Elapsed<TimeSpan.FromSeconds(15))
+            var heldWait=Stopwatch.StartNew();var sawRecoveryBeforeRelease=false;
+            while(heldWait.Elapsed<TimeSpan.FromSeconds(3))
             {
                 if(Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{} sample){lastDetail=sample.Detail;if(sample.Detail.Contains("已回落"))sawRecoveryBeforeRelease=true;}
                 await Task.Delay(100);
             }
-            Assert(File.Exists(released),"fixture never reached the release phase");
             Assert(!sawRecoveryBeforeRelease,"recovery claimed while the above-threshold baseline was still held; last detail="+(lastDetail??"<none>"));
+            Assert(!File.Exists(released)&&Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{Phase:"Started"}&&job.QueryCurrentCommit()>1536*ResourcePolicy.MiB*85/100,"fixture released its baseline or exited before the hold assertion");
+            File.WriteAllText(releaseNow,"release");
+            var releasedWait=Stopwatch.StartNew();
+            while(!File.Exists(released)&&releasedWait.Elapsed<TimeSpan.FromSeconds(15))await Task.Delay(100);
+            Assert(File.Exists(released),"fixture never reached the release phase");
             // After release the commit drops far below the threshold: the note appears while the latch survives.
             deadline.Restart();
             while(deadline.Elapsed<TimeSpan.FromSeconds(10)&&(Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is not{} probe||!probe.Detail.Contains("已回落")))await Task.Delay(100);
             var quietReceipt=Store.Read<Receipt>(Store.ReceiptPath(item.Id));
-            Assert(quietReceipt is{JobMemory:{LimitReached:true}}&&quietReceipt.Detail.Contains("已回落"),"recovery note missing after release or latched hit history erased; last detail="+(quietReceipt?.Detail??"<none>"));
+            Assert(quietReceipt is{Phase:"Started",JobMemory:{LimitReached:true}}&&quietReceipt.Detail.Contains("已回落"),"recovery note missing after release or latched hit history erased; last detail="+(quietReceipt?.Detail??"<none>"));
             // Rehold phase: committing back above the threshold must withdraw the note (history stays latched).
+            File.WriteAllText(reholdNow,"rehold");
             var reboundWait=Stopwatch.StartNew();
             while(!File.Exists(rehold)&&reboundWait.Elapsed<TimeSpan.FromSeconds(15))await Task.Delay(100);
             Assert(File.Exists(rehold),"fixture never reached the rehold phase");
             deadline.Restart();
             while(deadline.Elapsed<TimeSpan.FromSeconds(10)&&(Store.Read<Receipt>(Store.ReceiptPath(item.Id)) is{} rebound&&rebound.Detail.Contains("已回落")))await Task.Delay(100);
             var reboundReceipt=Store.Read<Receipt>(Store.ReceiptPath(item.Id));
-            Assert(reboundReceipt is{JobMemory:{LimitReached:true}}&&!reboundReceipt.Detail.Contains("已回落"),"recovery note survived the rebound; last detail="+(reboundReceipt?.Detail??"<none>"));
+            Assert(reboundReceipt is{Phase:"Started",JobMemory:{LimitReached:true}}&&!reboundReceipt.Detail.Contains("已回落")&&job.QueryCurrentCommit()>1536*ResourcePolicy.MiB*85/100,"recovery note survived the rebound or the live baseline was lost; last detail="+(reboundReceipt?.Detail??"<none>"));
+            File.WriteAllText(finish,"finish");
             await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15));
             var finished=Store.Read<Receipt>(Store.ReceiptPath(item.Id));
             Assert(runner.ExitCode==0&&finished is{Phase:"Finished",ExitCode:0}&&finished.JobMemory is{LimitReached:true},"final receipt lost the latched hit history; last detail="+(finished?.Detail??"<none>"));
             }
             finally
             {
-                // The fixture is self-timed (~11 s after go): let it exit naturally so the ledger entry turns terminal;
-                // revoke only clears Pending entries (Program.cs:703), so kill is the last resort.
-                try{File.WriteAllText(go,"go");}catch{}
+                // Release every phase barrier before awaiting natural exit; kill remains the last resort.
+                foreach(var marker in new[]{go,releaseNow,reholdNow,finish})try{File.WriteAllText(marker,"release");}catch{}
                 try{await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(25));}catch{}
                 try{if(!runner.HasExited){runner.Kill(true);await runner.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));}}catch{}
                 try{await Ipc.SendAsync(new("revoke",Guid.NewGuid(),Attempt:item.Id));}catch{}
