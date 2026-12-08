@@ -3170,3 +3170,17 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 2. 真实命名管道输入交换（`tests/platform/terminals/input.test.ts` + 受控子进程 `pipe-host-fixture.ts`）：夹具在 `\\.\pipe\<endpoint>` 上按 AuthorityTerminalPipe 协议完成 HMAC 挑战、单次请求与严格五键回执，并把每次交换记入日志。验证：一次提交只过管道一次、同 OperationId 重放直接返回原回执而零重发；旧 lease/跳号在准入层拒绝且零管道交换；partial 回执结算为 failed 并冻结后续序号（重放同一失败）；管道在响应前断开留下 interrupted/unknown，`terminal.reconcileWrite` 仅查询原 reservation（不重发输入）并恢复后续写入。输入准入与冻结判定来自 F05 journal 派生，未在服务层复制第二份状态。
 
 验证：terminals service 3/3、input 4/4（固定 Node 24.14.0 本地直跑）；全量开发门禁 plan-full18（artifacts/plan-full18-20261208，树 903ce0e）GATE_EXIT=0、45 项检查全过（typescript-compile 覆盖本批新增文件）。限制：`sessions` 套件仍未注册——`lifecycle/shutdown.ts`（依赖 F06 root 准入屏障，host 套件 pending）、SessionIndex 8e/8f 与 agent-runtime 事件映射未交付；未做 ConPTY 实包宿主验证；不关闭 F07 或任何 AP。
+
+
+## 2026-12-08：F07 SessionIndex 历史分页、rename/archive 与索引重建
+
+按 [flash-foundation F07](superpowers/plans/2026-12-05-flash-foundation.md) 交付 SessionIndex 8e/8f：
+
+1. 会话索引投影（`packages/workspace-service/src/events.ts`，schema version 2）：新增 `session_meta`（创建基线：project/target/title/created_at）、`session_index`（标题/工程/目标/归档/最后事件时间/revision/游标）、`session_messages`（text 正文）与 `index_meta`（全局 historyIndexRevision）；事件追加与索引更新在同一事务提交，不出现半写。
+2. 只读历史（`listHistory`）：有界分页（默认 32，范围 1–64），按工程、目标、标题/正文（LIKE 转义 `%`/`_`/`\`）、最后更新日期区间（`updatedAfter`/`updatedBefore`，含端点）与是否含归档过滤；keyset 按 `updated_at DESC, session_id ASC` 排序，翻页不跳不重；不透明游标绑定 index revision、过滤摘要与最后水位，索引推进、换过滤或换日期区间即 `CursorExpired`；流/索引/快照漂移时返回 `stale=true` 与空页；查询不恢复任务、不连接模型/设备。
+3. rename/archive/unarchive（`renameSession`/`setSessionArchived`）：按 `expectedRevision` CAS，过期写 `SessionRevisionStale`；成功写 metadata 事件（`revision = expectedRevision + 1`，无 attemptId）并入索引；同 OperationId 同内容返回原回执且不追加事件，异内容 `OperationConflict`；跨会话复用 OperationId 亦拒绝；归档只改变列表投影，不清任务、工程或证据。
+4. 重建（`rebuildIndex`）：从 journal + `session_meta` 重放恢复索引与正文检索；metadata revision 链断裂或 snapshot revision 不一致判 `StateCorrupt`；连续重建幂等且 revision 单调（+1）。
+5. 跨运行时契约：SessionEvent 增加 metadata 变体，OperationErrorCode 增加 `SessionRevisionStale`；C# Host `SessionReceiver`/`ContractSemantics` 同步接受并按同一语义投影（revision CAS、不进 currentOperations/terminalReceipts），冻结 schema 摘要随 manifest 更新；共享契约场景新增 metadata 投影（Node 11/11、C# 136/136，scenarioCount 38）。
+6. 门禁注册：`tests/platform/sessions/history.test.ts` 与输入、重连、恢复、终端服务/输入测试一起注册为 sessions 套件（`--suite all` 内含），CI 新增 sessions 作业（Windows runner、固定 Node 24.14.0、不安装依赖）。
+
+验证：history 5/5（分页与游标过期、rename/archive CAS 与原操作回执、过滤/LIKE 转义/更新日期区间、磁盘损坏后重建、跨根拒绝与只读惰性）；sessions 套件 25/25（input-admission 5、reconnect 4、recovery 4、history 5、terminals service 3、input 4）；全量开发门禁 plan-full21（artifacts/plan-full21，树 a975e1d）GATE_EXIT=0、51 项检查全过（含 tsc base、契约与 Host 冻结摘要、Host 136/136）。限制：当前 Windows SID/读取权与 ProjectRootBinding 授权由调用方/Host（F06 身份层）承担，本包只提供 root 绑定内的索引与只读查询；conversation-only 分支与完整消息边界留 F09/F12；F07 其余 shutdown（依赖 F06 屏障）与 agent-runtime 事件映射未交付；不关闭 F07 或任何 AP。
