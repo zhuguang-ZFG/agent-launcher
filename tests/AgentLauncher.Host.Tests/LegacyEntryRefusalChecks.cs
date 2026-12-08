@@ -38,7 +38,7 @@ internal static class LegacyEntryRefusalChecks
         File.WriteAllText(script, "require('fs').appendFileSync(process.argv[2],'once\\n');");
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "actually run legacy attempt", project,
             PhysicalDirectory.Workspace(project), false, new(node, [script, counter], "exe"), 0,
-            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "codex" };
+            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "chipdeck" };
         File.WriteAllBytes(ledgerPath, JsonSerializer.SerializeToUtf8Bytes(new Ledger
         {
             BootId = Store.BootId(), Entries = [], TaskClaims = []
@@ -415,7 +415,7 @@ internal static class LegacyEntryRefusalChecks
         Require(TryReplace(ledgerPath, originalLedger) == "replaced", "Host exit did not accept the pre-enrollment ledger.");
         var plan = new LaunchItem(Guid.NewGuid(), Guid.NewGuid(), 1, "execute after host exit", project,
             PhysicalDirectory.Workspace(project), false, new(node, [script, counter], "exe"), 0,
-            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "codex" };
+            PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode) { AgentId = "chipdeck" };
         var start = new ProcessStartInfo(worker)
         {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = rootPath,

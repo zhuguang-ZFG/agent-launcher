@@ -1,0 +1,379 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AgentLauncher.Core;
+using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Processes;
+using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
+using AgentLauncher.Windows;
+
+namespace AgentLauncher.Host.Tests;
+
+internal static class RootDrainControlChecks
+{
+    internal static IReadOnlyList<OwnershipCheckResult> Run(string scratch, string schemaDirectory, string node,
+        string nodeDigest, string runtimePath, string runtimeManifestDigest)
+    {
+        var run = NewDirectory(scratch, "root-drain");
+        var registry = ContractRegistry.Load(schemaDirectory);
+        var checks = new List<OwnershipCheckResult>();
+        Check("F06 root drain persists original operation and freezes exact claims without stopping writer", evidence =>
+        {
+            var scope = NewDirectory(run, "durable");
+            var coordinator = NewDirectory(scope, "authority");
+            using var terminalJob = HostedProcess.CreateCustodyJob(@"Local\ChipDeck-tests-drain-" + Guid.NewGuid().ToString("N"));
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), root, [], nodeDigest);
+            var resource = authority.HoldResources(owner, Id(), true, null).Single();
+            var writer = new WriterLease(Id(), 1, Id());
+            var terminal = authority.PrepareTerminal(owner, Id(), Id(), 1, writer, Idle(), root, [terminalJob], nodeDigest, 80, 24);
+            workspace.AttachRootControlAsync(authority).GetAwaiter().GetResult();
+            var operationId = Id();
+            var first = Control(workspace, "root.beginDrain", operationId);
+            var intent = AuthorityJson.Read<RootDrainIntent>(first);
+            var canonical = AuthorityJson.Bytes(intent);
+            Require(intent.Owner == owner && intent.OperationId == operationId && intent.WorkspaceClaimId == workspace.Claim.ClaimId &&
+                intent.State == "draining" && intent.ProcessClaimIds.Order().SequenceEqual(new[] { workspace.Claim.ClaimId, child.ClaimId, terminal.Target.ProcessClaimId }.Order()) &&
+                intent.ResourceClaimIds.Contains(resource.ClaimId) && intent.TerminalTargets.SequenceEqual([terminal.Target]),
+                "The persisted root drain did not freeze the original exact identity set.");
+            using (var record = JsonDocument.Parse(File.ReadAllBytes(Record(coordinator))))
+                Require(AuthorityJson.Bytes(AuthorityJson.Read<RootDrainIntent>(record.RootElement.GetProperty("rootDrainIntents")[0])).SequenceEqual(canonical),
+                    "Root drain fence lost the original operation and workspace claim in the durable authority record.");
+            Require(!writerProcess.HasExited && File.Exists(Path.Combine(root, "workspace.sqlite")), "Barrier stopped its own writer.");
+            Require(Control(workspace, "root.beginDrain", operationId).GetRawText() == first.GetRawText() &&
+                Control(workspace, "root.queryDrain", operationId).GetRawText() == first.GetRawText(), "Same operation did not replay the frozen intent.");
+            Expect(() => Control(workspace, "root.beginDrain", Id()), "OperationConflict");
+            Expect(() => Control(workspace, "root.queryDrain", Id()), "OperationConflict");
+            Expect(() => authority.PrepareRootProcess(owner, Id(), Idle(), root, [], nodeDigest), "ResourceBusy");
+            Expect(() => authority.ResumeRootProcess(owner, child.ClaimId), "ResourceBusy");
+            Expect(() => authority.PrepareTerminal(owner, Id(), Id(), 1, writer, Idle(), root, [], nodeDigest, 80, 24), "ResourceBusy");
+            Expect(terminal.Resume, "ResourceBusy");
+            Expect(() => terminal.Resize(writer.ClientId, Contracts.ToJson(new TerminalResizeRequest(terminal.Target, writer.Id, 1, 1, 90, 30))), "ResourceBusy");
+            var bytes = "x"u8.ToArray();
+            var digest = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            var input = new PendingTerminalWrite(terminal.Target, writer.Id, 1, Id(), 1, digest, 1);
+            Expect(() => terminal.WriteCommitted(writer.ClientId, input,
+                Contracts.ToJson(new TerminalWriteRequest(terminal.Target, writer.Id, 1, 1, digest, Convert.ToBase64String(bytes)))), "ResourceBusy");
+            Expect(() => terminal.QueryWrite(writer.ClientId, input), "EvidenceIncomplete");
+            Require(terminal.Snapshot(owner).LastInputSequence == 0, "Blocked input consumed a sequence.");
+            intent.ProcessClaimIds[0] = Id();
+            intent.ResourceClaimIds[0] = Id();
+            intent.TerminalTargets[0] = intent.TerminalTargets[0] with { ProcessClaimId = Id() };
+            Require(AuthorityJson.Bytes(authority.QueryRootDrainOperation(workspace.Claim, operationId)).SequenceEqual(canonical), "Caller mutated durable intent arrays.");
+            authority.StopRootProcess(owner, child.ClaimId);
+            terminal.Close(terminal.Target);
+            Require(Control(workspace, "root.queryDrain", operationId).GetRawText() == first.GetRawText() && !writerProcess.HasExited,
+                "Existing stop changed the frozen set or stopped the writer.");
+            evidence["intent"] = AuthorityJson.Read<RootDrainIntent>(first);
+            evidence["writerAliveAfterStops"] = true;
+        });
+
+        Check("F06 root drain rejects identity and operation collisions while other roots remain available", evidence =>
+        {
+            var scope = NewDirectory(run, "identity");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var secondPath = NewDirectory(scope, "other");
+            var second = authority.ClaimRoot(secondPath).Binding;
+            var claim = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var other = authority.PrepareRootProcess(second, Id(), Idle(), secondPath, [], nodeDigest, workspaceWriter: true);
+            var held = authority.HoldResources(second, Id(), true, null).Single();
+            var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.BeginRootDrainOperation(claim with { Owner = owner with { OwnerEpoch = Id() } }, Id()), "OwnerEpochStale");
+            Expect(() => authority.BeginRootDrainOperation(claim with { ClaimId = Id() }, Id()), "OperationConflict");
+            Expect(() => authority.BeginRootDrainOperation(claim with { Owner = second }, Id()), "OperationConflict");
+            Expect(() => authority.BeginRootDrainOperation(claim, claim.OperationId), "OperationConflict");
+            Expect(() => authority.BeginRootDrainOperation(claim, held.OperationId), "OperationConflict");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(before), "Refused request mutated authority bytes.");
+            var id = Id();
+            authority.BeginRootDrainOperation(claim, id);
+            var after = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.HoldResources(second, id, true, null), "OperationConflict");
+            Expect(() => authority.PrepareRootProcess(second, id, Idle(), secondPath, [], nodeDigest), "OperationConflict");
+            Expect(() => authority.BeginRootDrainOperation(other, id), "OperationConflict");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(after), "Another root repurposed the drain operation.");
+            var next = authority.HoldResources(second, Id(), true, null).Single();
+            Require(next.RootId == second.RootId, "Unrelated root was fenced.");
+            authority.ResumeRootProcess(second, other.ClaimId);
+            authority.StopRootProcess(second, other.ClaimId);
+            evidence["unrelatedClaim"] = next;
+        });
+
+        foreach (var ownerFailure in new[] { true, false })
+        Check(ownerFailure ? "F06 root drain owner publication failure preserves barrier and original control" :
+            "F06 root drain intent publication failure preserves barrier and original control", evidence =>
+        {
+            var scope = NewDirectory(run, ownerFailure ? "owner-failure" : "intent-failure");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var root = authority.ClaimRoot(path);
+            var otherRoot = authority.ClaimRoot(NewDirectory(scope, "other")).Binding;
+            var claim = authority.PrepareRootProcess(root.Binding, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var pending = authority.PrepareRootProcess(root.Binding, Id(), Idle(), path, [], nodeDigest);
+            var record = Record(coordinator);
+            var before = File.ReadAllBytes(record);
+            var id = Id();
+            using (File.Open(ownerFailure ? Path.Combine(path, ".chipdeck-owner.json") : record, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Expect(() => authority.BeginRootDrainOperation(claim, id), "OwnerRecoveryRequired");
+            Require(root.DrainRequested && File.ReadAllBytes(record).SequenceEqual(before), "Failed publication cleared fence or changed the authority record.");
+            Expect(() => authority.BeginRootDrainOperation(claim, Id()), "OwnerRecoveryRequired");
+            Expect(() => authority.QueryRootDrainOperation(claim, id), "OperationConflict");
+            var ledger = "{\"schemaVersion\":6}"u8.ToArray();
+            Expect(() => authority.PrepareLegacyRollback(root.Binding, Id(), new string('a', 64), 6, ledger, ledger), "OperationConflict");
+            Expect(() => authority.HoldResources(otherRoot, id, true, null), "OperationConflict");
+            Expect(() => authority.PrepareLegacyRollback(otherRoot, id, new string('a', 64), 6, ledger, ledger), "OperationConflict");
+            Require(File.ReadAllBytes(record).SequenceEqual(before), "Failed drain was repurposed by another lifecycle or ordinary operation.");
+            Expect(() => authority.ResumeRootProcess(root.Binding, pending.ClaimId), "ResourceBusy");
+            authority.StopRootProcess(root.Binding, pending.ClaimId);
+            using var process = Process.GetProcessById(claim.Process.Identity.Pid);
+            Require(!process.HasExited, "Failed barrier publication stopped writer.");
+            evidence["drainRequested"] = root.DrainRequested;
+            evidence["originalStopAvailable"] = true;
+        });
+
+        Check("F06 root drain lost reply queries the original intent without repeating begin", evidence =>
+        {
+            var scope = NewDirectory(run, "lost-reply");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            var replies = 0;
+            workspace.AttachRootControlAsync(authority, (_, _) =>
+            {
+                Interlocked.Increment(ref replies);
+                throw new IOException("Isolated dropped reply");
+            }).GetAwaiter().GetResult();
+            var operation = Id();
+            Expect(() => Control(workspace, "root.beginDrain", operation), "HostAuthorityUnavailable");
+            var before = File.ReadAllBytes(Record(coordinator));
+            var result = Control(workspace, "root.queryDrain", operation);
+            Require(result.GetProperty("operationId").GetString() == operation && replies == 1 &&
+                File.ReadAllBytes(Record(coordinator)).SequenceEqual(before), "Query re-dispatched begin or lost the original operation.");
+            evidence["beginRepliesDropped"] = replies;
+            evidence["intent"] = result;
+        });
+
+        Check("F06 root drain recovery reads the original intent and refuses reopening or corrupt records", evidence =>
+        {
+            var scope = NewDirectory(run, "AgentLauncher-tests-recovery");
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("Missing harness executable."))
+            { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            foreach (var value in new[] { typeof(RootDrainControlChecks).Assembly.Location, "--root-drain-recovery-child", "--scratch", scope,
+                "--schemas", Path.GetFullPath(schemaDirectory), "--node", node }) start.ArgumentList.Add(value);
+            using var child = Process.Start(start) ?? throw new InvalidOperationException("Recovery child did not start.");
+            var errors = child.StandardError.ReadToEndAsync();
+            JsonElement childResult;
+            try
+            {
+                var output = child.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult()
+                    ?? throw new InvalidOperationException("Recovery child did not publish its intent: " + errors.GetAwaiter().GetResult());
+                childResult = WireJson.Parse(System.Text.Encoding.UTF8.GetBytes(output));
+                var writer = AuthorityJson.Read<ProcessEvidence>(childResult.GetProperty("writer"));
+                using var witness = NativeIdentity.ExitWitness.Capture(writer);
+                child.StandardInput.WriteLine("exit");
+                child.StandardInput.Flush();
+                Require(child.WaitForExit(10_000), "Recovery child did not exit.");
+                Require(child.ExitCode == 0, "Recovery child failed: " + errors.GetAwaiter().GetResult());
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                Require(witness.WaitUntilExited(deadline.Token), "Original writer Job did not exit with its Host.");
+                witness.RequireExited(writer);
+            }
+            finally { if (!child.HasExited) { child.Kill(entireProcessTree: true); child.WaitForExit(2000); } }
+            var coordinator = childResult.GetProperty("coordinator").GetString()!;
+            var path = childResult.GetProperty("rootPath").GetString()!;
+            var intent = AuthorityJson.Read<RootDrainIntent>(childResult.GetProperty("intent"));
+            var writerEvidence = AuthorityJson.Read<ProcessEvidence>(childResult.GetProperty("writer"));
+            var recordPath = Record(coordinator);
+            var record = File.ReadAllBytes(recordPath);
+            var ownerBytes = File.ReadAllBytes(Path.Combine(path, ".chipdeck-owner.json"));
+            var inspected = HostAuthority.InspectRootDrainOperation(coordinator, registry, "0.1.0-alpha.1", intent.Owner, intent.WorkspaceClaimId, intent.OperationId);
+            Require(AuthorityJson.Bytes(intent).SequenceEqual(AuthorityJson.Bytes(inspected)), "Recovery inspection replaced the original intent.");
+            Expect(() => HostAuthority.InspectRootDrainOperation(coordinator, registry, "0.1.0-alpha.1", intent.Owner, intent.WorkspaceClaimId, Id()), "OperationConflict");
+            Expect(() => { using var ignored = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1"); }, "OwnerRecoveryRequired");
+            Require(record.SequenceEqual(File.ReadAllBytes(recordPath)) && ownerBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(path, ".chipdeck-owner.json"))),
+                "Inspection or refused reopen changed durable bytes.");
+            var invalid = JsonNode.Parse(record)!.AsObject();
+            invalid["rootDrainIntents"]![0]!["processClaimIds"] = new JsonArray();
+            File.WriteAllText(recordPath, invalid.ToJsonString());
+            var corrupt = File.ReadAllBytes(recordPath);
+            Expect(() => HostAuthority.InspectRootDrainOperation(coordinator, registry, "0.1.0-alpha.1", intent.Owner, intent.WorkspaceClaimId, intent.OperationId), "OwnerRecoveryRequired");
+            Require(corrupt.SequenceEqual(File.ReadAllBytes(recordPath)), "Inspection repaired a corrupted frozen claim set.");
+            invalid["schemaVersion"] = 15;
+            File.WriteAllText(recordPath, invalid.ToJsonString());
+            Expect(() => { using var ignored = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1"); }, "OwnerVersionConflict");
+            evidence["preservedRecoveryIntent"] = intent;
+            evidence["originalHostExited"] = child.Id;
+            evidence["writerExited"] = writerEvidence.Identity.Pid;
+        });
+
+        Check("F06 root drain preflights record capacity before closing admission", evidence =>
+        {
+            var scope = NewDirectory(run, "capacity");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var root = authority.ClaimRoot(path);
+            var writer = authority.PrepareRootProcess(root.Binding, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var ids = new List<string>();
+            var operation = Id();
+            for (var i = 0; i < 150; i++)
+            {
+                var claim = authority.HoldResources(root.Binding, Id(), false, NewDirectory(scope, "project")).Single();
+                ids.Add(claim.ClaimId);
+                var intent = new RootDrainIntent(1, root.Binding, operation, writer.ClaimId, "draining", [writer.ClaimId], [], ids.Order(StringComparer.Ordinal).ToArray());
+                if (File.ReadAllBytes(Record(coordinator)).Length + AuthorityJson.Bytes(intent).Length > AuthorityJson.MaxBytes) break;
+            }
+            var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.BeginRootDrainOperation(writer, operation), "FrameTooLarge");
+            Require(!root.DrainRequested && before.SequenceEqual(File.ReadAllBytes(Record(coordinator))), "Oversized record closed admission or changed bytes.");
+            authority.ResumeRootProcess(root.Binding, writer.ClaimId);
+            evidence["resourceCount"] = ids.Count;
+            evidence["recordBytes"] = before.Length;
+        });
+
+        Check("F06 root drain authenticates the actual Node peer and rejects altered or oversized requests", evidence =>
+        {
+            var scope = NewDirectory(run, "transport");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var root = authority.ClaimRoot(path);
+            var script = Path.Combine(scope, "transport-fixture.cjs");
+            File.WriteAllText(script, TransportFixture);
+            using var channel = new WorkspaceBootstrapChannel();
+            var claim = authority.PrepareRootProcess(root.Binding, Id(), new CommandSpec(node, [script], "exe"), path, [],
+                nodeDigest, channel.ChildHandles, workspaceWriter: true);
+            channel.ReleaseChildHandles();
+            authority.ResumeRootProcess(root.Binding, claim.ClaimId);
+            var key = RandomNumberGenerator.GetBytes(32);
+            using var server = new AuthorityPipeServer(authority, [claim.Process], root: new(claim, key));
+            using (var stranger = new NamedPipeClientStream(".", server.Endpoint, PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                stranger.Connect(2000);
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try
+                {
+                    AuthorityPipeFrame.WriteAsync(stranger, RandomNumberGenerator.GetBytes(32), timeout.Token).GetAwaiter().GetResult();
+                    _ = AuthorityPipeFrame.ReadAsync(stranger, timeout.Token).GetAwaiter().GetResult();
+                    throw new InvalidOperationException("Unregistered actual process was accepted.");
+                }
+                catch (IOException) { }
+            }
+            var before = File.ReadAllBytes(Record(coordinator));
+            var operation = Id();
+            foreach (var mode in new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" })
+            {
+                var response = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode });
+                Require(response.GetProperty("accepted").GetBoolean() == false && !root.DrainRequested &&
+                    before.SequenceEqual(File.ReadAllBytes(Record(coordinator))), "Altered transport request mutated authority: " + mode);
+            }
+            var accepted = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
+            Require(accepted.GetProperty("accepted").GetBoolean() && root.DrainRequested, "Authenticated original Node request failed.");
+            CryptographicOperations.ZeroMemory(key);
+            evidence["rejectedModes"] = new[] { "unregistered-process", "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" };
+
+            JsonElement ExchangeFixture<T>(T request)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                AuthorityPipeFrame.WriteAsync(channel.ToChild, AuthorityJson.Bytes(request), deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult();
+                return WireJson.Parse(AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult());
+            }
+        });
+
+        return checks;
+
+        CommandSpec Idle() => new(node, ["-e", "setInterval(()=>{},1000)"], "exe");
+        void Check(string name, Action<Dictionary<string, object?>> action)
+        {
+            Console.Error.WriteLine("START " + name);
+            var evidence = new Dictionary<string, object?> { ["scope"] = "isolated-real-host-node" };
+            try { action(evidence); checks.Add(new(name, true, null, evidence)); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            { checks.Add(new(name, false, error.GetType().Name + ": " + error.Message, evidence)); }
+            Console.Error.WriteLine($"END {name} (passed={checks[^1].Passed})");
+        }
+    }
+
+    internal static int RunRecoveryChild(string scratch, string schemaDirectory, string node)
+    {
+        var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(node)));
+        if (digest != "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088") return 4;
+        var coordinator = NewDirectory(scratch, "authority");
+        var rootPath = NewDirectory(scratch, "root");
+        // Deliberately bypass IDisposable below: the OS must close the original Host's Job handles.
+        var authority = HostAuthority.Open(coordinator, ContractRegistry.Load(schemaDirectory), "0.1.0-alpha.1");
+        var root = authority.ClaimRoot(rootPath);
+        var writer = authority.PrepareRootProcess(root.Binding, Id(), new CommandSpec(node, ["-e", "setInterval(()=>{},1000)"], "exe"),
+            rootPath, [], digest, workspaceWriter: true);
+        authority.ResumeRootProcess(root.Binding, writer.ClaimId);
+        var intent = authority.BeginRootDrainOperation(writer, Id());
+        Console.WriteLine(JsonSerializer.Serialize(new { coordinator, rootPath, intent, writer = writer.Process }, AuthorityJson.Options));
+        Console.Out.Flush();
+        if (Console.ReadLine() != "exit") return 4;
+        Environment.Exit(0);
+        return 0;
+    }
+
+    private static JsonElement Control(WorkspaceBootstrap workspace, string name, string operationId) =>
+        workspace.ExchangeControlAsync(new { name, operationId }).GetAwaiter().GetResult();
+    private static string Record(string directory) => Path.Combine(directory, ".chipdeck-authority.json");
+    private static string NewDirectory(string parent, string prefix) => Directory.CreateDirectory(Path.Combine(parent, prefix + "-" + Guid.NewGuid().ToString("N"))).FullName;
+    private static string Id() => Guid.NewGuid().ToString("D");
+    private static void Require(bool condition, string error) { if (!condition) throw new InvalidOperationException(error); }
+    private static void Expect(Action action, string code)
+    {
+        try { action(); }
+        catch (ContractError error) when (error.Code == code) { return; }
+        throw new InvalidOperationException("Expected " + code);
+    }
+
+    private const string TransportFixture = """
+        const fs = require('node:fs');
+        const net = require('node:net');
+        const crypto = require('node:crypto');
+        function exact(n) { const b=Buffer.alloc(n); for(let p=0;p<n;){const c=fs.readSync(0,b,p,n-p,null);if(!c)throw Error('eof');p+=c;}return b; }
+        function write(b) { const h=Buffer.alloc(4);h.writeUInt32LE(b.length);for(const part of [h,b])for(let p=0;p<part.length;)p+=fs.writeSync(1,part,p,part.length-p); }
+        function send(s,b) { const h=Buffer.alloc(4);h.writeUInt32LE(b.length);return new Promise((resolve,reject)=>s.write(Buffer.concat([h,b]),e=>e?reject(e):resolve())); }
+        async function exchange(c) {
+          const s=net.connect('\\\\.\\pipe\\'+c.endpoint);const timer=setTimeout(()=>s.destroy(Error('timeout')),2000);
+          try {
+            await new Promise((resolve,reject)=>{s.once('connect',resolve);s.once('error',reject);});
+            const iterator=s[Symbol.asyncIterator]();let b=Buffer.alloc(0);
+            async function read(n){while(b.length<n){const v=await iterator.next();if(v.done)throw Error('eof');b=Buffer.concat([b,v.value]);}const out=b.subarray(0,n);b=b.subarray(n);return out;}
+            async function frame(){const n=(await read(4)).readUInt32LE();if(!n||n>1048576)throw Error('size');return read(n);}
+            const challenge=crypto.randomBytes(32);await send(s,challenge);const proof=await frame();
+            const expected=crypto.createHmac('sha256',Buffer.from(c.key,'hex')).update(challenge).digest();
+            if(proof.length!==32||!crypto.timingSafeEqual(proof,expected))throw Error('proof');
+            const request={protocolVersion:1,name:c.mode==='query'?'root.queryDrain':'root.beginDrain',nonce:challenge.toString('hex'),authorityId:c.authorityId,authorityEpoch:c.authorityEpoch,owner:c.owner,workspaceClaimId:c.workspaceClaimId,operationId:c.operationId};
+            if(c.mode==='owner')request.owner={...request.owner,rootId:crypto.randomUUID()};
+            if(c.mode==='claim')request.workspaceClaimId=crypto.randomUUID();
+            if(c.mode==='epoch')request.authorityEpoch=crypto.randomUUID();
+            if(c.mode==='nonce')request.nonce=crypto.randomBytes(32).toString('hex');
+            if(c.mode==='extra')request.extra=true;
+            if(c.mode==='oversize')request.extra='x'.repeat(65536);
+            await send(s,Buffer.from(JSON.stringify(request)));const reply=JSON.parse((await frame()).toString());
+            return {accepted:reply.result!==null&&reply.error===null};
+          } catch { return {accepted:false}; } finally {clearTimeout(timer);s.destroy();}
+        }
+        (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}write(Buffer.from(JSON.stringify(await exchange(c))));}})().catch(()=>process.exitCode=4);
+        """;
+}

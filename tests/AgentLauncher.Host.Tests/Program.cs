@@ -24,6 +24,21 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--root-drain-recovery-child", "--scratch", var recoveryScratch, "--schemas", var recoverySchemas,
+            "--node", var recoveryNode])
+            return RootDrainControlChecks.RunRecoveryChild(ValidateScratch(recoveryScratch), recoverySchemas, recoveryNode);
+        if (args is ["--root-drain-checks", "--scratch", var drainScratch, "--schemas", var drainSchemas,
+            "--node", var drainNode, "--workspace-runtime", var drainRuntime, "--manifest-digest", var drainManifest])
+        {
+            using var executable = File.OpenRead(drainNode);
+            var digest = Convert.ToHexStringLower(SHA256.HashData(executable));
+            Require(digest == ExpectedNodeSha256, "The supplied Node executable does not match the repository pin.");
+            var checks = RootDrainControlChecks.Run(ValidateScratch(drainScratch), drainSchemas, drainNode, digest, drainRuntime, drainManifest);
+            var failures = checks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = checks.Count,
+                passed = checks.Count - failures, failed = failures, skipped = 0, checks }, Json));
+            return failures == 0 && checks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--provisioning-apply-checks", "--scratch", var applyScratch, "--schemas", var applySchemas])
         {
             var checks = ProvisioningApplyChecks.Run(ValidateScratch(applyScratch), applySchemas);
@@ -1230,6 +1245,7 @@ internal static class Program
                 Require(checks.Count > 0, "No ownership checks were discovered.");
                 cases.AddRange(checks.Select(check => new CaseResult(check.Name, check.Passed, 0, check.Error, check.Evidence)));
                 var additionalChecks = new List<OwnershipCheckResult>();
+                additionalChecks.AddRange(RootDrainControlChecks.Run(scratch, args[5], node, nodeDigest, args[7], args[10]));
                 additionalChecks.AddRange(ProvisioningApplyChecks.Run(scratch, args[5]));
                 additionalChecks.AddRange(HostCommandBoundaryChecks.Run());
                 additionalChecks.AddRange(AuthorityPathObservationChecks.Run(scratch));

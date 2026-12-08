@@ -1,0 +1,105 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { connect, type Socket } from "node:net";
+import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../../contracts/src/index.ts";
+import { parseFrame } from "../../../contracts/src/json.ts";
+import type { RootOwnerBinding, Uuid } from "../../../contracts/src/index.ts";
+import { checkedRootDrainIntent, type RootDrainIntent } from "../lifecycle/root-drain.ts";
+
+const requestLimit = 65_536;
+const pipeDeadlineMs = 2_000;
+
+function writeFrame(socket: Socket, bytes: Buffer): Promise<void> {
+    if (!bytes.length || bytes.length > requestLimit) return Promise.reject(new ContractError("FrameTooLarge"));
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(bytes.length);
+    return new Promise((resolve, reject) => {
+        const failed = (error: Error) => reject(error);
+        socket.once("error", failed);
+        socket.write(Buffer.concat([header, bytes]), error => {
+            socket.off("error", failed);
+            if (error) reject(error); else resolve();
+        });
+    });
+}
+
+class FrameReader {
+    readonly #chunks: AsyncIterator<unknown>;
+    #buffered: Buffer = Buffer.alloc(0);
+
+    constructor(socket: Socket) { this.#chunks = socket[Symbol.asyncIterator](); }
+
+    async frame(limit: number): Promise<Buffer> {
+        const length = (await this.#read(4)).readUInt32LE();
+        if (!length || length > limit) throw new ContractError("FrameTooLarge");
+        return this.#read(length);
+    }
+
+    async #read(length: number): Promise<Buffer> {
+        while (this.#buffered.length < length) {
+            const next = await this.#chunks.next();
+            if (next.done || !Buffer.isBuffer(next.value)) throw new ContractError("HostAuthorityUnavailable");
+            this.#buffered = this.#buffered.length ? Buffer.concat([this.#buffered, next.value]) : next.value;
+        }
+        const bytes = this.#buffered.subarray(0, length);
+        this.#buffered = this.#buffered.subarray(length);
+        return bytes;
+    }
+}
+
+/** Prove the Host before sending exactly one bound command. Failures never retry beginDrain. */
+export class AuthorityRootPipe {
+    readonly #path: string;
+    readonly #owner: RootOwnerBinding;
+    readonly #claimId: Uuid;
+    #key: Buffer | undefined;
+
+    constructor(endpoint: string, owner: RootOwnerBinding, workspaceClaimId: Uuid, key: Buffer) {
+        if (typeof endpoint !== "string" || !/^[A-Za-z0-9-]{1,128}$/u.test(endpoint) || !Buffer.isBuffer(key) || key.length !== 32) {
+            throw new ContractError("InvalidInput");
+        }
+        this.#path = "\\\\.\\pipe\\" + endpoint;
+        this.#owner = structuredClone(validateContract("RootOwnerBinding", owner));
+        this.#claimId = validateContract("Uuid", workspaceClaimId);
+        this.#key = Buffer.from(key);
+    }
+
+    dispose(): void { this.#key?.fill(0); this.#key = undefined; }
+    beginDrain(operationId: Uuid): Promise<RootDrainIntent> { return this.#exchange("root.beginDrain", operationId); }
+    queryDrain(operationId: Uuid): Promise<RootDrainIntent> { return this.#exchange("root.queryDrain", operationId); }
+
+    async #exchange(name: "root.beginDrain" | "root.queryDrain", operationId: Uuid): Promise<RootDrainIntent> {
+        validateContract("Uuid", operationId);
+        if (!this.#key) throw new ContractError("HostAuthorityUnavailable");
+        const socket = connect({ path: this.#path });
+        let timer: NodeJS.Timeout | undefined;
+        const deadline = new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new ContractError("HostAuthorityUnavailable")), pipeDeadlineMs);
+        });
+        try { return await Promise.race([this.#call(socket, name, operationId), deadline]); }
+        catch (error) { throw error instanceof ContractError ? error : new ContractError("HostAuthorityUnavailable"); }
+        finally { clearTimeout(timer); socket.destroy(); }
+    }
+
+    async #call(socket: Socket, name: "root.beginDrain" | "root.queryDrain", operationId: Uuid): Promise<RootDrainIntent> {
+        const reader = new FrameReader(socket);
+        await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
+        const challenge = randomBytes(32);
+        await writeFrame(socket, challenge);
+        const proof = await reader.frame(32);
+        const key = this.#key;
+        if (!key) throw new ContractError("HostAuthorityUnavailable");
+        const expected = createHmac("sha256", key).update(challenge).digest();
+        if (proof.length !== expected.length || !timingSafeEqual(proof, expected)) throw new ContractError("OwnerIdentityMismatch");
+        const nonce = challenge.toString("hex");
+        await writeFrame(socket, Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
+            authorityId: this.#owner.hostAuthorityId, authorityEpoch: this.#owner.authorityEpoch,
+            owner: this.#owner, workspaceClaimId: this.#claimId, operationId })));
+        const response = parseFrame(await reader.frame(MAX_FRAME_BYTES));
+        if (!response || typeof response !== "object" || Array.isArray(response) ||
+            Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
+        if (response.protocolVersion !== 1 || response.nonce !== nonce || response.operationId !== operationId) throw new ContractError("OwnerIdentityMismatch");
+        if (response.error === null && response.result !== null) return checkedRootDrainIntent(response.result, this.#owner, this.#claimId, operationId);
+        if (response.result === null && typeof response.error === "string") throw new ContractError(validateContract("OperationErrorCode", response.error));
+        throw new ContractError("InvalidContract");
+    }
+}

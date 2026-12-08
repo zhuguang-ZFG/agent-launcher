@@ -123,3 +123,80 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite sessions --scope development --artifacts artifacts/sessions-gate
 
+  host-foundation:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.419"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Install the isolated pinned Host SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content -Raw runtime/dotnet-host.json | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'chipdeck-host-sdk.zip'
+          Invoke-WebRequest $pin.officialMirrorUrl -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne $pin.archiveByteLength) { throw 'Host SDK archive length mismatch' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $pin.archiveSha512) { throw 'Host SDK archive SHA512 mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath "artifacts/toolchains/dotnet-$($pin.sdkVersion)"
+      - name: Authenticated root control client
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite host-control --scope development --artifacts artifacts/host-control-gate
+      - name: Isolated Host ownership and real workspace control as a standard user
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $userName = 'ChipDeckHostCI'
+          $password = ConvertTo-SecureString (([Guid]::NewGuid().ToString('N')) + 'Aa1!') -AsPlainText -Force
+          New-LocalUser -Name $userName -Password $password -AccountNeverExpires -PasswordNeverExpires | Out-Null
+          Add-LocalGroupMember -Group 'Users' -Member $userName
+          $principal = "$($env:COMPUTERNAME)\${userName}"
+          & icacls.exe $env:GITHUB_WORKSPACE /grant "${principal}:(OI)(CI)M" /T /C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary standard user access to the isolated workspace' }
+          $launchDirectory = Join-Path $env:GITHUB_WORKSPACE 'artifacts/host-foundation-launcher'
+          New-Item -ItemType Directory -Path $launchDirectory -Force | Out-Null
+          $temporaryDirectory = Join-Path $env:RUNNER_TEMP "t$([Guid]::NewGuid().ToString('N').Substring(0, 4))"
+          New-Item -ItemType Directory -Path $temporaryDirectory -Force | Out-Null
+          & icacls.exe $temporaryDirectory /grant "${principal}:(OI)(CI)M" /T /C | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not grant the temporary standard user access to its isolated temp directory' }
+          $stdout = Join-Path $launchDirectory 'standard-user.stdout.log'
+          $stderr = Join-Path $launchDirectory 'standard-user.stderr.log'
+          $node = (Get-Command node).Source
+          $wrapper = Join-Path $launchDirectory 'run-host-foundation-as-standard-user.ps1'
+          $runnerScript = @'
+          $ErrorActionPreference = 'Stop'
+          $env:TEMP = $env:CHIPDECK_STANDARD_TEMP
+          $env:TMP = $env:TEMP
+          Set-Location $env:GITHUB_WORKSPACE
+          & $env:CHIPDECK_NODE scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/host-foundation-gate
+          exit $LASTEXITCODE
+          '@
+          Set-Content -LiteralPath $wrapper -Value $runnerScript -Encoding utf8NoBOM
+          $env:CHIPDECK_NODE = $node
+          $env:CHIPDECK_STANDARD_TEMP = $temporaryDirectory
+          $credential = [PSCredential]::new($principal, $password)
+          $pwsh = Join-Path $PSHOME 'pwsh.exe'
+          $arguments = "-NoLogo -NoProfile -File `"$wrapper`""
+          $process = Start-Process -FilePath $pwsh -ArgumentList $arguments -Credential $credential -LoadUserProfile `
+            -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $stdout -RedirectStandardError $stderr -Wait -PassThru
+          Get-Content -LiteralPath $stdout
+          Get-Content -LiteralPath $stderr
+          if ($process.ExitCode -ne 0) { throw "Host ownership gate failed as standard user with exit code $($process.ExitCode)" }
+      - name: Preserve Host validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-foundation-diagnostics
+          path: |
+            artifacts/host-control-gate/
+            artifacts/host-foundation-launcher/
+            artifacts/host-foundation-gate/*.json
+            artifacts/host-foundation-gate/*.log
+            artifacts/host-foundation-gate/native-evidence/
+          if-no-files-found: ignore
+

@@ -259,7 +259,8 @@ internal sealed partial class HostAuthority
     private void RequireUnusedLegacyOperations(RootOwnerBinding binding, IEnumerable<Guid> ids)
     {
         var operations = ids.Select(id => id.ToString("D")).ToHashSet(StringComparer.Ordinal);
-        if (resourceClaims.Any(claim => claim.RootId == binding.RootId && operations.Contains(claim.OperationId)) ||
+        if (rootDrainAttempts.Values.Any(operations.Contains) || rootDrainIntents.Any(intent => operations.Contains(intent.OperationId)) ||
+            resourceClaims.Any(claim => claim.RootId == binding.RootId && operations.Contains(claim.OperationId)) ||
             processClaims.Any(claim => claim.Owner.RootId == binding.RootId && operations.Contains(claim.OperationId)) ||
             volumeReservations.Any(reservation => reservation.RootId == binding.RootId && operations.Contains(reservation.OperationId)) ||
             legacyAttempts.Any(attempt => attempt.Owner.RootId == binding.RootId &&
@@ -269,7 +270,8 @@ internal sealed partial class HostAuthority
 
     private void RequireOrdinaryOperation(RootOwnerBinding binding, string operationId)
     {
-        if (legacyAttempts.Any(attempt => attempt.Owner == binding && (attempt.AttemptId.ToString("D") == operationId ||
+        if (rootDrainAttempts.ContainsValue(operationId) || rootDrainIntents.Any(intent => intent.OperationId == operationId) ||
+            legacyAttempts.Any(attempt => attempt.Owner == binding && (attempt.AttemptId.ToString("D") == operationId ||
             attempt.BatchMemberCount > 1 && attempt.Plan.BatchId.ToString("D") == operationId)))
             throw new ContractError("OperationConflict");
     }

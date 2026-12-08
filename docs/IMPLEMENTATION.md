@@ -3198,3 +3198,19 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 并行分工为 ci_pressure（旧夹具）、session_fix（F07三文件）、session_review 与 runtime_dependencies（独立复现/复核），共享门禁/文档与Git仅主Agent维护，构建/GUI串行。F06已存在BeginRootDrain/DrainRoot，不从头重写；下一阶段补认证Node→Host根屏障/查询、原OperationId持久停止意图及writer退出顺序，随后F07 shutdown。F08上下文/预算准入仍是F09 SDK集成的实际前置。真实管理员/第二SID、模型、硬件、正式包及全产品验收保持开放；生产配置和选中运行包未切换。
 
 独立最终复审：runtime_dependencies 核对三文件摘要并独立复跑新增回归12/12，无阻断；早先reviewer确认的归属反例已修并保留原失败证据。
+
+提交与远端状态：9e06962/a81f960，PR #35已合并为b73e8778f7f0d50d99aab8e86d08dbbce54e3eca；CI 47971413907的完整Windows test、sessions、commands-cli、embedded-tools均success。
+
+## 2026-12-08：F06 8b 认证根屏障与持久原操作
+
+沿原 HostAuthority/RootOwner 接通内部 Node→Host 根控制。`BeginRootDrainOperation` 在同一准入锁内校验原 WorkspaceWriter 与操作身份，预检完整响应及 authority 记录容量，设置单调准入屏障并原子持久化 RootDrainIntent。冻结该根的 process/terminal/resource claim 身份；重复 begin 与 query 只返回原集合，返回值为独立副本，既有对象停止不改写冻结集合。新进程、终端、输入、resize、resume 被拒绝，其他根继续服务，workspace writer 保持存活。此接口不宣称任务已停、输出已保存或退出完成。
+
+原 authority record 升为 v16，schema 15 原件保持原字节并明确拒绝自动打开或升级。原普通/legacy/rollback 准入增加双向 OperationId 冲突检查；意图持久失败后保留内存原操作守卫，防止新回滚或其他根复用该 ID，守卫不冒充持久回执。原 authority 记录仍是唯一持久权威，没有新建操作账本。`InspectRootDrainOperation` 按原 SID/owner/writer/OperationId 只读核对，不重新取得执行权。
+
+AuthorityPipe 复用真实 Windows peer 核对、私有启动 key 的 HMAC 证明、nonce 与 authority epoch 绑定及每连接一次请求。WorkspaceBootstrap 通过继承通道传递 root 控制绑定，Node 支持 root/terminal 任意顺序挂接；丢回包返回未知可用性并只允许调用者显式查询原操作，不自动重发 begin。根请求上限64 KiB、回包上限1 MiB，继承返回通道同步处理上限，原 authority 记录容量仍有界。
+
+业务红测分别证明旧 Host 丢失原操作/writer 持久身份、旧 Node 在 root.attach 时关闭通道。最终定向 Host/Node 检查8/8，包含两类发布失败及后续回滚/ID复用零变更、另一根继续、真实 peer/错误身份/超大请求拒绝、ACK丢失查询；独立 Host 子进程直接退出而未调用Dispose，持有原 writer 退出见证确认 Job 排空，原记录仍可只读核对且普通重开拒绝。Node 注册 host-control 套件16/16、原 sessions37/37、TypeScript退出0、门禁报告回归11/11；独立审查完成并核对冻结源码摘要。证据位于 `artifacts/root-drain-control-20261208/{host,node,review,host-control-gate,sessions-gate}`。
+
+首次完整隔离 Host 门禁265项中246通过、19失败：18项旧夹具用已退役codex身份创建可执行历史，1项预置断言仍要求authority v15。仅把四份夹具中的可执行身份改为现行chipdeck（实际命令仍为隔离Node），并把版本断言同步为16；保留全部旧进程/claim/保全断言。完整重跑265/265通过、零失败/跳过、退出0且隔离清理通过，证据为 `artifacts/root-drain-control-20261208/host-foundation-corrected/host-foundation-report.json`。独立审查已核对这五份夹具仅含身份和版本修正，未削弱断言。CI新增固定.NET8/.NET10/Node的隔离Host作业，固定SDK归档长度与SHA512后执行新控制套件及完整ownership门禁；原完整Host成品门禁仍保持未满足。本批提交、PR及远端CI尚待交付，成功回执后补；不提前推进依赖阶段。
+
+范围：本批只交F06步骤8b内部屏障/原操作查询子范围，不关闭完整F06/F07/AP12.04。会话输入与停止屏障排序、F05/session跨账本ID约束、子任务结算、尾部输出保存、最终writer退出及可恢复停止回执仍为F07步骤8d后续。完整崩溃点恢复、SCM/第二SID与公开Host start未验收。下一步只读准备见 `artifacts/root-drain-control-20261208/f07-preparation/report.md`。接管原150路径仅三份相关文档更新，其余既有更名/监控/技能改动保持；未切生产配置或选中运行包。

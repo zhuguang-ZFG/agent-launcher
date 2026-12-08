@@ -16,6 +16,8 @@ internal sealed class WorkspaceBootstrap : IDisposable
     private readonly WorkspaceRuntimeLease runtime;
     private AuthorityPipeServer? terminalPipe;
     private byte[]? launchKey;
+    private AuthorityPipeServer? rootPipe;
+    private byte[]? rootLaunchKey;
     private readonly SemaphoreSlim commands = new(1);
     private sealed record Startup(int ProtocolVersion, RootOwnerBinding Owner, string ClaimId, string Nonce,
         int ExpectedPid, string RootPath, bool Create);
@@ -111,7 +113,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
             await AuthorityPipeFrame.WriteAsync(channel.ToChild, JsonSerializer.SerializeToUtf8Bytes(request, AuthorityJson.Options),
                 deadline.Token, WireJson.MaxFrameBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
-            var bytes = await AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token).WaitAsync(deadline.Token).ConfigureAwait(false);
+            var bytes = await AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token, WireJson.MaxFrameBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
             var reply = WireJson.Parse(bytes);
             if (reply.ValueKind != JsonValueKind.Object || reply.EnumerateObject().Count() != 1) throw new ContractError("InvalidContract");
             if (reply.TryGetProperty("result", out var result)) return result;
@@ -126,12 +128,39 @@ internal sealed class WorkspaceBootstrap : IDisposable
         finally { commands.Release(); }
     }
 
+    internal async Task AttachRootControlAsync(HostAuthority authority, Func<string, CancellationToken, Task>? dropReply = null)
+    {
+        if (rootPipe is not null) throw new ContractError("OperationConflict");
+        authority.ConfirmRootControlAttachment(Claim);
+        var key = RandomNumberGenerator.GetBytes(32);
+        try
+        {
+            rootPipe = new AuthorityPipeServer(authority, [Claim.Process], root: new(Claim, key), dropRootReply: dropReply);
+            rootLaunchKey = key;
+            var result = await ExchangeControlAsync(new { name = "root.attach", endpoint = rootPipe.Endpoint,
+                launchKey = Convert.ToHexStringLower(key), workspaceClaimId = Claim.ClaimId }).ConfigureAwait(false);
+            if (result.ValueKind != JsonValueKind.Null) throw new ContractError("InvalidContract");
+            authority.ConfirmRootControlAttachment(Claim);
+        }
+        catch
+        {
+            Dispose();
+            CryptographicOperations.ZeroMemory(key);
+            throw;
+        }
+    }
+
     public void Dispose()
     {
-        try { Interlocked.Exchange(ref terminalPipe, null)?.Dispose(); }
+        try
+        {
+            try { Interlocked.Exchange(ref terminalPipe, null)?.Dispose(); }
+            finally { Interlocked.Exchange(ref rootPipe, null)?.Dispose(); }
+        }
         finally
         {
             if (Interlocked.Exchange(ref launchKey, null) is { } key) CryptographicOperations.ZeroMemory(key);
+            if (Interlocked.Exchange(ref rootLaunchKey, null) is { } rootKey) CryptographicOperations.ZeroMemory(rootKey);
             try { channel.Dispose(); }
             finally { runtime.Dispose(); }
         }

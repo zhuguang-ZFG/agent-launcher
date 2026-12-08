@@ -19,7 +19,7 @@ internal sealed record RootDrainResult(string? FenceError, TerminalTarget[] Stop
 internal sealed partial class HostAuthority : IDisposable
 {
     private const string LockFile = ".chipdeck-authority.lock";
-    private const int RecordVersion = 15;
+    private const int RecordVersion = 16;
     private const string RecordFile = ".chipdeck-authority.json";
     private readonly object sync = new();
     private readonly DirectoryLease directory;
@@ -48,7 +48,7 @@ internal sealed partial class HostAuthority : IDisposable
         int SchemaVersion, HostAuthorityDescriptor Descriptor, ProcessEvidence Process,
         string ProductVersion, RootOwnerBinding[] Roots, SharedResourceClaim[] ResourceClaims, VolumeReservation[] VolumeReservations,
         RootProcessClaim[] ProcessClaims, DeviceTopologyClaim[] DeviceTopology, LegacyAttemptRecord[] LegacyAttempts,
-        bool RootAdmissionStarted, string LockIdentity, string CoordinationKind,
+        bool RootAdmissionStarted, string LockIdentity, string CoordinationKind, RootDrainIntent[] RootDrainIntents,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootRecoveryIntent? RootRecoveryIntent = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MachineProvisioningIntent? MachineProvisioningIntent = null);
 
@@ -830,14 +830,17 @@ internal sealed partial class HostAuthority : IDisposable
     }
 
     private byte[] RecordBytes(RootOwnerBinding[] roots, SharedResourceClaim[] claims, VolumeReservation[] reservations,
-        RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null)
+        RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
+        RootDrainIntent[]? drains = null)
     {
         foreach (var binding in roots) AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
         ValidateLegacyAttempts(attempts ?? legacyAttempts, roots.ToDictionary(root => root.RootId, StringComparer.Ordinal),
             claims, processes ?? processClaims, reservations);
-        return AuthorityJson.Bytes(new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, roots, claims, reservations,
+        var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, roots, claims, reservations,
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
-            machineProvisioningIntent is null ? "isolated" : "provisioning", rootRecoveryIntent, machineProvisioningIntent));
+            machineProvisioningIntent is null ? "isolated" : "provisioning", drains ?? rootDrainIntents, rootRecoveryIntent, machineProvisioningIntent);
+        ValidateRootDrainIntents(record, registry);
+        return AuthorityJson.Bytes(record);
     }
 
     private static string EndpointFor(DirectoryLease directory) => "ChipDeck-Authority-" + Convert.ToHexString(
@@ -858,7 +861,7 @@ internal sealed partial class HostAuthority : IDisposable
         AuthorityJson.Validate(registry, "HostAuthorityDescriptor", previous.Descriptor);
         ValidateProcess(previous.Process, registry);
         if (previous.Roots is null || previous.ResourceClaims is null || previous.VolumeReservations is null || previous.ProcessClaims is null ||
-            previous.DeviceTopology is null || previous.LegacyAttempts is null ||
+            previous.DeviceTopology is null || previous.LegacyAttempts is null || previous.RootDrainIntents is null ||
             previous.Descriptor.CoordinatorProcessIdentity != previous.Process.Identity ||
             previous.Descriptor.BootIdentity != previous.Process.BootIdentity ||
             previous.Descriptor.CoordinationStoreIdentity != directory.IdentityKey) throw Recovery();
@@ -948,6 +951,7 @@ internal sealed partial class HostAuthority : IDisposable
                 !resourcesById.TryGetValue(id, out var resource) || !IsProcessResource(resource) ||
                 !resource.BelongsTo(binding, claim.OperationId) || resource.State != (claim.State == "stopped" ? "released" : "held"))) throw Recovery();
         }
+        ValidateRootDrainIntents(previous, registry);
         ValidateLegacyAttempts(previous.LegacyAttempts, byRoot, previous.ResourceClaims, previous.ProcessClaims, previous.VolumeReservations);
         ValidateRollback(previous.RootRecoveryIntent, byRoot, previous);
         ValidateProvisioning(previous, directory, registry);

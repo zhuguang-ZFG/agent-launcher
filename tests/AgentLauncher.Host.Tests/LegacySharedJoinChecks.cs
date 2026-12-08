@@ -177,7 +177,7 @@ internal static class LegacySharedJoinChecks
         var plans = Enumerable.Range(0, 8).Select(index => new LaunchItem(Guid.NewGuid(), batchIds[index / 2], index % 2 + 1,
             "explicit joined member " + index, index >= 4 ? nestedProject : project, PhysicalDirectory.Workspace(index >= 4 ? nestedProject : project), true,
             new(node, [script, counters[index], descendants[index]], "exe"), 0, PlanningBytes: 0, ResourceMode: ResourcePolicy.UnlimitedMode)
-            { AgentId = "codex" }).ToArray();
+            { AgentId = "chipdeck" }).ToArray();
         var nodeDigest = Hash(node);
         var dropped = 0;
         var dropArmed = false;

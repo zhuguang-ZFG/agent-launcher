@@ -92,6 +92,14 @@ const requiredTests = [
     'F06 step2 harness crash drains Node descendants and preserves another tree',
 ];
 const requiredOwnershipTests = [
+    'F06 root drain persists original operation and freezes exact claims without stopping writer',
+    'F06 root drain rejects identity and operation collisions while other roots remain available',
+    'F06 root drain owner publication failure preserves barrier and original control',
+    'F06 root drain intent publication failure preserves barrier and original control',
+    'F06 root drain lost reply queries the original intent without repeating begin',
+    'F06 root drain recovery reads the original intent and refuses reopening or corrupt records',
+    'F06 root drain preflights record capacity before closing admission',
+    'F06 root drain authenticates the actual Node peer and rejects altered or oversized requests',
     'F06 ownership actual process token and boot identities reject forged evidence',
     'F06 ownership directory aliases retain one physical identity and exclusive lock',
     'F06 ownership hardlinked metadata and traversal cannot alter an external sentinel',
@@ -268,6 +276,7 @@ const requiredOwnershipTests = [
     'F06 payload staging rejects unsafe manifest paths altered hashes and unlisted source files',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const { values } = parseArgs({ options: { artifacts: { type: 'string' }, ownership: { type: 'boolean', default: false } } });
 if (values.ownership) requiredTests.push(...requiredOwnershipTests);
@@ -283,6 +292,7 @@ const hostSdk = join(root, 'artifacts/toolchains', `dotnet-${pin.sdkVersion}`, '
 const report = { schemaVersion: 1, packetId: 'F06', steps: values.ownership ? [2, 3, 4, 6, 7, '3a'] : [2],
     scope: values.ownership ? 'isolated-process-ownership-read-only-authority-plan-and-store-creation-primitive' : 'host-compilation-and-process-primitives',
     state: 'running', exitCode: 1, checks: [], inputsSha256: null, outputs: [],
+    inputChanges: [],
     fullHostSuitePassed: false, authorityReady: false, error: null };
 const save = () => writeFileSync(join(output, 'host-foundation-report.json'), JSON.stringify(report, null, 2) + '\n');
 const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, SystemDrive: process.env.SystemDrive,
@@ -294,12 +304,14 @@ const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, Sy
     DOTNET_ADD_GLOBAL_TOOLS_TO_PATH: 'false', DOTNET_NOLOGO: '1', DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE: '1',
     MSBUILDDISABLENODEREUSE: '1', PI_CODING_AGENT_DIR: join(stage, 'pi') };
 
-function files(directory) {
+function files(directory, excludedDirectories = ['bin', 'obj']) {
     const result = [];
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        if (['bin', 'obj'].includes(entry.name)) continue;
         const path = join(directory, entry.name);
-        if (entry.isDirectory()) result.push(...files(path));
+        if (entry.isDirectory()) {
+            if (excludedDirectories.includes(entry.name)) continue;
+            result.push(...files(path, excludedDirectories));
+        }
         else if (entry.isFile()) result.push(path);
         else throw new Error('Linked or non-regular build input: ' + path);
     }
@@ -309,8 +321,8 @@ function files(directory) {
 function inputs() {
     const paths = ['src/AgentLauncher.Core', 'src/AgentLauncher.Windows', 'src/AgentLauncher.Host', 'tests/AgentLauncher.Host.Tests',
         'packages/contracts', 'packages/workspace-service']
-        .flatMap(path => files(join(root, path)));
-    if (values.ownership) paths.push(...files(join(root, 'src/AgentLauncher.Worker')));
+        .flatMap(path => files(join(root, path), ['bin', 'obj', 'NuGet']));
+    if (values.ownership) paths.push(...files(join(root, 'src/AgentLauncher.Worker'), ['bin', 'obj', 'NuGet']));
     paths.push(...['Directory.Build.props', 'runtime/dotnet-host.json', 'runtime/dependencies.json', 'runtime/product.json',
         'tests/platform/host/workspace-terminal-fixture.ts',
         'scripts/lib/platform-host-foundation.mjs', 'scripts/lib/platform-build.mjs'].map(path => join(root, path)));
@@ -351,6 +363,7 @@ try {
     if (process.versions.node !== nodePin.version || hash(process.execPath) !== nodePin.executableSha256) throw new Error('Pinned Node is required');
     if (realpathSync.native(hostSdk) !== resolve(hostSdk) || hash(hostSdk) !== pin.executableSha256) throw new Error('Pinned independent Host SDK is required');
     const frozen = inputs();
+    const frozenCanonical = new Map(frozen.map(input => [input.path, canonicalTextHash(join(root, input.path))]));
     writeFileSync(join(output, 'inputs.json'), JSON.stringify(frozen, null, 2) + '\n', { flag: 'wx' });
     report.inputsSha256 = hash(join(output, 'inputs.json'));
     const legacyStage = join(stage, 'sdk8');
@@ -467,7 +480,17 @@ try {
         return summary;
     }, 0, 300_000);
     preserveNativeEvidence();
-    if (JSON.stringify(inputs()) !== JSON.stringify(frozen)) throw new Error('Host inputs changed during validation');
+    const current = inputs();
+    const beforeByPath = new Map(frozen.map(input => [input.path, input.sha256]));
+    const afterByPath = new Map(current.map(input => [input.path, input.sha256]));
+    report.inputChanges = [...new Set([...beforeByPath.keys(), ...afterByPath.keys()])].sort().flatMap(path => {
+        const beforeSha256 = beforeByPath.get(path) ?? null;
+        const afterSha256 = afterByPath.get(path) ?? null;
+        return beforeSha256 === afterSha256 ? [] : [{ path, beforeSha256, afterSha256,
+            beforeCanonicalSha256: frozenCanonical.get(path) ?? null,
+            afterCanonicalSha256: afterSha256 === null ? null : canonicalTextHash(join(root, path)) }];
+    });
+    if (report.inputChanges.length > 0) throw new Error('Host inputs changed during validation');
     report.inputsSha256 = hash(join(output, 'inputs.json'));
     report.outputs = [legacyOutput, ...(values.ownership ? [legacyFixtureOutput] : []), hostOutput, join(output, 'native-evidence')].flatMap(directory => files(directory))
         .map(path => ({ path: path.slice(output.length + 1).replaceAll('\\', '/'), sha256: hash(path) }));

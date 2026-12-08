@@ -28,6 +28,9 @@ internal sealed partial class HostAuthority
         lock (sync)
         {
             var owner = RequireBoundOwner(binding);
+            if (rootDrainAttempts.ContainsKey(binding) || rootDrainAttempts.ContainsValue(operationId) ||
+                rootDrainIntents.Any(intent => intent.Owner == binding || intent.OperationId == operationId))
+                throw new ContractError("OperationConflict");
             if (!Guid.TryParseExact(operationId, "D", out var parsed) || parsed == Guid.Empty || parsed.ToString("D") != operationId)
                 throw new ContractError("InvalidInput");
             if (!IsSha256(packageManifestDigest) || ledgerSchemaVersion != 6 ||

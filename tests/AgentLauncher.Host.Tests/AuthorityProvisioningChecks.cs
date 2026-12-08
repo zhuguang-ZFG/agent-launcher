@@ -35,8 +35,8 @@ internal static class AuthorityProvisioningChecks
             var intent = fixture.Authority.PrepareProvisioning(fixture.Plan, fixture.OperationId);
             var bytes = Record(fixture.Directory);
             var record = JsonNode.Parse(bytes)!;
-            Require(record["schemaVersion"]!.GetValue<int>() == 15 && record["coordinationKind"]!.GetValue<string>() == "provisioning",
-                "Provisioning did not advance the original authority record to its explicit v15 state.");
+            Require(record["schemaVersion"]!.GetValue<int>() == 16 && record["coordinationKind"]!.GetValue<string>() == "provisioning",
+                "Provisioning did not advance the original authority record to its explicit v16 state.");
             Require(intent.SchemaVersion == 2 && intent.Revision == 1 && intent.Phase == "intent-recorded" && intent.HandoffNonce is null,
                 "The initial provisioning phase has an invalid revision or nonce.");
             Require(intent.OperationId == fixture.OperationId && intent.PlanDigest == fixture.Plan.PlanDigest &&
@@ -488,7 +488,18 @@ internal static class AuthorityProvisioningChecks
             var coordinator = Path.Combine(scope, "coordinator");
             var operationId = Guid.NewGuid().ToString("D");
             using var child = new ChildProcess(parent, schemaDirectory, "intent-recorded", control, coordinator, operationId);
-            var checkpoint = child.Checkpoint();
+            child.WaitForCheckpointFile();
+            ChildCheckpoint checkpoint;
+            using (var checkpointLease = child.HoldCheckpointForTest())
+            {
+                var releaseCheckpoint = Task.Run(() =>
+                {
+                    Thread.Sleep(150);
+                    checkpointLease.Dispose();
+                });
+                checkpoint = child.Checkpoint();
+                releaseCheckpoint.GetAwaiter().GetResult();
+            }
             using var exit = NativeIdentity.ExitWitness.Capture(checkpoint.Process);
             var bytes = Record(coordinator);
             ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
@@ -501,6 +512,7 @@ internal static class AuthorityProvisioningChecks
                 Guid.NewGuid().ToString("D"), checkpoint.PlanDigest, exit).Dispose());
             AssertRecord(coordinator, bytes);
             var settled = Record(coordinator);
+            evidence["transientCheckpointSharingLockRetried"] = true;
 
             var handoffScope = NewDirectory(run, "resume-refusal");
             var handoffControl = NewDirectory(handoffScope, "control");
@@ -819,8 +831,27 @@ internal static class AuthorityProvisioningChecks
             if (!File.Exists(file)) throw new InvalidOperationException("Provisioning child failed: " +
                 (File.Exists(Path.Combine(control, "failure.txt")) ? File.ReadAllText(Path.Combine(control, "failure.txt")) :
                     $"no checkpoint (exit {process.ExitCode}; stderr={errors.GetAwaiter().GetResult()}; stdout={output.GetAwaiter().GetResult()})"));
-            return AuthorityJson.Read<ChildCheckpoint>(File.ReadAllBytes(file));
+            var watch = Stopwatch.StartNew();
+            IOException? lastReadError = null;
+            while (watch.Elapsed < Deadline)
+            {
+                try { return AuthorityJson.Read<ChildCheckpoint>(File.ReadAllBytes(file)); }
+                catch (IOException error)
+                {
+                    lastReadError = error;
+                    Thread.Sleep(20);
+                }
+            }
+            throw new IOException("Provisioning child checkpoint remained unavailable after transient read retries.", lastReadError);
         }
+        internal void WaitForCheckpointFile()
+        {
+            var file = Path.Combine(control, "checkpoint.json");
+            WaitUntil(() => File.Exists(file) || process.HasExited, "Provisioning child did not publish its checkpoint file.");
+            Require(File.Exists(file), "Provisioning child exited without publishing its checkpoint file.");
+        }
+        internal FileStream HoldCheckpointForTest() => new(Path.Combine(control, "checkpoint.json"),
+            FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         internal void Exit()
         {
             File.WriteAllText(Path.Combine(control, "release"), "release");
