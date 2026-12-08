@@ -12,6 +12,17 @@ export interface RootChildStop {
     processRecordError: string | null;
 }
 
+export interface RootWriterStop {
+    schemaVersion: 1;
+    state: "writer-stopped" | "writer-unresolved";
+    writerClaimId: Uuid;
+    parentExited: boolean;
+    exitCode: number | null;
+    jobEmpty: boolean;
+    fenceError: string | null;
+    processRecordError: string | null;
+}
+
 export interface RootDrainIntent {
     schemaVersion: 1;
     owner: RootOwnerBinding;
@@ -22,10 +33,11 @@ export interface RootDrainIntent {
     terminalTargets: TerminalTarget[];
     resourceClaimIds: Uuid[];
     childStop?: RootChildStop;
+    writerStop?: RootWriterStop;
 }
 
 export interface BoundRootControl {
-    dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop>;
+    dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop>;
     dispose(): void;
 }
 
@@ -47,8 +59,9 @@ function ids(value: unknown): Uuid[] {
 /** Validates the frozen barrier only; draining never claims that any process has stopped. */
 export function checkedRootDrainIntent(value: unknown, owner: RootOwnerBinding, workspaceClaimId: Uuid, operationId: Uuid): RootDrainIntent {
     const base = ["schemaVersion", "owner", "operationId", "workspaceClaimId", "state", "processClaimIds", "terminalTargets", "resourceClaimIds"];
-    const optional = value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "childStop");
-    const input = object(value, optional ? [...base, "childStop"] : base);
+    const hasChild = value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "childStop");
+    const hasWriter = value && typeof value === "object" && !Array.isArray(value) && Object.hasOwn(value, "writerStop");
+    const input = object(value, [...base, ...(hasChild ? ["childStop"] : []), ...(hasWriter ? ["writerStop"] : [])]);
     if (input.schemaVersion !== 1 || input.state !== "draining") throw new ContractError("InvalidContract");
     const binding = validateContract("RootOwnerBinding", input.owner);
     const operation = validateContract("Uuid", input.operationId);
@@ -72,14 +85,44 @@ export function checkedRootDrainIntent(value: unknown, owner: RootOwnerBinding, 
             (previous.terminalGeneration > target.terminalGeneration || (previous.terminalGeneration === target.terminalGeneration &&
                 previous.processClaimId >= target.processClaimId))))) throw new ContractError("InvalidContract");
     }
-    const childStop = optional ? checkedChildStop(input.childStop, workspace, processClaimIds, terminalTargets) : undefined;
+    const childStop = hasChild ? checkedChildStop(input.childStop, workspace, processClaimIds, terminalTargets) : undefined;
+    const writerStop = hasWriter ? checkedWriterStop(input.writerStop, workspace, childStop) : undefined;
     return structuredClone({ schemaVersion: 1, owner: binding, operationId: operation, workspaceClaimId: workspace,
-        state: "draining", processClaimIds, terminalTargets, resourceClaimIds, ...(childStop === undefined ? {} : { childStop }) });
+        state: "draining", processClaimIds, terminalTargets, resourceClaimIds,
+        ...(childStop === undefined ? {} : { childStop }), ...(writerStop === undefined ? {} : { writerStop }) });
 }
 
 /** Validates a persisted child-stop receipt against the frozen intent it partitions. */
 export function checkedRootChildStop(value: unknown, workspaceClaimId: Uuid, intent: RootDrainIntent): RootChildStop {
     return checkedChildStop(value, workspaceClaimId, intent.processClaimIds, intent.terminalTargets);
+}
+
+/** Validates a persisted writer-stop receipt; it can only exist under a complete child receipt. */
+export function checkedRootWriterStop(value: unknown, workspaceClaimId: Uuid, intent: RootDrainIntent): RootWriterStop {
+    if (intent.workspaceClaimId !== workspaceClaimId) throw new ContractError("OwnerIdentityMismatch");
+    return checkedWriterStop(value, workspaceClaimId, intent.childStop);
+}
+
+function checkedWriterStop(value: unknown, workspaceClaimId: Uuid, childStop: RootChildStop | undefined): RootWriterStop {
+    if (!childStop || childStop.state !== "children-stopped") throw new ContractError("InvalidContract");
+    const input = object(value, ["schemaVersion", "state", "writerClaimId", "parentExited", "exitCode", "jobEmpty",
+        "fenceError", "processRecordError"]);
+    const state = input.state;
+    if (input.schemaVersion !== 1 || (state !== "writer-stopped" && state !== "writer-unresolved")) throw new ContractError("InvalidContract");
+    if (validateContract("Uuid", input.writerClaimId) !== workspaceClaimId) throw new ContractError("InvalidContract");
+    if (typeof input.parentExited !== "boolean" || typeof input.jobEmpty !== "boolean") throw new ContractError("InvalidContract");
+    if (input.parentExited ? !Number.isSafeInteger(input.exitCode) : input.exitCode !== null) throw new ContractError("InvalidContract");
+    const errorCode = (candidate: unknown): string | null => {
+        if (candidate === null) return null;
+        if (typeof candidate !== "string") throw new ContractError("InvalidContract");
+        return validateContract("OperationErrorCode", candidate);
+    };
+    const fenceError = errorCode(input.fenceError);
+    const processRecordError = errorCode(input.processRecordError);
+    const complete = input.parentExited && input.jobEmpty && input.exitCode !== null && fenceError === null && processRecordError === null;
+    if ((state === "writer-stopped") !== complete) throw new ContractError("InvalidContract");
+    return structuredClone({ schemaVersion: 1, state, writerClaimId: workspaceClaimId, parentExited: input.parentExited,
+        exitCode: input.exitCode as number | null, jobEmpty: input.jobEmpty, fenceError, processRecordError });
 }
 
 function checkedChildStop(value: unknown, workspaceClaimId: Uuid, processClaimIds: Uuid[], terminalTargets: TerminalTarget[]): RootChildStop {
@@ -133,17 +176,28 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
     const intents = new Map<Uuid, RootDrainIntent>();
     const remember = (intent: RootDrainIntent) => { intents.set(intent.operationId, intent); return intent; };
     return {
-        async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop> {
+        async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop> {
             const input = object(value, ["name", "operationId"]);
             const operationId = validateContract("Uuid", input.operationId);
             if (input.name === "root.beginDrain") return remember(await pipe.beginDrain(operationId));
             if (input.name === "root.queryDrain") return remember(await pipe.queryDrain(operationId));
-            if (input.name !== "root.stopChildren" && input.name !== "root.queryChildren") throw new ContractError("InvalidContract");
+            if (input.name === "root.stopChildren" || input.name === "root.queryChildren") {
+                const intent = intents.get(operationId) ?? remember(await pipe.queryDrain(operationId));
+                const receipt = input.name === "root.stopChildren"
+                    ? await pipe.stopChildren(operationId)
+                    : await pipe.queryChildren(operationId);
+                const childStop = checkedRootChildStop(receipt, claim, intent);
+                // The frozen intent is the only reference; keep the observed receipt so a later
+                // writer stop validates against the same complete child partition.
+                intent.childStop = structuredClone(childStop);
+                return childStop;
+            }
+            if (input.name !== "root.stopWriter" && input.name !== "root.queryWriter") throw new ContractError("InvalidContract");
             const intent = intents.get(operationId) ?? remember(await pipe.queryDrain(operationId));
-            const receipt = input.name === "root.stopChildren"
-                ? await pipe.stopChildren(operationId)
-                : await pipe.queryChildren(operationId);
-            return checkedRootChildStop(receipt, claim, intent);
+            const receipt = input.name === "root.stopWriter"
+                ? await pipe.stopWriter(operationId)
+                : await pipe.queryWriter(operationId);
+            return checkedRootWriterStop(receipt, claim, intent);
         },
         dispose: () => pipe.dispose(),
     };

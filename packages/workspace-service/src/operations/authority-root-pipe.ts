@@ -46,9 +46,40 @@ class FrameReader {
     }
 }
 
+/**
+ * The single-instance Host pipe re-arms its listen between commands; a fresh name connect landing
+ * in that window fails immediately. Retry only the connect (no bytes are ever written twice)
+ * within the exchange deadline; aborting the deadline cancels the retry and any live socket so a
+ * command is never sent after the caller already observed a failure.
+ */
+function connectBefore(path: string, until: number, signal: AbortSignal): Promise<Socket> {
+    return new Promise((resolve, reject) => {
+        if (signal.aborted) return reject(new ContractError("HostAuthorityUnavailable"));
+        const attempt = () => {
+            if (signal.aborted) return reject(new ContractError("HostAuthorityUnavailable"));
+            const socket = connect({ path });
+            const onAbort = () => { socket.destroy(); reject(new ContractError("HostAuthorityUnavailable")); };
+            signal.addEventListener("abort", onAbort, { once: true });
+            const failed = (error: Error) => {
+                signal.removeEventListener("abort", onAbort);
+                socket.destroy();
+                if (signal.aborted || Date.now() >= until) reject(error);
+                else setTimeout(attempt, 5);
+            };
+            socket.once("error", failed);
+            socket.once("connect", () => {
+                signal.removeEventListener("abort", onAbort);
+                socket.off("error", failed);
+                if (signal.aborted) { socket.destroy(); reject(new ContractError("HostAuthorityUnavailable")); return; }
+                resolve(socket);
+            });
+        };
+        attempt();
+    });
+}
+
 /** Prove the Host before sending exactly one bound command. Failures never retry beginDrain. */
-export class AuthorityRootPipe {
-    readonly #path: string;
+export class AuthorityRootPipe {    readonly #path: string;
     readonly #owner: RootOwnerBinding;
     readonly #claimId: Uuid;
     #key: Buffer | undefined;
@@ -74,42 +105,58 @@ export class AuthorityRootPipe {
     }
     stopChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopChildren", operationId, result => result); }
     queryChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryChildren", operationId, result => result); }
+    stopWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopWriter", operationId, result => result); }
+    queryWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryWriter", operationId, result => result); }
 
     async #exchange<T>(name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T): Promise<T> {
         validateContract("Uuid", operationId);
         if (!this.#key) throw new ContractError("HostAuthorityUnavailable");
-        const socket = connect({ path: this.#path });
+        const until = Date.now() + pipeDeadlineMs;
+        const abort = new AbortController();
         let timer: NodeJS.Timeout | undefined;
         const deadline = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new ContractError("HostAuthorityUnavailable")), pipeDeadlineMs);
+            timer = setTimeout(() => {
+                abort.abort();
+                reject(new ContractError("HostAuthorityUnavailable"));
+            }, pipeDeadlineMs);
         });
-        try { return await Promise.race([this.#call(socket, name, operationId, accept), deadline]); }
+        try { return await Promise.race([this.#call(until, abort.signal, name, operationId, accept), deadline]); }
         catch (error) { throw error instanceof ContractError ? error : new ContractError("HostAuthorityUnavailable"); }
-        finally { clearTimeout(timer); socket.destroy(); }
+        finally { clearTimeout(timer); }
     }
 
-    async #call<T>(socket: Socket, name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T): Promise<T> {
-        const reader = new FrameReader(socket);
-        await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
-        const challenge = randomBytes(32);
-        await writeFrame(socket, challenge);
-        const proof = await reader.frame(32);
-        const key = this.#key;
-        if (!key) throw new ContractError("HostAuthorityUnavailable");
-        const expected = createHmac("sha256", key).update(challenge).digest();
-        if (proof.length !== expected.length || !timingSafeEqual(proof, expected)) throw new ContractError("OwnerIdentityMismatch");
-        const nonce = challenge.toString("hex");
-        await writeFrame(socket, Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
-            authorityId: this.#owner.hostAuthorityId, authorityEpoch: this.#owner.authorityEpoch,
-            owner: this.#owner, workspaceClaimId: this.#claimId, operationId })));
-        const response = parseFrame(await reader.frame(MAX_FRAME_BYTES));
-        if (!response || typeof response !== "object" || Array.isArray(response) ||
-            Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
-        if (response.protocolVersion !== 1 || response.nonce !== nonce || response.operationId !== operationId) throw new ContractError("OwnerIdentityMismatch");
-        if (response.error === null && response.result !== null) return accept(response.result);
-        if (response.result === null && typeof response.error === "string") throw new ContractError(validateContract("OperationErrorCode", response.error));
-        throw new ContractError("InvalidContract");
+    async #call<T>(until: number, signal: AbortSignal, name: RootPipeName, operationId: Uuid,
+        accept: (result: unknown) => T): Promise<T> {
+        const socket = await connectBefore(this.#path, until, signal);
+        // A deadline that fires mid-protocol destroys the socket; no command is half-sent and replayed.
+        const onAbort = () => socket.destroy();
+        signal.addEventListener("abort", onAbort, { once: true });
+        try {
+            const reader = new FrameReader(socket);
+            const challenge = randomBytes(32);
+            await writeFrame(socket, challenge);
+            const proof = await reader.frame(32);
+            const key = this.#key;
+            if (!key) throw new ContractError("HostAuthorityUnavailable");
+            const expected = createHmac("sha256", key).update(challenge).digest();
+            if (proof.length !== expected.length || !timingSafeEqual(proof, expected)) throw new ContractError("OwnerIdentityMismatch");
+            const nonce = challenge.toString("hex");
+            await writeFrame(socket, Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
+                authorityId: this.#owner.hostAuthorityId, authorityEpoch: this.#owner.authorityEpoch,
+                owner: this.#owner, workspaceClaimId: this.#claimId, operationId })));
+            const response = parseFrame(await reader.frame(MAX_FRAME_BYTES));
+            if (!response || typeof response !== "object" || Array.isArray(response) ||
+                Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
+            if (response.protocolVersion !== 1 || response.nonce !== nonce || response.operationId !== operationId) throw new ContractError("OwnerIdentityMismatch");
+            if (response.error === null && response.result !== null) return accept(response.result);
+            if (response.result === null && typeof response.error === "string") throw new ContractError(validateContract("OperationErrorCode", response.error));
+            throw new ContractError("InvalidContract");
+        } finally {
+            signal.removeEventListener("abort", onAbort);
+            socket.destroy();
+        }
     }
 }
 
-type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren";
+type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren"
+    | "root.stopWriter" | "root.queryWriter";

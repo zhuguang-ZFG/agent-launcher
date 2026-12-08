@@ -682,15 +682,28 @@ internal sealed class DirectoryLease : IDisposable
             directory.DangerousAddRef(ref retained);
             Marshal.StructureToPtr(new UnicodeString { Length = checked((ushort)(name.Length * 2)), MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = text }, unicode, false);
             var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = directory.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
-            var status = NtCreateFile(out var handle, access | Synchronize, ref attributes, out _, IntPtr.Zero, 0x80, share,
-                disposition, options | SynchronousNonAlert | (directoryFile ? 0x1u : NonDirectoryFile) | OpenReparsePoint, IntPtr.Zero, 0);
-            if (status >= 0 && !handle.IsInvalid) return handle;
-            handle.Dispose();
-            var error = RtlNtStatusToDosError(status);
-            if (missingAllowed && error == 2) return null;
-            if (exclusive && (error is 32 or 33 || disposition == CreateNew && error is 80 or 183))
-                throw new ContractError("ResourceBusy", "The ownership file is held by another owner.");
-            throw Recovery("The relative metadata file could not be opened (" + error.ToString(CultureInfo.InvariantCulture) + ").");
+            // A publication renames its exclusively held temporary onto this name, so a
+            // concurrent non-exclusive open can transiently see a Windows sharing violation
+            // or lock violation until the publisher closes its handle. Retry those, like any
+            // reader of an atomically replaced file, instead of reporting recovery.
+            var retryUntil = Environment.TickCount64 + 250;
+            while (true)
+            {
+                var status = NtCreateFile(out var handle, access | Synchronize, ref attributes, out _, IntPtr.Zero, 0x80, share,
+                    disposition, options | SynchronousNonAlert | (directoryFile ? 0x1u : NonDirectoryFile) | OpenReparsePoint, IntPtr.Zero, 0);
+                if (status >= 0 && !handle.IsInvalid) return handle;
+                handle.Dispose();
+                var error = RtlNtStatusToDosError(status);
+                if (missingAllowed && error == 2) return null;
+                if (exclusive && (error is 32 or 33 || disposition == CreateNew && error is 80 or 183))
+                    throw new ContractError("ResourceBusy", "The ownership file is held by another owner.");
+                if (!exclusive && error is 32 or 33 && Environment.TickCount64 < retryUntil)
+                {
+                    Thread.Sleep(5);
+                    continue;
+                }
+                throw Recovery("The relative metadata file could not be opened (" + error.ToString(CultureInfo.InvariantCulture) + ").");
+            }
         }
         finally
         {

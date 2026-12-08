@@ -279,6 +279,12 @@ const requiredOwnershipTests = [
     'F06 payload staging interrupted copy retains original target and never publishes manifest',
     'F06 payload staging pins source handles and refuses source closure mutation',
     'F06 payload staging rejects unsafe manifest paths altered hashes and unlisted source files',
+    'F07 writer stop refuses until a complete child receipt is persisted',
+    'F07 writer stop records exit evidence and replays one authoritative receipt',
+    'F07 writer stop publication failure preserves the original record and fails closed',
+    'F07 writer stop refuses foreign tuples without mutation',
+    'F07 writer stop recovery refuses an invalid persisted writer stop unchanged',
+    'F07 writer stop authenticated transport rejects altered tuples without mutation',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');

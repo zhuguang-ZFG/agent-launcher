@@ -23,6 +23,11 @@ export interface PromptAdmission {
     submission: SubmissionAssociation;
 }
 
+/** 根准入 fence：关闭后不可撤销，shutdown 编排在第一个 await 前同步关闭它。 */
+export interface AdmissionFence {
+    readonly closed: boolean;
+}
+
 function terminal(state: OperationReceipt["state"]): boolean {
     return state === "succeeded" || state === "failed" || state === "cancelled";
 }
@@ -31,15 +36,20 @@ function terminal(state: OperationReceipt["state"]): boolean {
 export class SessionService {
     readonly #store: SessionEventStore;
     readonly #runtime: PromptRuntime;
+    readonly #fence: AdmissionFence | undefined;
     readonly #active = new Map<Uuid, { operationId: Uuid; attemptId: Uuid }>();
+    readonly #cancels = new Map<Uuid, Promise<OperationReceipt | undefined>>();
 
-    constructor(store: SessionEventStore, runtime: PromptRuntime) {
+    constructor(store: SessionEventStore, runtime: PromptRuntime, fence?: AdmissionFence) {
         this.#store = store;
         this.#runtime = runtime;
+        this.#fence = fence;
     }
 
     open(sessionId: Uuid, attributes?: SessionAttributes): SessionSnapshot {
         if (!this.#store.hasSession(sessionId)) {
+            // 只读重放已有会话继续可用；关闭中的根不再创建新会话/输入。
+            if (this.#fence?.closed) throw new ContractError("ResourceBusy");
             this.#store.createSession(sessionId, attributes);
             this.#store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
         }
@@ -79,6 +89,8 @@ export class SessionService {
             return { receipt, resumed: true };
         }
         if (this.#store.receipt(operationId)) throw new ContractError("OperationConflict");
+        // 根准入关闭后只允许原操作只读回放，任何新 prompt/start 一律拒绝（在第一个 await 前同步判定）。
+        if (this.#fence?.closed) throw new ContractError("ResourceBusy");
         const state = this.#store.inspect(sessionId);
         if (this.#active.has(sessionId) || !state.inputAccepting || state.currentOperations.items.length > 0 ||
             (state.phase !== "idle" && state.phase !== "starting")) {
@@ -129,7 +141,7 @@ export class SessionService {
         return { receipt: this.#store.receipt(operationId) as OperationReceipt, resumed: false };
     }
 
-    /** 取消走独立控制；未获权威终态时保留 cancelling，不假报 cancelled。 */
+    /** 取消走独立控制；同一会话的并发取消共用一次运行时请求，未获权威终态时保留 cancelling，不假报 cancelled。 */
     async cancel(sessionId: Uuid, operationId: Uuid): Promise<OperationReceipt | undefined> {
         if (this.#store.submission(operationId)?.sessionId !== sessionId) throw new ContractError("OperationConflict");
         const active = this.#active.get(sessionId);
@@ -138,6 +150,19 @@ export class SessionService {
             if (receipt && terminal(receipt.state)) return receipt;
             throw new ContractError("OperationConflict");
         }
+        const inflight = this.#cancels.get(sessionId);
+        if (inflight) return inflight;
+        const promise = this.#cancelActive(sessionId, operationId, active);
+        this.#cancels.set(sessionId, promise);
+        try {
+            return await promise;
+        } finally {
+            if (this.#cancels.get(sessionId) === promise) this.#cancels.delete(sessionId);
+        }
+    }
+
+    async #cancelActive(sessionId: Uuid, operationId: Uuid,
+        active: { operationId: Uuid; attemptId: Uuid }): Promise<OperationReceipt | undefined> {
         const state = this.#store.inspect(sessionId);
         this.#store.append(sessionId, [
             { kind: "state", attemptId: active.attemptId, payload: { revision: state.revision + 1, phase: "cancelling" } },
@@ -172,7 +197,8 @@ export class SessionService {
             { kind: "settled", attemptId, operationId: receipt.operationId, payload: { receipt } },
             { kind: "state", attemptId, payload: { revision: state.revision + 1, phase: "idle" } },
             { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
-        ], { inputAccepting: true });
+        // 迟到终态只保留第一份权威回执；根 fence 关闭时仍不得重新开放输入。
+        ], { inputAccepting: !this.#fence?.closed });
     }
 
     #markInterrupted(sessionId: Uuid, attemptId: Uuid): void {
