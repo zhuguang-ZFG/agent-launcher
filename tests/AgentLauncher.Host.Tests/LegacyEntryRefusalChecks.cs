@@ -161,8 +161,17 @@ internal static class LegacyEntryRefusalChecks
                 void ReplaceLedger(byte[] bytes)
                 {
                     var pending = ledgerPath + ".fixture-pending";
-                    File.WriteAllBytes(pending, bytes);
-                    File.Move(pending, ledgerPath, true);
+                    var backup = ledgerPath + ".fixture-backup";
+                    try
+                    {
+                        File.WriteAllBytes(pending, bytes);
+                        File.Replace(pending, ledgerPath, backup);
+                    }
+                    finally
+                    {
+                        if (File.Exists(pending)) File.Delete(pending);
+                        if (File.Exists(backup)) File.Delete(backup);
+                    }
                 }
             }
             var retire = await Exchange(session.Monitor, new("retire-for-upgrade", Guid.NewGuid()));
