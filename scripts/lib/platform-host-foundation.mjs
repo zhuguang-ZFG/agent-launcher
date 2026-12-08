@@ -100,6 +100,11 @@ const requiredOwnershipTests = [
     'F06 root drain recovery reads the original intent and refuses reopening or corrupt records',
     'F06 root drain preflights record capacity before closing admission',
     'F06 root drain authenticates the actual Node peer and rejects altered or oversized requests',
+    'F06 root child stop preserves the writer and replays one authoritative receipt',
+    'F06 root child stop refuses foreign tuples without mutation or writer stop',
+    'F06 root child stop publication failure preserves the original record and fails closed',
+    'F06 root child stop keeps a registered claim without a live handle unresolved',
+    'F06 root child stop recovery refuses an invalid persisted process error unchanged',
     'F06 ownership actual process token and boot identities reject forged evidence',
     'F06 ownership directory aliases retain one physical identity and exclusive lock',
     'F06 ownership hardlinked metadata and traversal cannot alter an external sentinel',
@@ -468,8 +473,8 @@ try {
             '--workspace-fixture', join(root, 'tests/platform/host/workspace-terminal-fixture.ts'), report.workspaceRuntimeManifestSha256);
         nativeArgs.push('--legacy-worker', join(legacyFixtureOutput, 'AgentLauncher.Worker.exe'));
     }
-    // Real Monitor join scenarios made the ownership suite exceed the 180s command cap.
-    // The test process keeps the existing 300s host-gate bound; compiles stay at 180s.
+    // Real Monitor join and authenticated-pipe scenarios keep growing the ownership suite;
+    // it now exceeds 300s on slower machines. Bound only the hang case; compiles stay at 180s.
     run('host-native-tests', hostSdk, nativeArgs, hostStage, text => {
         const summary = JSON.parse(text);
         if (summary.schemaVersion !== 1 || !Number.isSafeInteger(summary.passed) || summary.passed < requiredTests.length || summary.failed !== 0 ||
@@ -478,7 +483,7 @@ try {
             new Set(summary.checks.map(check => check.name)).size !== summary.checks.length ||
             requiredTests.some(name => !summary.checks.some(check => check.name === name))) throw new Error('Host foundation tests did not all execute and pass');
         return summary;
-    }, 0, 300_000);
+    }, 0, 600_000);
     preserveNativeEvidence();
     const current = inputs();
     const beforeByPath = new Map(frozen.map(input => [input.path, input.sha256]));

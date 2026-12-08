@@ -64,10 +64,18 @@ export class AuthorityRootPipe {
     }
 
     dispose(): void { this.#key?.fill(0); this.#key = undefined; }
-    beginDrain(operationId: Uuid): Promise<RootDrainIntent> { return this.#exchange("root.beginDrain", operationId); }
-    queryDrain(operationId: Uuid): Promise<RootDrainIntent> { return this.#exchange("root.queryDrain", operationId); }
+    beginDrain(operationId: Uuid): Promise<RootDrainIntent> {
+        return this.#exchange("root.beginDrain", operationId,
+            result => checkedRootDrainIntent(result, this.#owner, this.#claimId, operationId));
+    }
+    queryDrain(operationId: Uuid): Promise<RootDrainIntent> {
+        return this.#exchange("root.queryDrain", operationId,
+            result => checkedRootDrainIntent(result, this.#owner, this.#claimId, operationId));
+    }
+    stopChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopChildren", operationId, result => result); }
+    queryChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryChildren", operationId, result => result); }
 
-    async #exchange(name: "root.beginDrain" | "root.queryDrain", operationId: Uuid): Promise<RootDrainIntent> {
+    async #exchange<T>(name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T): Promise<T> {
         validateContract("Uuid", operationId);
         if (!this.#key) throw new ContractError("HostAuthorityUnavailable");
         const socket = connect({ path: this.#path });
@@ -75,12 +83,12 @@ export class AuthorityRootPipe {
         const deadline = new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new ContractError("HostAuthorityUnavailable")), pipeDeadlineMs);
         });
-        try { return await Promise.race([this.#call(socket, name, operationId), deadline]); }
+        try { return await Promise.race([this.#call(socket, name, operationId, accept), deadline]); }
         catch (error) { throw error instanceof ContractError ? error : new ContractError("HostAuthorityUnavailable"); }
         finally { clearTimeout(timer); socket.destroy(); }
     }
 
-    async #call(socket: Socket, name: "root.beginDrain" | "root.queryDrain", operationId: Uuid): Promise<RootDrainIntent> {
+    async #call<T>(socket: Socket, name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T): Promise<T> {
         const reader = new FrameReader(socket);
         await new Promise<void>((resolve, reject) => { socket.once("connect", resolve); socket.once("error", reject); });
         const challenge = randomBytes(32);
@@ -98,8 +106,10 @@ export class AuthorityRootPipe {
         if (!response || typeof response !== "object" || Array.isArray(response) ||
             Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
         if (response.protocolVersion !== 1 || response.nonce !== nonce || response.operationId !== operationId) throw new ContractError("OwnerIdentityMismatch");
-        if (response.error === null && response.result !== null) return checkedRootDrainIntent(response.result, this.#owner, this.#claimId, operationId);
+        if (response.error === null && response.result !== null) return accept(response.result);
         if (response.result === null && typeof response.error === "string") throw new ContractError(validateContract("OperationErrorCode", response.error));
         throw new ContractError("InvalidContract");
     }
 }
+
+type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren";

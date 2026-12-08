@@ -492,13 +492,27 @@ internal static class AuthorityProvisioningChecks
             ChildCheckpoint checkpoint;
             using (var checkpointLease = child.HoldCheckpointForTest())
             {
+                using var retryObserved = new ManualResetEventSlim();
+                var retryCount = 0;
                 var releaseCheckpoint = Task.Run(() =>
                 {
-                    Thread.Sleep(150);
+                    retryObserved.Wait();
                     checkpointLease.Dispose();
                 });
-                checkpoint = child.Checkpoint();
-                releaseCheckpoint.GetAwaiter().GetResult();
+                try
+                {
+                    checkpoint = child.Checkpoint(() =>
+                    {
+                        Interlocked.Increment(ref retryCount);
+                        retryObserved.Set();
+                    });
+                }
+                finally
+                {
+                    retryObserved.Set();
+                    releaseCheckpoint.GetAwaiter().GetResult();
+                }
+                Require(retryCount > 0, "Checkpoint reading did not retry after a Windows sharing or lock violation.");
             }
             using var exit = NativeIdentity.ExitWitness.Capture(checkpoint.Process);
             var bytes = Record(coordinator);
@@ -824,7 +838,7 @@ internal static class AuthorityProvisioningChecks
             output = process.StandardOutput.ReadToEndAsync();
             errors = process.StandardError.ReadToEndAsync();
         }
-        internal ChildCheckpoint Checkpoint()
+        internal ChildCheckpoint Checkpoint(Action? onSharingViolation = null)
         {
             var file = Path.Combine(control, "checkpoint.json");
             WaitUntil(() => File.Exists(file) || process.HasExited, "Provisioning child did not reach its checkpoint.");
@@ -836,14 +850,17 @@ internal static class AuthorityProvisioningChecks
             while (watch.Elapsed < Deadline)
             {
                 try { return AuthorityJson.Read<ChildCheckpoint>(File.ReadAllBytes(file)); }
-                catch (IOException error)
+                catch (IOException error) when (IsSharingOrLockViolation(error))
                 {
                     lastReadError = error;
+                    onSharingViolation?.Invoke();
                     Thread.Sleep(20);
                 }
             }
             throw new IOException("Provisioning child checkpoint remained unavailable after transient read retries.", lastReadError);
         }
+        private static bool IsSharingOrLockViolation(IOException error) =>
+            error.HResult is unchecked((int)0x80070020) or unchecked((int)0x80070021);
         internal void WaitForCheckpointFile()
         {
             var file = Path.Combine(control, "checkpoint.json");

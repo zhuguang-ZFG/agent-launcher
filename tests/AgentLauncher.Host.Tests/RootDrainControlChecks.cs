@@ -299,6 +299,176 @@ internal static class RootDrainControlChecks
             }
         });
 
+        Check("F06 root child stop preserves the writer and replays one authoritative receipt", evidence =>
+        {
+            var scope = NewDirectory(run, "child-stop");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), rootPath, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var resource = authority.HoldResources(owner, Id(), true, null).Single();
+            using var terminalJob = HostedProcess.CreateCustodyJob(@"Local\ChipDeck-tests-drain-" + Guid.NewGuid().ToString("N"));
+            var writer = new WriterLease(Id(), 1, Id());
+            var terminal = authority.PrepareTerminal(owner, Id(), Id(), 1, writer, Idle(), rootPath, [terminalJob], nodeDigest, 80, 24);
+            using var terminalProcess = Process.GetProcessById(terminal.ProcessId);
+            workspace.AttachRootControlAsync(authority).GetAwaiter().GetResult();
+            var operationId = Id();
+            var first = Control(workspace, "root.beginDrain", operationId);
+            var frozen = AuthorityJson.Read<RootDrainIntent>(first);
+            Require(frozen.ChildStop is null, "The barrier unexpectedly carried a child receipt.");
+            Expect(() => Control(workspace, "root.queryChildren", operationId), "OperationConflict");
+            var stoppedAt = Control(workspace, "root.stopChildren", operationId);
+            var receipt = AuthorityJson.Read<RootChildStop>(stoppedAt);
+            evidence["receipt"] = receipt;
+            var expectedStopped = new[] { child.ClaimId, terminal.Target.ProcessClaimId }.Order(StringComparer.Ordinal).ToArray();
+            Require(receipt.SchemaVersion == 1 && receipt.State == "children-stopped" && receipt.ProcessRecordError is null &&
+                receipt.StoppedProcessClaimIds.SequenceEqual(expectedStopped) && receipt.UnresolvedProcessClaimIds.Length == 0 &&
+                receipt.StoppedTerminalTargets.SequenceEqual([terminal.Target]) && receipt.UnresolvedTerminalTargets.Length == 0,
+                "The child stop receipt did not partition every frozen non-writer identity.");
+            Require(childProcess.WaitForExit(5000) && terminalProcess.WaitForExit(5000), "Frozen non-writer processes were not stopped.");
+            Require(!writerProcess.HasExited && File.Exists(Path.Combine(rootPath, "workspace.sqlite")), "Child stop touched its own writer.");
+            using var storedRecord = JsonDocument.Parse(File.ReadAllBytes(Record(coordinator)));
+            var stored = AuthorityJson.Read<RootChildStop>(storedRecord.RootElement.GetProperty("rootDrainIntents")[0].GetProperty("childStop"));
+            Require(AuthorityJson.Bytes(stored).SequenceEqual(AuthorityJson.Bytes(receipt)), "The authority record lost the child stop receipt.");
+            var states = storedRecord.RootElement.GetProperty("processClaims").EnumerateArray()
+                .ToDictionary(claim => claim.GetProperty("claimId").GetString()!, claim => claim.GetProperty("state").GetString()!);
+            Require(expectedStopped.All(id => states[id] == "stopped"), "Stopped claims were not persisted with the receipt.");
+            Require(Control(workspace, "root.stopChildren", operationId).GetRawText() == stoppedAt.GetRawText() &&
+                Control(workspace, "root.queryChildren", operationId).GetRawText() == stoppedAt.GetRawText(),
+                "Same operation replay repeated stop effects or changed the receipt.");
+            var after = AuthorityJson.Read<RootDrainIntent>(Control(workspace, "root.queryDrain", operationId));
+            Require(after.ChildStop is not null && AuthorityJson.Bytes(after.ChildStop).SequenceEqual(AuthorityJson.Bytes(receipt)) &&
+                after.ProcessClaimIds.SequenceEqual(frozen.ProcessClaimIds) && after.TerminalTargets.SequenceEqual(frozen.TerminalTargets),
+                "Query drain lost the frozen set or the child stop receipt.");
+            var inspected = HostAuthority.InspectRootDrainChildren(coordinator, registry, "0.1.0-alpha.1", owner,
+                workspace.Claim.ClaimId, operationId);
+            Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)), "Recovery inspection changed the receipt.");
+            Expect(() => HostAuthority.InspectRootDrainChildren(coordinator, registry, "0.1.0-alpha.1", owner, workspace.Claim.ClaimId, Id()),
+                "OperationConflict");
+            evidence["receipt"] = receipt;
+            evidence["resource"] = resource.ClaimId;
+        });
+
+        Check("F06 root child stop refuses foreign tuples without mutation or writer stop", evidence =>
+        {
+            var scope = NewDirectory(run, "child-tuples");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var secondPath = NewDirectory(scope, "other");
+            var second = authority.ClaimRoot(secondPath).Binding;
+            var claim = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var operation = Id();
+            authority.BeginRootDrainOperation(claim, operation);
+            var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.StopRootDrainChildren(claim with { ClaimId = Id() }, operation), "OperationConflict");
+            Expect(() => authority.StopRootDrainChildren(claim with { Owner = second }, operation), "OperationConflict");
+            Expect(() => authority.StopRootDrainChildren(claim, Id()), "OperationConflict");
+            Expect(() => authority.QueryRootDrainChildren(claim, Id()), "OperationConflict");
+            Expect(() => authority.StopRootDrainChildren(child, operation), "OperationConflict");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(before) && !childProcess.HasExited,
+                "Refused child stop mutated authority bytes or stopped a frozen claim.");
+            var other = authority.PrepareRootProcess(second, Id(), Idle(), secondPath, [], nodeDigest);
+            var drained = authority.DrainRoot(second);
+            Require(drained.FenceError is null && drained.ProcessRecordError is null &&
+                drained.StoppedProcesses.Contains(other.ClaimId) && drained.Stopped.Length == 0,
+                "Another root's admission or legacy drain changed behavior.");
+            var receipt = authority.StopRootDrainChildren(claim, operation);
+            Require(receipt.State == "children-stopped" && receipt.StoppedProcessClaimIds.SequenceEqual([child.ClaimId]) &&
+                childProcess.WaitForExit(5000), "The original tuple did not stop after foreign refusals.");
+            evidence["refusedTuples"] = new[] { "wrong-claim", "wrong-owner", "wrong-operation", "non-writer", "query" };
+            evidence["otherRootClaim"] = other.ClaimId;
+        });
+
+        Check("F06 root child stop publication failure preserves the original record and fails closed", evidence =>
+        {
+            var scope = NewDirectory(run, "child-failure");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var claim = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var operation = Id();
+            authority.BeginRootDrainOperation(claim, operation);
+            var before = File.ReadAllBytes(Record(coordinator));
+            using (File.Open(Record(coordinator), FileMode.Open, FileAccess.Read, FileShare.Read))
+                Expect(() => authority.StopRootDrainChildren(claim, operation), "OwnerRecoveryRequired");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(before) && childProcess.WaitForExit(5000),
+                "Failed receipt publication changed the record or left the stopped child running.");
+            Expect(() => authority.StopRootDrainChildren(claim, operation), "OwnerRecoveryRequired");
+            Expect(() => authority.QueryRootDrainChildren(claim, operation), "OwnerRecoveryRequired");
+            Expect(() => authority.QueryRootDrainOperation(claim, operation), "OwnerRecoveryRequired");
+            evidence["originalBytes"] = before.Length;
+            evidence["failClosed"] = new[] { "restop", "query-children", "query-drain" };
+        });
+
+        Check("F06 root child stop keeps a registered claim without a live handle unresolved", evidence =>
+        {
+            var scope = NewDirectory(run, "child-unresolved");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var claim = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest, workspaceWriter: true);
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var operation = Id();
+            authority.BeginRootDrainOperation(claim, operation);
+            authority.ForgetLiveProcessForTest(child.ClaimId);
+            var receipt = authority.StopRootDrainChildren(claim, operation);
+            Require(receipt.State == "children-unresolved" && receipt.StoppedProcessClaimIds.Length == 0 &&
+                receipt.UnresolvedProcessClaimIds.SequenceEqual([child.ClaimId]) && receipt.StoppedTerminalTargets.Length == 0 &&
+                receipt.UnresolvedTerminalTargets.Length == 0 && receipt.ProcessRecordError is null,
+                "A frozen claim without a live handle was silently dropped or reported stopped.");
+            Require(AuthorityJson.Bytes(authority.QueryRootDrainChildren(claim, operation)).SequenceEqual(AuthorityJson.Bytes(receipt)) &&
+                AuthorityJson.Bytes(authority.StopRootDrainChildren(claim, operation)).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The unresolved receipt did not replay identically.");
+            using var storedRecord = JsonDocument.Parse(File.ReadAllBytes(Record(coordinator)));
+            var stored = AuthorityJson.Read<RootChildStop>(storedRecord.RootElement.GetProperty("rootDrainIntents")[0].GetProperty("childStop"));
+            Require(AuthorityJson.Bytes(stored).SequenceEqual(AuthorityJson.Bytes(receipt)), "The unresolved receipt was not persisted.");
+            var state = storedRecord.RootElement.GetProperty("processClaims").EnumerateArray()
+                .Single(entry => entry.GetProperty("claimId").GetString() == child.ClaimId).GetProperty("state").GetString();
+            Require(state == "registered" && childProcess.WaitForExit(5000), "The unresolved claim was settled or its handle survived.");
+            evidence["receipt"] = receipt;
+        });
+
+        Check("F06 root child stop recovery refuses an invalid persisted process error unchanged", evidence =>
+        {
+            var scope = NewDirectory(run, "child-error-code");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            var writer = authority.PrepareRootProcess(owner, Id(), Idle(), rootPath, [], nodeDigest, workspaceWriter: true);
+            var operation = Id();
+            authority.BeginRootDrainOperation(writer, operation);
+            var receipt = authority.StopRootDrainChildren(writer, operation);
+            Require(receipt.State == "children-stopped" && receipt.ProcessRecordError is null,
+                "The valid child-stop receipt fixture did not complete.");
+            var recordPath = Record(coordinator);
+            var tampered = JsonNode.Parse(File.ReadAllBytes(recordPath))!;
+            tampered["rootDrainIntents"]![0]!["childStop"]!["state"] = "children-unresolved";
+            tampered["rootDrainIntents"]![0]!["childStop"]!["processRecordError"] = "unregistered-error-code";
+            File.WriteAllText(recordPath, tampered.ToJsonString());
+            var bytes = File.ReadAllBytes(recordPath);
+            Expect(() => HostAuthority.InspectRootDrainChildren(coordinator, registry, "0.1.0-alpha.1", owner,
+                writer.ClaimId, operation), "OwnerRecoveryRequired");
+            Require(bytes.SequenceEqual(File.ReadAllBytes(recordPath)), "Recovery inspection rewrote the malformed process error code.");
+            evidence["invalidErrorCodeRefused"] = true;
+            evidence["recordBytesPreserved"] = bytes.Length;
+        });
+
         return checks;
 
         CommandSpec Idle() => new(node, ["-e", "setInterval(()=>{},1000)"], "exe");

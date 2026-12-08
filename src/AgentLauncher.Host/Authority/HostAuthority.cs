@@ -490,6 +490,15 @@ internal sealed partial class HostAuthority : IDisposable
         lock (sync) return RequireBoundOwner(binding).Descriptor.DataRoot.CanonicalPath;
     }
 
+    // Test-only: model a registered claim whose live handle vanished with a prior Host.
+    internal void ForgetLiveProcessForTest(string claimId)
+    {
+        lock (sync)
+        {
+            if (liveProcesses.Remove(claimId, out var process)) process.Dispose();
+        }
+    }
+
     // Startup failure stops only the process registered for that attempt, not the whole root.
     internal void StopRootProcess(RootOwnerBinding binding, string claimId)
     {
@@ -637,19 +646,22 @@ internal sealed partial class HostAuthority : IDisposable
         return null;
     }
 
-    private void PublishProcessClaims(RootProcessClaim[] next, SharedResourceClaim[]? resources = null, LegacyAttemptRecord[]? attempts = null)
+    private void PublishProcessClaims(RootProcessClaim[] next, SharedResourceClaim[]? resources = null, LegacyAttemptRecord[]? attempts = null,
+        RootDrainIntent[]? drains = null)
     {
         try
         {
             resources ??= resourceClaims;
             attempts ??= legacyAttempts;
-            var bytes = RecordBytes(owners.Values.Select(owner => owner.Binding).ToArray(), resources, volumeReservations, next, attempts: attempts);
+            var bytes = RecordBytes(owners.Values.Select(owner => owner.Binding).ToArray(), resources, volumeReservations, next,
+                attempts: attempts, drains: drains);
             directory.Publish(RecordFile, bytes);
             publishedRecord = bytes;
             VerifyCurrent();
             processClaims = next;
             resourceClaims = resources;
             legacyAttempts = attempts;
+            if (drains is not null) rootDrainIntents = drains;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

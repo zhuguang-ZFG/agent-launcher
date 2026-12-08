@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
-import { bindRootControl, checkedRootDrainIntent, type RootDrainIntent } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, type RootChildStop, type RootDrainIntent } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 
 const bootstrap = fileURLToPath(new URL("../../../packages/workspace-service/src/bootstrap.ts", import.meta.url));
 const binding: RootOwnerBinding = {
@@ -82,7 +82,30 @@ async function authority(t: TestContext, claimId: string, mode = "normal") {
     const requests: Array<Record<string, unknown>> = [];
     const sockets = new Set<Socket>();
     const faults: unknown[] = [];
+    const childClaimId = randomUUID();
+    const childTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: childClaimId };
     let intent: RootDrainIntent | undefined;
+    let receipt: RootChildStop | undefined;
+    let stopEffects = 0;
+    const stopChildren = (): RootChildStop => {
+        if (!receipt) {
+            stopEffects++;
+            receipt = { schemaVersion: 1, state: "children-stopped", stoppedProcessClaimIds: [childClaimId],
+                unresolvedProcessClaimIds: [], stoppedTerminalTargets: [structuredClone(childTarget)],
+                unresolvedTerminalTargets: [], processRecordError: null };
+            if (intent) intent.childStop = structuredClone(receipt);
+        }
+        return structuredClone(receipt);
+    };
+    const tamperChildStop = (value: RootChildStop): RootChildStop => {
+        if (mode === "child-swap") return { ...value, stoppedProcessClaimIds: [claimId], unresolvedProcessClaimIds: [] };
+        if (mode === "child-state") return { ...value, state: "children-unresolved" };
+        if (mode === "child-error") return { ...value, processRecordError: "StorageWriteFailed" };
+        if (mode === "child-partition") return { ...value, stoppedProcessClaimIds: [], unresolvedProcessClaimIds: [] };
+        if (mode === "child-extra") return Object.assign(value, { extra: true });
+        return value;
+    };
     const server = createServer(socket => {
         sockets.add(socket);
         socket.on("error", () => undefined);
@@ -104,21 +127,32 @@ async function authority(t: TestContext, claimId: string, mode = "normal") {
             assert.equal(request.workspaceClaimId, claimId);
             if (request.name === "root.beginDrain" && !intent) {
                 intent = { schemaVersion: 1, owner: structuredClone(binding), operationId: request.operationId as string,
-                    workspaceClaimId: claimId, state: "draining", processClaimIds: [claimId], terminalTargets: [], resourceClaimIds: [] };
+                    workspaceClaimId: claimId, state: "draining", processClaimIds: [claimId, childClaimId].sort(),
+                    terminalTargets: [structuredClone(childTarget)], resourceClaimIds: [] };
                 if (mode === "drop-begin") { socket.destroy(); return; }
             }
             if (mode === "oversize") { const header = Buffer.alloc(4); header.writeUInt32LE(1024 * 1024 + 1); socket.end(header); return; }
-            const result = intent && intent.operationId === request.operationId ? structuredClone(intent) : null;
+            let result: unknown = null;
+            if (request.name === "root.stopChildren" && intent?.operationId === request.operationId) {
+                const stopped = stopChildren();
+                if (mode === "drop-stop") { socket.destroy(); return; }
+                result = tamperChildStop(stopped);
+            } else if (request.name === "root.queryChildren" && intent?.operationId === request.operationId) {
+                result = receipt ? structuredClone(receipt) : null;
+            } else {
+                const drain = intent && intent.operationId === request.operationId ? structuredClone(intent) : null;
+                if (mode === "extra-intent" && drain) Object.assign(drain, { stopped: true });
+                if (mode === "wrong-root" && drain) drain.owner.rootId = randomUUID();
+                if (mode === "wrong-epoch" && drain) drain.owner.authorityEpoch = randomUUID();
+                if (mode === "wrong-claim" && drain) drain.workspaceClaimId = randomUUID();
+                if (mode === "duplicates" && drain) drain.processClaimIds.push(claimId);
+                result = drain;
+            }
             const response: Record<string, unknown> = { protocolVersion: 1, nonce: request.nonce, operationId: request.operationId,
                 result, error: result ? null : "OperationConflict" };
             if (mode === "wrong-nonce") response.nonce = "b".repeat(64);
             if (mode === "wrong-operation") response.operationId = randomUUID();
             if (mode === "extra-envelope") response.extra = true;
-            if (mode === "extra-intent" && result) Object.assign(result, { stopped: true });
-            if (mode === "wrong-root" && result) result.owner.rootId = randomUUID();
-            if (mode === "wrong-epoch" && result) result.owner.authorityEpoch = randomUUID();
-            if (mode === "wrong-claim" && result) result.workspaceClaimId = randomUUID();
-            if (mode === "duplicates" && result) result.processClaimIds.push(claimId);
             socket.end(frame(response));
         })().catch(error => { if (!socket.destroyed) faults.push(error); socket.destroy(); });
     });
@@ -130,7 +164,7 @@ async function authority(t: TestContext, claimId: string, mode = "normal") {
         assert.deepEqual(faults, []);
     });
     return { requests, attach: { name: "root.attach", endpoint, launchKey: key.toString("hex"), workspaceClaimId: claimId },
-        intent: () => structuredClone(intent) };
+        intent: () => structuredClone(intent), receipt: () => structuredClone(receipt), stopEffects: () => stopEffects };
 }
 
 test("AP12.04 root controls prove the Host and query a dropped begin reply without resending", { timeout: 10_000 }, async t => {
@@ -145,6 +179,11 @@ test("AP12.04 root controls prove the Host and query a dropped begin reply witho
     assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain", "root.queryDrain"]);
     assert.ok(query.result);
     assert.equal(query.result.state, "draining");
+    assert.equal(query.result.processClaimIds.length, 2);
+    assert.ok(query.result.processClaimIds.includes(runtime.claimId));
+    assert.equal(query.result.terminalTargets.length, 1);
+    assert.ok(query.result.processClaimIds.includes(query.result.terminalTargets[0].processClaimId));
+    assert.notEqual(query.result.terminalTargets[0].processClaimId, runtime.claimId);
     assert.equal(runtime.child.exitCode, null);
     assert.deepEqual(await runtime.exchange({ name: "root.queryDrain", operationId: randomUUID() }), { error: "OperationConflict" });
 });
@@ -220,4 +259,132 @@ test("AP12.04 frozen root intent validates sorted identities, terminal ownership
     assert.throws(() => checkedRootDrainIntent({ ...intent, processClaimIds: [terminalClaim] }, binding, claim, operationId), { code: "InvalidContract" });
     assert.throws(() => checkedRootDrainIntent({ ...intent, terminalTargets: [intent.terminalTargets[0], intent.terminalTargets[0]] }, binding, claim, operationId), { code: "InvalidContract" });
     assert.throws(() => checkedRootDrainIntent({ ...intent, terminalTargets: [{ ...intent.terminalTargets[0], rootId: randomUUID() }] }, binding, claim, operationId), { code: "OwnerIdentityMismatch" });
+});
+
+test("AP12.04 root child stop receipt persists once and replays byte-identically", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId);
+    const control = bindRootControl(host.attach, binding, runtime.claimId);
+    t.after(() => control.dispose());
+    const operationId = randomUUID();
+    const intent = await control.dispatch({ name: "root.beginDrain", operationId }) as RootDrainIntent;
+    assert.deepEqual(intent, host.intent());
+    assert.equal(intent.processClaimIds.length, 2);
+    assert.equal(intent.terminalTargets.length, 1);
+    assert.equal(intent.childStop, undefined);
+    await assert.rejects(control.dispatch({ name: "root.queryChildren", operationId }), { code: "OperationConflict" });
+    assert.equal(host.stopEffects(), 0);
+    const first = await control.dispatch({ name: "root.stopChildren", operationId }) as RootChildStop;
+    assert.deepEqual(first, host.receipt());
+    assert.equal(host.stopEffects(), 1);
+    first.stoppedProcessClaimIds.length = 0;
+    first.stoppedTerminalTargets.length = 0;
+    const replay = await control.dispatch({ name: "root.stopChildren", operationId });
+    const query = await control.dispatch({ name: "root.queryChildren", operationId });
+    assert.deepEqual(replay, host.receipt());
+    assert.deepEqual(query, host.receipt());
+    assert.notEqual(replay, query);
+    assert.equal(JSON.stringify(replay), JSON.stringify(query));
+    assert.equal(host.stopEffects(), 1);
+    const drain = await control.dispatch({ name: "root.queryDrain", operationId }) as RootDrainIntent;
+    assert.deepEqual(drain.childStop, host.receipt());
+    assert.deepEqual(host.requests.map(request => request.name),
+        ["root.beginDrain", "root.queryChildren", "root.stopChildren", "root.stopChildren", "root.queryChildren", "root.queryDrain"]);
+});
+
+test("AP12.04 lost root child stop reply recovers by query only", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId, "drop-stop");
+    const control = bindRootControl(host.attach, binding, runtime.claimId);
+    t.after(() => control.dispose());
+    const operationId = randomUUID();
+    await control.dispatch({ name: "root.beginDrain", operationId });
+    await assert.rejects(control.dispatch({ name: "root.stopChildren", operationId }), { code: "HostAuthorityUnavailable" });
+    assert.equal(host.stopEffects(), 1);
+    const receipt = host.receipt();
+    assert.ok(receipt);
+    assert.deepEqual(await control.dispatch({ name: "root.queryChildren", operationId }), receipt);
+    assert.equal(host.stopEffects(), 1);
+    assert.deepEqual(host.requests.map(request => request.name),
+        ["root.beginDrain", "root.stopChildren", "root.queryChildren"]);
+});
+
+for (const mode of ["child-swap", "child-state", "child-error", "child-partition", "child-extra"]) {
+    test(`AP12.04 root child receipt rejects ${mode} without retry`, async t => {
+        const runtime = await workspace(t);
+        const host = await authority(t, runtime.claimId, mode);
+        const control = bindRootControl(host.attach, binding, runtime.claimId);
+        t.after(() => control.dispose());
+        const operationId = randomUUID();
+        assert.deepEqual(await control.dispatch({ name: "root.beginDrain", operationId }), host.intent());
+        await assert.rejects(control.dispatch({ name: "root.stopChildren", operationId }), { code: "InvalidContract" });
+        assert.equal(host.stopEffects(), 1);
+        assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain", "root.stopChildren"]);
+    });
+}
+
+function frozenChildren() {
+    const writer = randomUUID();
+    const first = randomUUID();
+    const second = randomUUID();
+    const targets = [
+        { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, terminalId: randomUUID(), terminalGeneration: 1, processClaimId: first },
+        { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, terminalId: randomUUID(), terminalGeneration: 1, processClaimId: second },
+    ].sort((left, right) => left.terminalId < right.terminalId ? -1 : 1);
+    const intent: RootDrainIntent = { schemaVersion: 1, owner: structuredClone(binding), operationId: randomUUID(),
+        workspaceClaimId: writer, state: "draining", processClaimIds: [writer, first, second].sort(), terminalTargets: targets, resourceClaimIds: [] };
+    const receipt: RootChildStop = { schemaVersion: 1, state: "children-stopped",
+        stoppedProcessClaimIds: [first, second].sort(), unresolvedProcessClaimIds: [],
+        stoppedTerminalTargets: structuredClone(targets), unresolvedTerminalTargets: [], processRecordError: null };
+    return { intent, receipt, writer, first, second, targets };
+}
+
+test("AP12.04 child stop receipt validates the frozen partition and isolates mutation", () => {
+    const { intent, receipt, writer, first, second, targets } = frozenChildren();
+    assert.deepEqual(checkedRootDrainIntent(intent, binding, writer, intent.operationId), intent);
+    const checked = checkedRootChildStop(receipt, writer, intent);
+    assert.deepEqual(checked, receipt);
+    assert.notEqual(checked, receipt);
+    checked.stoppedProcessClaimIds.length = 0;
+    checked.stoppedTerminalTargets[0].terminalId = randomUUID();
+    assert.equal(receipt.stoppedProcessClaimIds.length, 2);
+    assert.equal(receipt.stoppedTerminalTargets[0].terminalId, targets[0].terminalId);
+    const partial: RootChildStop = { ...receipt, state: "children-unresolved", stoppedProcessClaimIds: [first], unresolvedProcessClaimIds: [second],
+        stoppedTerminalTargets: targets.filter(target => target.processClaimId === first),
+        unresolvedTerminalTargets: targets.filter(target => target.processClaimId === second) };
+    assert.deepEqual(checkedRootChildStop(partial, writer, intent), partial);
+    const errored: RootChildStop = { ...receipt, state: "children-unresolved", processRecordError: "StorageWriteFailed" };
+    assert.deepEqual(checkedRootChildStop(errored, writer, intent), errored);
+});
+
+test("AP12.04 child stop receipt rejects writer claims, ordering, foreign targets and state drift", () => {
+    const { intent, receipt, writer, second, targets } = frozenChildren();
+    const reject = (value: unknown) => assert.throws(() => checkedRootChildStop(value, writer, intent), { code: "InvalidContract" });
+    reject({ ...receipt, stoppedProcessClaimIds: [randomUUID()], unresolvedProcessClaimIds: [] });
+    reject({ ...receipt, stoppedProcessClaimIds: [writer, second].sort(), unresolvedProcessClaimIds: [] });
+    reject({ ...receipt, stoppedProcessClaimIds: [...receipt.stoppedProcessClaimIds].reverse() });
+    reject({ ...receipt, stoppedProcessClaimIds: [], unresolvedProcessClaimIds: [] });
+    reject({ ...receipt, stoppedTerminalTargets: [...receipt.stoppedTerminalTargets].reverse() });
+    reject({ ...receipt, stoppedTerminalTargets: [receipt.stoppedTerminalTargets[0], { ...receipt.stoppedTerminalTargets[1], terminalGeneration: 2 }] });
+    reject({ ...receipt, stoppedTerminalTargets: [{ ...targets[0], rootId: randomUUID(), restoreGeneration: randomUUID() }, targets[1]] });
+    reject({ ...receipt, state: "children-unresolved" });
+    reject({ ...receipt, state: "children-stopped", processRecordError: "StorageWriteFailed" });
+    reject({ ...receipt, schemaVersion: 2 });
+    reject({ ...receipt, retry: 1 });
+    reject(null);
+});
+
+test("AP12.04 frozen intent admits a valid child receipt and rejects a tampered nested one", () => {
+    const { intent, receipt, writer } = frozenChildren();
+    const stored = checkedRootDrainIntent({ ...intent, childStop: structuredClone(receipt) }, binding, writer, intent.operationId);
+    assert.deepEqual(stored.childStop, receipt);
+    assert.notEqual(stored.childStop, receipt);
+    stored.childStop!.stoppedProcessClaimIds.length = 0;
+    assert.equal(receipt.stoppedProcessClaimIds.length, 2);
+    assert.throws(() => checkedRootDrainIntent({ ...intent, childStop: { ...receipt, state: "children-unresolved" } }, binding, writer, intent.operationId), { code: "InvalidContract" });
+    assert.throws(() => checkedRootDrainIntent({ ...intent, childStop: { ...receipt, schemaVersion: 2 } }, binding, writer, intent.operationId), { code: "InvalidContract" });
+    assert.throws(() => checkedRootDrainIntent({ ...intent, childStop: { ...receipt, retry: 1 } }, binding, writer, intent.operationId), { code: "InvalidContract" });
+    const plain = checkedRootDrainIntent(intent, binding, writer, intent.operationId);
+    assert.deepEqual(plain, intent);
+    assert.equal(Object.hasOwn(plain, "childStop"), false);
 });
