@@ -60,6 +60,22 @@ const suites = new Map([
         'tests/platform/egress/dispatch.test.ts',
         'tests/platform/budgets/reservation.test.ts',
     ]],
+    ['runtime', [
+        'tests/platform/runtime/session.test.ts',
+        'tests/platform/runtime/read-tool.test.ts',
+        'tests/platform/runtime/prompt.test.ts',
+        'tests/platform/runtime/modes.test.ts',
+        'tests/platform/runtime/model-requests.test.ts',
+        'tests/platform/runtime/tool-admission.test.ts',
+        'tests/platform/sessions/modes.test.ts',
+        'tests/platform/prompts/system.test.ts',
+        'tests/platform/prompts/composition.test.ts',
+        'tests/platform/prompts/runtime-context-versions.test.ts',
+    ]],
+    ['data-lifecycle', [
+        'tests/platform/storage/capacity.test.ts',
+        'tests/platform/backup/recovery.test.ts',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
@@ -319,6 +335,44 @@ try {
         }
         report.contextEgress = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'context-egress');
+    }
+    if (values.suite === 'runtime' || values.suite === 'all') {
+        for (const file of suites.get('runtime')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required runtime test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/runtime/model-requests.test.ts', 'runtime-model-requests.tap'],
+            ['tests/platform/runtime/tool-admission.test.ts', 'runtime-tool-admission.tap'],
+            ['tests/platform/runtime/modes.test.ts', 'runtime-modes.tap'],
+            ['tests/platform/runtime/read-tool.test.ts', 'runtime-read-tool.tap'],
+            ['tests/platform/prompts/system.test.ts', 'prompts-system.tap'],
+            ['tests/platform/prompts/composition.test.ts', 'prompts-composition.tap'],
+            ['tests/platform/prompts/runtime-context-versions.test.ts', 'prompts-runtime-context-versions.tap'],
+            ['tests/platform/sessions/modes.test.ts', 'sessions-modes.tap'],
+            ['tests/platform/runtime/prompt.test.ts', 'runtime-prompt.tap'],
+            ['tests/platform/runtime/session.test.ts', 'runtime-session.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Pi runtime session, tool, prompt and mode probes', timeout: 600_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.runtime = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'runtime');
+    }
+    if (values.suite === 'data-lifecycle' || values.suite === 'all') {
+        for (const file of suites.get('data-lifecycle')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required data lifecycle test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/storage/capacity.test.ts', 'storage-capacity.tap'],
+            ['tests/platform/backup/recovery.test.ts', 'backup-recovery.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Capacity, retention and writer backup recovery', timeout: 600_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.dataLifecycle = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'data-lifecycle');
     }
     report.state = 'passed';
     report.exitCode = 0;

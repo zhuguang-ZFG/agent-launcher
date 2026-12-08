@@ -1,5 +1,5 @@
 import type { DraftReference, InputOrigin } from "./input-admission-types.ts";
-import type { DigestReference, Sha256, Uuid } from "./operations.ts";
+import type { DigestReference, ImmutableReference, Sha256, Uuid } from "./operations.ts";
 
 export interface ContentRef {
     artifactId: Uuid;
@@ -43,6 +43,8 @@ export interface PromptSubmission {
     contextSnapshotId: Uuid;
     contextDigest: Sha256;
     inputOrigin?: InputOrigin;
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
 }
 
 export interface ContextSnapshot {

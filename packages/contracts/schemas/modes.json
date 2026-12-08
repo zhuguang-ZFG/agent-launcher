@@ -1,0 +1,474 @@
+{
+  "$defs": {
+    "WorkMode": {
+      "enum": [
+        "ask",
+        "plan",
+        "build",
+        "review",
+        "debug",
+        "research",
+        "learn",
+        "integration",
+        "optimize"
+      ]
+    },
+    "ExecutionPolicy": {
+      "enum": [
+        "suggest",
+        "preview-then-execute",
+        "within-grant-auto"
+      ]
+    },
+    "EvidenceTargetLocal": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "local"
+        },
+        "projectRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "EvidenceTargetSimulation": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "simulation"
+        },
+        "targetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "simulationProfileRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "sessionRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "kind",
+        "targetRef",
+        "simulationProfileRef"
+      ],
+      "additionalProperties": false
+    },
+    "EvidenceTargetHardware": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "hardware"
+        },
+        "targetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "resourceBindingRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "kind",
+        "targetRef",
+        "resourceBindingRefs"
+      ],
+      "additionalProperties": false
+    },
+    "EvidenceTarget": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/EvidenceTargetLocal"
+        },
+        {
+          "$ref": "#/$defs/EvidenceTargetSimulation"
+        },
+        {
+          "$ref": "#/$defs/EvidenceTargetHardware"
+        }
+      ]
+    },
+    "EvidenceEnvironmentSingle": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "single"
+        },
+        "target": {
+          "$ref": "#/$defs/EvidenceTarget"
+        }
+      },
+      "required": [
+        "kind",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "EvidenceEnvironmentMultiTarget": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "multi-target"
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "target": {
+                "$ref": "#/$defs/EvidenceTarget"
+              }
+            },
+            "required": [
+              "id",
+              "target"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 16
+        },
+        "executionGraphRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "kind",
+        "targets",
+        "executionGraphRef"
+      ],
+      "additionalProperties": false
+    },
+    "EvidenceEnvironment": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/EvidenceEnvironmentSingle"
+        },
+        {
+          "$ref": "#/$defs/EvidenceEnvironmentMultiTarget"
+        }
+      ]
+    },
+    "AutoRunLimits": {
+      "type": "object",
+      "properties": {
+        "modelCalls": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "toolOperations": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "maxRepairRounds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxElapsedMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "budgetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "noProgressRounds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "stopRuleRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "modelCalls",
+        "toolOperations",
+        "maxRepairRounds",
+        "maxElapsedMs",
+        "budgetRef",
+        "noProgressRounds",
+        "stopRuleRefs"
+      ],
+      "additionalProperties": false
+    },
+    "ModeSelection": {
+      "type": "object",
+      "properties": {
+        "workMode": {
+          "$ref": "#/$defs/WorkMode"
+        },
+        "executionPolicy": {
+          "$ref": "#/$defs/ExecutionPolicy"
+        },
+        "environment": {
+          "$ref": "#/$defs/EvidenceEnvironment"
+        },
+        "definitionRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "autoRunLimitsRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "workMode",
+        "executionPolicy",
+        "environment",
+        "definitionRef"
+      ],
+      "additionalProperties": false
+    },
+    "ModeBinding": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "selection": {
+          "$ref": "#/$defs/ModeSelection"
+        },
+        "promptRole": {
+          "$ref": "#/$defs/PromptRole"
+        },
+        "roleTemplateRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "capabilityCeilingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "modelRolePolicyRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "completionCriteriaRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "createdByOperationId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "digest",
+        "sessionId",
+        "selection",
+        "promptRole",
+        "roleTemplateRef",
+        "capabilityCeilingRef",
+        "completionCriteriaRef",
+        "createdByOperationId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionModeChangeRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedModeRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "selection": {
+          "$ref": "#/$defs/ModeSelection"
+        },
+        "expectedTaskContextRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedSessionRevision",
+        "expectedModeRevision",
+        "selection"
+      ],
+      "additionalProperties": false
+    },
+    "SessionModeSnapshot": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "sessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "modeBinding": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ModeBinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currentOperationModeRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 128
+        },
+        "pendingInputEntryRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 512
+        },
+        "capabilityPreviewRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "cursor": {
+          "$ref": "#/$defs/EventCursor"
+        }
+      },
+      "required": [
+        "sessionId",
+        "sessionRevision",
+        "modeBinding",
+        "currentOperationModeRefs",
+        "pendingInputEntryRefs",
+        "capabilityPreviewRef",
+        "cursor"
+      ],
+      "additionalProperties": false
+    },
+    "SessionModeChangePlan": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "action": {
+          "const": "apply"
+        },
+        "beforeRef": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ImmutableReference"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "afterSelection": {
+          "$ref": "#/$defs/ModeSelection"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expectedModeRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "affectedPendingOperationRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 128
+        },
+        "affectedInputEntryRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 512
+        },
+        "runningOperationRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 128
+        },
+        "effectiveCapabilityPreviewRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "contextBindingDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "digest",
+        "sessionId",
+        "action",
+        "beforeRef",
+        "afterSelection",
+        "expectedSessionRevision",
+        "expectedModeRevision",
+        "affectedPendingOperationRefs",
+        "affectedInputEntryRefs",
+        "runningOperationRefs",
+        "effectiveCapabilityPreviewRef",
+        "contextBindingDigest",
+        "permissionEpoch",
+        "expiresAt"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

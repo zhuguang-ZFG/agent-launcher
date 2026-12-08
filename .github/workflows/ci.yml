@@ -137,6 +137,20 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite context-egress --scope development --artifacts artifacts/context-egress-gate
 
+  # The Pi session/tool/prompt/mode runtime runs the real vendored SDK against a local model
+  # receiver on the pinned platform Node so a runtime regression cannot merge behind a green WPF gate.
+  runtime:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Pi runtime session, tool, prompt and mode suites
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite runtime --scope development --artifacts artifacts/runtime-gate
+
   host-foundation:
     runs-on: windows-latest
     timeout-minutes: 20

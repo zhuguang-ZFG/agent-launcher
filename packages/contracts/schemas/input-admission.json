@@ -245,6 +245,12 @@
         },
         "promptOperationId": {
           "$ref": "#/$defs/Uuid"
+        },
+        "workMode": {
+          "$ref": "#/$defs/WorkMode"
+        },
+        "modeBindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
         }
       },
       "required": [

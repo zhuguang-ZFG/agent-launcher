@@ -9,6 +9,8 @@ import type * as project_lifecycle from "./project-lifecycle.ts";
 import type * as commands from "./commands.ts";
 import type * as workbench from "./workbench.ts";
 import type * as hardware from "./hardware.ts";
+import type * as modes from "./modes.ts";
+import type * as prompts from "./prompts.ts";
 
 export interface ContractTypes {
     ModelRequestLink: operations.ModelRequestLink;
@@ -107,4 +109,31 @@ export interface ContractTypes {
     HardwareTargetIdentity: hardware.HardwareTargetIdentity;
     HardwareBoardIdentity: hardware.HardwareBoardIdentity;
     HardwareCatalogEntry: hardware.HardwareCatalogEntry;
+    WorkMode: modes.WorkMode;
+    ExecutionPolicy: modes.ExecutionPolicy;
+    EvidenceTarget: modes.EvidenceTarget;
+    EvidenceEnvironment: modes.EvidenceEnvironment;
+    AutoRunLimits: modes.AutoRunLimits;
+    ModeSelection: modes.ModeSelection;
+    ModeBinding: modes.ModeBinding;
+    SessionModeChangeRequest: modes.SessionModeChangeRequest;
+    SessionModeSnapshot: modes.SessionModeSnapshot;
+    SessionModeChangePlan: modes.SessionModeChangePlan;
+    InstructionClass: prompts.InstructionClass;
+    InstructionStrength: prompts.InstructionStrength;
+    InstructionOverrideRule: prompts.InstructionOverrideRule;
+    InstructionContributionPolicy: prompts.InstructionContributionPolicy;
+    InstructionResolutionRecord: prompts.InstructionResolutionRecord;
+    PromptRole: prompts.PromptRole;
+    PromptTemplateVersion: prompts.PromptTemplateVersion;
+    PromptCompositionRequestV1: prompts.PromptCompositionRequestV1;
+    PromptCompositionRequestV2: prompts.PromptCompositionRequestV2;
+    PromptCompositionRequest: prompts.PromptCompositionRequest;
+    PromptCompositionManifestV1: prompts.PromptCompositionManifestV1;
+    PromptCompositionManifestV2: prompts.PromptCompositionManifestV2;
+    PromptCompositionManifestV3: prompts.PromptCompositionManifestV3;
+    PromptCompositionManifest: prompts.PromptCompositionManifest;
+    ChipDeckRuntimePromptContextV1: prompts.ChipDeckRuntimePromptContextV1;
+    ChipDeckRuntimePromptContextV2: prompts.ChipDeckRuntimePromptContextV2;
+    ChipDeckRuntimePromptContext: prompts.ChipDeckRuntimePromptContext;
 }

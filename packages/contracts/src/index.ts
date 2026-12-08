@@ -30,6 +30,8 @@ export type * from "./project-lifecycle.ts";
 export type * from "./commands.ts";
 export type * from "./workbench.ts";
 export type * from "./hardware.ts";
+export type * from "./modes.ts";
+export type * from "./prompts.ts";
 
 const registry = loadContractRegistry();
 export const schemaDigest = registry.schemaDigest;
