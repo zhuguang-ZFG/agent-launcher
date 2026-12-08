@@ -3135,3 +3135,17 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 2. 解析器测试接入持续门禁（`scripts/lib/platform-test.mjs`、`.github/workflows/ci.yml`）：`tests/platform/embedded-tools/{elf,intel-hex,inspect}.test.ts` 此前只能手动执行。现注册为独立 suite `embedded-tools`（`--suite embedded-tools`，并随 `--suite all` 执行），CI 新增 `embedded-tools` 作业（Windows runner、固定 Node 24.14.0、不安装依赖），解析回归不能随旧门禁全绿合入。
 
 验证：新增 3 条回归用例（分段回绕拆分、回绕尾部相邻合并与重叠拒绝、线性基址保持连续）；修复前镜像复跑 intel-hex 17 条中 2 条失败，修复后 elf 20/20、intel-hex 17/17、inspect 5/5 共 42/42；`--suite embedded-tools`（artifacts/embedded-tools-gate-20261208）state=passed；tsc base 与 packages/embedded-tools 退出 0；全量门禁 plan-full15（artifacts/plan-full15-20261208，树 845fa44）GATE_EXIT=0、42 项检查全过。限制：仍为纯字节算法夹具，未注册为模型可调用的 `firmware.inspect`，未接 UI/CLI/Host；不关闭 E11/E12 或任何 AP。
+
+
+## 2026-12-08：F11 CLI 开箱首页与冻结提交批次（轮 A / 轮 B 重定向部分）
+
+按 [flash-foundation F11](superpowers/plans/2026-12-05-flash-foundation.md) 开箱分轮实现轮 A，并把轮 B 中可由真实子进程证明的部分补齐：
+
+1. 裸 TTY 首页与 setup 编排（`apps/cli/src/home.mjs`、`main.mjs`）：`chipdeck` / `chipdeck --json` 输出同版首页；setup 逐项只读核对 Pi 运行时、状态目录、工程注册入口、会话存储、模型配置与终端安全凭据。credentials 固定显示缺项（S02/S04 handler 未交接），不冒充首配已可用；首页不创建状态目录。
+2. 会话控制参数（`args.mjs`、`help.mjs`）：`--data-root`（绝对目录，缺省 `%LOCALAPPDATA%\ChipDeck`）、`--credential-stdin`（与 `--input-file` 互斥）、`--wait-timeout`（1–600 整数秒）进入全局注册表，目录帮助与逐命令帮助同版显示；对应服务未交付时如实返回 CapabilityUnavailable。`--credential-stdin` 在读取前拒绝（TTY 直连先判 InvalidInput），凭据不进入本进程、不回显。
+3. 单次 UTF-8 提示输入（`prompt-input.mjs`）：1 MiB 上限、严格解码、字节层拒绝 BOM、空输入不等待、错误不回显正文；`agent run` 优先 `--input-file`，否则一次性读取 stdin。
+4. 只读发现（`backends/sessions.mjs`、`main.mjs`）：`chipdeck project list` 读取冻结工程关联；`chipdeck agent sessions` 列出会话存储中的真实会话头（存在性与工作目录兼容性），不打开会话、不选最近会话。
+5. 冻结提交与恢复（`main.mjs`、`state.mjs`）：`agent run` 支持 `--operation-id`（UUID，缺省生成）；执行前原子写入 ClientSubmissions 冻结记录（提示只存 sha256），随后才启动 Pi。同一 ID 同摘要且已有权威终态 → 返回原回执不再运行；有冻结但无终态 → ResultUnknown(5)，不重放；同 ID 不同摘要 → OperationConflict(2)。`--json` 时 Pi stdout 改道 stderr，stdout 只保留一份回执 JSON。`--detach`、`--wait-timeout`、`agent status/cancel` 因持久 accepted 服务未交付而显式拒绝。
+6. 门禁注册（`scripts/lib/platform-test.mjs`、`.github/workflows/ci.yml`）：`tests/platform/cli/{onboarding,terminal,output}.test.ts` 注册为独立 suite `commands-cli`（随 `--suite all` 执行），CI 新增 `commands-cli` 作业（Windows runner、固定 Node 24.14.0、不安装依赖）。
+
+验证：新增 12 条真实子进程探针（onboarding 5、terminal 4、output 3），覆盖 TTY/重定向首页与零伪造就绪、`--data-root` 绝对路径与文件拒绝、project list 与 agent sessions 只读、会话控制参数范围与互斥、BOM/非法编码/超限/空输入零执行、文本与 typed JSON 区别、JSON stdout 单文档、退出码 0/1/2/3/4/5、冻结提交的完成重放/未知不重放/摘要冲突；测试发现并修复 `TextDecoder` 默认吞前导 BOM 导致 BOM 输入未被拒绝的缺陷（改为字节层判定）。`--suite commands-cli`（artifacts/commands-cli-gate-20261208-cmds）onboarding 5/5、terminal 4/4、output 3/3 共 12/12、state=passed；tsc base 退出 0；apps/cli 单测 31/31；runtime gate-report 11/11、source-baseline 13/13；全量门禁 plan-full16（artifacts/plan-full16-20261208，树 3bfcb79）GATE_EXIT=0、45 项检查全过。限制：TTY 分支仅以注入 ctx 验证，真实终端的中文/多行/IME/键盘与工具批准未实测；无持久 accepted 服务，Ctrl+C 权威 130 与 detach/status/cancel 未交付；F11 dependsOn F09/F10 仍未满足；不关闭 F11 或任何 AP。

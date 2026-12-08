@@ -38,6 +38,11 @@ const suites = new Map([
         'tests/platform/embedded-tools/intel-hex.test.ts',
         'tests/platform/embedded-tools/inspect.test.ts',
     ]],
+    ['commands-cli', [
+        'tests/platform/cli/onboarding.test.ts',
+        'tests/platform/cli/terminal.test.ts',
+        'tests/platform/cli/output.test.ts',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
@@ -233,6 +238,22 @@ try {
         }
         report.embeddedTools = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'embedded-tools');
+    }
+    if (values.suite === 'commands-cli' || values.suite === 'all') {
+        for (const file of suites.get('commands-cli')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required commands-cli test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/cli/onboarding.test.ts', 'commands-cli-onboarding.tap'],
+            ['tests/platform/cli/terminal.test.ts', 'commands-cli-terminal.tap'],
+            ['tests/platform/cli/output.test.ts', 'commands-cli-output.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'CLI onboarding, terminal and output probes', timeout: 120_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.commandsCli = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'commands-cli');
     }
     report.state = 'passed';
     report.exitCode = 0;

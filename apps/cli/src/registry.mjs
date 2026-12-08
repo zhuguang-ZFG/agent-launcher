@@ -304,6 +304,8 @@ export const CONVENIENCES = [
     { name: "doctor", summary: "检查 Node、Pi 运行时、状态目录与代理配置，输出中文诊断" },
     { name: "help", summary: "等同 command.help" },
     { name: "version", summary: "输出 chipdeck CLI 版本" },
+    { name: "project list", summary: "列出已记录的工程关联（只读，不打开工程）" },
+    { name: "agent sessions", summary: "列出 Pi 会话存储中的真实会话头（只读，不选最近会话）" },
 ];
 
 export function findCommand(idOrAlias) {

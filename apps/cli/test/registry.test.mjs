@@ -18,7 +18,7 @@ test("registry contains the documented business commands", () => {
     ]) {
         assert.ok(ids.includes(required), `missing ${required}`);
     }
-    assert.equal(CONVENIENCES.length, 3);
+    assert.deepEqual(CONVENIENCES.map((item) => item.name), ["doctor", "help", "version", "project list", "agent sessions"]);
 });
 
 test("every command has a Chinese summary, unique aliases, and declared availability", () => {

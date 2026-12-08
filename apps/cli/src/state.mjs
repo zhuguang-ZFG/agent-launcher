@@ -94,6 +94,28 @@ export function loadSubmission(root, rootIdentity, operationId) {
     return readJson(submissionPath(root, rootIdentity, operationId), "客户端提交记录");
 }
 
+export function completionPath(root, rootIdentity, operationId) {
+    return `${submissionPath(root, rootIdentity, operationId)}.done.json`;
+}
+
+// 权威终态只在本进程亲眼看到结果后记录；没有记录的操作按未知处理，不重放。
+export function saveCompletion(root, rootIdentity, operationId, data) {
+    const file = completionPath(root, rootIdentity, operationId);
+    const existing = readJson(file, "操作终态记录");
+    if (existing) {
+        if (canonicalJson(existing.data) !== canonicalJson(data)) {
+            throw new ChipdeckError("OperationConflict", `操作 ${operationId} 已有不同终态记录；保留原记录，不覆盖`);
+        }
+        return { file, existing };
+    }
+    writeJsonAtomic(file, { schemaVersion: 1, operationId, recordedAt: new Date().toISOString(), data });
+    return { file, existing: undefined };
+}
+
+export function loadCompletion(root, rootIdentity, operationId) {
+    return readJson(completionPath(root, rootIdentity, operationId), "操作终态记录");
+}
+
 export function projectsFile(root) {
     return join(root, "CliState", "projects.json");
 }

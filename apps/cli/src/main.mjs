@@ -5,18 +5,21 @@ import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ChipdeckError, EXIT } from "./errors.mjs";
 import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
-import { parseFlags, contextIdentity, newOperationId, assertUuid } from "./args.mjs";
+import { parseFlags, contextIdentity, newOperationId, assertUuid, takeSessionFlags, assertSessionFlags, sha256Hex } from "./args.mjs";
 import { readTypedInput } from "./input-file.mjs";
+import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
 import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
+import { renderHome } from "./home.mjs";
 import {
-    stateRoot, ensureStateWritable, saveSubmission, loadPreview,
+    stateRoot, ensureStateWritable, saveSubmission, loadPreview, loadProjects,
+    loadCompletion, saveCompletion, submissionPath,
 } from "./state.mjs";
 import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerprint } from "./backends/project.mjs";
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
 import { listPlugins, inspectPlugin } from "./backends/plugins.mjs";
-import { findSession } from "./backends/sessions.mjs";
-import { piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
+import { findSession, listSessions } from "./backends/sessions.mjs";
+import { piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit, runPiStdoutTo } from "./backends/pi.mjs";
 
 export function defaultContext() {
     return {
@@ -24,6 +27,7 @@ export function defaultContext() {
         cwd: process.cwd(),
         stdout: process.stdout,
         stderr: process.stderr,
+        stdin: process.stdin,
         stdinIsTTY: Boolean(process.stdin.isTTY),
     };
 }
@@ -63,8 +67,16 @@ function inferCommandId(argv) {
 }
 
 async function dispatch(argv, ctx) {
-    const [verb, ...rest] = argv;
-    if (verb === undefined || verb === "--help" || verb === "-h") {
+    const { rest, values, flags } = takeSessionFlags(argv);
+    assertSessionFlags(values, flags);
+    const session = { root: values.get("data-root") ?? stateRoot(ctx.env), values, flags };
+    const [verb, ...tail] = rest;
+    if (verb === undefined || verb === "--json") {
+        if (tail.length > 0) throw new ChipdeckError("InvalidInput", `首页不接受参数「${tail[0]}」；用法 chipdeck [--json]`);
+        refuseSessionControls(session, ctx);
+        return renderHome(ctx, { json: verb === "--json", root: session.root });
+    }
+    if (verb === "--help" || verb === "-h") {
         renderCatalog(ctx);
         return EXIT.OK;
     }
@@ -72,11 +84,37 @@ async function dispatch(argv, ctx) {
         ctx.stdout.write(`chipdeck ${VERSION}\n`);
         return EXIT.OK;
     }
-    if (verb === "help") return runHelp(rest, ctx);
-    if (verb === "doctor") return runDoctor(rest, ctx);
-    if (verb === "command") return await runCommand(rest, ctx);
-    if (verb === "agent") return await runAgent(rest, ctx);
-    return await passthrough(argv, ctx);
+    if (verb === "command") return await runCommand(tail, ctx, session);
+    if (verb === "agent") return await runAgent(tail, ctx, session);
+    // 其余入口不消费会话控制参数：已校验的开关在此如实拒绝，不静默忽略。
+    refuseSessionControls(session, ctx);
+    if (verb === "help") return runHelp(tail, ctx);
+    if (verb === "doctor") return runDoctor(tail, ctx, session.root);
+    if (verb === "project") {
+        if (tail[0] !== "list") {
+            throw new ChipdeckError("InvalidInput", `project 只支持 list；打开工程用 chipdeck command project.open --path <目录> --preview`);
+        }
+        return runProjectList(session.root, tail.slice(1), ctx);
+    }
+    return await passthrough(rest, ctx);
+}
+
+function requireValue(value, flag) {
+    if (value === undefined || String(value).startsWith("--")) throw new ChipdeckError("InvalidInput", `参数 ${flag} 缺少值`);
+    return String(value);
+}
+
+// 会话控制参数已通过校验，但对应服务未随本发行交付：如实拒绝，不读取凭据、不假装已接受。
+function refuseSessionControls(session, ctx) {
+    if (session.flags.has("credential-stdin")) {
+        if (ctx.stdinIsTTY) {
+            throw new ChipdeckError("InvalidInput", "--credential-stdin 需要管道或重定向输入；终端直连会回显凭据，拒绝读取");
+        }
+        throw new ChipdeckError("CapabilityUnavailable", "--credential-stdin 需要终端安全凭据 handler（S02/S04 未交接）；不读取、不保存凭据");
+    }
+    if (session.values.has("wait-timeout")) {
+        throw new ChipdeckError("CapabilityUnavailable", "--wait-timeout 需要持久化 accepted 的任务服务；该服务未随本 CLI 发行提供，超时不取消、不重放");
+    }
 }
 
 function runHelp(rest, ctx) {
@@ -95,7 +133,7 @@ function runHelp(rest, ctx) {
     return EXIT.OK;
 }
 
-async function runCommand(rest, ctx) {
+async function runCommand(rest, ctx, session) {
     const json = rest.includes("--json");
     const [idOrAlias, ...flagArgs] = rest.filter((token) => token !== "--json");
     if (!idOrAlias) throw new ChipdeckError("InvalidInput", "缺少 commandId；用法 chipdeck command <commandId> [--参数 值] [--json]");
@@ -103,6 +141,7 @@ async function runCommand(rest, ctx) {
     if (!command) throw new ChipdeckError("UnknownCommand", `命令不存在：「${idOrAlias}」；用 chipdeck help 查看规范 ID 与别名`);
     const parsed = parseFlags([...flagArgs, ...(json ? ["--json"] : [])], command);
     const { values, flags } = parsed;
+    assertSessionFlags(new Map([...session.values, ...values]), new Set([...session.flags, ...flags]));
     const action = values.get("action");
 
     if (command.actions) {
@@ -125,7 +164,8 @@ async function runCommand(rest, ctx) {
         throw new ChipdeckError("CapabilityUnavailable", `命令 ${command.id}${action ? ` 的动作 ${action}` : ""} 不可用：${availability.reason}`);
     }
 
-    const root = stateRoot(ctx.env);
+    refuseSessionControls(session, ctx);
+    const root = session.root;
     const rootIdentity = contextIdentity(values);
 
     switch (command.id) {
@@ -366,14 +406,53 @@ async function runResume(root, values, flags, ctx, json, rootIdentity) {
     return EXIT.OK;
 }
 
-async function runAgent(rest, ctx) {
+function runProjectList(root, args, ctx) {
+    const json = args.includes("--json");
+    for (const token of args) {
+        if (token !== "--json") throw new ChipdeckError("InvalidInput", `project list 不接受参数「${token}」；用法 chipdeck project list [--json]`);
+    }
+    const { projects } = loadProjects(root);
+    const data = {
+        root,
+        projects: projects.map((entry) => ({
+            projectId: entry.projectId, path: entry.path, name: entry.name,
+            candidates: entry.candidates?.length ?? 0, operationId: entry.operationId, openedAt: entry.openedAt,
+        })),
+    };
+    emit(ctx, json, queryResult({ commandId: "project.list", data }),
+        projects.length === 0
+            ? [`没有已记录的工程关联（${root}）；用 chipdeck command project.open --path <目录> --preview 记录`]
+            : [`工程关联 ${projects.length} 个（${root}）：`,
+                ...projects.map((entry) => `  ${entry.projectId}  ${entry.path}  操作 ${entry.operationId}`)]);
+    return EXIT.OK;
+}
+
+function runAgentSessions(args, ctx) {
+    const json = args.includes("--json");
+    for (const token of args) {
+        if (token !== "--json") throw new ChipdeckError("InvalidInput", `agent sessions 不接受参数「${token}」；用法 chipdeck agent sessions [--json]`);
+    }
+    const store = listSessions(ctx.env);
+    emit(ctx, json, queryResult({ commandId: "agent.sessions", data: store }),
+        !store.exists
+            ? [`没有会话存储：${store.root}；不选择最近会话`]
+            : store.sessions.length === 0
+                ? [`会话存储中没有可核对的会话头：${store.root}`]
+                : [`会话 ${store.sessions.length} 个（${store.root}${store.truncated ? "，已截断" : ""}）：`,
+                    ...store.sessions.map((item) => `  ${item.sessionId}  ${item.modifiedAt}  ${item.cwd ?? "（未知目录）"}${item.cwdExists ? "" : "（已不存在）"}`)]);
+    return EXIT.OK;
+}
+
+async function runAgent(rest, ctx, session) {
     const [action, ...flagArgs] = rest;
-    if (action === "run") return await runAgentRun(flagArgs, ctx);
-    if (action === "resume") return await runResume(stateRoot(ctx.env), parseAgentResume(flagArgs), new Set(), ctx, flagArgs.includes("--json"), "rootless");
+    if (action === "run") return await runAgentRun(flagArgs, ctx, session);
+    refuseSessionControls(session, ctx);
+    if (action === "resume") return await runResume(session.root, parseAgentResume(flagArgs), new Set(), ctx, flagArgs.includes("--json"), "rootless");
+    if (action === "sessions") return runAgentSessions(flagArgs, ctx);
     if (action === "status" || action === "cancel") {
         throw new ChipdeckError("CapabilityUnavailable", `agent ${action} 需要持久任务簿（F11 detach/status/cancel），该服务未随本 CLI 发行提供`);
     }
-    throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/status/cancel`);
+    throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/status/cancel`);
 }
 
 function parseAgentResume(flagArgs) {
@@ -386,38 +465,57 @@ function parseAgentResume(flagArgs) {
     return values;
 }
 
-async function runAgentRun(flagArgs, ctx) {
-    if (flagArgs.includes("--detach")) {
-        throw new ChipdeckError("CapabilityUnavailable", "--detach 需要持久化 accepted 的任务服务；该服务未随本 CLI 发行提供，不假装已接受");
-    }
+async function runAgentRun(flagArgs, ctx, session) {
     let inputFile;
+    let operationId;
+    let json = false;
+    let detach = false;
     for (let index = 0; index < flagArgs.length; index++) {
         const token = flagArgs[index];
-        if (token === "--input-file") inputFile = flagArgs[++index];
+        if (token === "--json") json = true;
+        else if (token === "--detach") detach = true;
+        else if (token === "--input-file") inputFile = requireValue(flagArgs[++index], "--input-file");
         else if (token.startsWith("--input-file=")) inputFile = token.slice("--input-file=".length);
-        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；用 --input-file 或 stdin`);
+        else if (token === "--operation-id") operationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
+        else if (token.startsWith("--operation-id=")) operationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
+        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --input-file、--operation-id、--json（提示走 stdin）`);
     }
-    let prompt;
-    if (inputFile) {
-        try {
-            prompt = readFileSync(inputFile, "utf-8");
-        } catch (error) {
-            throw new ChipdeckError("InvalidInput", `提示输入文件不可读（${error.code ?? "unknown"}）：${inputFile}`);
-        }
-    } else {
-        prompt = await readStdin(ctx);
+    const mergedValues = new Map(session.values);
+    const mergedFlags = new Set(session.flags);
+    if (inputFile !== undefined) mergedValues.set("input-file", inputFile);
+    assertSessionFlags(mergedValues, mergedFlags);
+    refuseSessionControls(session, ctx);
+    if (detach) {
+        throw new ChipdeckError("CapabilityUnavailable", "--detach 需要持久化 accepted 的任务服务；该服务未随本 CLI 发行提供，不假装已接受");
     }
-    if (!prompt || prompt.trim().length === 0) throw new ChipdeckError("InvalidInput", "agent run 需要非空提示（--input-file 或 stdin）");
-    const result = await runPiInherit(ctx, ["--print", prompt]);
-    if (result.signal) throw new ChipdeckError("ResultUnknown", `代理运行被信号中断（${result.signal}）；不重放未知工具`);
-    return result.status === 0 ? EXIT.OK : (result.status ?? EXIT.FAILED);
-}
 
-async function readStdin(ctx) {
-    if (!ctx.stdin) return "";
-    const chunks = [];
-    for await (const chunk of ctx.stdin) chunks.push(chunk);
-    return Buffer.concat(chunks).toString("utf-8");
+    const prompt = inputFile ? readPromptFile(inputFile) : await readPromptStdin(ctx);
+    const id = operationId ?? newOperationId();
+    const identity = contextIdentity(new Map());
+    // 先持久冻结再执行：持久失败则零执行；同一 ID 只能对应同一提示摘要。
+    const frozen = { commandId: "agent.run", promptDigest: `sha256:${sha256Hex(prompt)}` };
+    const { existing } = saveSubmission(session.root, identity, id, frozen);
+    if (existing) {
+        const done = loadCompletion(session.root, identity, id);
+        if (!done) {
+            throw new ChipdeckError("ResultUnknown", `操作 ${id} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, id)}`);
+        }
+        emit(ctx, json,
+            operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data: { ...done.data, resumed: true } }),
+            [`操作 ${id} 已完成过；返回原回执，未再次运行`]);
+        return EXIT.OK;
+    }
+
+    ctx.stderr.write(`提交恢复ID：${id}\n`);
+    const result = json ? await runPiStdoutTo(ctx, ["--print", prompt], ctx.stderr) : await runPiInherit(ctx, ["--print", prompt]);
+    if (result.signal) throw new ChipdeckError("ResultUnknown", `代理运行被信号中断（${result.signal}）；不重放未知工具，先核对原操作 ${id}`);
+    if (result.status !== 0) throw new ChipdeckError("OperationFailed", `代理运行退出码 ${result.status}；操作 ${id} 未记为完成`);
+    const data = { promptDigest: frozen.promptDigest };
+    saveCompletion(session.root, identity, id, data);
+    emit(ctx, json,
+        operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data: { ...data, resumed: false } }),
+        [`代理运行完成；操作 ${id}`]);
+    return EXIT.OK;
 }
 
 async function passthrough(argv, ctx) {
@@ -429,7 +527,7 @@ async function passthrough(argv, ctx) {
     return result.status ?? EXIT.FAILED;
 }
 
-function runDoctor(rest, ctx) {
+function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {
     const json = rest.includes("--json");
     const checks = [];
     const nodeMajor = Number(process.versions.node.split(".")[0]);
@@ -447,7 +545,6 @@ function runDoctor(rest, ctx) {
     });
     const bundle = piBundlePath(ctx.env);
     checks.push({ name: "pi-runtime", ok: existsSync(bundle), detail: existsSync(bundle) ? `Pi 运行时：${bundle}` : `缺少 Pi 运行时：${bundle}` });
-    const root = stateRoot(ctx.env);
     try {
         ensureStateWritable(root);
         const probe = join(root, "CliState", `.probe-${process.pid}`);

@@ -62,3 +62,25 @@ export function findSession(env, sessionId) {
         version: session.header.version, size: session.size, modifiedAt: session.modifiedAt,
     };
 }
+
+// 只读发现：列出存储中的真实会话头，不打开会话、不选择「最近会话」、不改写任何文件。
+export function listSessions(env, limit = 50) {
+    const root = sessionsRoot(env);
+    if (!existsSync(root)) return { root, exists: false, truncated: false, sessions: [] };
+    const sessions = [];
+    let truncated = false;
+    walk(root, 3, (file) => {
+        const header = readHeader(file);
+        if (!header || typeof header.id !== "string") return;
+        if (sessions.length >= limit) { truncated = true; return; }
+        const stat = statSync(file);
+        const cwd = typeof header.cwd === "string" ? header.cwd : undefined;
+        sessions.push({
+            sessionId: header.id, file, cwd,
+            cwdExists: cwd ? existsSync(cwd) : false,
+            version: header.version, size: stat.size, modifiedAt: stat.mtime.toISOString(),
+        });
+    });
+    sessions.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : a.modifiedAt > b.modifiedAt ? -1 : 0));
+    return { root, exists: true, truncated, sessions };
+}

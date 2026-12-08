@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS, CONVENIENCES, findCommand } from "./registry.mjs";
+import { WAIT_TIMEOUT_RANGE } from "./args.mjs";
 import { ChipdeckError } from "./errors.mjs";
 
 // 源码树取 apps/cli/package.json；产品包由构建脚本把 app/package.json 版本改写为 runtime/product.json。
@@ -28,11 +29,21 @@ function mark(command) {
     return command.availability.state === "available" ? "可执行" : "未实现";
 }
 
+export function controlFlagLines() {
+    return [
+        "会话控制参数（所有入口共用，与命令注册表同版）：",
+        "  --data-root <绝对目录>  状态根目录；缺省取 %LOCALAPPDATA%\\ChipDeck；必须是绝对路径且不能是文件",
+        "  --credential-stdin       从管道读取终端安全凭据；与 --input-file 互斥，终端直连会回显故拒绝读取；S02/S04 handler 未交接时返回 CapabilityUnavailable，不读取凭据",
+        `  --wait-timeout <秒>     等待权威终态的整数秒（${WAIT_TIMEOUT_RANGE.min}–${WAIT_TIMEOUT_RANGE.max}）；需要持久任务服务，未交付时返回 CapabilityUnavailable`,
+    ];
+}
+
 export function renderCatalog(io) {
     const lines = [
         `ChipDeck ${VERSION} — 芯舟工作台命令（Pi 底座）`,
         "",
         "用法：",
+        "  chipdeck [--json]",
         "  chipdeck command <commandId> [--参数 值] [--json]",
         "  chipdeck help [--command <commandId|别名>]",
         "  chipdeck doctor",
@@ -47,6 +58,7 @@ export function renderCatalog(io) {
     }
     lines.push("", "便捷入口：");
     for (const item of CONVENIENCES) lines.push(`  chipdeck ${item.name.padEnd(10)} ${item.summary}`);
+    lines.push("", ...controlFlagLines());
     lines.push("", "退出码：0 成功；1 失败；2 参数/上下文无效；3 缺授权；4 依赖不可用；5 结果未知；130 已确认取消。");
     io.stdout.write(`${lines.join("\n")}\n`);
 }
@@ -77,6 +89,7 @@ export function renderCommandHelp(io, idOrAlias) {
     if (command.preview === "write") {
         lines.push("", "写入规则：先 `--preview` 生成冻结预览（退出码 0），无预览执行返回退出码 3；执行必须携带 --preview-id 与 --preview-digest，不接受新参数覆盖冻结内容。");
     }
+    lines.push("", ...controlFlagLines());
     lines.push("", "查询类命令无需预览控制参数；诊断写入 stderr，stdout 只输出一份 JSON（--json）。");
     io.stdout.write(`${lines.join("\n")}\n`);
 }

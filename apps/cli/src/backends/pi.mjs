@@ -62,6 +62,19 @@ export function runPiJson(ctx, args, { timeoutMs = 60_000 } = {}) {
     }
 }
 
+// --json 下的代理运行：子进程 stdout 改写到诊断流，保证本进程 stdout 只有一份回执 JSON。
+export function runPiStdoutTo(ctx, args, stream) {
+    if (!piAvailable(ctx.env)) throw missingRuntime();
+    return new Promise((resolve) => {
+        const child = spawn(process.execPath, [piBundlePath(ctx.env), ...args], {
+            cwd: ctx.cwd, env: piEnv(ctx.env), stdio: ["inherit", "pipe", "inherit"], windowsHide: false,
+        });
+        child.stdout.on("data", (chunk) => stream.write(chunk));
+        child.on("error", (error) => resolve({ status: 1, signal: null, error }));
+        child.on("exit", (status, signal) => resolve({ status, signal }));
+    });
+}
+
 export function runPiInherit(ctx, args) {
     if (!piAvailable(ctx.env)) throw missingRuntime();
     return new Promise((resolve) => {
