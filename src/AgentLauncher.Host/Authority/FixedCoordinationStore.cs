@@ -139,8 +139,15 @@ internal static class FixedCoordinationStore
             }
             if (parent is null || parent.IdentityKey != frozen.ParentIdentity) throw HostAuthority.Recovery();
             parent.Verify();
-            using (var existing = parent.ObserveChildForPlan(AuthorityPlanning.ServiceName))
-                if (existing is not null) throw HostAuthority.Recovery();
+            // The writer-lease parent cannot observe a child; re-observe read-only
+            // before mutation. The actual creation below uses FILE_CREATE, so a
+            // child appearing after this observation still cannot be adopted.
+            var observed = ObserveForPlan();
+            if (observed.State != "absent" || observed.ErrorCode is not null || observed.TargetIdentity is not null ||
+                !StringComparer.OrdinalIgnoreCase.Equals(observed.Path, frozen.Path) ||
+                observed.ParentIdentity != frozen.ParentIdentity || observed.Anchors.Length != frozen.Anchors.Length ||
+                !observed.Anchors.SequenceEqual(frozen.Anchors))
+                throw HostAuthority.Recovery();
             verifyWriter();
             parent.Verify();
             created = ProvisioningStoreCreator.CreateExpectedAbsent(parent, AuthorityPlanning.ServiceName,
@@ -179,8 +186,11 @@ internal static class FixedCoordinationStore
                 parent = Path.Combine(parent, segment);
                 anchors.Add(DirectoryLease.OpenFixed(parent));
             }
-            using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
-            return DirectoryLease.OpenFixed(storePath, identity.User ?? throw Unavailable(), anchors.ToArray());
+            // The protected store DACL grants record/file write only to the fixed
+            // virtual service SID. Verify the store as that coordinator, never as
+            // the current administrator token's user.
+            return DirectoryLease.OpenFixed(storePath,
+                new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)), anchors.ToArray());
         }
         catch
         {
