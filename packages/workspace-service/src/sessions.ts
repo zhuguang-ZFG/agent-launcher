@@ -1,0 +1,159 @@
+import { randomUUID } from "node:crypto";
+import { ContractError } from "../../contracts/src/index.ts";
+import type {
+    OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
+} from "../../contracts/src/index.ts";
+import { SessionEventStore } from "./events.ts";
+import type { SessionEventInput } from "./events.ts";
+
+export interface PromptRuntime {
+    start(input: {
+        sessionId: Uuid; attemptId: Uuid; operationId: Uuid; prompt: string;
+        emit: (event: SessionEventInput) => void;
+    }): Promise<OperationReceipt>;
+    cancel(input: { sessionId: Uuid; attemptId: Uuid; operationId: Uuid }): Promise<OperationReceipt | undefined>;
+}
+
+export interface PromptAdmission {
+    sessionId: Uuid;
+    operationId: Uuid;
+    prompt: string;
+    submission: SubmissionAssociation;
+}
+
+function terminal(state: OperationReceipt["state"]): boolean {
+    return state === "succeeded" || state === "failed" || state === "cancelled";
+}
+
+/** 会话服务：单在途 prompt 准入、输入代际、权威终态与断管后同一操作回执。 */
+export class SessionService {
+    readonly #store: SessionEventStore;
+    readonly #runtime: PromptRuntime;
+    readonly #active = new Map<Uuid, { operationId: Uuid; attemptId: Uuid }>();
+
+    constructor(store: SessionEventStore, runtime: PromptRuntime) {
+        this.#store = store;
+        this.#runtime = runtime;
+    }
+
+    open(sessionId: Uuid): SessionSnapshot {
+        if (!this.#store.hasSession(sessionId)) {
+            this.#store.createSession(sessionId);
+            this.#store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
+        }
+        return this.#store.inspect(sessionId);
+    }
+
+    snapshot(sessionId: Uuid, pageSize?: number): SessionSnapshot {
+        return this.#store.serve(sessionId, pageSize);
+    }
+
+    page(ref: Uuid, digest: string) {
+        return this.#store.page(ref, digest);
+    }
+
+    /** 忙碌只拒绝新提交，不清空草稿、不追加事件、不启动运行时。 */
+    async submit(admission: PromptAdmission): Promise<{ receipt: OperationReceipt; resumed: boolean }> {
+        const { sessionId, operationId, submission } = admission;
+        if (submission.sessionId !== sessionId || submission.operationId !== operationId) throw new ContractError("InvalidContract");
+        const existing = this.#store.submissionDigest(operationId);
+        if (existing !== undefined) {
+            if (existing !== submission.submittedContentDigest) throw new ContractError("OperationConflict");
+            const receipt = this.#store.receipt(operationId) as OperationReceipt | undefined;
+            if (!receipt) throw new ContractError("ResultUnknown");
+            return { receipt, resumed: true };
+        }
+        const state = this.#store.inspect(sessionId);
+        if (this.#active.has(sessionId) || !state.inputAccepting || state.currentOperations.items.length > 0 ||
+            (state.phase !== "idle" && state.phase !== "starting")) {
+            throw new ContractError("ResourceBusy");
+        }
+
+        const attemptId = randomUUID();
+        this.#store.append(sessionId, [
+            { kind: "state", attemptId, payload: { revision: state.revision + 1, phase: "running" } },
+            { kind: "accepted", attemptId, operationId, payload: { receipt: { operationId, state: "accepted" }, submission } },
+            { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
+        ], { inputAccepting: false });
+
+        this.#active.set(sessionId, { operationId, attemptId });
+        let receipt: OperationReceipt;
+        try {
+            receipt = await this.#runtime.start({
+                sessionId, attemptId, operationId, prompt: admission.prompt,
+                emit: event => { this.#store.append(sessionId, [event]); },
+            });
+        } catch {
+            if (this.#active.get(sessionId)?.operationId === operationId) {
+                this.#active.delete(sessionId);
+                this.#markInterrupted(sessionId, attemptId);
+            }
+            throw new ContractError("ProviderInterrupted");
+        }
+        // Cancel may have settled this operation while start was still pending.
+        if (this.#active.get(sessionId)?.operationId !== operationId) {
+            const settled = this.#store.receipt(operationId) as OperationReceipt | undefined;
+            if (!settled) throw new ContractError("ResultUnknown");
+            return { receipt: settled, resumed: false };
+        }
+        this.#active.delete(sessionId);
+        if (!terminal(receipt.state)) {
+            this.#markInterrupted(sessionId, attemptId);
+            return { receipt, resumed: false };
+        }
+        this.#settle(sessionId, attemptId, receipt);
+        return { receipt: this.#store.receipt(operationId) as OperationReceipt, resumed: false };
+    }
+
+    /** 取消走独立控制；未获权威终态时保留 cancelling，不假报 cancelled。 */
+    async cancel(sessionId: Uuid, operationId: Uuid): Promise<OperationReceipt | undefined> {
+        const active = this.#active.get(sessionId);
+        if (!active || active.operationId !== operationId) {
+            const receipt = this.#store.receipt(operationId) as OperationReceipt | undefined;
+            if (receipt && terminal(receipt.state)) return receipt;
+            throw new ContractError("OperationConflict");
+        }
+        const state = this.#store.inspect(sessionId);
+        this.#store.append(sessionId, [
+            { kind: "state", attemptId: active.attemptId, payload: { revision: state.revision + 1, phase: "cancelling" } },
+            { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
+        ], { inputAccepting: false });
+        const receipt = await this.#runtime.cancel({ sessionId, attemptId: active.attemptId, operationId });
+        if (!receipt) return undefined;
+        if (!terminal(receipt.state)) throw new ContractError("OperationConflict");
+        if (this.#active.get(sessionId)?.operationId !== operationId) {
+            return this.#store.receipt(operationId) as OperationReceipt;
+        }
+        this.#active.delete(sessionId);
+        this.#settle(sessionId, active.attemptId, receipt);
+        return receipt;
+    }
+
+    /** Host/运行时中断后只标记权威未知态并冻结输入，不重放、不自动结算。 */
+    interrupt(sessionId: Uuid): void {
+        const state = this.#store.inspect(sessionId);
+        const attemptId = state.attemptId;
+        this.#store.append(sessionId, [
+            { kind: "state", ...(attemptId === undefined ? {} : { attemptId }), payload: { revision: state.revision + 1, phase: "interrupted" } },
+            { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
+        ], { inputAccepting: false });
+        this.#active.delete(sessionId);
+    }
+
+    #settle(sessionId: Uuid, attemptId: Uuid, receipt: OperationReceipt): void {
+        const state = this.#store.inspect(sessionId);
+        this.#store.append(sessionId, [
+            { kind: "settled", attemptId, operationId: receipt.operationId, payload: { receipt } },
+            { kind: "state", attemptId, payload: { revision: state.revision + 1, phase: "idle" } },
+            { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
+        ], { inputAccepting: true });
+    }
+
+    #markInterrupted(sessionId: Uuid, attemptId: Uuid): void {
+        const state = this.#store.inspect(sessionId);
+        this.#store.append(sessionId, [
+            { kind: "state", attemptId, payload: { revision: state.revision + 1, phase: "interrupted" } },
+            { kind: "input-invalidated", payload: { revision: state.revision + 2, admissionEpoch: state.admissionEpoch + 1 } },
+        ], { inputAccepting: false });
+    }
+}
