@@ -4,7 +4,9 @@ import type {
     OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "./events.ts";
-import type { SessionEventInput } from "./events.ts";
+import type {
+    SessionAttributes, SessionEventInput, SessionHistoryPage, SessionHistoryQuery,
+} from "./events.ts";
 
 export interface PromptRuntime {
     start(input: {
@@ -36,12 +38,25 @@ export class SessionService {
         this.#runtime = runtime;
     }
 
-    open(sessionId: Uuid): SessionSnapshot {
+    open(sessionId: Uuid, attributes?: SessionAttributes): SessionSnapshot {
         if (!this.#store.hasSession(sessionId)) {
-            this.#store.createSession(sessionId);
+            this.#store.createSession(sessionId, attributes);
             this.#store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
         }
         return this.#store.inspect(sessionId);
+    }
+
+    /** 历史列表为只读投影：不恢复任务、不连接模型/设备，归档不清理工程与证据。 */
+    listSessions(query?: SessionHistoryQuery): SessionHistoryPage {
+        return this.#store.listHistory(query);
+    }
+
+    renameSession(sessionId: Uuid, operationId: Uuid, expectedRevision: number, title: string): OperationReceipt {
+        return this.#store.renameSession(sessionId, { operationId, expectedRevision, title });
+    }
+
+    setSessionArchived(sessionId: Uuid, operationId: Uuid, expectedRevision: number, archived: boolean): OperationReceipt {
+        return this.#store.setSessionArchived(sessionId, { operationId, expectedRevision, archived });
     }
 
     snapshot(sessionId: Uuid, pageSize?: number): SessionSnapshot {

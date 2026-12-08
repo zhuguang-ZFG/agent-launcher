@@ -81,6 +81,7 @@ internal static class ContractSemantics
             "error" => !receipt.Has("error") ||
                 (error.Text("code") == payload.Text("code") && error.Text("diagnosticId") == payload.Text("diagnosticId")),
             "approval" => payload.GetProperty("approval").Text("operationId") == operationId,
+            "metadata" => payload.Has("title") || payload.Has("projectId") || payload.Has("targetId") || payload.Has("archived"),
             "text" or "tool-candidate" or "model-terminal" or "model-usage" =>
                 operationId != payload.Text("parentPromptOperationId"),
             "tool-start" or "tool-update" or "tool-result" => source.Text("kind") != "model" ||

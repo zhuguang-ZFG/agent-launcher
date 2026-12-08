@@ -191,6 +191,10 @@ function sessionEvent(event: SessionEvent): void {
         case "approval":
             requireContract(event.payload.approval.operationId === event.operationId);
             break;
+        case "metadata":
+            requireContract(event.payload.title !== undefined || event.payload.projectId !== undefined ||
+                event.payload.targetId !== undefined || event.payload.archived !== undefined);
+            break;
         case "text":
         case "tool-candidate":
         case "model-terminal":

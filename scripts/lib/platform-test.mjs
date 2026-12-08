@@ -43,6 +43,14 @@ const suites = new Map([
         'tests/platform/cli/terminal.test.ts',
         'tests/platform/cli/output.test.ts',
     ]],
+    ['sessions', [
+        'tests/platform/sessions/input-admission.test.ts',
+        'tests/platform/sessions/reconnect.test.ts',
+        'tests/platform/sessions/recovery.test.ts',
+        'tests/platform/sessions/history.test.ts',
+        'tests/platform/terminals/service.test.ts',
+        'tests/platform/terminals/input.test.ts',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
@@ -254,6 +262,25 @@ try {
         }
         report.commandsCli = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'commands-cli');
+    }
+    if (values.suite === 'sessions' || values.suite === 'all') {
+        for (const file of suites.get('sessions')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required sessions test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/sessions/input-admission.test.ts', 'sessions-input-admission.tap'],
+            ['tests/platform/sessions/reconnect.test.ts', 'sessions-reconnect.tap'],
+            ['tests/platform/sessions/recovery.test.ts', 'sessions-recovery.tap'],
+            ['tests/platform/sessions/history.test.ts', 'sessions-history.tap'],
+            ['tests/platform/terminals/service.test.ts', 'sessions-terminal-service.tap'],
+            ['tests/platform/terminals/input.test.ts', 'sessions-terminal-input.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Session admission, recovery and terminal watermarks', timeout: 180_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.sessions = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'sessions');
     }
     report.state = 'passed';
     report.exitCode = 0;

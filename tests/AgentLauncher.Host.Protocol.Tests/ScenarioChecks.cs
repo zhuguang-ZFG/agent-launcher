@@ -169,6 +169,8 @@ internal static class ScenarioChecks
             {
                 Require(receiver.Receive(Bytes(step.GetProperty("event"))) == step.Text("result"), "Event application differs");
             });
+            if (step.Has("revision"))
+                Require(receiver.Snapshot.Revision == step.Integer("revision"), "Projected revision differs");
             Require(receiver.Snapshot.Phase == step.Text("phase"), "Phase differs");
             Require(receiver.Snapshot.AttemptId == step.Text("attemptId"), "Attempt differs");
             Require(receiver.Snapshot.Cursor.Sequence == step.Integer("sequence"), "Projected sequence differs");
@@ -319,11 +321,11 @@ internal static class ScenarioChecks
 
     internal static void CheckSchemaDigests(ContractRegistry registry)
     {
-        Require(registry.SchemaDigest("CommandEnvelope") == "e142907ddc0a8f4431cee6c66ea72b059faaef970c171403d8e7adc1544ead88",
+        Require(registry.SchemaDigest("CommandEnvelope") == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
             "Command envelope manifest digest differs");
-        Require(registry.SchemaDigest("SessionSnapshot") == "26846bb686ad06cc84345e6843be5fd42ba66c131e5d65437a40e7bed976ba1b",
+        Require(registry.SchemaDigest("SessionSnapshot") == "9fb23698de10f58fc93f49968a055ca0cdc7f90b11a9ea38f24b8dd482d37cd2",
             "Session snapshot manifest digest differs");
-        Require(registry.SchemaDigest("CommandAvailabilityRequest") == "cf01b679241708ff15872a4f17e0593b259ab180b0f52ba91f7f4400e468bc87",
+        Require(registry.SchemaDigest("CommandAvailabilityRequest") == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
             "Command availability request manifest digest differs");
     }
 

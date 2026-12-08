@@ -11,7 +11,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import type { StoreBinding } from "./operations/types.ts";
 
-const schemaVersion = 1;
+const schemaVersion = 2;
 const segmentCapacity = 64;
 const defaultPageSize = 64;
 const artifactKind = 1;
@@ -55,11 +55,126 @@ CREATE TABLE submissions (
 CREATE TABLE receipts (
     operation_id TEXT PRIMARY KEY,
     receipt TEXT NOT NULL
+) STRICT;
+CREATE TABLE session_meta (
+    session_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL
+) STRICT;
+CREATE TABLE session_index (
+    session_id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    archived_at TEXT,
+    revision INTEGER NOT NULL,
+    cursor_stream TEXT NOT NULL,
+    cursor_epoch TEXT NOT NULL,
+    cursor_sequence INTEGER NOT NULL
+) STRICT;
+CREATE TABLE session_messages (
+    session_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (session_id, sequence)
+) STRICT;
+CREATE TABLE index_meta (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL
 ) STRICT`;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 const envelopeFields = ["protocolVersion", "eventId", "streamId", "streamEpoch", "sessionId", "sequence", "timestampUtc"] as const;
 export type SessionEventInput = DistributiveOmit<SessionEvent, typeof envelopeFields[number]>;
+
+export interface SessionAttributes {
+    projectId?: Uuid;
+    targetId?: Uuid;
+    title?: string;
+}
+
+export interface SessionHistoryQuery {
+    projectId?: Uuid;
+    targetId?: Uuid;
+    text?: string;
+    updatedAfter?: string;
+    updatedBefore?: string;
+    includeArchived?: boolean;
+    cursor?: string;
+    limit?: number;
+}
+
+export interface SessionIndexEntry {
+    sessionId: Uuid;
+    projectId: Uuid;
+    targetId: Uuid;
+    title: string;
+    createdAt: string;
+    updatedAt: string;
+    archivedAt?: string;
+    revision: number;
+    cursor: EventCursor;
+}
+
+export interface SessionHistoryPage {
+    sessions: SessionIndexEntry[];
+    nextCursor?: string;
+    historyIndexRevision: number;
+    stale: boolean;
+}
+
+export interface SessionRename {
+    operationId: Uuid;
+    expectedRevision: number;
+    title: string;
+}
+
+export interface SessionArchive {
+    operationId: Uuid;
+    expectedRevision: number;
+    archived: boolean;
+}
+
+const nilUuid: Uuid = "00000000-0000-0000-0000-000000000000";
+
+interface HistoryCursor {
+    revision: number;
+    filter: string;
+    updatedAt: string;
+    sessionId: Uuid;
+}
+
+function escapeLike(text: string): string {
+    return text.replace(/[\\%_]/g, match => `\\${match}`);
+}
+
+function encodeHistoryCursor(cursor: HistoryCursor): string {
+    return Buffer.from(JSON.stringify({ v: 1, ...cursor }), "utf8").toString("base64url");
+}
+
+function decodeHistoryCursor(encoded: string): HistoryCursor {
+    let value: Record<string, unknown>;
+    try {
+        value = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Record<string, unknown>;
+    } catch {
+        throw new ContractError("InvalidContract");
+    }
+    if (typeof value !== "object" || value === null || value.v !== 1 || !Number.isSafeInteger(value.revision) ||
+        typeof value.filter !== "string" || !/^[a-f0-9]{64}$/.test(value.filter) ||
+        typeof value.updatedAt !== "string" || typeof value.sessionId !== "string") {
+        throw new ContractError("InvalidContract");
+    }
+    validateContract("Uuid", value.sessionId);
+    validateContract("UtcTimestamp", value.updatedAt);
+    return {
+        revision: value.revision as number, filter: value.filter,
+        updatedAt: value.updatedAt, sessionId: value.sessionId as Uuid,
+    };
+}
 
 function sha256(text: string): string {
     return createHash("sha256").update(text).digest("hex");
@@ -91,7 +206,8 @@ function snapshotOf(row: Record<string, unknown>): SessionSnapshot {
 function receiptOfEvent(event: SessionEvent): { operationId: Uuid; receipt: OperationReceipt } | undefined {
     if ("receipt" in event.payload) {
         const receipt = event.payload.receipt;
-        if (event.kind === "settled" || event.kind === "accepted" || event.kind === "tool-result" || event.kind === "error") {
+        if (event.kind === "settled" || event.kind === "accepted" || event.kind === "tool-result" ||
+            event.kind === "metadata" || event.kind === "error") {
             return { operationId: receipt.operationId, receipt };
         }
     }
@@ -180,6 +296,7 @@ export class SessionEventStore {
             if (create) {
                 database.exec(schema);
                 database.prepare("INSERT INTO meta VALUES (1, ?, ?, ?)").run(schemaVersion, binding.rootId, binding.restoreGeneration);
+                database.prepare("INSERT INTO index_meta VALUES (1, 0)").run();
             }
             const meta = database.prepare("SELECT schema_version, root_id, restore_generation FROM meta LIMIT 2").all();
             corrupt(meta.length === 1 && meta[0].schema_version === schemaVersion &&
@@ -196,10 +313,17 @@ export class SessionEventStore {
         if (this.#closed) throw new ContractError("StorageUnavailable");
     }
 
-    createSession(sessionId: Uuid): void {
+    createSession(sessionId: Uuid, attributes: SessionAttributes = {}): void {
         this.#requireOpen();
         validateContract("Uuid", sessionId);
+        const projectId = attributes.projectId ?? nilUuid;
+        const targetId = attributes.targetId ?? nilUuid;
+        validateContract("Uuid", projectId);
+        validateContract("Uuid", targetId);
+        const title = attributes.title ?? "";
+        if (typeof title !== "string" || title.length > 200) throw new ContractError("InvalidContract");
         if (this.#stream(sessionId)) throw new ContractError("OperationConflict");
+        const createdAt = new Date().toISOString();
         const snapshot: SessionSnapshot = {
             sessionId, revision: 0, phase: "starting",
             cursor: { streamId: randomUUID(), streamEpoch: randomUUID(), sequence: 0 },
@@ -210,8 +334,13 @@ export class SessionEventStore {
         };
         this.#write(store => {
             const payload = canonicalize(snapshot);
+            const cursor = snapshot.cursor;
             store.prepare("INSERT INTO streams VALUES (?, ?, ?, 1, ?, ?)").run(
-                sessionId, snapshot.cursor.streamId, snapshot.cursor.streamEpoch, payload, sha256(payload));
+                sessionId, cursor.streamId, cursor.streamEpoch, payload, sha256(payload));
+            store.prepare("INSERT INTO session_meta VALUES (?, ?, ?, ?, ?)").run(sessionId, projectId, targetId, title, createdAt);
+            store.prepare("INSERT INTO session_index VALUES (?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, 0)").run(
+                sessionId, projectId, targetId, title, createdAt, createdAt, cursor.streamId, cursor.streamEpoch);
+            store.prepare("UPDATE index_meta SET revision = revision + 1 WHERE id = 1").run();
         });
     }
 
@@ -233,56 +362,270 @@ export class SessionEventStore {
     append(sessionId: Uuid, inputs: SessionEventInput[], options: { inputAccepting?: boolean } = {}): SessionEvent[] {
         this.#requireOpen();
         if (inputs.length === 0) return [];
+        const events = this.#write(store => this.#appendEvents(store, sessionId, inputs, options));
+        this.#notify(events);
+        return events;
+    }
+
+    #appendEvents(store: DatabaseSync, sessionId: Uuid, inputs: SessionEventInput[],
+        options: { inputAccepting?: boolean }): SessionEvent[] {
+        const row = store.prepare("SELECT stream_id, stream_epoch, next_sequence, snapshot, snapshot_checksum FROM streams WHERE session_id = ?").get(sessionId);
+        corrupt(row !== undefined);
+        let state = snapshotOf(row as Record<string, unknown>);
+        let sequence = Number(row!.next_sequence);
         const events: SessionEvent[] = [];
-        this.#write(store => {
-            const row = store.prepare("SELECT stream_id, stream_epoch, next_sequence, snapshot, snapshot_checksum FROM streams WHERE session_id = ?").get(sessionId);
-            corrupt(row !== undefined);
-            let state = snapshotOf(row as Record<string, unknown>);
-            let sequence = Number(row.next_sequence);
-            for (const input of inputs) {
-                const event = validateContract("SessionEvent", {
-                    protocolVersion: 1, eventId: randomUUID(),
-                    streamId: row.stream_id as string, streamEpoch: row.stream_epoch as string,
-                    sessionId, sequence: sequence++, timestampUtc: new Date().toISOString(),
-                    ...structuredClone(input),
-                });
-                if (event.kind === "input-invalidated") {
-                    state = {
-                        ...state,
-                        cursor: { streamId: event.streamId, streamEpoch: event.streamEpoch, sequence: event.sequence },
-                        revision: Math.max(state.revision, event.payload.revision),
-                        admissionEpoch: Math.max(state.admissionEpoch, event.payload.admissionEpoch),
-                        inputAccepting: options.inputAccepting ?? false,
-                    };
-                } else {
-                    state = reduceSession(state, event);
-                }
-                events.push(event);
+        for (const input of inputs) {
+            const event = validateContract("SessionEvent", {
+                protocolVersion: 1, eventId: randomUUID(),
+                streamId: row!.stream_id as string, streamEpoch: row!.stream_epoch as string,
+                sessionId, sequence: sequence++, timestampUtc: new Date().toISOString(),
+                ...structuredClone(input),
+            });
+            if (event.kind === "input-invalidated") {
+                state = {
+                    ...state,
+                    cursor: { streamId: event.streamId, streamEpoch: event.streamEpoch, sequence: event.sequence },
+                    revision: Math.max(state.revision, event.payload.revision),
+                    admissionEpoch: Math.max(state.admissionEpoch, event.payload.admissionEpoch),
+                    inputAccepting: options.inputAccepting ?? false,
+                };
+            } else {
+                state = reduceSession(state, event);
             }
-            const payload = canonicalize(state);
-            store.prepare("UPDATE streams SET next_sequence = ?, snapshot = ?, snapshot_checksum = ? WHERE session_id = ?")
-                .run(sequence, payload, sha256(payload), sessionId);
-            const insert = store.prepare("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-            const receipt = store.prepare("INSERT INTO receipts (operation_id, receipt) VALUES (?, ?) " +
-                "ON CONFLICT(operation_id) DO UPDATE SET receipt = excluded.receipt");
-            const submission = store.prepare("INSERT INTO submissions (operation_id, session_id, content_digest) VALUES (?, ?, ?)");
-            for (const event of events) {
-                insert.run(event.streamId, event.streamEpoch, event.sequence, event.sessionId, event.eventId,
-                    event.kind, Math.floor((event.sequence - 1) / segmentCapacity), canonicalize(event));
-                const indexed = receiptOfEvent(event);
-                if (indexed) receipt.run(indexed.operationId, canonicalize(indexed.receipt));
-                if (event.kind === "accepted" && event.payload.submission) {
-                    const association = event.payload.submission;
-                    submission.run(association.operationId, association.sessionId, association.submittedContentDigest);
-                }
+            events.push(event);
+        }
+        const payload = canonicalize(state);
+        store.prepare("UPDATE streams SET next_sequence = ?, snapshot = ?, snapshot_checksum = ? WHERE session_id = ?")
+            .run(sequence, payload, sha256(payload), sessionId);
+        const insert = store.prepare("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+        const receipt = store.prepare("INSERT INTO receipts (operation_id, receipt) VALUES (?, ?) " +
+            "ON CONFLICT(operation_id) DO UPDATE SET receipt = excluded.receipt");
+        const submission = store.prepare("INSERT INTO submissions (operation_id, session_id, content_digest) VALUES (?, ?, ?)");
+        const message = store.prepare("INSERT INTO session_messages (session_id, sequence, text) VALUES (?, ?, ?)");
+        const title = store.prepare("UPDATE session_index SET title = ? WHERE session_id = ?");
+        const archived = store.prepare("UPDATE session_index SET archived_at = ? WHERE session_id = ?");
+        const project = store.prepare("UPDATE session_index SET project_id = ? WHERE session_id = ?");
+        const target = store.prepare("UPDATE session_index SET target_id = ? WHERE session_id = ?");
+        for (const event of events) {
+            insert.run(event.streamId, event.streamEpoch, event.sequence, event.sessionId, event.eventId,
+                event.kind, Math.floor((event.sequence - 1) / segmentCapacity), canonicalize(event));
+            const indexed = receiptOfEvent(event);
+            if (indexed) receipt.run(indexed.operationId, canonicalize(indexed.receipt));
+            if (event.kind === "accepted" && event.payload.submission) {
+                const association = event.payload.submission;
+                submission.run(association.operationId, association.sessionId, association.submittedContentDigest);
             }
-        });
+            if (event.kind === "text") message.run(event.sessionId, event.sequence, event.payload.text);
+            if (event.kind === "metadata") {
+                if (event.payload.title !== undefined) title.run(event.payload.title, event.sessionId);
+                if (event.payload.archived !== undefined) {
+                    archived.run(event.payload.archived ? event.timestampUtc : null, event.sessionId);
+                }
+                if (event.payload.projectId !== undefined) project.run(event.payload.projectId, event.sessionId);
+                if (event.payload.targetId !== undefined) target.run(event.payload.targetId, event.sessionId);
+            }
+        }
+        const last = events[events.length - 1];
+        const changed = store.prepare("UPDATE session_index SET revision = ?, updated_at = ?, cursor_stream = ?, cursor_epoch = ?, " +
+            "cursor_sequence = ? WHERE session_id = ?")
+            .run(state.revision, last.timestampUtc, state.cursor.streamId, state.cursor.streamEpoch, state.cursor.sequence, sessionId);
+        corrupt(Number(changed.changes) === 1);
+        store.prepare("UPDATE index_meta SET revision = revision + 1 WHERE id = 1").run();
+        return events;
+    }
+
+    #notify(events: SessionEvent[]): void {
         for (const event of events) {
             for (const subscription of [...this.#subscriptions]) {
                 if (subscription.sessionId === event.sessionId) subscription.push(event);
             }
         }
-        return events;
+    }
+
+    historyIndexRevision(): number {
+        this.#requireOpen();
+        const row = this.#db.prepare("SELECT revision FROM index_meta WHERE id = 1").get();
+        corrupt(row !== undefined);
+        return Number(row!.revision);
+    }
+
+    /** 历史索引只读分页：过滤器与排序水位绑定不透明游标，索引变化即 CursorExpired。 */
+    listHistory(query: SessionHistoryQuery = {}): SessionHistoryPage {
+        this.#requireOpen();
+        const limit = query.limit ?? 32;
+        if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw new RangeError("Invalid history limit");
+        if (query.projectId !== undefined) validateContract("Uuid", query.projectId);
+        if (query.targetId !== undefined) validateContract("Uuid", query.targetId);
+        if (query.text !== undefined && (typeof query.text !== "string" || query.text.length < 1 || query.text.length > 200)) {
+            throw new ContractError("InvalidContract");
+        }
+        if (query.updatedAfter !== undefined) validateContract("UtcTimestamp", query.updatedAfter);
+        if (query.updatedBefore !== undefined) validateContract("UtcTimestamp", query.updatedBefore);
+        if (query.includeArchived !== undefined && typeof query.includeArchived !== "boolean") throw new ContractError("InvalidContract");
+        const filterDigest = sha256(canonicalize({
+            projectId: query.projectId ?? null, targetId: query.targetId ?? null,
+            text: query.text ?? null, updatedAfter: query.updatedAfter ?? null, updatedBefore: query.updatedBefore ?? null,
+            includeArchived: query.includeArchived === true,
+        }));
+        const historyIndexRevision = this.historyIndexRevision();
+        let cursor: HistoryCursor | undefined;
+        if (query.cursor !== undefined) {
+            if (typeof query.cursor !== "string") throw new ContractError("InvalidContract");
+            cursor = decodeHistoryCursor(query.cursor);
+            if (cursor.revision !== historyIndexRevision || cursor.filter !== filterDigest) {
+                throw new ContractError("CursorExpired");
+            }
+        }
+        const conditions: string[] = [];
+        const parameters: Array<string | number> = [];
+        if (query.projectId !== undefined) { conditions.push("i.project_id = ?"); parameters.push(query.projectId); }
+        if (query.targetId !== undefined) { conditions.push("i.target_id = ?"); parameters.push(query.targetId); }
+        if (query.updatedAfter !== undefined) { conditions.push("i.updated_at >= ?"); parameters.push(query.updatedAfter); }
+        if (query.updatedBefore !== undefined) { conditions.push("i.updated_at <= ?"); parameters.push(query.updatedBefore); }
+        if (query.includeArchived !== true) conditions.push("i.archived_at IS NULL");
+        if (query.text !== undefined) {
+            const pattern = `%${escapeLike(query.text)}%`;
+            conditions.push("(i.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM session_messages m " +
+                "WHERE m.session_id = i.session_id AND m.text LIKE ? ESCAPE '\\'))");
+            parameters.push(pattern, pattern);
+        }
+        if (cursor) {
+            conditions.push("(i.updated_at < ? OR (i.updated_at = ? AND i.session_id > ?))");
+            parameters.push(cursor.updatedAt, cursor.updatedAt, cursor.sessionId);
+        }
+        const where = conditions.length === 0 ? "" : `WHERE ${conditions.join(" AND ")}`;
+        const rows = this.#db.prepare("SELECT session_id, project_id, target_id, title, created_at, updated_at, archived_at, revision, " +
+            "cursor_stream, cursor_epoch, cursor_sequence FROM session_index i " + where +
+            " ORDER BY i.updated_at DESC, i.session_id ASC LIMIT ?").all(...parameters, limit + 1) as Array<Record<string, unknown>>;
+        const sessions = rows.slice(0, limit).map(row => ({
+            sessionId: row.session_id as Uuid, projectId: row.project_id as Uuid, targetId: row.target_id as Uuid,
+            title: row.title as string, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+            ...(row.archived_at === null ? {} : { archivedAt: row.archived_at as string }),
+            revision: Number(row.revision),
+            cursor: {
+                streamId: row.cursor_stream as Uuid, streamEpoch: row.cursor_epoch as Uuid,
+                sequence: Number(row.cursor_sequence),
+            },
+        }));
+        const stats = this.#db.prepare("SELECT (SELECT COUNT(*) FROM streams) AS streams, " +
+            "(SELECT COUNT(*) FROM session_index) AS indexed, " +
+            "(SELECT COUNT(*) FROM streams s JOIN session_index i ON i.session_id = s.session_id " +
+            "WHERE json_extract(s.snapshot, '$.revision') <> i.revision) AS drifted").get() as Record<string, unknown>;
+        const last = rows[limit - 1];
+        return {
+            sessions,
+            ...(rows.length > limit ? {
+                nextCursor: encodeHistoryCursor({
+                    revision: historyIndexRevision, filter: filterDigest,
+                    updatedAt: last.updated_at as string, sessionId: last.session_id as Uuid,
+                }),
+            } : {}),
+            historyIndexRevision,
+            stale: Number(stats.streams) !== Number(stats.indexed) || Number(stats.drifted) !== 0,
+        };
+    }
+
+    /** 重命名按 expectedRevision CAS 提交 metadata 事件；同 operationId 重试返回原回执。 */
+    renameSession(sessionId: Uuid, input: SessionRename): OperationReceipt {
+        this.#requireOpen();
+        validateContract("Uuid", sessionId);
+        validateContract("Uuid", input.operationId);
+        if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new ContractError("InvalidContract");
+        if (typeof input.title !== "string" || input.title.length < 1 || input.title.length > 200) {
+            throw new ContractError("InvalidContract");
+        }
+        return this.#patchMetadata(sessionId, input.operationId, input.expectedRevision, { title: input.title });
+    }
+
+    /** 归档/取消归档只影响默认列表筛选，不删除消息、回执或恢复记录。 */
+    setSessionArchived(sessionId: Uuid, input: SessionArchive): OperationReceipt {
+        this.#requireOpen();
+        validateContract("Uuid", sessionId);
+        validateContract("Uuid", input.operationId);
+        if (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 0) throw new ContractError("InvalidContract");
+        if (typeof input.archived !== "boolean") throw new ContractError("InvalidContract");
+        return this.#patchMetadata(sessionId, input.operationId, input.expectedRevision, { archived: input.archived });
+    }
+
+    #patchMetadata(sessionId: Uuid, operationId: Uuid, expectedRevision: number,
+        patch: { title: string } | { archived: boolean }): OperationReceipt {
+        const existing = this.receipt(operationId);
+        if (existing) {
+            const result = existing.result as Record<string, unknown> | undefined;
+            const matches = result?.sessionId === sessionId &&
+                ("title" in patch ? result.title === patch.title : result.archived === patch.archived);
+            if (!matches) throw new ContractError("OperationConflict");
+            return existing;
+        }
+        const { events, receipt } = this.#write(store => {
+            const row = store.prepare("SELECT snapshot, snapshot_checksum FROM streams WHERE session_id = ?").get(sessionId);
+            corrupt(row !== undefined);
+            const state = snapshotOf(row as Record<string, unknown>);
+            if (state.revision !== expectedRevision) throw new ContractError("SessionRevisionStale");
+            const receipt: OperationReceipt = {
+                operationId, state: "succeeded",
+                result: { sessionId, revision: expectedRevision + 1, ...patch },
+            };
+            const events = this.#appendEvents(store, sessionId, [{
+                kind: "metadata", operationId,
+                payload: { revision: expectedRevision + 1, ...patch, receipt },
+            }], {});
+            return { events, receipt };
+        });
+        this.#notify(events);
+        return receipt;
+    }
+
+    /** 从头重建 session_index 与正文索引；不改事件序列，重建前后行内容一致。 */
+    rebuildIndex(): number {
+        this.#requireOpen();
+        return this.#write(store => {
+            const metas = store.prepare("SELECT session_id, project_id, target_id, title, created_at FROM session_meta ORDER BY session_id")
+                .all() as Array<Record<string, unknown>>;
+            const streams = store.prepare("SELECT session_id, stream_id, stream_epoch, snapshot, snapshot_checksum FROM streams")
+                .all() as Array<Record<string, unknown>>;
+            const metaById = new Map(metas.map(row => [row.session_id as string, row]));
+            corrupt(streams.length === metas.length && streams.every(stream => metaById.has(stream.session_id as string)));
+            store.prepare("DELETE FROM session_index").run();
+            store.prepare("DELETE FROM session_messages").run();
+            const insertIndex = store.prepare("INSERT INTO session_index VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+            const insertMessage = store.prepare("INSERT INTO session_messages (session_id, sequence, text) VALUES (?, ?, ?)");
+            const readEvents = store.prepare("SELECT sequence, payload FROM events WHERE stream_id = ? AND stream_epoch = ? ORDER BY sequence");
+            for (const stream of streams) {
+                const snapshot = snapshotOf(stream);
+                const meta = metaById.get(stream.session_id as string)!;
+                let revision = 0;
+                let projectId = meta.project_id as string;
+                let targetId = meta.target_id as string;
+                let title = meta.title as string;
+                const createdAt = meta.created_at as string;
+                let archivedAt: string | null = null;
+                let updatedAt = createdAt;
+                for (const row of readEvents.all(stream.stream_id as string, stream.stream_epoch as string)) {
+                    const event = JSON.parse(row.payload as string) as SessionEvent;
+                    corrupt(event.sequence === Number(row.sequence));
+                    if (event.kind === "metadata") {
+                        if (event.payload.revision !== revision + 1) throw new ContractError("StateCorrupt");
+                        revision = event.payload.revision;
+                        if (event.payload.projectId !== undefined) projectId = event.payload.projectId;
+                        if (event.payload.targetId !== undefined) targetId = event.payload.targetId;
+                        if (event.payload.title !== undefined) title = event.payload.title;
+                        if (event.payload.archived !== undefined) archivedAt = event.payload.archived ? event.timestampUtc : null;
+                    } else if (event.kind === "input-invalidated" || event.kind === "ready" || event.kind === "state") {
+                        revision = Math.max(revision, event.payload.revision);
+                    } else if (event.kind === "text") {
+                        insertMessage.run(event.sessionId, event.sequence, event.payload.text);
+                    }
+                    updatedAt = event.timestampUtc;
+                }
+                corrupt(revision === snapshot.revision && snapshot.sessionId === stream.session_id);
+                insertIndex.run(stream.session_id, projectId, targetId, title, createdAt, updatedAt, archivedAt, revision,
+                    snapshot.cursor.streamId, snapshot.cursor.streamEpoch, snapshot.cursor.sequence);
+            }
+            store.prepare("UPDATE index_meta SET revision = revision + 1 WHERE id = 1").run();
+            const row = store.prepare("SELECT revision FROM index_meta WHERE id = 1").get();
+            return Number(row!.revision);
+        });
     }
 
     /** 同进程服务读取完整投影；不得直接作为客户端 DTO（列表未分页）。 */

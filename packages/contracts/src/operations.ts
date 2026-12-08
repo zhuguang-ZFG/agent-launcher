@@ -117,6 +117,7 @@ export type OperationErrorCode =
     | "RuntimeIncompatible"
     | "RuntimeUnavailable"
     | "SnapshotInconsistent"
+    | "SessionRevisionStale"
     | "SourceChanged"
     | "StateCorrupt"
     | "StorageCapacityExceeded"

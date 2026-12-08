@@ -36,6 +36,15 @@ public static class SessionReducer
     {
         if (next.Kind == "input-invalidated")
             throw new ContractError("CursorExpired");
+        // Index metadata is a revision CAS event: not attempt-bound and never added to operation receipts.
+        if (next.Kind == "metadata")
+        {
+            var revision = next.Payload.Integer("revision");
+            if (revision != current.Revision + 1)
+                throw new ContractError("SessionRevisionStale");
+            RequireUnpaged(current);
+            return current with { Cursor = next.GetCursor(), Revision = revision };
+        }
         var authority = IsAuthority(next);
         if (authority ? next.Payload.Integer("revision") <= current.Revision : next.AttemptId != current.AttemptId)
             return current;
@@ -103,7 +112,7 @@ public sealed class SessionReceiver
     private static readonly HashSet<string> KnownKinds = new(StringComparer.Ordinal)
     {
         "ready", "state", "accepted", "text", "tool-candidate", "model-terminal", "model-usage",
-        "tool-start", "tool-update", "tool-result", "approval", "settled", "error", "input-invalidated",
+        "tool-start", "tool-update", "tool-result", "approval", "settled", "metadata", "error", "input-invalidated",
     };
     private readonly HashSet<string> seenEvents = new(StringComparer.Ordinal);
     private readonly OrderedDictionary<string, byte> retiredAttempts = new(StringComparer.Ordinal);

@@ -10,6 +10,7 @@ interface Scenario {
         event: unknown;
         result?: string;
         error?: string;
+        revision?: number;
         phase: string;
         attemptId: string;
         sequence: number;
@@ -26,6 +27,7 @@ for (const scenario of cases) {
             const receive = () => receiver.receive(JSON.stringify(step.event));
             if (step.error) assert.throws(receive, { code: step.error });
             else assert.equal(receive(), step.result);
+            if (step.revision !== undefined) assert.equal(receiver.snapshot.revision, step.revision);
             assert.equal(receiver.snapshot.phase, step.phase);
             assert.equal(receiver.snapshot.attemptId, step.attemptId);
             assert.equal(receiver.snapshot.cursor.sequence, step.sequence);

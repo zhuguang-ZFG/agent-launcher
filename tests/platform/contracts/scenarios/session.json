@@ -432,5 +432,75 @@
         "received": 6
       }
     ]
+  },
+  {
+    "id": "index-metadata-advances-revision-without-attempt",
+    "snapshot": {
+      "sessionId": "00000000-0000-0000-0000-000000000003",
+      "attemptId": "00000000-0000-0000-0000-000000000004",
+      "revision": 3,
+      "phase": "running",
+      "cursor": {
+        "streamId": "00000000-0000-0000-0000-000000000001",
+        "streamEpoch": "00000000-0000-0000-0000-000000000002",
+        "sequence": 6
+      },
+      "inputCapabilities": {
+        "immediate": true,
+        "queue": false,
+        "steer": false
+      },
+      "inputAccepting": true,
+      "admissionEpoch": 2,
+      "inputEntries": {
+        "items": []
+      },
+      "submissions": {
+        "items": []
+      },
+      "currentOperations": {
+        "items": [
+          {
+            "operationId": "00000000-0000-0000-0000-000000000009",
+            "state": "running"
+          }
+        ]
+      },
+      "pendingApprovals": {
+        "items": []
+      },
+      "terminalReceipts": {
+        "items": []
+      }
+    },
+    "steps": [
+      {
+        "event": {
+          "protocolVersion": 1,
+          "eventId": "00000000-0000-0000-0000-000000000030",
+          "streamId": "00000000-0000-0000-0000-000000000001",
+          "streamEpoch": "00000000-0000-0000-0000-000000000002",
+          "sequence": 7,
+          "sessionId": "00000000-0000-0000-0000-000000000003",
+          "operationId": "00000000-0000-0000-0000-000000000031",
+          "kind": "metadata",
+          "timestampUtc": "2026-12-05T00:00:00.000Z",
+          "payload": {
+            "revision": 4,
+            "title": "重命名会话",
+            "receipt": {
+              "operationId": "00000000-0000-0000-0000-000000000031",
+              "state": "succeeded"
+            }
+          }
+        },
+        "result": "applied",
+        "revision": 4,
+        "phase": "running",
+        "attemptId": "00000000-0000-0000-0000-000000000004",
+        "sequence": 7,
+        "received": 7
+      }
+    ]
   }
 ]

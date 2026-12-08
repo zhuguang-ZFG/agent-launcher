@@ -218,6 +218,24 @@ export type SessionEvent = {
     streamId: Uuid;
     streamEpoch: Uuid;
     sessionId: Uuid;
+    sequence: number;
+    timestampUtc: UtcTimestamp;
+    operationId: Uuid;
+    kind: "metadata";
+    payload: {
+        revision: number;
+        title?: string;
+        projectId?: Uuid;
+        targetId?: Uuid;
+        archived?: boolean;
+        receipt: OperationReceipt;
+    };
+} | {
+    protocolVersion: 1;
+    eventId: Uuid;
+    streamId: Uuid;
+    streamEpoch: Uuid;
+    sessionId: Uuid;
     attemptId: Uuid;
     sequence: number;
     timestampUtc: UtcTimestamp;

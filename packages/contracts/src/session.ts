@@ -6,7 +6,7 @@ import { equalCursor, terminalState } from "./semantics.ts";
 
 const knownKinds = new Set([
     "ready", "state", "input-invalidated", "accepted", "text", "tool-candidate", "model-terminal", "model-usage",
-    "tool-start", "tool-update", "tool-result", "approval", "settled", "error",
+    "tool-start", "tool-update", "tool-result", "approval", "settled", "metadata", "error",
 ]);
 
 function checkCursor(cursor: EventCursor, event: EventCursor): boolean {
@@ -38,6 +38,11 @@ function inputProjection(snapshot: SessionSnapshot): unknown[] {
 
 function project(current: SessionSnapshot, event: SessionEvent): SessionSnapshot {
     if (event.kind === "input-invalidated") throw new ContractError("CursorExpired");
+    // 索引元数据是 revision CAS 事件：不与 attempt 关联，也不进入操作回执清单。
+    if (event.kind === "metadata") {
+        if (event.payload.revision !== current.revision + 1) throw new ContractError("SessionRevisionStale");
+        return { ...advanceCursor(current, event), revision: event.payload.revision };
+    }
     if (isAuthority(event)) {
         if (event.payload.revision <= current.revision) return current;
     } else if (event.attemptId !== current.attemptId) {

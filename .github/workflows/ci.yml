@@ -109,3 +109,17 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite commands-cli --scope development --artifacts artifacts/commands-cli-gate
 
+  # Session admission/recovery and the real named-pipe terminal stack run on the pinned platform
+  # Node so session regressions cannot merge while the WPF gate is green.
+  sessions:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Session admission, recovery and terminal suites
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite sessions --scope development --artifacts artifacts/sessions-gate
+

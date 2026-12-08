@@ -985,6 +985,85 @@
             "sessionId": {
               "$ref": "#/$defs/Uuid"
             },
+            "sequence": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "timestampUtc": {
+              "$ref": "#/$defs/UtcTimestamp"
+            },
+            "operationId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "kind": {
+              "const": "metadata"
+            },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "title": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "projectId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "targetId": {
+                  "$ref": "#/$defs/Uuid"
+                },
+                "archived": {
+                  "type": "boolean"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/OperationReceipt"
+                }
+              },
+              "required": [
+                "revision",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "protocolVersion",
+            "eventId",
+            "streamId",
+            "streamEpoch",
+            "sessionId",
+            "sequence",
+            "timestampUtc",
+            "operationId",
+            "kind",
+            "payload"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "protocolVersion": {
+              "const": 1
+            },
+            "eventId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamId": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "streamEpoch": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/Uuid"
+            },
             "attemptId": {
               "$ref": "#/$defs/Uuid"
             },
