@@ -53,6 +53,13 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(new { total = checks.Count, failed = failures, checks }, Json));
             return failures == 0 && checks.Count > 0 ? 0 : 1;
         }
+        if (args is ["--process-proof-checks", "--scratch", var proofScratch])
+        {
+            var checks = CoordinatorServiceProcessProofChecks.Run(ValidateScratch(proofScratch));
+            var failures = checks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { total = checks.Count, failed = failures, checks }, Json));
+            return failures == 0 && checks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--coordinator-service-checks", "--scratch", var serviceScratch, "--schemas", var serviceSchemas])
         {
             var scratch = ValidateScratch(serviceScratch);

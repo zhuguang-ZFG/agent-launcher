@@ -100,6 +100,13 @@ internal static class FixedCoordinationStore
 
     internal static DirectoryLease OpenVerified() => OpenVerified(ResolvePath());
 
+    // The fixed service's restricted token cannot open the stock ProgramData
+    // ancestors. Verify the same protected store descriptor as that service SID
+    // without retaining parent handles; only the SCM service uses this path.
+    internal static DirectoryLease OpenVerifiedForService() =>
+        DirectoryLease.OpenFixed(ResolvePath(),
+            new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)));
+
     // Only the fixed expected-absent plan may create the machine trust anchor.
     // All original parent handles transfer to the child on successful creation.
     internal static DirectoryLease CreateExpectedAbsent(AuthorityPlan plan, Action verifyWriter)

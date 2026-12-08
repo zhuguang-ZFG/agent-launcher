@@ -29,7 +29,7 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
     private readonly PayloadTrustLease payloadTrust;
     private bool disposed;
 
-    private CoordinatorServiceProcessProof(SafeProcessHandle process, ServiceObservation service,
+    private CoordinatorServiceProcessProof(SafeProcessHandle process, ServiceObservation? service,
         ProcessEvidence evidence, string imagePath, string serviceSid, PayloadTrustLease payloadTrust)
     {
         this.process = process;
@@ -40,7 +40,7 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
         ServiceSid = serviceSid;
     }
 
-    internal ServiceObservation ServiceObservation { get; }
+    internal ServiceObservation? ServiceObservation { get; }
     internal ProcessEvidence ProcessEvidence { get; }
     internal string ImagePath { get; }
     internal string ServiceSid { get; }
@@ -66,52 +66,97 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
     internal static CoordinatorServiceProcessProof Observe()
     {
         if (!OperatingSystem.IsWindows()) throw Unavailable("Windows service process evidence is required.");
-        SafeProcessHandle? retained = null;
-        PayloadTrustLease? payload = null;
         try
         {
             var service = CoordinatorServiceInspection.Observe();
             VerifyService(service);
-            var expectedSid = AuthorityPlanning.ServiceSid(CoordinatorServiceInspection.ServiceName);
-            var imagePath = ExpectedImagePath(service.ImagePath);
             var pid = checked((int)(service.ProcessId ?? 0));
             if (pid <= 0) throw Recovery("SCM did not report a running service process.");
-            payload = PayloadTrustLease.Open(imagePath, expectedSid);
+            return ObserveCore(service, ExpectedImagePath(service.ImagePath), pid, retainProgramDataAnchors: true);
+        }
+        catch (ContractError) { throw; }
+        catch (Exception error) when (ObservedFailure(error))
+        {
+            throw Unavailable("The operating system could not prove the fixed coordinator process identity.");
+        }
+    }
+
+    // An SCM-issued service token with SERVICE_SID_TYPE_RESTRICTED carries only
+    // the service SID, Everyone, its logon SID and WRITE_RESTRICTED in the
+    // restricting list, so it cannot open the SCM object or the stock ProgramData
+    // ancestors. The service proves its own process, token and fixed payload
+    // instead; the elevated host still observes SCM with Observe().
+    internal static CoordinatorServiceProcessProof ObserveServiceSelf()
+    {
+        if (!OperatingSystem.IsWindows()) throw Unavailable("Windows service process evidence is required.");
+        try
+        {
+            var pid = Environment.ProcessId;
+            using var current = OpenProcess(ProcessAccess, false, pid);
+            if (current.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
+            var imagePath = ExpectedImagePath("\"" + ProcessImage(current) + "\" authority serve");
+            return ObserveCore(null, imagePath, pid, retainProgramDataAnchors: false);
+        }
+        catch (ContractError) { throw; }
+        catch (Exception error) when (ObservedFailure(error))
+        {
+            throw Unavailable("The operating system could not prove the fixed coordinator process identity.");
+        }
+    }
+
+    private static CoordinatorServiceProcessProof ObserveCore(ServiceObservation? service, string imagePath,
+        int pid, bool retainProgramDataAnchors)
+    {
+        SafeProcessHandle? retained = null;
+        PayloadTrustLease? payload = null;
+        try
+        {
+            var expectedSid = AuthorityPlanning.ServiceSid(CoordinatorServiceInspection.ServiceName);
+            payload = PayloadTrustLease.Open(imagePath, expectedSid, retainProgramDataAnchors);
             payload.Verify();
             retained = OpenProcess(ProcessAccess, false, pid);
             if (retained.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
 
             var evidence = Inspect(retained, pid, expectedSid, imagePath);
             payload.VerifyExecutableDigest(evidence.Identity.ExecutableDigest);
-            var reopened = CoordinatorServiceInspection.Observe();
-            VerifyService(reopened);
-            if (!SameServiceObservation(reopened, service))
-                throw Recovery("The fixed SCM service changed while its process was inspected.");
+            if (service is not null)
+            {
+                var reopened = CoordinatorServiceInspection.Observe();
+                VerifyService(reopened);
+                if (!SameServiceObservation(reopened, service))
+                    throw Recovery("The fixed SCM service changed while its process was inspected.");
+                service = reopened;
+            }
             VerifyProcess(retained, evidence, imagePath, expectedSid);
 
-            var result = new CoordinatorServiceProcessProof(retained, reopened, evidence, imagePath, expectedSid, payload);
+            var result = new CoordinatorServiceProcessProof(retained, service, evidence, imagePath, expectedSid, payload);
             retained = null;
             payload = null;
             return result;
         }
         catch (ContractError) { throw; }
-        catch (Exception error) when (error is Win32Exception or IOException or UnauthorizedAccessException or
-            ArgumentException or InvalidOperationException or OverflowException or CryptographicException or
-            System.Security.SecurityException or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception error) when (ObservedFailure(error))
         {
             throw Unavailable("The operating system could not prove the fixed coordinator process identity.");
         }
         finally { retained?.Dispose(); payload?.Dispose(); }
     }
 
+    private static bool ObservedFailure(Exception error) => error is Win32Exception or IOException or
+        UnauthorizedAccessException or ArgumentException or InvalidOperationException or OverflowException or
+        CryptographicException or System.Security.SecurityException or DllNotFoundException or EntryPointNotFoundException;
+
     internal void VerifyStillValid()
     {
         if (disposed || process.IsClosed) throw Recovery("The retained coordinator process proof is no longer available.");
         try
         {
-            var current = CoordinatorServiceInspection.Observe();
-            VerifyService(current);
-            if (!SameServiceObservation(current, ServiceObservation)) throw Recovery("The fixed SCM service observation changed.");
+            if (ServiceObservation is { } original)
+            {
+                var current = CoordinatorServiceInspection.Observe();
+                VerifyService(current);
+                if (!SameServiceObservation(current, original)) throw Recovery("The fixed SCM service observation changed.");
+            }
             payloadTrust.Verify();
             payloadTrust.VerifyExecutableDigest(ProcessEvidence.Identity.ExecutableDigest);
             VerifyProcess(process, ProcessEvidence, ImagePath, ServiceSid);
@@ -326,8 +371,11 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
     private static ContractError Unavailable(string message) => new("HostAuthorityUnavailable", message);
     private static ContractError Recovery(string message) => new("OwnerRecoveryRequired", message);
 
-    // Pins the fixed store/bin/digest directory chain plus every payload directory
-    // and file. The same read-only handles remain live through process-proof use.
+    // Pins the fixed store/bin/digest directory chain plus every payload
+    // directory and file. The same read-only handles remain live through
+    // process-proof use. The restricted service token cannot open the stock
+    // ProgramData ancestors, so service-self mode retains the protected store
+    // itself and the payload chain only.
     private sealed class PayloadTrustLease : IDisposable
     {
         private const uint ReadControl = 0x00020000;
@@ -350,7 +398,7 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
             (this.directory, this.digest, this.serviceSid, this.directories, this.files) =
             (directory, digest, serviceSid, directories, files);
 
-        internal static PayloadTrustLease Open(string imagePath, string serviceSid)
+        internal static PayloadTrustLease Open(string imagePath, string serviceSid, bool retainProgramDataAnchors)
         {
             var payload = Path.GetDirectoryName(imagePath) ?? throw Recovery("The payload directory is unavailable.");
             var digest = Path.GetFileName(payload);
@@ -365,13 +413,16 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
             var files = new List<SafeFileHandle>();
             try
             {
-                var programData = Path.GetDirectoryName(store) ?? throw Unavailable("The ProgramData trust anchor is unavailable.");
-                var current = programData[..3];
-                directories.Add(DirectoryLease.OpenForPlan(current, true));
-                foreach (var segment in programData[3..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                if (retainProgramDataAnchors)
                 {
-                    current = Path.Combine(current, segment);
+                    var programData = Path.GetDirectoryName(store) ?? throw Unavailable("The ProgramData trust anchor is unavailable.");
+                    var current = programData[..3];
                     directories.Add(DirectoryLease.OpenForPlan(current, true));
+                    foreach (var segment in programData[3..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        current = Path.Combine(current, segment);
+                        directories.Add(DirectoryLease.OpenForPlan(current, true));
+                    }
                 }
                 directories.Add(DirectoryLease.OpenFixed(store, new SecurityIdentifier(serviceSid), directories.ToArray()));
                 directories.Add(DirectoryLease.OpenForPlan(bin, true));

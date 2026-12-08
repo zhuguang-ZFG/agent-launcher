@@ -1,6 +1,10 @@
+using System.ComponentModel;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentLauncher.Host.Tests;
 
@@ -25,6 +29,9 @@ internal static class CoordinatorServiceProcessProofChecks
             var observe = type.GetMethod("Observe", BindingFlags.Static | BindingFlags.NonPublic);
             Require(observe is not null && observe.GetParameters().Length == 0 && observe.ReturnType == type,
                 "The production proof factory must observe the fixed OS service without caller-supplied evidence.");
+            var self = type.GetMethod("ObserveServiceSelf", BindingFlags.Static | BindingFlags.NonPublic);
+            Require(self is not null && self != observe && self.GetParameters().Length == 0 && self.ReturnType == type,
+                "The restricted service proof factory must prove the current process without caller-supplied evidence.");
             Require(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                     .All(constructor => constructor.IsPrivate),
                 "A caller can construct a process proof from synthetic evidence.");
@@ -32,7 +39,7 @@ internal static class CoordinatorServiceProcessProofChecks
                     .Where(method => method.Name is "Create" or "FromObservation" or "FromProcessEvidence")
                     .All(method => method.GetParameters().Length == 0),
                 "A proof construction seam accepts supplied service or process evidence.");
-            evidence["factory"] = "Observe()";
+            evidence["factory"] = "Observe() / ObserveServiceSelf()";
             evidence["constructorAccess"] = "private";
             evidence["syntheticEvidenceAccepted"] = false;
         });
@@ -98,7 +105,7 @@ internal static class CoordinatorServiceProcessProofChecks
                     using (proof)
                     {
                         var expectedServiceSid = AuthorityPlanning.ServiceSid(CoordinatorServiceInspection.ServiceName);
-                        Require(proof.ServiceObservation.ServiceName == CoordinatorServiceInspection.ServiceName &&
+                        Require(proof.ServiceObservation!.ServiceName == CoordinatorServiceInspection.ServiceName &&
                             proof.ServiceObservation.ProcessId == observation.ProcessId,
                             "Proof was not bound to the actual fixed SCM process.");
                         Require(proof.ServiceSid == expectedServiceSid && proof.ProcessEvidence.UserSid == expectedServiceSid,
@@ -131,6 +138,62 @@ internal static class CoordinatorServiceProcessProofChecks
             evidence["alternateServiceOrPathAccepted"] = false;
             evidence["machineMutationAttempted"] = false;
         });
+
+        // Regression for the F06 activation failure: an SCM-issued restricted
+        // token can open the protected store but not C:\ or C:\ProgramData.
+        // OpenVerified() retains those stock ancestors and must fail here;
+        // OpenVerifiedForService() must open the same store without them.
+        Check("F06 service store proof opens the protected store without stock ancestor access", evidence =>
+        {
+            Require(OperatingSystem.IsWindows(), "The fixed store proof requires Windows.");
+            var storePath = FixedCoordinationStore.ResolvePath();
+            if (!Directory.Exists(storePath))
+            {
+                evidence["result"] = "skipped-absent-fixed-store";
+                evidence["ancestorAccessRefused"] = false;
+                return;
+            }
+            using var processToken = CurrentProcessToken();
+            if (!IsElevated(processToken))
+            {
+                // Store access always pairs the normal SIDs with the restricting
+                // SIDs. Only an elevated process carries the Administrators grant
+                // that stands in for the SCM-created service token here.
+                evidence["result"] = "skipped-standard-user";
+                evidence["reason"] = "the restricting SID list needs a grant-bearing normal token";
+                return;
+            }
+
+            var serviceSid = AuthorityPlanning.ServiceSid(CoordinatorServiceInspection.ServiceName);
+            using var restricted = RestrictedToken(processToken, serviceSid);
+            var ancestorRefusal = default(string);
+            var legacyRefusal = default(string);
+            string? seenPath = null;
+            string? identityKey = null;
+            WindowsIdentity.RunImpersonated(restricted, () =>
+            {
+                try { using var root = DirectoryLease.OpenFixed("C:\\"); }
+                catch (ContractError error) { ancestorRefusal = error.Code; }
+                try { using var ancestors = FixedCoordinationStore.OpenVerified(); }
+                catch (ContractError error) { legacyRefusal = error.Code; }
+                using var store = FixedCoordinationStore.OpenVerifiedForService();
+                store.Verify();
+                seenPath = store.Path;
+                identityKey = store.IdentityKey;
+            });
+            Require(ancestorRefusal is not null,
+                "The restricting SID list unexpectedly retained stock ProgramData ancestor access.");
+            Require(legacyRefusal is not null,
+                "The ancestor-retaining store open unexpectedly succeeded under the restricted SID list.");
+            Require(seenPath is not null && string.Equals(seenPath, storePath, StringComparison.OrdinalIgnoreCase) &&
+                identityKey is not null, "The service-scoped store proof did not retain the fixed store identity.");
+            evidence["result"] = "restricted-token-store-proved";
+            evidence["ancestorRefusalCode"] = ancestorRefusal;
+            evidence["legacyOpenRefusalCode"] = legacyRefusal;
+            evidence["storeIdentity"] = identityKey;
+            evidence["restrictingSids"] = new[] { serviceSid, "S-1-1-0", "S-1-5-33" };
+            evidence["machineMutationAttempted"] = false;
+        });
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
@@ -152,4 +215,81 @@ internal static class CoordinatorServiceProcessProofChecks
         catch (ContractError error) when (error.Code == "OwnerRecoveryRequired") { return; }
         throw new InvalidOperationException("An unbound service executable manifest was accepted.");
     }
+
+    // Mirrors the SCM-created service token's restricting SID list for the
+    // read-only store proof. The token is never assigned to a process and no
+    // machine object or ACL is created or changed.
+    private static SafeAccessTokenHandle RestrictedToken(SafeAccessTokenHandle processToken, string serviceSid)
+    {
+        var sids = new[] { serviceSid, "S-1-1-0", "S-1-5-33" };
+        var entries = new SidAndAttributes[sids.Length];
+        var allocated = new IntPtr[sids.Length];
+        try
+        {
+            for (var index = 0; index < sids.Length; index++)
+            {
+                var sid = new SecurityIdentifier(sids[index]);
+                var bytes = new byte[sid.BinaryLength];
+                sid.GetBinaryForm(bytes, 0);
+                allocated[index] = Marshal.AllocHGlobal(bytes.Length);
+                Marshal.Copy(bytes, 0, allocated[index], bytes.Length);
+                entries[index] = new SidAndAttributes { Sid = allocated[index] };
+            }
+            Check(CreateRestrictedToken(processToken, 0, 0, IntPtr.Zero, 0, IntPtr.Zero,
+                (uint)entries.Length, entries, out var restricted));
+            return restricted;
+        }
+        finally
+        {
+            foreach (var pointer in allocated) if (pointer != IntPtr.Zero) Marshal.FreeHGlobal(pointer);
+        }
+    }
+
+    private static SafeAccessTokenHandle CurrentProcessToken()
+    {
+        Check(OpenProcessToken(GetCurrentProcess(), TokenAssignPrimary | TokenDuplicate | TokenQuery, out var token));
+        return token;
+    }
+
+    private static bool IsElevated(SafeAccessTokenHandle token)
+    {
+        var buffer = Marshal.AllocHGlobal(4);
+        try
+        {
+            Check(GetTokenInformation(token, TokenElevation, buffer, 4, out var returned) && returned >= 4);
+            return Marshal.ReadInt32(buffer) != 0;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void Check(bool success)
+    {
+        if (!success) throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    private const uint TokenAssignPrimary = 0x0001;
+    private const uint TokenDuplicate = 0x0002;
+    private const uint TokenQuery = 0x0008;
+    private const int TokenElevation = 20;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SidAndAttributes
+    {
+        public IntPtr Sid;
+        public uint Attributes;
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true)] private static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out SafeAccessTokenHandle token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateRestrictedToken(SafeAccessTokenHandle existingToken, uint flags, uint disableCount,
+        IntPtr disabledSids, uint deleteCount, IntPtr deletedPrivileges, uint restrictCount,
+        [In] SidAndAttributes[] restrictSids, out SafeAccessTokenHandle newToken);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass,
+        IntPtr information, int length, out int returned);
 }

@@ -51,7 +51,7 @@ internal static class AuthorityStatus
             using var proof = CoordinatorServiceProcessProof.Observe();
             proof.VerifyStillValid();
             if (proof.ProcessEvidence != receipt.ServiceProcess ||
-                proof.ServiceObservation.ImagePath != original.FrozenPlan.Policy.ImagePath ||
+                proof.ServiceObservation?.ImagePath != original.FrozenPlan.Policy.ImagePath ||
                 Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest)
                 throw HostAuthority.Recovery();
             MachineProvisioningIntent again;
