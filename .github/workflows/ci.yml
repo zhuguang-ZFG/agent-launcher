@@ -150,6 +150,13 @@ jobs:
       - name: Pi runtime session, tool, prompt and mode suites
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite runtime --scope development --artifacts artifacts/runtime-gate
+      - name: Preserve runtime gate diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-gate-diagnostics
+          path: artifacts/runtime-gate/
+          if-no-files-found: ignore
 
   host-foundation:
     runs-on: windows-latest
