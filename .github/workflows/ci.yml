@@ -123,6 +123,20 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite sessions --scope development --artifacts artifacts/sessions-gate
 
+  # Sealed context, egress dispatch and the shared budget ledger are pure byte/ledger probes on the
+  # pinned platform Node so a context leak or double charge cannot merge while the WPF gate is green.
+  context-egress:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Sealed context, egress dispatch and budget ledger suites
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite context-egress --scope development --artifacts artifacts/context-egress-gate
+
   host-foundation:
     runs-on: windows-latest
     timeout-minutes: 20

@@ -55,6 +55,11 @@ const suites = new Map([
         'tests/platform/terminals/service.test.ts',
         'tests/platform/terminals/input.test.ts',
     ]],
+    ['context-egress', [
+        'tests/platform/runtime/context.test.ts',
+        'tests/platform/egress/dispatch.test.ts',
+        'tests/platform/budgets/reservation.test.ts',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
@@ -298,6 +303,22 @@ try {
         }
         report.sessions = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'sessions');
+    }
+    if (values.suite === 'context-egress' || values.suite === 'all') {
+        for (const file of suites.get('context-egress')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required context-egress test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/runtime/context.test.ts', 'context-egress-runtime-context.tap'],
+            ['tests/platform/egress/dispatch.test.ts', 'context-egress-egress-dispatch.tap'],
+            ['tests/platform/budgets/reservation.test.ts', 'context-egress-budgets-reservation.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Sealed context, egress dispatch and budget ledger probes', timeout: 120_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.contextEgress = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'context-egress');
     }
     report.state = 'passed';
     report.exitCode = 0;
