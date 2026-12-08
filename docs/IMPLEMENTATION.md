@@ -3162,3 +3162,11 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 5. 终端输出回放（`packages/workspace-service/src/terminals/output.ts`）：字节位移游标 `{streamId, streamEpoch, sequence}`，滚动缓冲有界（默认 256 KiB）；只返回与游标连续的字节，缺口返回 `truncated` 要求调用方重取屏幕，跨流/跨代抛 StreamReset（AP02.06）。
 
 验证：sessions 13/13（input-admission 5、reconnect 4、recovery 4）、terminals/reconnect 4/4；全量开发门禁 plan-full17c（artifacts/plan-full17c-20261208，树 cc1ca9d）GATE_EXIT=0、state=passed（含 tsc base 与既有各套件）。限制：`sessions` 套件尚未注册进平台门禁——终端 input/shutdown 服务与 SessionIndex 8e/8f 未交付，不用部分覆盖冒充门禁通过；终端目前只交付屏/回放与 F06 绑定输入路径，服务级输入与真实命名管道夹具待下一批；未做 ConPTY 实包宿主验证；F07 dependsOn F06（host 套件仍 pending）；不关闭 F07 或任何 AP。
+
+
+## 2026-12-08：F07 终端服务水位与真实命名管道输入交换
+
+1. `packages/workspace-service/src/terminals/service.ts`：终端屏幕/输出唯一归并者。attach 建立 running 快照并启动输出泵；快照的 `outputCursor` 与 `screenStateRef` 在同一同步块推进（半包 UTF-8 跨分块时两水位仍一致）；`output()` 从快照水位连续回放；`transfer()` 只推进 writer lease epoch，inputFrozen、lastInputSequence、resizeRevision 与游标保持不变；断管 `detach()` 不结束终端；`markExited` 后停止消费且不再接受移交；`markRecoveryRequired` 冻结输入；重复 attach → OperationConflict，未知 target → TerminalTargetStale。
+2. 真实命名管道输入交换（`tests/platform/terminals/input.test.ts` + 受控子进程 `pipe-host-fixture.ts`）：夹具在 `\\.\pipe\<endpoint>` 上按 AuthorityTerminalPipe 协议完成 HMAC 挑战、单次请求与严格五键回执，并把每次交换记入日志。验证：一次提交只过管道一次、同 OperationId 重放直接返回原回执而零重发；旧 lease/跳号在准入层拒绝且零管道交换；partial 回执结算为 failed 并冻结后续序号（重放同一失败）；管道在响应前断开留下 interrupted/unknown，`terminal.reconcileWrite` 仅查询原 reservation（不重发输入）并恢复后续写入。输入准入与冻结判定来自 F05 journal 派生，未在服务层复制第二份状态。
+
+验证：terminals service 3/3、input 4/4（固定 Node 24.14.0 本地直跑）；全量开发门禁 plan-full18（artifacts/plan-full18-20261208，树 903ce0e）GATE_EXIT=0、45 项检查全过（typescript-compile 覆盖本批新增文件）。限制：`sessions` 套件仍未注册——`lifecycle/shutdown.ts`（依赖 F06 root 准入屏障，host 套件 pending）、SessionIndex 8e/8f 与 agent-runtime 事件映射未交付；未做 ConPTY 实包宿主验证；不关闭 F07 或任何 AP。
