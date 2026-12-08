@@ -9,5 +9,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["tests/platform/**/*.ts", "packages/contracts/src/**/*.ts", "packages/workspace-service/src/**/*.ts"]
+  "include": ["tests/platform/**/*.ts", "packages/contracts/src/**/*.ts", "packages/workspace-service/src/**/*.ts", "packages/agent-runtime/src/**/*.ts"]
 }

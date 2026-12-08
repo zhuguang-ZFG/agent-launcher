@@ -469,6 +469,280 @@ internal static class RootDrainControlChecks
             evidence["recordBytesPreserved"] = bytes.Length;
         });
 
+        Check("F07 writer stop refuses until a complete child receipt is persisted", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-refuse");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), rootPath, [], nodeDigest);
+            workspace.AttachRootControlAsync(authority).GetAwaiter().GetResult();
+            var operationId = Id();
+            Control(workspace, "root.beginDrain", operationId);
+            var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => Control(workspace, "root.stopWriter", operationId), "OperationConflict");
+            Expect(() => Control(workspace, "root.queryWriter", operationId), "OperationConflict");
+            Expect(() => authority.StopRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
+            Expect(() => authority.QueryRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
+            Require(before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) && !writerProcess.HasExited &&
+                File.Exists(Path.Combine(rootPath, "workspace.sqlite")),
+                "A missing child receipt stopped the writer, removed its workspace file or changed bytes.");
+            // An unresolved child receipt keeps the writer out of reach as well.
+            authority.ForgetLiveProcessForTest(child.ClaimId);
+            var unresolved = AuthorityJson.Read<RootChildStop>(Control(workspace, "root.stopChildren", operationId));
+            Require(unresolved.State == "children-unresolved" && unresolved.ProcessRecordError is null,
+                "The fixture did not produce an unresolved child receipt.");
+            var afterChild = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.StopRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
+            Expect(() => authority.QueryRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
+            Require(afterChild.SequenceEqual(File.ReadAllBytes(Record(coordinator))) && !writerProcess.HasExited &&
+                File.Exists(Path.Combine(rootPath, "workspace.sqlite")), "An unresolved child receipt allowed a writer stop.");
+            evidence["refusedWithoutChildReceipt"] = true;
+            evidence["refusedWithUnresolvedChildReceipt"] = true;
+            evidence["writerAlive"] = true;
+        });
+
+        Check("F07 writer stop records exit evidence and replays one authoritative receipt", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-stop");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            var writerOperation = Id();
+            var slot = authority.HoldResources(owner, writerOperation, true, null).Single();
+            var writer = authority.PrepareRootProcess(owner, writerOperation, Idle(), rootPath, [], nodeDigest,
+                executionResourceClaimIds: [slot.ClaimId], workspaceWriter: true);
+            using var writerProcess = Process.GetProcessById(writer.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), rootPath, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var operationId = Id();
+            authority.BeginRootDrainOperation(writer, operationId);
+            var childReceipt = authority.StopRootDrainChildren(writer, operationId);
+            Require(childReceipt.State == "children-stopped" && childProcess.WaitForExit(5000),
+                "The complete child receipt fixture did not stop its child.");
+            Expect(() => authority.QueryRootDrainWriter(writer, operationId), "OperationConflict");
+            var receipt = authority.StopRootDrainWriter(writer, operationId);
+            Require(receipt.SchemaVersion == 1 && receipt.State == "writer-stopped" && receipt.WriterClaimId == writer.ClaimId &&
+                receipt.ParentExited && receipt.ExitCode is not null && receipt.JobEmpty &&
+                receipt.FenceError is null && receipt.ProcessRecordError is null,
+                "The writer stop receipt did not carry the observed exit evidence.");
+            Require(writerProcess.WaitForExit(5000), "One writer stop did not close the writer's Job.");
+            using (var storedRecord = JsonDocument.Parse(File.ReadAllBytes(Record(coordinator))))
+            {
+                var stored = AuthorityJson.Read<RootWriterStop>(storedRecord.RootElement.GetProperty("rootDrainIntents")[0].GetProperty("writerStop"));
+                Require(AuthorityJson.Bytes(stored).SequenceEqual(AuthorityJson.Bytes(receipt)), "The authority record lost the writer stop receipt.");
+                var states = storedRecord.RootElement.GetProperty("processClaims").EnumerateArray()
+                    .ToDictionary(claim => claim.GetProperty("claimId").GetString()!, claim => claim.GetProperty("state").GetString()!);
+                Require(states[writer.ClaimId] == "stopped" && states[child.ClaimId] == "stopped",
+                    "The writer claim was not persisted stopped with the receipt.");
+                var released = storedRecord.RootElement.GetProperty("resourceClaims").EnumerateArray()
+                    .Single(claim => claim.GetProperty("claimId").GetString() == slot.ClaimId).GetProperty("state").GetString();
+                Require(released == "released", "The stopped writer's execution resource was not released in the same record.");
+            }
+            Require(AuthorityJson.Bytes(authority.StopRootDrainWriter(writer, operationId)).SequenceEqual(AuthorityJson.Bytes(receipt)) &&
+                AuthorityJson.Bytes(authority.QueryRootDrainWriter(writer, operationId)).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The stopped writer did not replay one authoritative receipt.");
+            var inspected = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, operationId);
+            Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)), "Recovery inspection changed the writer receipt.");
+            Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, Id()),
+                "OperationConflict");
+            var secondPath = NewDirectory(scope, "other");
+            var second = authority.ClaimRoot(secondPath).Binding;
+            var other = authority.PrepareRootProcess(second, Id(), Idle(), secondPath, [], nodeDigest);
+            var drained = authority.DrainRoot(second);
+            Require(drained.FenceError is null && drained.ProcessRecordError is null && drained.StoppedProcesses.Contains(other.ClaimId),
+                "Another root no longer admits or drains normally.");
+            evidence["receipt"] = receipt;
+            evidence["releasedResource"] = slot.ClaimId;
+            evidence["otherRootClaim"] = other.ClaimId;
+        });
+
+        Check("F07 writer stop publication failure preserves the original record and fails closed", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-failure");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var writerOperation = Id();
+            var slot = authority.HoldResources(owner, writerOperation, true, null).Single();
+            var writer = authority.PrepareRootProcess(owner, writerOperation, Idle(), path, [], nodeDigest,
+                executionResourceClaimIds: [slot.ClaimId], workspaceWriter: true);
+            using var writerProcess = Process.GetProcessById(writer.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var operation = Id();
+            authority.BeginRootDrainOperation(writer, operation);
+            Require(authority.StopRootDrainChildren(writer, operation).State == "children-stopped" &&
+                childProcess.WaitForExit(5000), "The child receipt fixture did not complete.");
+            var before = File.ReadAllBytes(Record(coordinator));
+            using (File.Open(Record(coordinator), FileMode.Open, FileAccess.Read, FileShare.Read))
+                Expect(() => authority.StopRootDrainWriter(writer, operation), "OwnerRecoveryRequired");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(before) && writerProcess.WaitForExit(5000),
+                "Failed writer publication changed the record or left the stopped writer running.");
+            using (var storedRecord = JsonDocument.Parse(File.ReadAllBytes(Record(coordinator))))
+            {
+                var state = storedRecord.RootElement.GetProperty("processClaims").EnumerateArray()
+                    .Single(claim => claim.GetProperty("claimId").GetString() == writer.ClaimId).GetProperty("state").GetString();
+                Require(state == "registered" && !storedRecord.RootElement.GetProperty("rootDrainIntents")[0].TryGetProperty("writerStop", out _),
+                    "Failed publication did not preserve the registered claim and the original receipt-free record.");
+            }
+            Expect(() => authority.StopRootDrainWriter(writer, operation), "OwnerRecoveryRequired");
+            Expect(() => authority.QueryRootDrainWriter(writer, operation), "OwnerRecoveryRequired");
+            Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, operation),
+                "OperationConflict");
+            evidence["originalBytes"] = before.Length;
+            evidence["failClosed"] = new[] { "restop", "query-writer", "inspect" };
+        });
+
+        Check("F07 writer stop refuses foreign tuples without mutation", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-tuples");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(path).Binding;
+            var secondPath = NewDirectory(scope, "other");
+            var second = authority.ClaimRoot(secondPath).Binding;
+            var writerOperation = Id();
+            var slot = authority.HoldResources(owner, writerOperation, true, null).Single();
+            var claim = authority.PrepareRootProcess(owner, writerOperation, Idle(), path, [], nodeDigest,
+                executionResourceClaimIds: [slot.ClaimId], workspaceWriter: true);
+            using var claimProcess = Process.GetProcessById(claim.Process.Identity.Pid);
+            _ = claimProcess.Handle;
+            var child = authority.PrepareRootProcess(owner, Id(), Idle(), path, [], nodeDigest);
+            using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            var other = authority.PrepareRootProcess(second, Id(), Idle(), secondPath, [], nodeDigest, workspaceWriter: true);
+            using var otherProcess = Process.GetProcessById(other.Process.Identity.Pid);
+            var operation = Id();
+            authority.BeginRootDrainOperation(claim, operation);
+            Require(authority.StopRootDrainChildren(claim, operation).State == "children-stopped" &&
+                childProcess.WaitForExit(5000), "The child receipt fixture did not complete.");
+            var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => authority.StopRootDrainWriter(claim with { ClaimId = Id() }, operation), "OperationConflict");
+            Expect(() => authority.StopRootDrainWriter(claim with { Owner = second }, operation), "OperationConflict");
+            Expect(() => authority.StopRootDrainWriter(claim, Id()), "OperationConflict");
+            Expect(() => authority.QueryRootDrainWriter(claim, Id()), "OperationConflict");
+            Expect(() => authority.StopRootDrainWriter(child, operation), "OperationConflict");
+            Expect(() => authority.StopRootDrainWriter(other, operation), "OperationConflict");
+            Require(File.ReadAllBytes(Record(coordinator)).SequenceEqual(before) && !claimProcess.HasExited && !otherProcess.HasExited,
+                "Refused writer stop mutated authority bytes or stopped a foreign process.");
+            var receipt = authority.StopRootDrainWriter(claim, operation);
+            Require(receipt.State == "writer-stopped" && claimProcess.WaitForExit(5000),
+                "The original tuple did not stop the writer after foreign refusals.");
+            evidence["refusedTuples"] = new[] { "wrong-claim", "wrong-owner", "wrong-operation", "non-writer", "other-root", "query" };
+            evidence["receipt"] = receipt;
+        });
+
+        Check("F07 writer stop recovery refuses an invalid persisted writer stop unchanged", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-recovery");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            var writerOperation = Id();
+            var slot = authority.HoldResources(owner, writerOperation, true, null).Single();
+            var writer = authority.PrepareRootProcess(owner, writerOperation, Idle(), rootPath, [], nodeDigest,
+                executionResourceClaimIds: [slot.ClaimId], workspaceWriter: true);
+            using var writerProcess = Process.GetProcessById(writer.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var operation = Id();
+            authority.BeginRootDrainOperation(writer, operation);
+            Require(authority.StopRootDrainChildren(writer, operation).State == "children-stopped",
+                "The child receipt fixture did not complete.");
+            var receipt = authority.StopRootDrainWriter(writer, operation);
+            Require(receipt.State == "writer-stopped" && writerProcess.WaitForExit(5000),
+                "The valid writer stop fixture did not complete.");
+            var recordPath = Record(coordinator);
+            var valid = File.ReadAllBytes(recordPath);
+            void Tamper(Action<JsonNode> mutate, string label)
+            {
+                var tampered = JsonNode.Parse(valid)!;
+                mutate(tampered["rootDrainIntents"]![0]!["writerStop"]!);
+                File.WriteAllText(recordPath, tampered.ToJsonString());
+                var bytes = File.ReadAllBytes(recordPath);
+                Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner,
+                    writer.ClaimId, operation), "OwnerRecoveryRequired");
+                Require(bytes.SequenceEqual(File.ReadAllBytes(recordPath)), "Recovery inspection rewrote the " + label + " tamper.");
+            }
+            Tamper(stop => stop["state"] = "writer-unresolved", "state");
+            Tamper(stop => stop["exitCode"] = null, "exit-evidence");
+            Tamper(stop => stop["writerClaimId"] = Id(), "writer-claim");
+            Tamper(stop => stop["processRecordError"] = "unregistered-error-code", "error-code");
+            Tamper(stop => stop["fenceError"] = "ResourceBusy", "fence-error");
+            File.WriteAllBytes(recordPath, valid);
+            Require(HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, operation)
+                is { State: "writer-stopped" }, "The restored original writer receipt was not readable.");
+            evidence["refusedTampers"] = new[] { "state", "exit-evidence", "writer-claim", "error-code", "fence-error" };
+            evidence["recordBytesPreserved"] = valid.Length;
+        });
+
+        Check("F07 writer stop authenticated transport rejects altered tuples without mutation", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-transport");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var path = NewDirectory(scope, "root");
+            var root = authority.ClaimRoot(path);
+            var script = Path.Combine(scope, "writer-transport-fixture.cjs");
+            File.WriteAllText(script, WriterTransportFixture);
+            using var channel = new WorkspaceBootstrapChannel();
+            var claim = authority.PrepareRootProcess(root.Binding, Id(), new CommandSpec(node, [script], "exe"), path, [],
+                nodeDigest, channel.ChildHandles, workspaceWriter: true);
+            channel.ReleaseChildHandles();
+            authority.ResumeRootProcess(root.Binding, claim.ClaimId);
+            using var writerProcess = Process.GetProcessById(claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var operation = Id();
+            authority.BeginRootDrainOperation(claim, operation);
+            Require(authority.StopRootDrainChildren(claim, operation).State == "children-stopped",
+                "The transport fixture could not complete the child receipt.");
+            var key = RandomNumberGenerator.GetBytes(32);
+            using var server = new AuthorityPipeServer(authority, [claim.Process], root: new(claim, key));
+            var before = File.ReadAllBytes(Record(coordinator));
+            foreach (var mode in new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" })
+            {
+                var response = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode });
+                Require(response.GetProperty("accepted").GetBoolean() == false && before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) &&
+                    !writerProcess.HasExited, "Altered writer transport request mutated authority: " + mode);
+            }
+            try
+            {
+                // The writer is the authenticated pipe peer; its reply may be lost after the stop.
+                _ = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
+            }
+            catch (Exception error) when (error is IOException or OperationCanceledException)
+            {
+            }
+            Require(writerProcess.WaitForExit(5000), "The authenticated original writer stop did not close the writer.");
+            var receipt = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", root.Binding, claim.ClaimId, operation);
+            Require(receipt.State == "writer-stopped" && receipt.WriterClaimId == claim.ClaimId,
+                "The authenticated stop persisted no authoritative receipt.");
+            CryptographicOperations.ZeroMemory(key);
+            evidence["rejectedModes"] = new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" };
+            evidence["receipt"] = receipt;
+
+            JsonElement ExchangeFixture<T>(T request)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                AuthorityPipeFrame.WriteAsync(channel.ToChild, AuthorityJson.Bytes(request), deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult();
+                return WireJson.Parse(AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult());
+            }
+        });
+
         return checks;
 
         CommandSpec Idle() => new(node, ["-e", "setInterval(()=>{},1000)"], "exe");
@@ -534,6 +808,37 @@ internal static class RootDrainControlChecks
             const expected=crypto.createHmac('sha256',Buffer.from(c.key,'hex')).update(challenge).digest();
             if(proof.length!==32||!crypto.timingSafeEqual(proof,expected))throw Error('proof');
             const request={protocolVersion:1,name:c.mode==='query'?'root.queryDrain':'root.beginDrain',nonce:challenge.toString('hex'),authorityId:c.authorityId,authorityEpoch:c.authorityEpoch,owner:c.owner,workspaceClaimId:c.workspaceClaimId,operationId:c.operationId};
+            if(c.mode==='owner')request.owner={...request.owner,rootId:crypto.randomUUID()};
+            if(c.mode==='claim')request.workspaceClaimId=crypto.randomUUID();
+            if(c.mode==='epoch')request.authorityEpoch=crypto.randomUUID();
+            if(c.mode==='nonce')request.nonce=crypto.randomBytes(32).toString('hex');
+            if(c.mode==='extra')request.extra=true;
+            if(c.mode==='oversize')request.extra='x'.repeat(65536);
+            await send(s,Buffer.from(JSON.stringify(request)));const reply=JSON.parse((await frame()).toString());
+            return {accepted:reply.result!==null&&reply.error===null};
+          } catch { return {accepted:false}; } finally {clearTimeout(timer);s.destroy();}
+        }
+        (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}write(Buffer.from(JSON.stringify(await exchange(c))));}})().catch(()=>process.exitCode=4);
+        """;
+
+    private const string WriterTransportFixture = """
+        const fs = require('node:fs');
+        const net = require('node:net');
+        const crypto = require('node:crypto');
+        function exact(n) { const b=Buffer.alloc(n); for(let p=0;p<n;){const c=fs.readSync(0,b,p,n-p,null);if(!c)throw Error('eof');p+=c;}return b; }
+        function write(b) { const h=Buffer.alloc(4);h.writeUInt32LE(b.length);for(const part of [h,b])for(let p=0;p<part.length;)p+=fs.writeSync(1,part,p,part.length-p); }
+        function send(s,b) { const h=Buffer.alloc(4);h.writeUInt32LE(b.length);return new Promise((resolve,reject)=>s.write(Buffer.concat([h,b]),e=>e?reject(e):resolve())); }
+        async function exchange(c) {
+          const s=net.connect('\\\\.\\pipe\\'+c.endpoint);const timer=setTimeout(()=>s.destroy(Error('timeout')),2000);
+          try {
+            await new Promise((resolve,reject)=>{s.once('connect',resolve);s.once('error',reject);});
+            const iterator=s[Symbol.asyncIterator]();let b=Buffer.alloc(0);
+            async function read(n){while(b.length<n){const v=await iterator.next();if(v.done)throw Error('eof');b=Buffer.concat([b,v.value]);}const out=b.subarray(0,n);b=b.subarray(n);return out;}
+            async function frame(){const n=(await read(4)).readUInt32LE();if(!n||n>1048576)throw Error('size');return read(n);}
+            const challenge=crypto.randomBytes(32);await send(s,challenge);const proof=await frame();
+            const expected=crypto.createHmac('sha256',Buffer.from(c.key,'hex')).update(challenge).digest();
+            if(proof.length!==32||!crypto.timingSafeEqual(proof,expected))throw Error('proof');
+            const request={protocolVersion:1,name:c.mode==='query'?'root.queryWriter':'root.stopWriter',nonce:challenge.toString('hex'),authorityId:c.authorityId,authorityEpoch:c.authorityEpoch,owner:c.owner,workspaceClaimId:c.workspaceClaimId,operationId:c.operationId};
             if(c.mode==='owner')request.owner={...request.owner,rootId:crypto.randomUUID()};
             if(c.mode==='claim')request.workspaceClaimId=crypto.randomUUID();
             if(c.mode==='epoch')request.authorityEpoch=crypto.randomUUID();

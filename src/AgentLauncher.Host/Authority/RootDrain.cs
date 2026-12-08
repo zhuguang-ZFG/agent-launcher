@@ -12,10 +12,15 @@ internal sealed record RootChildStop(int SchemaVersion, string State, string[] S
     string[] UnresolvedProcessClaimIds, TerminalTarget[] StoppedTerminalTargets, TerminalTarget[] UnresolvedTerminalTargets,
     string? ProcessRecordError);
 
+// A persisted receipt for the writer stop substage; writer-stopped is a Host-scope fact, never proof of stopRootAndExit.
+internal sealed record RootWriterStop(int SchemaVersion, string State, string WriterClaimId, bool ParentExited, int? ExitCode,
+    bool JobEmpty, string? FenceError, string? ProcessRecordError);
+
 // An admission barrier and frozen ownership set, never a claim that execution or output has finished.
 internal sealed record RootDrainIntent(int SchemaVersion, RootOwnerBinding Owner, string OperationId, string WorkspaceClaimId,
     string State, string[] ProcessClaimIds, TerminalTarget[] TerminalTargets, string[] ResourceClaimIds,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootChildStop? ChildStop = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootChildStop? ChildStop = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootWriterStop? WriterStop = null);
 
 internal sealed partial class HostAuthority
 {
@@ -258,6 +263,150 @@ internal sealed partial class HostAuthority
         return CopyChildStop(receipt);
     }
 
+    internal RootWriterStop StopRootDrainWriter(RootProcessClaim workspace, string operationId)
+    {
+        RootProcess writer;
+        string? fenceError = null;
+        lock (sync)
+        {
+            // The original tuple addresses exactly one frozen operation; a persisted receipt replays
+            // byte-identically even though the stopped writer's live handle is already gone.
+            if (workspace is null) throw new ContractError("OperationConflict");
+            _ = RequireBoundOwner(workspace.Owner);
+            AuthorityJson.Validate(registry, "Uuid", operationId);
+            var existing = rootDrainIntents.SingleOrDefault(intent => intent.Owner == workspace.Owner) ??
+                throw new ContractError("OperationConflict");
+            RequireOriginalDrain(existing, workspace, operationId);
+            if (existing.WriterStop is not null) return CopyWriterStop(existing.WriterStop);
+            // The exact registered live writer claim is the only stop target.
+            RequireRootControlWorkspace(workspace);
+            RequireCompleteChildStop(existing);
+            writer = liveProcesses[workspace.ClaimId];
+            // The admission fence is re-affirmed exactly as DrainRoot does; a refusal is captured and never releases it.
+            try { BeginRootDrain(workspace.Owner); }
+            catch (ContractError error) { fenceError = error.Code; }
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        (bool ParentExited, int? ExitCode, bool JobEmpty) observed = (false, null, false);
+        try
+        {
+            writer.Stop(started, TimeSpan.FromSeconds(2));
+            observed = writer.Observe();
+        }
+        catch (Exception error) when (error is ContractError or IOException or System.ComponentModel.Win32Exception or ObjectDisposedException)
+        {
+            // Not confirmed stopped; the receipt keeps the writer unresolved and settlement is never claimed.
+        }
+
+        RootWriterStop outcome;
+        lock (sync)
+        {
+            var binding = workspace.Owner;
+            if (disposed || !owners.Values.Any(owner => owner.Binding == binding)) throw new ContractError("OwnerEpochStale");
+            var current = rootDrainIntents.SingleOrDefault(intent => intent.Owner == binding) ??
+                throw new ContractError("OperationConflict");
+            RequireOriginalDrain(current, workspace, operationId);
+            if (current.WriterStop is not null) return CopyWriterStop(current.WriterStop);
+            // Re-resolve the exact registered entry without an alive check: the leaf was just stopped and a
+            // concurrent replacement must never be mistaken for it.
+            if (workspace.State != "registered" || !processClaims.Contains(workspace) ||
+                !liveProcesses.TryGetValue(workspace.ClaimId, out var live) || !ReferenceEquals(live, writer))
+                throw new ContractError("OperationConflict");
+            var receipt = new RootWriterStop(1,
+                observed.ParentExited && observed.JobEmpty && observed.ExitCode is not null && fenceError is null
+                    ? "writer-stopped" : "writer-unresolved",
+                workspace.ClaimId, observed.ParentExited, observed.ExitCode, observed.JobEmpty, fenceError, null);
+            // Preflight the complete wire response before the record publication.
+            _ = RootWriterResponseBytes(new(1, new string('0', 64), operationId, receipt, null));
+            try
+            {
+                RootDrainIntent[] nextDrains;
+                if (observed.ParentExited && observed.JobEmpty && observed.ExitCode is not null)
+                {
+                    // A root-local metadata fault cannot invalidate proof that its exact owned leaf is empty.
+                    RequireBoundOwner(binding, verifyRoot: false);
+                    var ids = new HashSet<string>(StringComparer.Ordinal) { workspace.ClaimId };
+                    var released = workspace.ExecutionResourceClaimIds.ToHashSet(StringComparer.Ordinal);
+                    var nextResources = released.Count == 0 ? resourceClaims : resourceClaims.Select(claim => released.Contains(claim.ClaimId)
+                        ? claim with { State = "released" } : claim).ToArray();
+                    var nextAttempts = legacyAttempts.Select(attempt => attempt.ProcessClaimId == workspace.ClaimId
+                        ? attempt with { Phase = "stopped", ExitCode = observed.ExitCode }
+                        : attempt).ToArray();
+                    nextResources = ReleaseStoppedLegacyProjects(nextResources, nextAttempts);
+                    var nextProcesses = processClaims.Select(claim => claim.Owner == binding && ids.Contains(claim.ClaimId)
+                        ? claim with { State = "stopped" } : claim).ToArray();
+                    nextDrains = rootDrainIntents.Select(intent => ReferenceEquals(intent, current)
+                        ? intent with { WriterStop = receipt } : intent).ToArray();
+                    PublishProcessClaims(nextProcesses, nextResources, nextAttempts, nextDrains);
+                    if (liveProcesses.Remove(workspace.ClaimId, out var stopped)) stopped.Dispose();
+                }
+                else
+                {
+                    // An unconfirmed writer keeps its registered claim; only the receipt is persisted.
+                    nextDrains = rootDrainIntents.Select(intent => ReferenceEquals(intent, current)
+                        ? intent with { WriterStop = receipt } : intent).ToArray();
+                    PublishProcessClaims(processClaims, resourceClaims, legacyAttempts, nextDrains);
+                }
+                outcome = receipt;
+            }
+            catch (ContractError error)
+            {
+                // A publication failure has already faulted this authority; it is never replayed or reported durable.
+                if (faulted) throw;
+                // Otherwise the stopped writer is known, but the record cannot carry the settlement yet.
+                var errored = receipt with { State = "writer-unresolved", ProcessRecordError = error.Code };
+                var nextDrains = rootDrainIntents.Select(intent => ReferenceEquals(intent, current)
+                    ? intent with { WriterStop = errored } : intent).ToArray();
+                PublishProcessClaims(processClaims, resourceClaims, legacyAttempts, nextDrains);
+                outcome = errored;
+            }
+        }
+        return CopyWriterStop(outcome);
+    }
+
+    internal RootWriterStop QueryRootDrainWriter(RootProcessClaim workspace, string operationId)
+    {
+        lock (sync)
+        {
+            // Read-only: returns the persisted receipt byte-for-byte or refuses; it never stops or records.
+            if (workspace is null) throw new ContractError("OperationConflict");
+            _ = RequireBoundOwner(workspace.Owner);
+            AuthorityJson.Validate(registry, "Uuid", operationId);
+            var intent = rootDrainIntents.SingleOrDefault(value => value.Owner == workspace.Owner) ??
+                throw new ContractError("OperationConflict");
+            RequireOriginalDrain(intent, workspace, operationId);
+            return CopyWriterStop(intent.WriterStop ?? throw new ContractError("OperationConflict"));
+        }
+    }
+
+    // Read-only recovery inspection of the writer-stop receipt; it neither stops nor records anything.
+    internal static RootWriterStop InspectRootDrainWriter(string coordinationDirectory, ContractRegistry registry, string productVersion,
+        RootOwnerBinding owner, string workspaceClaimId, string operationId)
+    {
+        AuthorityJson.Validate(registry, "RootOwnerBinding", owner);
+        AuthorityJson.Validate(registry, "Uuid", workspaceClaimId);
+        AuthorityJson.Validate(registry, "Uuid", operationId);
+        using var directory = DirectoryLease.Open(coordinationDirectory);
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        if (NativeIdentity.Current().UserSid != owner.UserSid || record.Process.UserSid != owner.UserSid)
+            throw new ContractError("OwnerIdentityMismatch");
+        var intent = record.RootDrainIntents.SingleOrDefault(value => value.Owner == owner && value.OperationId == operationId &&
+            value.WorkspaceClaimId == workspaceClaimId) ?? throw new ContractError("OperationConflict");
+        var receipt = intent.WriterStop ?? throw new ContractError("OperationConflict");
+        var again = directory.Read(RecordFile);
+        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
+        return CopyWriterStop(receipt);
+    }
+
+    private static void RequireCompleteChildStop(RootDrainIntent intent)
+    {
+        if (intent.ChildStop is not { State: "children-stopped" } child ||
+            child.UnresolvedProcessClaimIds.Length != 0 || child.ProcessRecordError is not null)
+            throw new ContractError("OperationConflict");
+    }
+
     private RootOwner RequireRootControlWorkspace(RootProcessClaim workspace)
     {
         if (workspace is null) throw new ContractError("OperationConflict");
@@ -288,7 +437,8 @@ internal sealed partial class HostAuthority
     private static RootDrainIntent CopyDrain(RootDrainIntent intent) => intent with
     {
         ProcessClaimIds = [.. intent.ProcessClaimIds], TerminalTargets = [.. intent.TerminalTargets],
-        ResourceClaimIds = [.. intent.ResourceClaimIds], ChildStop = intent.ChildStop is null ? null : CopyChildStop(intent.ChildStop)
+        ResourceClaimIds = [.. intent.ResourceClaimIds], ChildStop = intent.ChildStop is null ? null : CopyChildStop(intent.ChildStop),
+        WriterStop = intent.WriterStop is null ? null : CopyWriterStop(intent.WriterStop)
     };
 
     private static RootChildStop CopyChildStop(RootChildStop child) => child with
@@ -296,6 +446,8 @@ internal sealed partial class HostAuthority
         StoppedProcessClaimIds = [.. child.StoppedProcessClaimIds], UnresolvedProcessClaimIds = [.. child.UnresolvedProcessClaimIds],
         StoppedTerminalTargets = [.. child.StoppedTerminalTargets], UnresolvedTerminalTargets = [.. child.UnresolvedTerminalTargets]
     };
+
+    private static RootWriterStop CopyWriterStop(RootWriterStop writer) => writer with { };
 
     private static string[] FrozenNonWriterClaims(RootDrainIntent intent) =>
         intent.ProcessClaimIds.Where(id => id != intent.WorkspaceClaimId).ToArray();
@@ -311,6 +463,13 @@ internal sealed partial class HostAuthority
     }
 
     internal static byte[] RootChildResponseBytes(RootChildPipeResponse response)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(response, AuthorityJson.Options);
+        if (bytes.Length > WireJson.MaxFrameBytes) throw new ContractError("FrameTooLarge");
+        return bytes;
+    }
+
+    internal static byte[] RootWriterResponseBytes(RootWriterPipeResponse response)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(response, AuthorityJson.Options);
         if (bytes.Length > WireJson.MaxFrameBytes) throw new ContractError("FrameTooLarge");
@@ -376,6 +535,29 @@ internal sealed partial class HostAuthority
                 if ((child.State == "children-stopped") != complete) throw Recovery();
                 if (child.ProcessRecordError is null && child.StoppedProcessClaimIds.Any(id => processes[id].State != "stopped"))
                     throw Recovery();
+            }
+            if (intent.WriterStop is { } writerStop)
+            {
+                // A writer receipt exists only under a complete child receipt and only for the frozen writer claim.
+                if (intent.ChildStop is not { } writerChild || writerChild.State != "children-stopped" ||
+                    writerChild.UnresolvedProcessClaimIds.Length != 0 || writerChild.ProcessRecordError is not null ||
+                    writerStop.SchemaVersion != 1 || writerStop.State is not ("writer-stopped" or "writer-unresolved")) throw Recovery();
+                AuthorityJson.Validate(registry, "Uuid", writerStop.WriterClaimId);
+                if (writerStop.WriterClaimId != intent.WorkspaceClaimId ||
+                    !processes.TryGetValue(writerStop.WriterClaimId, out var writerClaim) || !writerClaim.WorkspaceWriter) throw Recovery();
+                foreach (var code in new[] { writerStop.FenceError, writerStop.ProcessRecordError })
+                {
+                    if (code is null) continue;
+                    try { AuthorityJson.Validate(registry, "OperationErrorCode", code); }
+                    catch (ContractError) { throw Recovery(); }
+                }
+                if (writerStop.ParentExited != writerStop.ExitCode.HasValue) throw Recovery();
+                var settledWriter = writerStop.ParentExited && writerStop.JobEmpty && writerStop.ExitCode is not null &&
+                    writerStop.FenceError is null && writerStop.ProcessRecordError is null;
+                if ((writerStop.State == "writer-stopped") != settledWriter) throw Recovery();
+                if (writerStop.ProcessRecordError is not null && writerClaim.State != "registered") throw Recovery();
+                if (writerClaim.State == "stopped" && writerStop.ProcessRecordError is null &&
+                    !(writerStop.ParentExited && writerStop.JobEmpty)) throw Recovery();
             }
         }
 

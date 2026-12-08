@@ -24,6 +24,7 @@ internal sealed record RootPipeRequest(int ProtocolVersion, string Name, string 
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
 internal sealed record RootPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainIntent? Result, string? Error);
 internal sealed record RootChildPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootChildStop? Result, string? Error);
+internal sealed record RootWriterPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootWriterStop? Result, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -131,12 +132,14 @@ internal sealed class AuthorityPipeServer : IDisposable
                     response = AuthorityJson.Bytes(DispatchTerminal(request.Nonce, request.Reservation.OperationId,
                         () => queryBinding.Session.QueryWrite(queryBinding.ClientId, request.Reservation)));
                 }
-                else if (name.GetString() is "root.beginDrain" or "root.queryDrain" or "root.stopChildren" or "root.queryChildren" &&
+                else if (name.GetString() is "root.beginDrain" or "root.queryDrain" or "root.stopChildren" or "root.queryChildren"
+                    or "root.stopWriter" or "root.queryWriter" &&
                     root is { } rootBinding && rootBinding.Workspace.Process == peer && frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<RootPipeRequest>(payload);
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
                     var child = request.Name is "root.stopChildren" or "root.queryChildren";
+                    var writer = request.Name is "root.stopWriter" or "root.queryWriter";
                     try
                     {
                         if (request.Owner != rootBinding.Workspace.Owner || request.WorkspaceClaimId != rootBinding.Workspace.ClaimId)
@@ -147,6 +150,13 @@ internal sealed class AuthorityPipeServer : IDisposable
                                 ? authority.StopRootDrainChildren(rootBinding.Workspace, request.OperationId)
                                 : authority.QueryRootDrainChildren(rootBinding.Workspace, request.OperationId);
                             response = HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, receipt, null));
+                        }
+                        else if (writer)
+                        {
+                            var receipt = request.Name == "root.stopWriter"
+                                ? authority.StopRootDrainWriter(rootBinding.Workspace, request.OperationId)
+                                : authority.QueryRootDrainWriter(rootBinding.Workspace, request.OperationId);
+                            response = HostAuthority.RootWriterResponseBytes(new(1, request.Nonce, request.OperationId, receipt, null));
                         }
                         else
                         {
@@ -162,8 +172,8 @@ internal sealed class AuthorityPipeServer : IDisposable
                     }
                     catch (ContractError error)
                     {
-                        response = child
-                            ? HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
+                        response = child ? HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
+                            : writer ? HostAuthority.RootWriterResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
                             : HostAuthority.RootPipeResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code));
                     }
                 }
