@@ -23,6 +23,7 @@ internal sealed record RootPipeBinding(RootProcessClaim Workspace, byte[] Launch
 internal sealed record RootPipeRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
 internal sealed record RootPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainIntent? Result, string? Error);
+internal sealed record RootChildPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootChildStop? Result, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -130,27 +131,41 @@ internal sealed class AuthorityPipeServer : IDisposable
                     response = AuthorityJson.Bytes(DispatchTerminal(request.Nonce, request.Reservation.OperationId,
                         () => queryBinding.Session.QueryWrite(queryBinding.ClientId, request.Reservation)));
                 }
-                else if (name.GetString() is "root.beginDrain" or "root.queryDrain" && root is { } rootBinding &&
-                    rootBinding.Workspace.Process == peer && frame.Length <= AuthorityJson.MaxBytes)
+                else if (name.GetString() is "root.beginDrain" or "root.queryDrain" or "root.stopChildren" or "root.queryChildren" &&
+                    root is { } rootBinding && rootBinding.Workspace.Process == peer && frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<RootPipeRequest>(payload);
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
-                    RootPipeResponse reply;
+                    var child = request.Name is "root.stopChildren" or "root.queryChildren";
                     try
                     {
                         if (request.Owner != rootBinding.Workspace.Owner || request.WorkspaceClaimId != rootBinding.Workspace.ClaimId)
                             throw new ContractError("OperationConflict");
-                        var intent = request.Name == "root.beginDrain"
-                            ? authority.BeginRootDrainOperation(rootBinding.Workspace, request.OperationId)
-                            : authority.QueryRootDrainOperation(rootBinding.Workspace, request.OperationId);
-                        reply = new(1, request.Nonce, request.OperationId, intent, null);
+                        if (child)
+                        {
+                            var receipt = request.Name == "root.stopChildren"
+                                ? authority.StopRootDrainChildren(rootBinding.Workspace, request.OperationId)
+                                : authority.QueryRootDrainChildren(rootBinding.Workspace, request.OperationId);
+                            response = HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, receipt, null));
+                        }
+                        else
+                        {
+                            var intent = request.Name == "root.beginDrain"
+                                ? authority.BeginRootDrainOperation(rootBinding.Workspace, request.OperationId)
+                                : authority.QueryRootDrainOperation(rootBinding.Workspace, request.OperationId);
+                            if (request.Name == "root.beginDrain" && dropRootReply is not null)
+                            {
+                                await dropRootReply(request.OperationId, deadline.Token).ConfigureAwait(false);
+                            }
+                            response = HostAuthority.RootPipeResponseBytes(new(1, request.Nonce, request.OperationId, intent, null));
+                        }
                     }
-                    catch (ContractError error) { reply = new(1, request.Nonce, request.OperationId, null, error.Code); }
-                    if (request.Name == "root.beginDrain" && reply.Error is null && dropRootReply is not null)
+                    catch (ContractError error)
                     {
-                        await dropRootReply(request.OperationId, deadline.Token).ConfigureAwait(false);
+                        response = child
+                            ? HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
+                            : HostAuthority.RootPipeResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code));
                     }
-                    response = HostAuthority.RootPipeResponseBytes(reply);
                 }
                 else throw new ContractError("InvalidContract");
                 await AuthorityPipeFrame.WriteAsync(pipe, response, deadline.Token,

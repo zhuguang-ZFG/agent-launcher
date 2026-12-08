@@ -66,7 +66,8 @@ try {
                     if (terminal) throw new ContractError("OperationConflict");
                     terminal = bindTerminal(request, binding, store);
                     result = { result: null };
-                } else if (name === "root.beginDrain" || name === "root.queryDrain") {
+                } else if (name === "root.beginDrain" || name === "root.queryDrain" ||
+                    name === "root.stopChildren" || name === "root.queryChildren") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     result = { result: await root.dispatch(request) };
                 } else {
