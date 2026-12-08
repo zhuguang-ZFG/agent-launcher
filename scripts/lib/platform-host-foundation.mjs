@@ -276,6 +276,7 @@ const requiredOwnershipTests = [
     'F06 payload staging rejects unsafe manifest paths altered hashes and unlisted source files',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
+const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const { values } = parseArgs({ options: { artifacts: { type: 'string' }, ownership: { type: 'boolean', default: false } } });
 if (values.ownership) requiredTests.push(...requiredOwnershipTests);
@@ -291,6 +292,7 @@ const hostSdk = join(root, 'artifacts/toolchains', `dotnet-${pin.sdkVersion}`, '
 const report = { schemaVersion: 1, packetId: 'F06', steps: values.ownership ? [2, 3, 4, 6, 7, '3a'] : [2],
     scope: values.ownership ? 'isolated-process-ownership-read-only-authority-plan-and-store-creation-primitive' : 'host-compilation-and-process-primitives',
     state: 'running', exitCode: 1, checks: [], inputsSha256: null, outputs: [],
+    inputChanges: [],
     fullHostSuitePassed: false, authorityReady: false, error: null };
 const save = () => writeFileSync(join(output, 'host-foundation-report.json'), JSON.stringify(report, null, 2) + '\n');
 const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, SystemDrive: process.env.SystemDrive,
@@ -475,7 +477,17 @@ try {
         return summary;
     }, 0, 300_000);
     preserveNativeEvidence();
-    if (JSON.stringify(inputs()) !== JSON.stringify(frozen)) throw new Error('Host inputs changed during validation');
+    const current = inputs();
+    const beforeByPath = new Map(frozen.map(input => [input.path, input.sha256]));
+    const afterByPath = new Map(current.map(input => [input.path, input.sha256]));
+    report.inputChanges = [...new Set([...beforeByPath.keys(), ...afterByPath.keys()])].sort().flatMap(path => {
+        const beforeSha256 = beforeByPath.get(path) ?? null;
+        const afterSha256 = afterByPath.get(path) ?? null;
+        return beforeSha256 === afterSha256 ? [] : [{ path, beforeSha256, afterSha256,
+            beforeCanonicalSha256: beforeSha256 === null ? null : canonicalTextHash(join(root, path)),
+            afterCanonicalSha256: afterSha256 === null ? null : canonicalTextHash(join(root, path)) }];
+    });
+    if (report.inputChanges.length > 0) throw new Error('Host inputs changed during validation');
     report.inputsSha256 = hash(join(output, 'inputs.json'));
     report.outputs = [legacyOutput, ...(values.ownership ? [legacyFixtureOutput] : []), hostOutput, join(output, 'native-evidence')].flatMap(directory => files(directory))
         .map(path => ({ path: path.slice(output.length + 1).replaceAll('\\', '/'), sha256: hash(path) }));
