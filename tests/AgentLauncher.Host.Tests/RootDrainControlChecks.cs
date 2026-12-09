@@ -485,8 +485,10 @@ internal static class RootDrainControlChecks
             var operationId = Id();
             Control(workspace, "root.beginDrain", operationId);
             var before = File.ReadAllBytes(Record(coordinator));
+            Expect(() => Control(workspace, "root.readyWriter", operationId), "OperationConflict");
             Expect(() => Control(workspace, "root.stopWriter", operationId), "OperationConflict");
             Expect(() => Control(workspace, "root.queryWriter", operationId), "OperationConflict");
+            Expect(() => authority.ReadyRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Expect(() => authority.StopRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Expect(() => authority.QueryRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Require(before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) && !writerProcess.HasExited &&
@@ -498,6 +500,8 @@ internal static class RootDrainControlChecks
             Require(unresolved.State == "children-unresolved" && unresolved.ProcessRecordError is null,
                 "The fixture did not produce an unresolved child receipt.");
             var afterChild = File.ReadAllBytes(Record(coordinator));
+            Expect(() => Control(workspace, "root.readyWriter", operationId), "OperationConflict");
+            Expect(() => authority.ReadyRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Expect(() => authority.StopRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Expect(() => authority.QueryRootDrainWriter(workspace.Claim, operationId), "OperationConflict");
             Require(afterChild.SequenceEqual(File.ReadAllBytes(Record(coordinator))) && !writerProcess.HasExited &&
@@ -740,25 +744,23 @@ internal static class RootDrainControlChecks
                     Require(response.GetProperty("accepted").GetBoolean() == false && before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) &&
                         !writerProcess.HasExited, "Altered writer transport request mutated authority: " + mode);
                 }
-                try
-                {
-                    // The writer is the authenticated pipe peer; its reply may be lost after the stop.
-                    _ = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
-                        authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
-                        owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
-                }
-                catch (Exception error) when (error is IOException or OperationCanceledException)
-                {
-                }
+                var readiness = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
+                Require(readiness.GetProperty("accepted").GetBoolean() &&
+                    readiness.GetProperty("state").GetString() == "writer-ready",
+                    "The live writer did not receive its readiness acknowledgement: " + readiness.GetRawText());
                 Require(writerProcess.WaitForExit(5000), "The authenticated original writer stop did not close the writer.");
             }
             // Dispose joined the serving loop, so the stop's publication is complete and no authority
             // record handle is open while this inspection opens the same directory.
             var receipt = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", root.Binding, claim.ClaimId, operation);
-            Require(receipt.State == "writer-stopped" && receipt.WriterClaimId == claim.ClaimId,
-                "The authenticated stop persisted no authoritative receipt.");
+            Require(receipt.State == "writer-stopped" && receipt.WriterClaimId == claim.ClaimId &&
+                AuthorityJson.Bytes(authority.QueryRootDrainWriter(claim, operation)).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The surviving Host could not query the authoritative receipt after the writer exited.");
             CryptographicOperations.ZeroMemory(key);
             evidence["rejectedModes"] = new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" };
+            evidence["readinessAcknowledged"] = true;
             evidence["receipt"] = receipt;
 
             JsonElement ExchangeFixture<T>(T request)
@@ -841,7 +843,7 @@ internal static class RootDrainControlChecks
             if(c.mode==='extra')request.extra=true;
             if(c.mode==='oversize')request.extra='x'.repeat(65536);
             await send(s,Buffer.from(JSON.stringify(request)));const reply=JSON.parse((await frame()).toString());
-            return {accepted:reply.result!==null&&reply.error===null};
+            return {accepted:reply.result!==null&&reply.error===null,state:reply.result?.state??null};
           } catch { return {accepted:false}; } finally {clearTimeout(timer);s.destroy();}
         }
         (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}write(Buffer.from(JSON.stringify(await exchange(c))));}})().catch(()=>process.exitCode=4);
@@ -864,7 +866,7 @@ internal static class RootDrainControlChecks
             const challenge=crypto.randomBytes(32);await send(s,challenge);const proof=await frame();
             const expected=crypto.createHmac('sha256',Buffer.from(c.key,'hex')).update(challenge).digest();
             if(proof.length!==32||!crypto.timingSafeEqual(proof,expected))throw Error('proof');
-            const request={protocolVersion:1,name:c.mode==='query'?'root.queryWriter':'root.stopWriter',nonce:challenge.toString('hex'),authorityId:c.authorityId,authorityEpoch:c.authorityEpoch,owner:c.owner,workspaceClaimId:c.workspaceClaimId,operationId:c.operationId};
+            const request={protocolVersion:1,name:c.mode==='query'?'root.queryWriter':'root.readyWriter',nonce:challenge.toString('hex'),authorityId:c.authorityId,authorityEpoch:c.authorityEpoch,owner:c.owner,workspaceClaimId:c.workspaceClaimId,operationId:c.operationId};
             if(c.mode==='owner')request.owner={...request.owner,rootId:crypto.randomUUID()};
             if(c.mode==='claim')request.workspaceClaimId=crypto.randomUUID();
             if(c.mode==='epoch')request.authorityEpoch=crypto.randomUUID();
@@ -872,7 +874,7 @@ internal static class RootDrainControlChecks
             if(c.mode==='extra')request.extra=true;
             if(c.mode==='oversize')request.extra='x'.repeat(65536);
             await send(s,Buffer.from(JSON.stringify(request)));const reply=JSON.parse((await frame()).toString());
-            return {accepted:reply.result!==null&&reply.error===null};
+            return {accepted:reply.result!==null&&reply.error===null,state:reply.result?.state??null};
           } catch { return {accepted:false}; } finally {clearTimeout(timer);s.destroy();}
         }
         (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}write(Buffer.from(JSON.stringify(await exchange(c))));}})().catch(()=>process.exitCode=4);
