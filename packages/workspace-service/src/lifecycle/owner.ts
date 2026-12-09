@@ -70,13 +70,15 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
         }
         // Verify the physical ledger before either journal is recovered; a junction can pass binding checks.
         requirePhysicalSessionLedger(rootPath, eventsPath, sessionPath);
-        // Do not mutate the workspace journal on a startup that is already doomed to fail closed.
-        if (!create) new OperationJournal(store).recover(new Date().toISOString());
+        // Open the session ledger first: a wrong binding or corruption must fail startup before the
+        // workspace journal rewrites dispatching operations to unknown.
         sessions = create
             ? SessionEventStore.create(sessionPath, storeBinding)
             : SessionEventStore.open(sessionPath, storeBinding);
         // Recheck after open so a path swap cannot redirect the recovery append.
         requirePhysicalSessionLedger(rootPath, eventsPath, sessionPath);
+        // Do not mutate the workspace journal on a startup that is already doomed to fail closed.
+        if (!create) new OperationJournal(store).recover(new Date().toISOString());
         // Recovery is the product owner's startup step: it freezes unowned activity before any
         // admission path exists and never replays a prior operation.
         recoverSessions(sessions);

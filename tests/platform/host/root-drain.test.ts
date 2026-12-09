@@ -221,6 +221,62 @@ test("F07 product startup refuses a dangling session ledger symlink without crea
     }
 });
 
+test("F07 product startup keeps dispatching workspace operations intact when the session binding is wrong", { timeout: 10_000 }, async t => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-binding-"));
+    const operationId = randomUUID();
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const at = "2026-12-09T12:00:00.000Z";
+    const target: TerminalTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() };
+    const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
+    try {
+        const request = freezeOperationRequest({ operationId,
+            intent: { name: "terminal.write", parameters: { writerLeaseId: randomUUID(), byteLength: 5 },
+                resourceKeys: [terminalResourceKey(target)], contentDigest: "c".repeat(64), definitionDigest: "a".repeat(64),
+                configurationDigest: "b".repeat(64), preconditions: { writerLeaseEpoch: 1, inputSequence: 1 } },
+            authorizationBinding: { kind: "scope-grant", scopeId: "native-test", grantVersion: 1, approvedEpoch: 1 } });
+        workspace.transaction(state => {
+            state.policies.push({ scopeId: "native-test", epoch: 1, grantVersion: 1,
+                principals: ["fixture-operator"], allowedCapabilities: ["terminal.write"],
+                allowedResourceKeys: [terminalResourceKey(target)], revokedSources: [], revokedCapabilities: [],
+                canRead: true, canDispatch: true });
+            OperationJournal.prepare(state, request, "native-test", "fixture-operator", at);
+        });
+        workspace.transaction(state => OperationJournal.authorize(state.operations[0], at));
+        workspace.transaction(state => OperationJournal.admit(state, state.operations[0], {
+            operationId, requestDigest: request.requestDigest,
+            currentPolicyEpochs: { "native-test": 1 }, allow: true, reason: "allowed", checkedAt: at }));
+    } finally { workspace.close(); }
+
+    mkdirSync(join(directory, "events"));
+    const wrong = SessionEventStore.create(join(directory, "events", "sessions.sqlite"),
+        { rootId: randomUUID(), restoreGeneration: randomUUID() });
+    wrong.close();
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "e".repeat(64),
+            expectedPid: child.pid, rootPath: directory, create: false }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /StateCorrupt/u);
+        assert.equal(stdout.length, 0);
+
+        const reopened = WorkspaceStore.open(join(directory, "workspace.sqlite"), storeBinding);
+        try {
+            assert.equal(OperationJournal.find(reopened.read(), operationId)?.phase, "dispatching");
+        } finally { reopened.close(); }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 async function authority(t: TestContext, claimId: string, mode = "normal") {
     const endpoint = `root-drain-${randomUUID()}`;
     const key = randomBytes(32);
