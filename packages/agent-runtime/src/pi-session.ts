@@ -122,6 +122,7 @@ class ToolExecutionGate {
     #currentGuard?: () => void;
     #callGuard?: (toolCallId: string) => void;
     #recordResult?: (toolCallId: string, result: unknown) => void;
+    #recordFailure?: (toolCallId: string, error: unknown) => void;
 
     block(error: ContractError): void {
         this.#blocked ??= error;
@@ -154,6 +155,14 @@ class ToolExecutionGate {
 
     recordResult(toolCallId: string, result: unknown): void {
         this.#recordResult?.(toolCallId, result);
+    }
+
+    setFailureRecorder(recorder: (toolCallId: string, error: unknown) => void): void {
+        this.#recordFailure = recorder;
+    }
+
+    recordFailure(toolCallId: string, error: unknown): void {
+        this.#recordFailure?.(toolCallId, error);
     }
 
     reset(): void {
@@ -275,10 +284,10 @@ function assistantText(message: PiAgentMessage): string {
     return parts.join("");
 }
 
-function failureMessage(error: unknown): string {
+function failureMessage(error: unknown, fallback = "the prompt failed"): string {
     if (error instanceof ContractError) return error.message.slice(0, maxDetailLength);
     if (error instanceof Error && typeof error.message === "string") return error.message.slice(0, maxDetailLength);
-    return "the prompt failed";
+    return fallback;
 }
 
 function modeFailureCode(error: ContractError): OperationErrorCode {
@@ -423,8 +432,19 @@ class ModelRequestBridge {
      * while the tool's own receipt remains authoritative.
      */
     recordToolResult(toolCallId: string, result: unknown): void {
+        this.#recordToolOutcome(toolCallId, result);
+    }
+
+    /** Persist the paired failure payload as a child so the next request inherits its lineage. */
+    recordToolFailure(toolCallId: string, error: unknown): void {
+        this.#recordToolOutcome(toolCallId, {
+            error: { message: failureMessage(error, "tool execution failed") },
+        });
+    }
+
+    #recordToolOutcome(toolCallId: string, payload: unknown): void {
         try {
-            this.#recordToolResult(toolCallId, result);
+            this.#recordToolOutcomeUnsafe(toolCallId, payload);
         } catch (error) {
             if (this.#failure === undefined) this.#failure = error;
         }
@@ -479,14 +499,14 @@ class ModelRequestBridge {
         }
     }
 
-    #recordToolResult(toolCallId: string, result: unknown): void {
+    #recordToolOutcomeUnsafe(toolCallId: string, payload: unknown): void {
         if (this.#failure !== undefined || this.#lastSnapshot === undefined ||
             this.#content === undefined || this.#contextService === undefined) return;
         if (typeof toolCallId !== "string" || toolCallId.length === 0 || toolCallId.length > 128) {
             throw new ContractError("InvalidInput", "tool call id is not a bounded identifier");
         }
         const parent = this.#lastSnapshot;
-        const bytes = new TextEncoder().encode(canonicalize(result));
+        const bytes = new TextEncoder().encode(canonicalize(payload));
         const digest = sha256Hex(bytes);
         const sourceRevision = String(parent.sessionRevision);
         const existing = this.#content.records().find(record =>
@@ -1204,9 +1224,14 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
             // an unadmitted call is rejected before the tool body, while Pi still records a
             // paired error result.
             toolGate.assert(toolCallId);
-            const result = await tool.execute(toolCallId, params, signal, onUpdate, ctx);
-            toolGate.recordResult(toolCallId, result);
-            return result;
+            try {
+                const result = await tool.execute(toolCallId, params, signal, onUpdate, ctx);
+                toolGate.recordResult(toolCallId, result);
+                return result;
+            } catch (error) {
+                toolGate.recordFailure(toolCallId, error);
+                throw error;
+            }
         },
     }));
     const thinkingLevel = options.thinkingLevel ?? "off";
@@ -1226,6 +1251,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
     const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress, options.budget);
     toolGate.setResultRecorder((toolCallId, result) => modelRequests.recordToolResult(toolCallId, result));
+    toolGate.setFailureRecorder((toolCallId, error) => modelRequests.recordToolFailure(toolCallId, error));
     toolGate.setCallGuard(toolCallId => modelRequests.assertToolCallAdmitted(toolCallId));
 
     const sdk = await loadPiSdk();

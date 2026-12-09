@@ -11,9 +11,19 @@
 
 - `ModelRequestBridge` 现在把每个成功工具结果按 `toolCallId` 封存为 `application/json` 内容引用，并调用 `ContextService.createChildSnapshot` 生成增量 child；child 继承父来源与 egress 决策、追加结果来源、生成新的 `messageManifestDigest`/快照摘要，并原子持久化到同一 `context/<sessionId>/snapshots` 目录。
 - 下一次模型请求的 `parentContextId` 指向该工具结果 child，而不是直接指向上一模型请求。child 身份由父快照、`toolCallId` 和结果摘要确定；同内容结果重试复用已封存引用，避免重复 artifact。
-- 记录失败不伪装工具失败：工具回执仍按实际结果落定，但桥锁存上下文错误，下一模型请求在分配/网络前失败。成功结果才建 child；错误工具结果与 compaction 仍未接线。
+- 记录失败不伪装工具失败：工具回执仍按实际结果落定，但桥锁存上下文错误，下一模型请求在分配/网络前失败。成功与失败工具结果都建 child；compaction 仍未接线。
 - 验证：`session.test.ts` 8/8（真实 Pi 断言 R1 无父、工具 child 持久化且 parent=R1、R2 parent=tool child）、`workbench-workspace.test.ts` 6/6、`context.test.ts` 5/5、`model-requests.test.ts` 7/7，组合 26/26；`tsc` 退出 0。
-- 限制：child 继承父 egress 决策用于本地血缘，不单独视为已授权发送；下一次发送仍由完整快照重新授权。压缩识别、失败工具结果 child、崩溃窗口重放和产品 Host 入口未完成。
+- 限制：child 继承父 egress 决策用于本地血缘，不单独视为已授权发送；下一次发送仍由完整快照重新授权。压缩识别、崩溃窗口重放和产品 Host 入口未完成。
+
+## 2026-12-10 F08 失败工具结果 child
+
+- `ToolExecutionGate.setFailureRecorder` 在包装工具 `execute` 抛出时上报 `toolCallId` 与错误；`ModelRequestBridge.recordToolFailure` 复用成功结果的 `#recordToolOutcome` 持久化路径，把配对失败内容（`error.message`）按 `canonicalize` 序列化、封存为内容引用，并以当前快照为父创建 `kind="tool-result"` 的 child。
+- child 的 `snapshotId`/`piCheckpointRef` 由父快照、`toolCallId` 和失败内容摘要确定；来源引用指向封存的 JSON；写入失败只锁存上下文错误，不伪装工具失败。
+- 下一模型请求的父快照切换为该失败 child；父 prompt 按 Pi 的真实工具失败回执落定，不额外发送模型请求。
+- 验证：新增真实 Pi 回归 `F08 failed tool result becomes the next request's context parent`，自定义 `project.read` 抛 `PermissionDenied`。断言 prompt 失败、2 次模型请求均 settled、R2 child 的父为失败工具结果 child 且该 child 的父为 R1、来源引用含封存 JSON。临时关闭失败记录时用例失败（R2 直接续接 R1），恢复后通过。
+- `session.test.ts` 10/10、`tool-admission.test.ts` 12/12、`workbench-workspace.test.ts` 7/7，组合 30/30；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f08-failed-tool-child-runtime-20261210/gate-report.json`、`artifacts/f08-failed-tool-child-sessions-20261210/gate-report.json`。
+
+限制：失败 child 同样只继承父 egress 决策用于本地血缘，下一次发送仍由完整快照重新授权；产品 Host 入口未接。
 
 ## 2026-12-10 F13 CLI 发行打包闭包（本机隔离产物）
 

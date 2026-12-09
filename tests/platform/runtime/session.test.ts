@@ -13,6 +13,7 @@ import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding 
 import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import type { PiToolDefinition } from "../../../packages/agent-runtime/src/sdk.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
@@ -217,6 +218,75 @@ async function startRun(
         sessionDirectory: join(agentDir, "sessions"),
     });
     return { requests: [], urls: [], session, loader, projectRoot, agentDir };
+}
+
+async function startWorkspaceRun(port: number, name: string, customTools?: PiToolDefinition[]) {
+    const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const decisions: EgressDecision[] = [];
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => decisions.push(decision),
+    });
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), {
+        rootId: owner.rootId,
+        restoreGeneration: owner.restoreGeneration,
+    });
+    const control: BoundRootControl = {
+        owner,
+        workspaceClaimId: randomUUID(),
+        dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        dispose: () => {},
+    };
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
+    const created = await createWorkbenchWorkspace({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "sessions"),
+        egress,
+        budget,
+        store,
+        control,
+        ...(customTools === undefined ? {} : { customTools }),
+    });
+    return { caseRoot, projectRoot, agentDir, created, store, budgetLedger, decisions };
 }
 
 /**
@@ -1001,6 +1071,74 @@ test("F09 same-tick cancel prevents the first model request", { timeout: 120_000
     assert.equal(settled[0].payload.receipt.state, "cancelled");
     assert.equal(forwarded.some(event => event.kind === "settled"), false);
     assert.deepEqual(store.receipt(operationId), cancelled);
+});
+
+test("F08 failed tool result becomes the next request's context parent", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_missing", JSON.stringify({ path: "missing.txt" }));
+            } else {
+                textResponse(response, "the missing file was reported");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const tools: PiToolDefinition[] = [
+        {
+            name: "project.inspect", label: "Inspect", description: "unused in this test",
+            parameters: { type: "object" }, execute: async () => ({ ok: true }),
+        },
+        {
+            name: "project.read", label: "Read", description: "fails for this test",
+            parameters: { type: "object" },
+            execute: async () => {
+                throw new ContractError("PermissionDenied", "the test read failed");
+            },
+        },
+    ];
+    const run = await startWorkspaceRun(port, "failed-tool-child", tools);
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+
+    const operationId = randomUUID();
+    const result = await run.created.workspace.prompt(run.created.session.sessionId, {
+        operationId,
+        prompt: "read missing.txt",
+        submission: {
+            sessionId: run.created.session.sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(requests.length, 2);
+
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", run.created.session.sessionId, "snapshots");
+    const snapshots = modelRequests.map(record => storedSnapshot(snapshotDirectory, record.link.contextSnapshotRef));
+    assert.notEqual(snapshots[1].parentContextId, snapshots[0].id,
+        "the next model send must descend from the failed tool-result child, not directly from R1");
+    const childId = snapshots[1].parentContextId;
+    if (childId === undefined) assert.fail("R2 must descend from a persisted failed-tool child");
+    const child = storedSnapshot(snapshotDirectory, { id: childId });
+    assert.equal(child.parentContextId, snapshots[0].id);
+    assert.equal(child.sessionId, snapshots[0].sessionId);
+    assert.ok(child.sourceRefs.length > snapshots[0].sourceRefs.length);
+    const lastSource = child.sourceRefs[child.sourceRefs.length - 1];
+    assert.equal(lastSource.mimeType, "application/json");
+    assert.equal(lastSource.sourceId, run.created.session.sessionId);
+    const toolMessage = run.created.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_missing");
 });
 
 test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { timeout: 120_000 }, async (t) => {
