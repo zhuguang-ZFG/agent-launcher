@@ -841,6 +841,9 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         assert.equal(snapshot.tokenBudget.safetyMargin, 512);
     }
     assert.notEqual(snapshots[0].digest, snapshots[1].digest);
+    assert.equal(snapshots[0].parentContextId, undefined);
+    assert.equal(snapshots[1].parentContextId, snapshots[0].id,
+        "each later model send is a child of the previously sent frozen context");
     assert.equal(decisions.length, 2);
     assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
     assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);

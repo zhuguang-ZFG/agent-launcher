@@ -25,6 +25,8 @@ export interface FreezeModelContextOptions {
     snapshotId: Uuid;
     sessionId: Uuid;
     sessionRevision: number;
+    /** 上一次已发送上下文的快照；生产桥用它建立 child 血缘。 */
+    parentContextId?: Uuid;
     piCheckpointRef: Uuid;
     model: unknown;
     context: unknown;
@@ -195,6 +197,7 @@ export function freezeModelContext(options: FreezeModelContextOptions): FrozenMo
         snapshotId: options.snapshotId,
         sessionId: options.sessionId,
         sessionRevision: options.sessionRevision,
+        ...(options.parentContextId === undefined ? {} : { parentContextId: options.parentContextId }),
         piCheckpointRef: options.piCheckpointRef,
         modelCapability: capabilityOf(options.model),
         messages,

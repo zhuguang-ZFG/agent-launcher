@@ -25,7 +25,8 @@
 - `pi-session.ts` 在每次发送前把 Pi 消息映射为 F08 `ContextMessage`：文本按角色/工具调用配对，用户图片写入 per-session `ContentStore`，工具结果按 `toolCallId` 配对；`toolResult` 图片明确以 `CapabilityUnsupported` 拒绝，不静默丢弃。
 - `ContextService.prepare` 新增授权重载：先封存正文并算出 `messageManifestDigest`，再调用 egress 授权换取 `decisionId`，最后生成完整快照；`model-context.ts` 把快照原子写入 `context/<sessionId>/snapshots/<id>.context.json`，同 ID 不同字节报 `OperationConflict`。
 - `ModelRequestLink.contextSnapshotRef` 现在指向真实快照 ID/digest；egress 复核摘要取快照的 `messageManifestDigest`，预算预留取快照的 `tokenBudget`。真实 Pi 回归校验 R1/R2 快照与链接/决策一致、输入估算大于 0；session 6/6、组合回归 41/41、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-context-snapshot-20261210/`、`artifacts/f08-context-snapshot-runtime-20261210/`。
-- 限制：每请求重建完整快照，尚未沿 tool-result/compaction 建 child 快照链；产品入口仍未接。
+- 发送成功后桥记住该次冻结快照，下一次发送把 `parentContextId` 指向上一次；session.test 断言 R2.parentContextId=R1.id、R1 无 parent。session 6/6、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-lineage-runtime-20261210/`。
+- 限制：每请求重建完整快照，血缘已接但尚未沿 tool-result/compaction 建增量 child 链（压缩识别未接线）；产品入口仍未接。
 
 ## 2026-12-10 F09 应用层工作台装配
 

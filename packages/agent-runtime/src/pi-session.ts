@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalDigest, ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
-    ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
+    ContextSnapshot, ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
 } from "../../contracts/src/index.ts";
 import { deriveModelChildOperationId, mapRuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
 import type { RuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
@@ -257,6 +257,7 @@ interface AllocatedModelRequest {
     link: ModelRequestLink;
     manifestDigest: Sha256;
     decision?: ModelEgressDecision;
+    snapshot?: ContextSnapshot;
 }
 
 /**
@@ -276,6 +277,7 @@ class ModelRequestBridge {
     #sessionId?: Uuid;
     #content?: ContentStore;
     #contextService?: ContextService;
+    #lastSnapshot?: ContextSnapshot;
     #failure?: unknown;
     #closing = false;
 
@@ -302,6 +304,7 @@ class ModelRequestBridge {
         this.#closing = false;
         this.#settled.clear();
         this.#reserved.clear();
+        this.#lastSnapshot = undefined;
         if (this.#egress !== undefined) {
             const contentDirectory = join(this.#directory, "context", sessionId);
             try {
@@ -345,6 +348,7 @@ class ModelRequestBridge {
         this.#content = undefined;
         this.#contextService = undefined;
         this.#sessionId = undefined;
+        this.#lastSnapshot = undefined;
         if (content !== undefined) {
             try {
                 content.close();
@@ -394,6 +398,7 @@ class ModelRequestBridge {
         try {
             this.#recheck(allocated);
             stream = (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+            if (allocated.snapshot !== undefined) this.#lastSnapshot = allocated.snapshot;
         } catch (error) {
             this.#settle(ledger, allocated.link.operationId, "failed");
             throw error;
@@ -415,6 +420,7 @@ class ModelRequestBridge {
         try {
             this.#recheck(allocated);
             const result = await (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+            if (allocated.snapshot !== undefined) this.#lastSnapshot = allocated.snapshot;
             const reason = stopReasonOf(result);
             this.#settle(ledger, allocated.link.operationId,
                 reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled", usageOf(result));
@@ -467,6 +473,7 @@ class ModelRequestBridge {
                 })),
                 sessionId,
                 sessionRevision: attempt.admissionEpoch,
+                ...(this.#lastSnapshot === undefined ? {} : { parentContextId: this.#lastSnapshot.id }),
                 piCheckpointRef: uuidFromDigest(digestOf({
                     kind: "pi-checkpoint",
                     parentPromptOperationId: attempt.parentPromptOperationId,
@@ -521,6 +528,7 @@ class ModelRequestBridge {
             link,
             manifestDigest: contextDigest,
             ...(decision === undefined ? {} : { decision }),
+            ...(frozenSnapshot === undefined ? {} : { snapshot: frozenSnapshot }),
         };
     }
 
