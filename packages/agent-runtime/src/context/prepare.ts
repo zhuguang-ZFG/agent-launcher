@@ -138,15 +138,27 @@ export class ContextService {
     }
 
     /** 组装并封存快照：先完成全部校验与预算预检，再封存正文，失败不销毁草稿。 */
-    prepare(input: ContextPrepareInput): ContextSnapshot {
+    prepare(input: ContextPrepareInput): ContextSnapshot;
+    /**
+     * 生产路径：先封存正文并得出 messageManifestDigest，再把它交给外发授权换取 decisionId。
+     * 授权在本地封存之后、任何网络发送之前发生；拒绝时不会返回可发送快照。
+     */
+    prepare(input: Omit<ContextPrepareInput, "egressDecisionId">,
+        authorize: (manifestDigest: Sha256) => Uuid): ContextSnapshot;
+    prepare(
+        input: ContextPrepareInput | Omit<ContextPrepareInput, "egressDecisionId">,
+        authorize?: (manifestDigest: Sha256) => Uuid,
+    ): ContextSnapshot {
         if (input === null || typeof input !== "object") throw new ContractError("InvalidInput", "prepare input is required");
+        if (authorize !== undefined && typeof authorize !== "function") {
+            throw new ContractError("InvalidInput", "egress authorization must be a function");
+        }
         const snapshotId = uuidOf(input.snapshotId, "snapshotId");
         const sessionId = uuidOf(input.sessionId, "sessionId");
         if (!Number.isSafeInteger(input.sessionRevision) || input.sessionRevision < 0) {
             throw new ContractError("InvalidInput", "sessionRevision must be a non-negative integer");
         }
         const piCheckpointRef = uuidOf(input.piCheckpointRef, "piCheckpointRef");
-        const egressDecisionId = uuidOf(input.egressDecisionId, "egressDecisionId");
         const parentContextId = input.parentContextId === undefined ? undefined : uuidOf(input.parentContextId, "parentContextId");
         if (parentContextId === snapshotId) throw new ContractError("InvalidInput", "snapshot cannot be its own parent");
         const capability = normalizeCapability(input.modelCapability);
@@ -199,6 +211,9 @@ export class ContextService {
         }
 
         const messageManifestDigest = manifestDigest(buildMessageManifest(input.messages, textDigests));
+        const egressDecisionId = authorize === undefined
+            ? uuidOf((input as ContextPrepareInput).egressDecisionId, "egressDecisionId")
+            : uuidOf(authorize(messageManifestDigest), "egressDecisionId");
         const modelCapabilityDigest = capabilityDigest(capability);
         const promptDigest = promptSnapshotDigest({
             messageManifestDigest, toolSchemaDigest: schemaDigest, modelCapabilityDigest,

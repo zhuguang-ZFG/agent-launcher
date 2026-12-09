@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
-import type { EgressPolicy, ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
 import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
@@ -268,6 +268,11 @@ function storedModelRequests(directory: string): StoredModelRequest[] {
             return { link, settlement: { state } };
         })
         .sort((left, right) => left.link.requestOrdinal - right.link.requestOrdinal);
+}
+
+function storedSnapshot(directory: string, ref: { id: string }): ContextSnapshot {
+    const raw: unknown = JSON.parse(readFileSync(join(directory, `${ref.id}.context.json`), "utf8"));
+    return validateContract("ContextSnapshot", raw);
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string): Promise<T> {
@@ -823,6 +828,19 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
     assert.deepEqual(budgetSummary.children.map(child => child.cost), [9, 14],
         "each model request settles its own reported usage");
     assert.equal(budgetSummary.totalCost, 23);
+    const snapshotDirectory = join(agentDir, "sessions", "context", session.sessionId, "snapshots");
+    const snapshots = modelRequests.map(record => storedSnapshot(snapshotDirectory, record.link.contextSnapshotRef));
+    for (const [index, snapshot] of snapshots.entries()) {
+        assert.equal(snapshot.id, modelRequests[index].link.contextSnapshotRef.id);
+        assert.equal(snapshot.digest, modelRequests[index].link.contextSnapshotRef.digest);
+        assert.equal(snapshot.messageManifestDigest, decisions[index].manifestDigest,
+            "the egress decision is bound to the frozen message manifest");
+        assert.equal(snapshot.egressDecisionId, decisions[index].decisionId);
+        assert.equal(snapshot.tokenBudget.inputEstimate > 0, true);
+        assert.equal(snapshot.tokenBudget.reservedOutput, 2048);
+        assert.equal(snapshot.tokenBudget.safetyMargin, 512);
+    }
+    assert.notEqual(snapshots[0].digest, snapshots[1].digest);
     assert.equal(decisions.length, 2);
     assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
     assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);

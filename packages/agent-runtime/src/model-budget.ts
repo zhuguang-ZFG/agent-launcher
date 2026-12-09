@@ -21,8 +21,15 @@ export interface ModelBudgetGateOptions {
     estimate?: (context: unknown) => number;
 }
 
+export interface ModelRequestTokenBudget {
+    inputEstimate: number;
+    reservedOutput: number;
+    safetyMargin: number;
+}
+
 export interface ModelBudgetGate {
-    reserve(link: ModelRequestLink, context: unknown): void;
+    /** reserved 省略时按序列化上下文估算；传入快照预算时以快照为准。 */
+    reserve(link: ModelRequestLink, context: unknown, reserved?: ModelRequestTokenBudget): void;
     settle(operationId: Uuid, usage: BudgetUsage): void;
     cancel(operationId: Uuid): void;
 }
@@ -62,12 +69,17 @@ export function createModelBudgetGate(options: ModelBudgetGateOptions): ModelBud
     if (typeof estimate !== "function") throw new ContractError("InvalidInput", "estimate must be a function");
     const ledger = options.ledger;
     return {
-        reserve(link, context) {
-            const inputEstimate = estimate(context);
+        reserve(link, context, reserved) {
+            const inputEstimate = reserved === undefined ? estimate(context) : reserved.inputEstimate;
             if (!Number.isSafeInteger(inputEstimate) || inputEstimate < 0) {
                 throw new ContractError("InvalidInput", "input estimate must be a non-negative integer");
             }
-            ledger.reserve({ ...link, inputEstimate, reservedOutput, safetyMargin });
+            ledger.reserve({
+                ...link,
+                inputEstimate,
+                reservedOutput: tokenReserve(reserved?.reservedOutput ?? reservedOutput, "reservedOutput"),
+                safetyMargin: tokenReserve(reserved?.safetyMargin ?? safetyMargin, "safetyMargin"),
+            });
         },
         settle(operationId, usage) {
             ledger.settle(operationId, usage);

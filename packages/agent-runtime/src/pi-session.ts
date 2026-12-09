@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalDigest, ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
     ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
@@ -16,6 +16,9 @@ import type { ModelRequestOutcome } from "./model-requests.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
 import type { ModelBudgetGate } from "./model-budget.ts";
 import type { BudgetUsage } from "../../workspace-service/src/budgets/ledger.ts";
+import { ContentStore } from "../../workspace-service/src/content/store.ts";
+import { ContextService } from "./context/prepare.ts";
+import { freezeModelContext } from "./model-context.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -24,6 +27,8 @@ const maxPathLength = 4096;
 const maxPromptLength = 1024 * 1024;
 const maxTools = 64;
 const maxDetailLength = 512;
+const contextReservedOutput = 2048;
+const contextSafetyMargin = 512;
 const toolNamePattern = /^[a-z][a-z0-9._-]{0,63}$/u;
 /** 即使调用方传入同名 custom tool，也不允许冒充这些内置能力。 */
 const forbiddenToolNames = new Set([
@@ -268,6 +273,9 @@ class ModelRequestBridge {
     readonly #pending = new Set<Promise<void>>();
     #ledger?: ModelRequestLedger;
     #attempt?: ModelRequestAttempt;
+    #sessionId?: Uuid;
+    #content?: ContentStore;
+    #contextService?: ContextService;
     #failure?: unknown;
     #closing = false;
 
@@ -289,10 +297,26 @@ class ModelRequestBridge {
             parentPromptOperationId: attempt.parentPromptOperationId,
         });
         this.#attempt = attempt;
+        this.#sessionId = sessionId;
         this.#failure = undefined;
         this.#closing = false;
         this.#settled.clear();
         this.#reserved.clear();
+        if (this.#egress !== undefined) {
+            const contentDirectory = join(this.#directory, "context", sessionId);
+            try {
+                mkdirSync(join(this.#directory, "context"), { recursive: true });
+                this.#content = existsSync(join(contentDirectory, "blobs"))
+                    ? ContentStore.open(contentDirectory)
+                    : ContentStore.create(contentDirectory);
+                this.#contextService = new ContextService(this.#content);
+            } catch (error) {
+                this.#ledger = undefined;
+                this.#attempt = undefined;
+                this.#sessionId = undefined;
+                throw error;
+            }
+        }
     }
 
     /** 等待本轮所有模型流给出权威终态并结清，再关闭父范围。 */
@@ -313,6 +337,17 @@ class ModelRequestBridge {
         if (ledger !== undefined && active !== undefined) {
             try {
                 ledger.cancelParent(active.parentPromptOperationId);
+            } catch (error) {
+                if (this.#failure === undefined) this.#failure = error;
+            }
+        }
+        const content = this.#content;
+        this.#content = undefined;
+        this.#contextService = undefined;
+        this.#sessionId = undefined;
+        if (content !== undefined) {
+            try {
+                content.close();
             } catch (error) {
                 if (this.#failure === undefined) this.#failure = error;
             }
@@ -411,19 +446,59 @@ class ModelRequestBridge {
             modelBindingRef = { id: uuidFromDigest(modelDigest), version, digest: modelDigest };
             this.#bindings.set(bindingKey, modelBindingRef);
         }
-        const contextDigest = digestOf(messagesOf(context));
-        const decision = this.#egress?.authorize(contextDigest);
-        const contextSnapshotRef = { id: uuidFromDigest(contextDigest), digest: contextDigest };
         const latest = ledger.findLatest(attempt.parentPromptOperationId);
+        const requestOrdinal = (latest?.requestOrdinal ?? 0) + 1;
+        const authorized: { decision?: ModelEgressDecision } = {};
+        let contextDigest: Sha256;
+        let contextSnapshotRef: { id: Uuid; digest: Sha256 };
+        let frozenSnapshot: ReturnType<typeof freezeModelContext>["snapshot"] | undefined;
+        if (this.#egress !== undefined && this.#contextService !== undefined &&
+            this.#content !== undefined && this.#sessionId !== undefined) {
+            const egress = this.#egress;
+            const sessionId = this.#sessionId;
+            const frozen = freezeModelContext({
+                service: this.#contextService,
+                store: this.#content,
+                snapshotDirectory: join(this.#directory, "context", sessionId, "snapshots"),
+                snapshotId: uuidFromDigest(digestOf({
+                    kind: "context-snapshot",
+                    parentPromptOperationId: attempt.parentPromptOperationId,
+                    requestOrdinal,
+                })),
+                sessionId,
+                sessionRevision: attempt.admissionEpoch,
+                piCheckpointRef: uuidFromDigest(digestOf({
+                    kind: "pi-checkpoint",
+                    parentPromptOperationId: attempt.parentPromptOperationId,
+                    requestOrdinal,
+                })),
+                model,
+                context,
+                reservedOutput: contextReservedOutput,
+                safetyMargin: contextSafetyMargin,
+                authorize: digest => {
+                    const decided = egress.authorize(digest);
+                    authorized.decision = decided;
+                    return decided.decisionId;
+                },
+            });
+            contextDigest = frozen.manifestDigest;
+            contextSnapshotRef = { id: frozen.snapshot.id, digest: frozen.snapshot.digest };
+            frozenSnapshot = frozen.snapshot;
+        } else {
+            contextDigest = digestOf(messagesOf(context));
+            contextSnapshotRef = { id: uuidFromDigest(contextDigest), digest: contextDigest };
+        }
+        const decision = authorized.decision;
         const frozenInput = {
             parentPromptOperationId: attempt.parentPromptOperationId,
-            requestOrdinal: (latest?.requestOrdinal ?? 0) + 1,
+            requestOrdinal,
             contextSnapshotRef,
             modelBindingRef,
             ...(decision === undefined ? {} : { egressDecisionId: decision.decisionId }),
             requestManifest: {
                 messageManifestDigest: contextDigest,
-                toolSchemaDigest: digestOf(systemMessagesOf(context)),
+                toolSchemaDigest: frozenSnapshot?.toolSchemaDigest ?? digestOf(systemMessagesOf(context)),
             },
         };
         const link = ledger.allocate({
@@ -435,7 +510,7 @@ class ModelRequestBridge {
         if (this.#budget !== undefined) {
             try {
                 // 预算拒绝发生在任何网络发送之前；已分配的请求记录仍以 failed 收尾。
-                this.#budget.reserve(link, context);
+                this.#budget.reserve(link, context, frozenSnapshot?.tokenBudget);
             } catch (error) {
                 this.#settle(ledger, link.operationId, "failed");
                 throw error;

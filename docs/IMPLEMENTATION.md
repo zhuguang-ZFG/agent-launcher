@@ -5,14 +5,21 @@
 - 新增 `packages/agent-runtime/src/model-egress.ts`：把每个实际模型请求的冻结上下文摘要交给 `EgressPolicyEngine`，放行决策同步持久化后才分配子请求；SDK 调用前再用 `requireCurrent` 复核摘要、目的地、来源范围和策略 epoch。拒绝在分配前失败，复核失败留下 `failed` 子记录且不发送。
 - `ModelRequestBridge` 覆盖 `stream/streamSimple/complete/completeSimple`；`createWorkbenchWorkspace` 要求显式 `egress`，低层 `createWorkbenchSession` 保留可选测试 seam。
 - 真实 Pi 回归覆盖允许路径（2 决策/2 请求/2 `settled` 记录）、本地策略拒绝（0 新请求/0 记录/0 决策）和决策后撤权（1 条 `failed` 记录/0 新请求）；session 6/6、组合 70/70、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-f09-egress-20261210-final/`、`artifacts/f08-f09-egress-runtime-20261210-final/`。
-- 限制：闸门绑定的是 SDK 上下文摘要，不是已持久化的 F08 `ContextSnapshot`；产品入口仍未接。
+- 限制：决策已绑定持久化 `ContextSnapshot`；快照仍是每请求完整快照，不是 tool-result/compaction child 链；产品入口仍未接。
 
 ## 2026-12-10 F08→F09 模型预算准入
 
 - 新增 `packages/agent-runtime/src/model-budget.ts`：把共享 `BudgetLedger` 包装成发送边界只需要的预留/结算/取消三个动作。`ModelRequestBridge` 在分配子请求后、任何网络发送前，用实际发送上下文估算输入 token，连同输出预留与安全边际做原子预留；预留失败保留 `failed` 子记录且零发送。
 - 流和 `complete` 的权威终态按 SDK 报告 usage 逐子请求结算；取消记 `cancelled`，缺失 usage 记 `usage-unknown`，两者都保留 held 成本，不把不确定性当成免费。`createWorkbenchWorkspace` 要求显式 `budget`，低层 `createWorkbenchSession` 保留可选测试 seam。
 - 真实 Pi 回归：R1/R2 各自结算 9/14 tokens、父总额 23；本地策略拒绝发生在预留前（0 子记录、0 预留）；决策后撤权保留 1 条 `usage-unknown` 且成本大于 0。session 6/6、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-budget-20261210/`、`artifacts/f08-budget-runtime-20261210/`。
-- 限制：输入估算基于序列化 SDK 上下文，尚未绑定持久化 `ContextSnapshot.tokenBudget`；产品入口仍未接。
+- 限制：接入 egress 后预留使用 `ContextSnapshot.tokenBudget`；无 egress 的低层 seam 仍按序列化上下文估算。产品入口仍未接。
+
+## 2026-12-10 F08 真实上下文快照绑定
+
+- `pi-session.ts` 在每次发送前把 Pi 消息映射为 F08 `ContextMessage`：文本按角色/工具调用配对，用户图片写入 per-session `ContentStore`，工具结果按 `toolCallId` 配对；`toolResult` 图片明确以 `CapabilityUnsupported` 拒绝，不静默丢弃。
+- `ContextService.prepare` 新增授权重载：先封存正文并算出 `messageManifestDigest`，再调用 egress 授权换取 `decisionId`，最后生成完整快照；`model-context.ts` 把快照原子写入 `context/<sessionId>/snapshots/<id>.context.json`，同 ID 不同字节报 `OperationConflict`。
+- `ModelRequestLink.contextSnapshotRef` 现在指向真实快照 ID/digest；egress 复核摘要取快照的 `messageManifestDigest`，预算预留取快照的 `tokenBudget`。真实 Pi 回归校验 R1/R2 快照与链接/决策一致、输入估算大于 0；session 6/6、组合回归 41/41、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-context-snapshot-20261210/`、`artifacts/f08-context-snapshot-runtime-20261210/`。
+- 限制：每请求重建完整快照，尚未沿 tool-result/compaction 建 child 快照链；产品入口仍未接。
 
 ## 2026-12-10 F09 应用层工作台装配
 
