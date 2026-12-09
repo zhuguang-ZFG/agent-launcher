@@ -37,12 +37,16 @@ internal sealed partial class HostAuthority : IDisposable
     private VolumeReservation[] volumeReservations = [];
     private ProductInstallRegistration[] productInstallRegistrations = [];
     private RetentionPin[] retentionPins = [];
+    private DecommissionIntent? decommissionIntent;
     private readonly VolumeAdmissionPolicy? volumePolicy;
     private CoordinatorServiceProcessProof? coordinatorProcessProof;
     private ProcessEvidence? recordedProcessOverride;
     private bool serviceRestart;
     private bool serviceRestartTest;
     private ProvisioningAdministratorProof? resumeAdministrator;
+    private ProvisioningAdministratorProof? decommissionAdministrator;
+    private Action? verifyDecommissionCustody;
+    private bool decommissioning;
     private Action? verifyResumeCustody;
     private byte[] publishedRecord;
     private AuthorityPipeServer? readOnlyQueryServer;
@@ -58,7 +62,8 @@ internal sealed partial class HostAuthority : IDisposable
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootRecoveryIntent? RootRecoveryIntent = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MachineProvisioningIntent? MachineProvisioningIntent = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProductInstallRegistration[]? ProductInstallRegistrations = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RetentionPin[]? RetentionPins = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RetentionPin[]? RetentionPins = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecommissionIntent? DecommissionIntent = null);
 
     private sealed record EmptyRecovery(ReadOnlyMemory<byte> Record, NativeIdentity.ExitWitness Exit);
 
@@ -1034,7 +1039,12 @@ internal sealed partial class HostAuthority : IDisposable
     private void VerifyCurrent()
     {
         if (directory.GetOwnershipLockIdentity(ownershipLock, LockFile) != lockIdentity) throw Recovery();
-        if (!serviceRestartTest)
+        if (decommissioning)
+        {
+            verifyDecommissionCustody?.Invoke();
+            decommissionAdministrator?.VerifyStillValid();
+        }
+        else if (!serviceRestartTest)
         {
             NativeIdentity.Verify(Process);
             verifyResumeCustody?.Invoke();
@@ -1054,7 +1064,8 @@ internal sealed partial class HostAuthority : IDisposable
 
     private byte[] RecordBytes(RootOwnerBinding[] roots, SharedResourceClaim[] claims, VolumeReservation[] reservations,
         RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
-        RootDrainIntent[]? drains = null, ProductInstallRegistration[]? installs = null, RetentionPin[]? pins = null)
+        RootDrainIntent[]? drains = null, ProductInstallRegistration[]? installs = null, RetentionPin[]? pins = null,
+        DecommissionIntent? decommission = null)
     {
         var allRoots = roots.Concat(admittedRoots.Values.Where(binding =>
             roots.All(root => root.RootId != binding.RootId))).ToArray();
@@ -1064,10 +1075,15 @@ internal sealed partial class HostAuthority : IDisposable
         installs ??= productInstallRegistrations;
         pins ??= retentionPins;
         AuthorityLifecycleLedger.Validate(installs, pins);
+        decommission ??= decommissionIntent;
+        ValidateDecommission(decommission, machineProvisioningIntent, Descriptor, lockIdentity.Key, installs, pins);
+        var kind = machineProvisioningIntent is null
+            ? decommission?.Phase == "committed" ? "retired" : "isolated"
+            : "provisioning";
         var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, allRoots, claims, reservations,
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
-            machineProvisioningIntent is null ? "isolated" : "provisioning", drains ?? rootDrainIntents, rootRecoveryIntent,
-            machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins);
+            kind, drains ?? rootDrainIntents, rootRecoveryIntent,
+            machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins, decommission);
         ValidateRootDrainIntents(record, registry);
         return AuthorityJson.Bytes(record);
     }

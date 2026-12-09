@@ -38,6 +38,16 @@ internal static class AuthorityStatus
         HostAuthority.ProvisioningStatusTarget? target = null;
         if (store.State == "present" && store.ErrorCode is null)
         {
+            try
+            {
+                var decommission = HostAuthority.ReadFixedDecommission(operationId, registry, productVersion);
+                if (decommission is not null) return AuthorityDecommissionApply.Status(operationId, decommission);
+            }
+            catch (ContractError error) when (error.Code != "OperationConflict")
+            {
+                return Create(operationId, store, service, observationError: error.Code);
+            }
+            catch (ContractError) { }
             try { original = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
             catch (ContractError error) when (error.Code == "OwnerWriterActive")
             {

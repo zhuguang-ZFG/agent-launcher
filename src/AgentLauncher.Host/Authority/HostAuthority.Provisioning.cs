@@ -28,6 +28,15 @@ internal sealed record ProvisioningReceipt(int SchemaVersion, string Provisionin
     string LockIdentity, string PayloadDigest, string RawManifestDigest, string CanonicalManifestDigest,
     string ServiceConfigurationDigest, ProcessEvidence ServiceProcess, string PublishedAt, string HealthState);
 
+// Persisted in the original record before any machine payload or SCM removal.
+// The committed phase is the protected retirement tombstone; the original
+// provisioning intent is dropped only in that final record.
+internal sealed record DecommissionIntent(int SchemaVersion, string OperationId, string PlanDigest,
+    string OriginalRecordDigest, long OriginalRevision, string AuthorityId, string AuthorityEpoch,
+    string StoreIdentity, string BinDirectoryIdentity, string TargetDirectoryIdentity,
+    string PayloadDigest, string ServiceConfigurationDigest,
+    long Revision, string Phase, string ScmState, string PayloadState, string RecordedAt);
+
 internal sealed partial class HostAuthority
 {
     private MachineProvisioningIntent? machineProvisioningIntent;
@@ -749,6 +758,58 @@ internal sealed partial class HostAuthority
         return authority;
     }
 
+    private static void ValidateDecommission(DecommissionIntent? intent, MachineProvisioningIntent? provisioning,
+        HostAuthorityDescriptor descriptor, string lockIdentity, ProductInstallRegistration[] installs, RetentionPin[] pins)
+    {
+        if (intent is null) return;
+        var phaseRevision = intent.Phase switch
+        {
+            "intent-recorded" => 1,
+            "scm-retiring" => 2,
+            "scm-retired" => 3,
+            "payload-removed" => 4,
+            "committed" => 5,
+            _ => 0,
+        };
+        if (intent.SchemaVersion != 1 || phaseRevision == 0 || intent.Revision != phaseRevision ||
+            !GuidText(intent.OperationId) || !IsSha256(intent.PlanDigest) || !IsSha256(intent.OriginalRecordDigest) ||
+            intent.OriginalRevision < 1 || !GuidText(intent.AuthorityId) || !GuidText(intent.AuthorityEpoch) ||
+            string.IsNullOrEmpty(intent.StoreIdentity) || string.IsNullOrEmpty(intent.BinDirectoryIdentity) ||
+            string.IsNullOrEmpty(intent.TargetDirectoryIdentity) || !IsSha256(intent.PayloadDigest) ||
+            !IsSha256(intent.ServiceConfigurationDigest) ||
+            !DateTime.TryParseExact(intent.RecordedAt, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var recorded) ||
+            recorded.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture) != intent.RecordedAt ||
+            intent.AuthorityId != descriptor.AuthorityId || intent.AuthorityEpoch != descriptor.AuthorityEpoch ||
+            intent.ScmState is not ("present" or "stopped" or "removed" or "absent" or "marked-for-delete") ||
+            intent.PayloadState is not ("present" or "removed" or "absent") ||
+            installs.Length != 0 || pins.Length != 0)
+            throw Recovery();
+        var scmRetired = intent.Phase is "scm-retired" or "payload-removed" or "committed";
+        var payloadRemoved = intent.Phase is "payload-removed" or "committed";
+        if ((intent.Phase == "scm-retiring" && intent.ScmState is not ("stopped" or "marked-for-delete")) ||
+            (scmRetired && intent.ScmState is not ("removed" or "absent" or "marked-for-delete")) ||
+            (payloadRemoved && intent.PayloadState is not ("removed" or "absent")) ||
+            (!payloadRemoved && intent.PayloadState != "present"))
+            throw Recovery();
+        if (intent.Phase == "committed")
+        {
+            if (provisioning is not null) throw Recovery();
+            return;
+        }
+        if (provisioning is not { Phase: "provisioned", Revision: 8 } ||
+            provisioning.ProvisionedReceipt is not { } receipt || provisioning.PayloadStage is not { } stage ||
+            provisioning.OperationId == intent.OperationId ||
+            receipt.PayloadDigest != intent.PayloadDigest ||
+            receipt.ServiceConfigurationDigest != intent.ServiceConfigurationDigest ||
+            stage.PayloadDigest != intent.PayloadDigest || stage.BinDirectoryIdentity != intent.BinDirectoryIdentity ||
+            stage.TargetDirectoryIdentity != intent.TargetDirectoryIdentity ||
+            provisioning.StoreIdentity != intent.StoreIdentity || provisioning.LockIdentity != lockIdentity)
+            throw Recovery();
+    }
+
     private void RequireProvisioningWriter()
     {
         if (disposed) throw new ContractError("OwnerEpochStale");
@@ -758,9 +819,7 @@ internal sealed partial class HostAuthority
 
     private void PublishProvisioningManifest(MachineProvisioningIntent intent)
     {
-        var installRoot = intent.FrozenPlan.TargetPayload.PayloadDirectory;
-        if (string.IsNullOrWhiteSpace(installRoot) || !Path.IsPathFullyQualified(installRoot)) throw Recovery();
-        var body = ProvisioningManifestContract.Create(intent, Descriptor.Endpoint, installRoot);
+        var body = ProvisioningManifestContract.Create(intent, Descriptor.Endpoint);
         directory.PublishManifest(ProvisioningManifestContract.Bytes(body));
     }
 
@@ -785,12 +844,21 @@ internal sealed partial class HostAuthority
 
     private static void ValidateProvisioning(AuthorityRecord record, DirectoryLease directory, ContractRegistry registry)
     {
+        ValidateDecommission(record.DecommissionIntent, record.MachineProvisioningIntent, record.Descriptor,
+            record.LockIdentity, record.ProductInstallRegistrations ?? [], record.RetentionPins ?? []);
         var intent = record.MachineProvisioningIntent;
         if (intent is null)
         {
+            if (record.CoordinationKind == "retired" && record.DecommissionIntent is { Phase: "committed" } &&
+                !record.RootAdmissionStarted && record.Roots.Length == 0 && record.ResourceClaims.Length == 0 &&
+                record.VolumeReservations.Length == 0 && record.ProcessClaims.Length == 0 &&
+                record.DeviceTopology.Length == 0 && record.LegacyAttempts.Length == 0 &&
+                record.RootRecoveryIntent is null && record.RootDrainIntents.Length == 0)
+                return;
             if (record.CoordinationKind != "isolated") throw Recovery();
             return;
         }
+        if (record.CoordinationKind != "provisioning") throw Recovery();
         if (intent.FrozenPlan is null) throw Recovery();
         ValidateFrozenProvisioningPlan(new(1, intent.PlanDigest, intent.FrozenPlan, false, false));
         var validV1Phase = intent.SchemaVersion == 1 &&

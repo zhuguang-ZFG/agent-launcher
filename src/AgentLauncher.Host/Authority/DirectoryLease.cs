@@ -126,7 +126,16 @@ internal sealed class DirectoryLease : IDisposable
     // retained payload parent. Callers compare IdentityKey with the original
     // stage receipt; this method never creates, replaces or re-ACLs an object.
     internal DirectoryLease ReopenPayloadChild(string leafName, SecurityIdentifier? fallbackServiceSid = null,
-        SecurityIdentifier? fallbackOwnerSid = null)
+        SecurityIdentifier? fallbackOwnerSid = null) =>
+        ReopenPayloadChildCore(leafName, fallbackServiceSid, fallbackOwnerSid, missingAllowed: false) ??
+        throw Recovery("The existing payload child is absent.");
+
+    internal DirectoryLease? TryReopenPayloadChild(string leafName, SecurityIdentifier? fallbackServiceSid = null,
+        SecurityIdentifier? fallbackOwnerSid = null) =>
+        ReopenPayloadChildCore(leafName, fallbackServiceSid, fallbackOwnerSid, missingAllowed: true);
+
+    private DirectoryLease? ReopenPayloadChildCore(string leafName, SecurityIdentifier? fallbackServiceSid,
+        SecurityIdentifier? fallbackOwnerSid, bool missingAllowed)
     {
         lock (gate)
         {
@@ -144,7 +153,8 @@ internal sealed class DirectoryLease : IDisposable
             try
             {
                 const uint access = 0x001200A0; // READ_CONTROL | READ_ATTRIBUTES | TRAVERSE | SYNCHRONIZE
-                child = OpenRelative(leafName, access, 1, OpenExisting, 0, false, directoryFile: true)!;
+                child = OpenRelative(leafName, access, 1, OpenExisting, 0, missingAllowed, directoryFile: true);
+                if (child is null) return null;
                 var id = DirectoryIdentity(child);
                 var physical = FinalPath(child, 1);
                 RequireSupportedVolume(child);
@@ -166,6 +176,98 @@ internal sealed class DirectoryLease : IDisposable
             }
             finally { child?.Dispose(); }
         }
+    }
+
+    // Deletes exactly one digest leaf under the fixed bin. Every child is opened
+    // relative to its verified parent handle, reparse points are refused, and
+    // the persisted target identity must match before any object is touched.
+    internal void DeletePayloadChild(string leafName, string expectedIdentityKey)
+    {
+        lock (gate)
+        {
+            if (disposed || planObservation || !fixedPath || payloadServiceSid is null || payloadOwnerSid is null)
+                throw Recovery("A retained fixed bin lease is required to retire a payload.");
+            if (!IsDigestLeaf(leafName) || !StringComparer.OrdinalIgnoreCase.Equals(Path,
+                System.IO.Path.Combine(FixedCoordinationStore.ResolvePath(), "bin")))
+                throw Recovery("Only a digest payload under the fixed bin may be retired.");
+            VerifyCore();
+            {
+                using var child = OpenRelative(leafName, DeleteAccess | 0x001200A0, 7, OpenExisting, 0, false,
+                    directoryFile: true) ?? throw Recovery("The installed payload directory is absent.");
+                var id = DirectoryIdentity(child);
+                var actual = VolumeIdentity + "|fileid128:" + id.Low.ToString("x16", CultureInfo.InvariantCulture) +
+                    id.High.ToString("x16", CultureInfo.InvariantCulture);
+                if (actual != expectedIdentityKey) throw Recovery("The installed payload directory identity changed.");
+                DeleteTree(child);
+            }
+            if (OpenRelative(leafName, 0x001000A0, 7, OpenExisting, 0, true, directoryFile: true) is { } probe)
+            {
+                probe.Dispose();
+                throw Recovery("The installed payload directory still exists after retirement.");
+            }
+            VerifyCore();
+        }
+    }
+
+    private static void DeleteTree(SafeFileHandle directoryHandle)
+    {
+        const int fileIdBothDirectoryInformation = 37;
+        const int statusNoMoreFiles = unchecked((int)0x80000006);
+        const int statusBufferOverflow = unchecked((int)0x80000005);
+        const uint bufferSize = 64 * 1024;
+        var buffer = Marshal.AllocHGlobal(checked((int)bufferSize));
+        try
+        {
+            var restart = true;
+            while (true)
+            {
+                var status = NtQueryDirectoryFile(directoryHandle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out _,
+                    buffer, bufferSize, fileIdBothDirectoryInformation, false, IntPtr.Zero, restart);
+                restart = false;
+                if (status == statusNoMoreFiles) break;
+                if (status < 0 && status != statusBufferOverflow)
+                    throw Recovery("Payload directory enumeration failed.");
+                var offset = 0L;
+                while (true)
+                {
+                    var next = Marshal.ReadInt32(buffer, checked((int)offset));
+                    var attributes = Marshal.ReadInt32(buffer, checked((int)offset + 56));
+                    var nameLength = Marshal.ReadInt32(buffer, checked((int)offset + 60));
+                    var name = Marshal.PtrToStringUni(IntPtr.Add(buffer, checked((int)offset + 104)), nameLength / 2);
+                    if (name is null || name is "." or "..") throw Recovery("Payload enumeration returned an invalid name.");
+                    if ((attributes & 0x400) != 0 || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ||
+                        name.Contains('\\') || name.Contains('/')) throw Recovery("Payload contains a reparse or invalid entry.");
+                    if ((attributes & 0x10) != 0)
+                    {
+                        using var child = OpenRelativeAt(directoryHandle, name, DeleteAccess | 0x001200A0, 7,
+                            OpenExisting, 0, false, directoryFile: true) ?? throw Recovery("A payload subdirectory vanished.");
+                        DeleteTree(child);
+                    }
+                    else
+                    {
+                        using var file = OpenRelativeAt(directoryHandle, name, DeleteAccess | 0x00000100, 7,
+                            OpenExisting, 0, false) ?? throw Recovery("A payload file vanished.");
+                        MarkDelete(file);
+                    }
+                    if (next == 0) break;
+                    offset += next;
+                }
+            }
+            MarkDelete(directoryHandle);
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void MarkDelete(SafeFileHandle handle)
+    {
+        var disposition = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            Marshal.WriteInt32(disposition, 1);
+            if (!SetFileInformationByHandle(handle, 4, disposition, sizeof(int)))
+                throw Recovery("A payload object could not be marked for deletion.");
+        }
+        finally { Marshal.FreeHGlobal(disposition); }
     }
 
     internal DirectoryLease CreateExpectedAbsentPayloadSubdirectory(string leafName)
@@ -798,7 +900,11 @@ internal sealed class DirectoryLease : IDisposable
         return id;
     }
 
-    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null)
+    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null) =>
+        OpenRelativeAt(directory, name, access, share, disposition, options, missingAllowed, exclusive, directoryFile, busyCode);
+
+    private static SafeFileHandle? OpenRelativeAt(SafeFileHandle parent, string name, uint access, uint share, uint disposition,
+        uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null)
     {
         // A leaf-only UNICODE_STRING plus RootDirectory prevents an alias/ancestor
         // retarget between validation and CreateFile from redirecting the operation.
@@ -807,9 +913,9 @@ internal sealed class DirectoryLease : IDisposable
         var retained = false;
         try
         {
-            directory.DangerousAddRef(ref retained);
+            parent.DangerousAddRef(ref retained);
             Marshal.StructureToPtr(new UnicodeString { Length = checked((ushort)(name.Length * 2)), MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = text }, unicode, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = directory.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
             // A publication renames its exclusively held temporary onto this name, so a
             // concurrent non-exclusive open can transiently see a Windows sharing violation
             // or lock violation until the publisher closes its handle. Retry those, like any
@@ -837,7 +943,7 @@ internal sealed class DirectoryLease : IDisposable
         }
         finally
         {
-            if (retained) directory.DangerousRelease();
+            if (retained) parent.DangerousRelease();
             Marshal.FreeHGlobal(unicode);
             Marshal.FreeHGlobal(text);
         }
@@ -1033,6 +1139,11 @@ internal sealed class DirectoryLease : IDisposable
     [DllImport("ntdll.dll")]
     private static extern int NtCreateFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes, out IoStatusBlock ioStatus,
         IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options, IntPtr eaBuffer, uint eaLength);
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryDirectoryFile(SafeFileHandle file, IntPtr eventHandle, IntPtr apcRoutine, IntPtr apcContext,
+        out IoStatusBlock ioStatus, IntPtr fileInformation, uint length, int informationClass,
+        [MarshalAs(UnmanagedType.U1)] bool returnSingleEntry, IntPtr fileName,
+        [MarshalAs(UnmanagedType.U1)] bool restartScan);
     [DllImport("ntdll.dll")]
     private static extern uint RtlNtStatusToDosError(int status);
     [DllImport("ntdll.dll")]

@@ -228,8 +228,6 @@ internal static class AuthorityPlanning
         foreach (var pin in lifecycle.RetentionPins)
             blockers.Add(new("ClaimHeld", "retention-pin:" + pin.Id,
                 "仍有未决 RetentionPin；必须先核对其依赖终态并按释放条件结算。"));
-        blockers.Add(new("EvidenceIncomplete", "decommission-apply",
-            "退役 apply 的准入关闭、排空、SCM 退休与 tombstone 事务尚未交付；本计划只读。"));
     }
 
     internal static string ServiceSid(string name)

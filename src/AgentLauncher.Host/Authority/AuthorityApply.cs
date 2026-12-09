@@ -20,7 +20,7 @@ internal sealed record AuthorityApplyResult(int SchemaVersion, string OperationI
     [JsonIgnore]
     internal int ExitCode => State switch
     {
-        "start-requested" or "handoff-pending" => 0,
+        "start-requested" or "handoff-pending" or "retired" => 0,
         "observed" => Original?.ExitCode ?? 0,
         "invalid-plan" => 2,
         _ => 4,
@@ -40,6 +40,12 @@ internal static class AuthorityApply
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
         if (!IsCanonicalOperationId(operationId) || !IsSha256(planDigest))
             return Invalid(operationId ?? "", planDigest ?? "", "操作 ID 或计划摘要无效。");
+        if (frozenPlan is null)
+            return Invalid(operationId, planDigest, "计划文件与已接受的完整冻结计划不一致。");
+        if (frozenPlan.Plan.Action == "decommission")
+            return AuthorityDecommissionApply.Apply(frozenPlan, operationId, planDigest, registry, productVersion);
+        if (frozenPlan.Plan.Action == "service-upgrade")
+            return Invalid(operationId, planDigest, "服务升级 apply 尚未交付；计划保持只读。");
         var outcome = HostAuthority.ApplyFixedProvisioning(frozenPlan, operationId, planDigest, registry, productVersion);
         if (outcome.FailedStage == "validate-request")
             return Invalid(operationId, planDigest, "计划文件与已接受的完整冻结计划不一致。");
@@ -63,6 +69,13 @@ internal static class AuthorityApply
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
         if (!IsCanonicalOperationId(operationId) || !IsSha256(planDigest))
             return Invalid(operationId ?? "", planDigest ?? "", "操作 ID 或计划摘要无效。");
+        try
+        {
+            var decommission = HostAuthority.ReadFixedDecommission(operationId, registry, productVersion);
+            if (decommission is not null)
+                return AuthorityDecommissionApply.Resume(operationId, planDigest, registry, productVersion);
+        }
+        catch (ContractError error) when (error.Code == "OperationConflict") { }
         MachineProvisioningIntent original;
         try { original = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
         catch (Exception error) when (error is not OutOfMemoryException)

@@ -130,8 +130,14 @@ internal static class AuthorityProvisioningChecks
                 recordNode["machineProvisioningIntent"]?.ToJsonString() ??
                 throw new InvalidOperationException("The synthetic intent is absent.")));
             var endpoint = "ChipDeck-Authority-" + Hash("synthetic endpoint");
-            var installRoot = @"C:\fixture\coordinator\bin\payload";
-            var body = ProvisioningManifestContract.Create(intent, endpoint, installRoot);
+            var body = ProvisioningManifestContract.Create(intent, endpoint);
+            var expectedInstallRoot = Path.Combine(intent.FrozenPlan.CoordinationStore.Path!, "bin",
+                intent.ProvisionedReceipt!.PayloadDigest);
+            Require(body.InstallRoot == expectedInstallRoot &&
+                body.InstallRoot != intent.FrozenPlan.TargetPayload.PayloadDirectory &&
+                body.InstallRoot == Path.Combine(Path.GetDirectoryName(fixture.Directory)!, "coordinator", "bin",
+                    intent.ProvisionedReceipt.PayloadDigest),
+                "The manifest install root did not name the deployed payload directory.");
             var manifestBytes = ProvisioningManifestContract.Bytes(body);
             using var lease = DirectoryLease.Open(fixture.Directory);
             var manifestOwner = new SecurityIdentifier(NativeIdentity.Current().UserSid);
@@ -801,6 +807,63 @@ internal static class AuthorityProvisioningChecks
             evidence["machineStateTouched"] = false;
         });
 
+        Check("F06 decommission apply retires the fixed service, payload and SCM into a tombstone", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var lifecycle = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = DecommissionPlan(fixture, lifecycle);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingDecommissionEffects();
+            var result = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest,
+                registry, ProductVersion, effects, () => { });
+            Require(result.State == "retired" && result.Phase == "committed" && result.ExitCode == 0 &&
+                effects.Stops == 1 && effects.ServiceDeletes == 1 && effects.PayloadDeletes == 1,
+                "Decommission did not complete the ordered stop/delete/payload/commit transaction.");
+            var target = HostAuthority.ReadDecommission(fixture.Directory, operation, registry, ProductVersion);
+            Require(target is { CoordinationKind: "retired", Provisioning: null } && target.Intent.Phase == "committed" &&
+                target.Intent.PayloadState == "removed" && target.Intent.ScmState == "removed" &&
+                target.Intent.OriginalRevision == lifecycle.Revision &&
+                target.Intent.OriginalRecordDigest == lifecycle.RecordDigest,
+                "The committed retirement tombstone lost its original record or effect states.");
+            var status = AuthorityDecommissionApply.Status(operation, target!);
+            Require(status.State == "retired" && status.ExitCode == 0 && status.CurrentHealth == "retired" &&
+                status.Blockers.IsEmpty && !status.AuthorityReady && !status.ExecutionAvailable,
+                "The committed retirement status was not a closed, non-authoritative tombstone.");
+            evidence["phases"] = new[] { "intent-recorded", "scm-retiring", "scm-retired", "payload-removed", "committed" };
+            evidence["effects"] = new { effects.Stops, effects.ServiceDeletes, effects.PayloadDeletes };
+        });
+
+        Check("F06 decommission resume continues a failed SCM retirement without replaying intent", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var lifecycle = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = DecommissionPlan(fixture, lifecycle);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var failing = new RecordingDecommissionEffects { FailServiceDelete = true };
+            var failed = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest,
+                registry, ProductVersion, failing, () => { });
+            Require(failed.State == "RecoveryRequired" && failed.Phase == "scm-retiring" &&
+                failed.Error == "service-delete-failed",
+                "A failed SCM delete did not stop at the persisted retiring phase.");
+            var partial = HostAuthority.ReadDecommission(fixture.Directory, operation, registry, ProductVersion);
+            Require(partial is { Intent.Phase: "scm-retiring" } && partial.Intent.Revision == 2,
+                "The failed retirement did not persist its exact resumable phase.");
+            var partialStatus = AuthorityDecommissionApply.Status(operation, partial!);
+            Require(partialStatus.State == "RecoveryRequired" && partialStatus.ExitCode == 4 &&
+                partialStatus.CurrentHealth == "retirement-incomplete",
+                "An unfinished retirement was not reported as recoverable.");
+            var resumed = AuthorityDecommissionApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest,
+                registry, ProductVersion, new RecordingDecommissionEffects(), () => { });
+            Require(resumed.State == "retired" && resumed.Phase == "committed",
+                "Resume did not continue the persisted decommission intent.");
+            evidence["failedPhase"] = failed.Phase;
+            evidence["resumedPhase"] = resumed.Phase;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
@@ -1010,6 +1073,52 @@ internal static class AuthorityProvisioningChecks
             (exists || existingParent.StartsWith(scratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)), "Child path escapes scratch.");
         return actual;
     }
+    private static AuthorityPlanResult DecommissionPlan(Fixture fixture, AuthorityLifecycleInventory lifecycle)
+    {
+        var store = new FixedCoordinationStore.PlanObservation("present", fixture.Directory, [], null,
+            lifecycle.StoreIdentity, null, null, null);
+        var service = new ServiceObservation("stopped")
+        {
+            ServiceName = lifecycle.ServiceName, AccountName = lifecycle.AccountName,
+            ImagePath = lifecycle.ImagePath, CurrentState = 1,
+        };
+        var result = AuthorityPlanning.Create("decommission",
+            new(lifecycle.MachineName, lifecycle.MachineGuid), lifecycle.ClientSids[0], store, service,
+            fixture.Plan.Plan.TargetPayload, lifecycle);
+        Require(result.Plan.State == "reviewable" && result.Plan.Blockers.IsEmpty,
+            "The synthetic decommission plan was not reviewable.");
+        return result;
+    }
+
+    private sealed class RecordingDecommissionEffects : IDecommissionEffects
+    {
+        internal int Stops;
+        internal int ServiceDeletes;
+        internal int PayloadDeletes;
+        internal bool FailServiceDelete;
+
+        public DecommissionEffectResult StopService(string payloadDigest)
+        {
+            Stops++;
+            return DecommissionEffectResult.Ok("stopped");
+        }
+
+        public DecommissionEffectResult DeleteService(string payloadDigest)
+        {
+            ServiceDeletes++;
+            return FailServiceDelete
+                ? DecommissionEffectResult.Failed("service-delete-failed", "service-delete-failed")
+                : DecommissionEffectResult.Ok("removed");
+        }
+
+        public DecommissionEffectResult DeletePayload(string storePath, string payloadDigest, string binIdentity,
+            string targetIdentity)
+        {
+            PayloadDeletes++;
+            return DecommissionEffectResult.Ok("removed");
+        }
+    }
+
     private static void WaitUntil(Func<bool> completed, string message)
     {
         var watch = Stopwatch.StartNew();

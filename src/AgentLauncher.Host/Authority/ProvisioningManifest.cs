@@ -54,13 +54,18 @@ internal static class ProvisioningManifestContract
         catch (ContractError) { throw Recovery(); }
         catch (Exception error) when (error is not OutOfMemoryException) { throw Recovery(); }
     }
-    internal static ProvisioningManifestBody Create(MachineProvisioningIntent intent, string endpoint, string installRoot)
+    internal static ProvisioningManifestBody Create(MachineProvisioningIntent intent, string endpoint)
     {
         ArgumentNullException.ThrowIfNull(intent);
         if (intent.FrozenPlan is null || intent.ProvisionedReceipt is not { } receipt ||
-            intent.Phase != "provisioned" || intent.Revision != 8)
+            intent.PayloadStage is not { } stage || intent.Phase != "provisioned" || intent.Revision != 8)
             throw Recovery();
         var frozen = intent.FrozenPlan;
+        if (stage.PayloadDigest != receipt.PayloadDigest) throw Recovery();
+        var storePath = frozen.CoordinationStore.Path ?? throw Recovery();
+        var installRoot = Path.Combine(storePath, "bin", stage.PayloadDigest);
+        if (!Path.IsPathFullyQualified(installRoot) || !Path.IsPathFullyQualified(storePath))
+            throw Recovery();
         return new(1, frozen.Machine.MachineName, frozen.Machine.MachineGuid, intent.ProvisioningId,
             intent.OperationId, intent.PlanDigest, intent.RequestDigest, intent.AuthorityId, intent.AuthorityEpoch,
             intent.StoreIdentity, frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid,

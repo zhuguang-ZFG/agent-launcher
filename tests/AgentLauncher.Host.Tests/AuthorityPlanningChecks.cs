@@ -100,8 +100,14 @@ internal static class AuthorityPlanningChecks
                 result.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" && blocker.Subject == "resource:claim-held") &&
                 !result.Plan.Blockers.Any(blocker => blocker.Subject == "process:claim-exited") &&
                 !result.Plan.Blockers.Any(blocker => blocker.Subject is "install-registration" or "retention-pins") &&
-                result.Plan.Blockers.Any(blocker => blocker.Subject == "decommission-apply"),
+                !result.Plan.Blockers.Any(blocker => blocker.Subject == "decommission-apply"),
                 "Decommission did not enumerate live owners/claims or invented missing ledger evidence.");
+            var clear = Lifecycle(machine, store.TargetIdentity!);
+            var reviewable = AuthorityPlanning.Create("decommission", machine, CurrentSid(), store, service,
+                CompletePayload(), clear);
+            Require(reviewable.Plan.State == "reviewable" && reviewable.Plan.Blockers.IsEmpty &&
+                reviewable.Plan.Lifecycle == clear,
+                "A clean original record did not produce a reviewable decommission plan.");
             var ledger = Lifecycle(machine, store.TargetIdentity!, installs:
                 [new("install-1", CurrentSid()!, "managed", "volume|fileid128:3", [new("root-1", "generation-1")],
                     "1.0.0", Digest("package"), "active", null)],
