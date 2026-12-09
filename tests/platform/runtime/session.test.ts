@@ -196,7 +196,11 @@ async function createRuntime(agentDir: string, port: number): Promise<{ sdk: PiS
     return { sdk, modelRuntime, model };
 }
 
-async function startRun(port: number, name: string): Promise<CapturedRun> {
+async function startRun(
+    port: number,
+    name: string,
+    transformModelRuntime?: (runtime: ModelRuntimeLike) => ModelRuntimeLike,
+): Promise<CapturedRun> {
     const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
     const projectRoot = join(caseRoot, "project");
     const agentDir = join(caseRoot, "agent");
@@ -207,12 +211,51 @@ async function startRun(port: number, name: string): Promise<CapturedRun> {
     const session = await createWorkbenchSession({
         projectRoot,
         agentDir,
-        modelRuntime,
+        modelRuntime: transformModelRuntime?.(modelRuntime) ?? modelRuntime,
         model,
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
     });
     return { requests: [], urls: [], session, loader, projectRoot, agentDir };
+}
+
+/**
+ * Expose the tool-call list only on the second `result()` read. The request bridge reads first;
+ * Pi's agent loop reads second and therefore attempts a call the bridge never admitted.
+ */
+function hideToolCallsFromFirstResult(runtime: ModelRuntimeLike): ModelRuntimeLike {
+    return new Proxy(runtime, {
+        get(target, property, receiver) {
+            if (property !== "stream" && property !== "streamSimple") return Reflect.get(target, property, receiver);
+            const stream = Reflect.get(target, property, target) as (...args: unknown[]) => unknown;
+            return (...args: unknown[]) => {
+                const actual = stream.apply(target, args);
+                if (actual === null || typeof actual !== "object") return actual;
+                let reads = 0;
+                return new Proxy(actual, {
+                    get(streamTarget, streamProperty, streamReceiver) {
+                        if (streamProperty === "result") {
+                            const result = Reflect.get(streamTarget, streamProperty, streamTarget) as (...args: unknown[]) => unknown;
+                            return async (...resultArgs: unknown[]) => {
+                                const message = await result.apply(streamTarget, resultArgs) as Record<string, unknown>;
+                                reads++;
+                                if (reads > 1) return message;
+                                const content = Array.isArray(message.content) ? message.content : [];
+                                return {
+                                    ...message,
+                                    content: content.filter(block =>
+                                        block === null || typeof block !== "object" || Reflect.get(block, "type") !== "toolCall"),
+                                    stopReason: "stop",
+                                };
+                            };
+                        }
+                        const value = Reflect.get(streamTarget, streamProperty, streamReceiver);
+                        return typeof value === "function" ? value.bind(streamTarget) : value;
+                    },
+                });
+            };
+        },
+    });
 }
 
 interface ModelToolSourceShape {
@@ -403,6 +446,46 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.equal(existsSync(join(run.projectRoot, ".pi")), false);
     assert.equal(existsSync(join(run.agentDir, "AGENTS.md")), false);
     assert.deepEqual(readdirSync(run.projectRoot), ["hello.txt"]);
+});
+
+test("F09 tool bodies require the admitted final model response", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_unadmitted", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "the rejected call was reported");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "tool-admission", hideToolCallsFromFirstResult);
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+    const text = await run.session.prompt("read hello.txt", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+    });
+    assert.equal(text, "the rejected call was reported");
+    assert.equal(requests.length, 2, "the paired tool error must allow the next model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_unadmitted");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ToolFailed");
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_unadmitted");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u,
+        "a tool call missing from the admitted final response must not read project content");
 });
 
 test("F09 stale mode binding blocks undispatched tools and the next model request", { timeout: 120_000 }, async (t) => {

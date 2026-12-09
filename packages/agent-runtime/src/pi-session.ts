@@ -24,6 +24,7 @@ import { freezeModelContext, persistContextSnapshot } from "./model-context.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
+import { ToolCallAdmission } from "./tools/bridge.ts";
 
 const maxPathLength = 4096;
 const maxPromptLength = 1024 * 1024;
@@ -119,22 +120,32 @@ interface ActiveAttempt {
 class ToolExecutionGate {
     #blocked?: ContractError;
     #currentGuard?: () => void;
+    #callGuard?: (toolCallId: string) => void;
     #recordResult?: (toolCallId: string, result: unknown) => void;
 
     block(error: ContractError): void {
         this.#blocked ??= error;
     }
 
-    assert(): void {
+    assert(toolCallId?: string): void {
         if (this.#blocked !== undefined) throw this.#blocked;
         // Re-resolve the active mode binding synchronously at the execution boundary. The Pi
         // `tool_execution_start` event is advisory: subscribers may advance the revision before
         // the tool body reaches `execute`.
         this.#currentGuard?.();
+        if (this.#callGuard === undefined) return;
+        if (toolCallId === undefined) {
+            throw new ContractError("PermissionDenied", "tool execution requires an admitted tool call id");
+        }
+        this.#callGuard(toolCallId);
     }
 
     setCurrentGuard(guard: (() => void) | undefined): void {
         this.#currentGuard = guard;
+    }
+
+    setCallGuard(guard: ((toolCallId: string) => void) | undefined): void {
+        this.#callGuard = guard;
     }
 
     setResultRecorder(recorder: (toolCallId: string, result: unknown) => void): void {
@@ -352,6 +363,7 @@ class ModelRequestBridge {
     #content?: ContentStore;
     #contextService?: ContextService;
     #lastSnapshot?: ContextSnapshot;
+    #admittedToolCalls?: ReadonlySet<string>;
     #failure?: unknown;
     #closing = false;
 
@@ -379,6 +391,7 @@ class ModelRequestBridge {
         this.#settled.clear();
         this.#reserved.clear();
         this.#lastSnapshot = undefined;
+        this.#admittedToolCalls = undefined;
         if (this.#egress !== undefined) {
             const contentDirectory = join(this.#directory, "context", sessionId);
             try {
@@ -414,6 +427,55 @@ class ModelRequestBridge {
             this.#recordToolResult(toolCallId, result);
         } catch (error) {
             if (this.#failure === undefined) this.#failure = error;
+        }
+    }
+
+    /** A tool body may run only when the completed model response admitted this exact call. */
+    assertToolCallAdmitted(toolCallId: string): void {
+        if (this.#admittedToolCalls?.has(toolCallId) === true) return;
+        throw new ContractError("PermissionDenied",
+            "tool execution requires a completed model response that contains this tool call");
+    }
+
+    /** Feed Pi's final assistant message into the fail-closed tool admission frame. */
+    #recordModelToolCalls(message: unknown): void {
+        const attempt = this.#attempt;
+        if (attempt === undefined) return;
+        this.#admittedToolCalls = new Set();
+        if (message === null || typeof message !== "object") return;
+        const reason = stopReasonOf(message);
+        // Truncated, aborted, deferred, errored or still-pending responses never admit a call.
+        if (reason !== "toolUse" && reason !== "stop") return;
+        const content = Reflect.get(message, "content");
+        if (!Array.isArray(content)) return;
+        const admission = new ToolCallAdmission();
+        let index = 0;
+        try {
+            for (const block of content) {
+                if (block === null || typeof block !== "object" || Reflect.get(block, "type") !== "toolCall") continue;
+                const argumentsError = Reflect.get(block, "argumentsError");
+                if (typeof argumentsError === "string" && argumentsError.length > 0) {
+                    admission.terminal("error");
+                    return;
+                }
+                admission.push({
+                    index: index++,
+                    id: Reflect.get(block, "id") as string,
+                    name: Reflect.get(block, "name") as string,
+                    // Pi already parsed the complete arguments object; re-encode it without merging
+                    // partial deltas, so the bridge checks a single complete call frame.
+                    argumentsDelta: JSON.stringify(Reflect.get(block, "arguments") ?? {}),
+                });
+            }
+            admission.terminal("complete");
+            const calls = admission.commit({
+                admissionEpoch: attempt.admissionEpoch,
+                currentEpoch: attempt.admissionEpoch,
+                cancelled: false,
+            });
+            this.#admittedToolCalls = new Set(calls.map(call => call.toolCallId));
+        } catch {
+            admission.terminal("error");
         }
     }
 
@@ -478,6 +540,7 @@ class ModelRequestBridge {
         this.#contextService = undefined;
         this.#sessionId = undefined;
         this.#lastSnapshot = undefined;
+        this.#admittedToolCalls = undefined;
         if (content !== undefined) {
             try {
                 content.close();
@@ -552,6 +615,7 @@ class ModelRequestBridge {
             this.#recheck(allocated);
             const result = await (original as (...args: unknown[]) => unknown).call(target, model, context, options);
             if (allocated.snapshot !== undefined) this.#lastSnapshot = allocated.snapshot;
+            this.#recordModelToolCalls(result);
             const reason = stopReasonOf(result);
             this.#settle(ledger, allocated.link.operationId,
                 reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled", usageOf(result));
@@ -563,6 +627,7 @@ class ModelRequestBridge {
     }
 
     #allocate(ledger: ModelRequestLedger, attempt: ModelRequestAttempt, model: unknown, context: unknown): AllocatedModelRequest {
+        this.#admittedToolCalls = undefined;
         if (this.#failure !== undefined) throw this.#failure;
         if (model === null || typeof model !== "object") invalid("model is required for a model request");
         const provider = Reflect.get(model, "provider");
@@ -688,6 +753,7 @@ class ModelRequestBridge {
                 (then as (...args: unknown[]) => unknown).call(
                     pending,
                     (message: unknown) => {
+                        this.#recordModelToolCalls(message);
                         const reason = stopReasonOf(message);
                         this.#settle(ledger, operationId,
                             reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled", usageOf(message));
@@ -1134,9 +1200,10 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
             onUpdate: ((partial: unknown) => void) | undefined,
             ctx: Record<string, unknown>,
         ): Promise<unknown> {
-            // Applies to project tools and caller-supplied tools alike: a stale mode binding
-            // is rejected before the tool body, while Pi still records a paired error result.
-            toolGate.assert();
+            // Applies to project tools and caller-supplied tools alike: a stale mode binding or
+            // an unadmitted call is rejected before the tool body, while Pi still records a
+            // paired error result.
+            toolGate.assert(toolCallId);
             const result = await tool.execute(toolCallId, params, signal, onUpdate, ctx);
             toolGate.recordResult(toolCallId, result);
             return result;
@@ -1159,6 +1226,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
     const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress, options.budget);
     toolGate.setResultRecorder((toolCallId, result) => modelRequests.recordToolResult(toolCallId, result));
+    toolGate.setCallGuard(toolCallId => modelRequests.assertToolCallAdmitted(toolCallId));
 
     const sdk = await loadPiSdk();
     const sessionManager = hasDirectory

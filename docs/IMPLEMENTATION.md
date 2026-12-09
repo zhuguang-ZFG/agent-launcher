@@ -3393,3 +3393,11 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 验证：新增真实 Pi 回归 `F09 mode change after tool-start blocks the tool body`，仅在 `tool-start` 订阅回调内推进 revision；断言工具结果 `failed/ModeBindingStale`、工具内容不含 `hello world`、仅 1 次模型请求、父回执失败，随后新 revision 的合法 prompt 可准入。临时移除执行边界复核时该用例在旧行为上失败（工具结果 `succeeded`），恢复后通过。`session.test.ts` 9/9 + `workbench-workspace.test.ts` 7/7 组合 16/16；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-boundary-runtime-20261210/gate-report.json`、`artifacts/f09-tool-boundary-sessions-20261210/gate-report.json`。
 
 限制：该复核覆盖 Pi 包装工具入口；SDK 内部绕过 custom tool 的调用不在此闸门内。产品 Host 的模式服务与工具执行消费方仍未接，`executionAvailable` 保持 false。
+
+## 2026-12-10 F09 工具调用终态准入
+
+`ModelRequestBridge` 在每次模型 `result()` 的权威终态上记录工具调用帧：只接受 `stopReason=toolUse|stop`，遇 `aborted/error/length/pending/deferred`、`argumentsError`、缺失 id/name、非对象参数、重复 id 或超限帧时整帧丢弃；通过 `ToolCallAdmission` 校验后才把精确 `toolCallId` 集合交给当前 attempt。`ToolExecutionGate.assert(toolCallId)` 在模式复核之后、`tool.execute` 紧前要求该 ID 属于本次终态准入集合；未准入调用在触碰工具实现前拒绝，Pi 仍生成配对失败工具结果，下一模型请求正常继续。
+
+验证：新增真实 Pi 回归 `F09 tool bodies require the admitted final model response`。夹具让 bridge 首次读取 `result()` 时不带工具调用，Pi 第二次读取保留工具调用并执行；旧行为下工具实际读取 `hello world` 且结果 `succeeded`，修复后工具结果 `failed/ToolFailed`、内容不含 `hello world`、R2 正常发送。`session.test.ts` 10/10、`tool-admission.test.ts` 12/12、`workbench-workspace.test.ts` 7/7，组合 29/29；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-admission-runtime-20261210/gate-report.json`、`artifacts/f09-tool-admission-sessions-20261210/gate-report.json`。
+
+限制：本批从 Pi 最终 assistant message 建立完整调用集合，不逐段保留 provider 流式参数；实际 Pi 在异常 EOF/截断流上执行工具的子进程夹具仍未补。SDK 内部绕过 custom tool wrapper 或嵌套工具调用不在准入集合内，产品 Host 入口仍未接。
