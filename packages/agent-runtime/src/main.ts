@@ -190,6 +190,9 @@ export async function createWorkbenchWorkspace(
         control === null || typeof control !== "object" || Array.isArray(control)) {
         invalid("store and control are required");
     }
+    if (!store.belongsTo(control.owner)) {
+        throw new ContractError("OwnerIdentityMismatch", "the session ledger and root control belong to different roots");
+    }
     const session = await createWorkbenchSession(sessionOptions);
     let workspace: WorkbenchWorkspace | undefined;
     try {

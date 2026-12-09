@@ -80,6 +80,13 @@
 - `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
 - `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；传输中立的 `stopRootAndExit` 已接入 Workspace，仍无传输/UI 消费者；F08 外发和预算闸门见前两条。
 
+## 2026-12-10 F09 工作区根身份一致性
+
+- `SessionEventStore.belongsTo(binding)` 比较 `rootId`/`restoreGeneration`，并在账本持久了 `userSid` 时要求 SID 相同；旧账本没有 SID 时保持可打开，不因调用方提供 SID 而误拒。
+- `WorkbenchWorkspace` 构造在写会话或建协调器前核对共享账本与 `BoundRootControl.owner`，不一致抛 `OwnerIdentityMismatch`；`createWorkbenchWorkspace` 在创建 Pi 会话前做同一检查，避免先建运行时再因跨根失败。
+- 验证：新增 `F09 workspace refuses a root control from another owner before admitting a session`，覆盖异 root 与异 SID；临时移除构造检查时用例失败（未抛异常），恢复后通过。`workbench-workspace.test.ts` 8/8、`session.test.ts` 11/11；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-workspace-owner-runtime-20261210/gate-report.json`、`artifacts/f09-workspace-owner-sessions-20261210/gate-report.json`。
+- 限制：该检查保证账本与根控制同根，不代表 bootstrap/桌面/CLI 已装配工作区；产品入口仍未接。
+
 ## 2026-12-10 F06 用户根认领 CLI
 
 - 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。

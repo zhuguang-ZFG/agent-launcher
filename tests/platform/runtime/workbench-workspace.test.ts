@@ -241,6 +241,34 @@ function harness(options: ControlOptions & { mode?: SessionModeResolver } = {}):
     };
 }
 
+test("F09 workspace refuses a root control from another owner before admitting a session", () => {
+    const directory = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-workbench-owner-"));
+    const store = SessionEventStore.create(join(directory, "events.sqlite"), storeBinding);
+    const withSid = SessionEventStore.create(join(directory, "sid-events.sqlite"), { ...storeBinding, userSid: binding.userSid });
+    const foreign = (owner: RootOwnerBinding): BoundRootControl => ({
+        owner: structuredClone(owner),
+        workspaceClaimId: randomUUID(),
+        async dispatch(): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady> {
+            throw new ContractError("InvalidContract");
+        },
+        dispose(): void { /* in-memory fixture */ },
+    });
+    try {
+        assert.throws(
+            () => new WorkbenchWorkspace({ store, control: foreign({ ...binding, rootId: randomUUID() }) }),
+            (error: unknown) => error instanceof ContractError && error.code === "OwnerIdentityMismatch",
+        );
+        assert.throws(
+            () => new WorkbenchWorkspace({ store: withSid, control: foreign({ ...binding, userSid: "S-1-5-21-9-9-9-2002" }) }),
+            (error: unknown) => error instanceof ContractError && error.code === "OwnerIdentityMismatch",
+        );
+    } finally {
+        store.close();
+        withSid.close();
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("AP16.04 workspace installs the current-mode guard on every attached session", () => {
     const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
     let revision = 1;

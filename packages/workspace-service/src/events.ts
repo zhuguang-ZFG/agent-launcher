@@ -308,6 +308,13 @@ export class SessionEventStore {
 
     get isClosed(): boolean { return this.#closed; }
 
+    /** True when this ledger was opened for the same physical root tuple. */
+    belongsTo(binding: StoreBinding): boolean {
+        return binding.rootId === this.#binding.rootId &&
+            binding.restoreGeneration === this.#binding.restoreGeneration &&
+            (this.#binding.userSid === undefined || binding.userSid === this.#binding.userSid);
+    }
+
     static create(path: string, binding: StoreBinding): SessionEventStore {
         return SessionEventStore.#start(path, binding, true);
     }

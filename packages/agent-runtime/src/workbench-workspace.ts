@@ -84,6 +84,11 @@ export class WorkbenchWorkspace {
         if (options === null || typeof options !== "object" || Array.isArray(options)) {
             throw new ContractError("InvalidContract");
         }
+        // The workspace writes one root's ledger and stops that same root. A control from another
+        // owner would fence one Host root while committing another root's sessions.
+        if (!options.store.belongsTo(options.control.owner)) {
+            throw new ContractError("OwnerIdentityMismatch", "the session ledger and root control belong to different roots");
+        }
         this.#store = options.store;
         this.#gate = options.gate ?? new RootAdmissionGate();
         this.#ownsStore = options.ownsStore ?? false;
