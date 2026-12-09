@@ -15,6 +15,7 @@ export interface PiAgentMessage {
     role?: string;
     content?: string | PiAssistantContentBlock[];
     stopReason?: string;
+    errorMessage?: string;
     toolCallId?: string;
 }
 

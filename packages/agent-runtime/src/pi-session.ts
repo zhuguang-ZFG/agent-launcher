@@ -2,13 +2,17 @@
 // SDK 事件经 F07 映射为 SessionEventInput；同会话单在途 prompt，busy 直接拒绝而不排队。
 
 import { randomUUID } from "node:crypto";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { ContractError, validateContract } from "../../contracts/src/index.ts";
-import type { OperationErrorCode, OperationReceipt, Uuid } from "../../contracts/src/index.ts";
+import { canonicalDigest, ContractError, validateContract } from "../../contracts/src/index.ts";
+import type {
+    ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
+} from "../../contracts/src/index.ts";
 import { deriveModelChildOperationId, mapRuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
 import type { RuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
 import type { SessionEventInput } from "../../workspace-service/src/events.ts";
+import { ModelRequestLedger, requestDigestOf } from "./model-requests.ts";
+import type { ModelRequestOutcome } from "./model-requests.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -48,6 +52,8 @@ export interface WorkbenchPromptIdentity {
     attemptId: Uuid;
     /** SessionService 分配的父 prompt 操作身份。 */
     operationId: Uuid;
+    /** 当前输入准入代际；缺省按 0 记录，真实会话由 SessionService 提供。 */
+    admissionEpoch?: number;
 }
 
 export interface WorkbenchAgentSession {
@@ -67,8 +73,11 @@ export interface WorkbenchAgentSession {
 interface ActiveAttempt {
     attemptId: Uuid;
     parentPromptOperationId: Uuid;
+    admissionEpoch: number;
     requestOrdinal: number;
     cancelRequested: boolean;
+    agentSettled: boolean;
+    agentAborted: boolean;
     settled: boolean;
     failure?: unknown;
     toolOperations: Map<string, { operationId: Uuid; sourceModelOperationId: Uuid }>;
@@ -181,9 +190,262 @@ function failureMessage(error: unknown): string {
     return "the prompt failed";
 }
 
+function uuidFromDigest(digest: Sha256): Uuid {
+    return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
+}
+
+function digestOf(value: unknown): Sha256 {
+    // 模型消息可能带 undefined 字段或非枚举品牌；JSON 往返后再做规范摘要。
+    const text = JSON.stringify(value);
+    if (typeof text !== "string") invalid("value cannot be represented as JSON");
+    return canonicalDigest(text);
+}
+
+function messagesOf(context: unknown): unknown[] {
+    if (context === null || typeof context !== "object") return [];
+    const messages = Reflect.get(context, "messages");
+    return Array.isArray(messages) ? messages : [];
+}
+
+function systemMessagesOf(context: unknown): unknown[] {
+    return messagesOf(context).filter(message => {
+        if (message === null || typeof message !== "object") return false;
+        return Reflect.get(message, "role") === "system";
+    });
+}
+
+function stopReasonOf(value: unknown): string | undefined {
+    if (value === null || typeof value !== "object") return undefined;
+    const reason = Reflect.get(value, "stopReason");
+    return typeof reason === "string" ? reason : undefined;
+}
+
+interface ModelRequestAttempt {
+    readonly attemptId: Uuid;
+    readonly parentPromptOperationId: Uuid;
+    readonly admissionEpoch: number;
+}
+
+/**
+ * F09 模型请求子操作桥：在每次模型发送前按当前 prompt 身份持久分配序号/ID/冻结摘要，
+ * 发送结果（含取消）再按权威终态结清；未进入 prompt 的调用直接透传。
+ */
+class ModelRequestBridge {
+    readonly #directory: string;
+    readonly #bindings = new Map<string, ImmutableReference>();
+    readonly #settled = new Set<Uuid>();
+    readonly #pending = new Set<Promise<void>>();
+    #ledger?: ModelRequestLedger;
+    #attempt?: ModelRequestAttempt;
+    #failure?: unknown;
+    #closing = false;
+
+    constructor(directory: string) {
+        this.#directory = directory;
+    }
+
+    begin(sessionId: Uuid, attempt: ModelRequestAttempt): void {
+        if (this.#attempt !== undefined) {
+            throw new ContractError("OperationConflict", "a model request scope is already active");
+        }
+        mkdirSync(this.#directory, { recursive: true });
+        this.#ledger = new ModelRequestLedger({
+            directory: this.#directory,
+            sessionId,
+            attemptId: attempt.attemptId,
+            parentPromptOperationId: attempt.parentPromptOperationId,
+        });
+        this.#attempt = attempt;
+        this.#failure = undefined;
+        this.#closing = false;
+        this.#settled.clear();
+    }
+
+    /** 等待本轮所有模型流给出权威终态并结清，再关闭父范围。 */
+    async finish(attempt?: ModelRequestAttempt): Promise<unknown> {
+        if (attempt !== undefined && this.#attempt !== attempt) return undefined;
+        this.#closing = true;
+        await Promise.allSettled([...this.#pending]);
+        return this.end(attempt);
+    }
+
+    /** 关闭本次 prompt 的请求范围；返回结算/持久化失败，由 prompt 轮次转为 failed。 */
+    end(attempt?: ModelRequestAttempt): unknown {
+        if (attempt !== undefined && this.#attempt !== attempt) return undefined;
+        const ledger = this.#ledger;
+        const active = this.#attempt;
+        this.#ledger = undefined;
+        this.#attempt = undefined;
+        if (ledger !== undefined && active !== undefined) {
+            try {
+                ledger.cancelParent(active.parentPromptOperationId);
+            } catch (error) {
+                if (this.#failure === undefined) this.#failure = error;
+            }
+        }
+        const failure = this.#failure;
+        this.#failure = undefined;
+        this.#closing = false;
+        this.#settled.clear();
+        this.#pending.clear();
+        return failure;
+    }
+
+    /** 只覆盖模型发送入口；其余 ModelRuntime 成员保持原宿主与 this 绑定。 */
+    wrap(modelRuntime: object): object {
+        const bridge = this;
+        return new Proxy(modelRuntime, {
+            get(target, property) {
+                const value = Reflect.get(target, property, target);
+                if (property === "stream" || property === "streamSimple") {
+                    return (model: unknown, context: unknown, options?: unknown) =>
+                        bridge.#stream(target, property, model, context, options);
+                }
+                if (property === "complete" || property === "completeSimple") {
+                    return (model: unknown, context: unknown, options?: unknown) =>
+                        bridge.#complete(target, property, model, context, options);
+                }
+                return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+            },
+        });
+    }
+
+    #stream(target: object, method: "stream" | "streamSimple", model: unknown, context: unknown, options: unknown): unknown {
+        const original = Reflect.get(target, method, target);
+        if (typeof original !== "function") throw new ContractError("RuntimeUnavailable", `modelRuntime.${method} is unavailable`);
+        const ledger = this.#ledger;
+        const active = this.#attempt;
+        if (ledger === undefined || active === undefined) {
+            return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+        }
+        if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
+        const link = this.#allocate(ledger, active, model, context);
+        let stream: unknown;
+        try {
+            stream = (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+        } catch (error) {
+            this.#settle(ledger, link.operationId, "failed");
+            throw error;
+        }
+        this.#watchResult(stream, ledger, link.operationId);
+        return stream;
+    }
+
+    async #complete(target: object, method: "complete" | "completeSimple", model: unknown, context: unknown, options: unknown): Promise<unknown> {
+        const original = Reflect.get(target, method, target);
+        if (typeof original !== "function") throw new ContractError("RuntimeUnavailable", `modelRuntime.${method} is unavailable`);
+        const ledger = this.#ledger;
+        const active = this.#attempt;
+        if (ledger === undefined || active === undefined) {
+            return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+        }
+        if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
+        const link = this.#allocate(ledger, active, model, context);
+        try {
+            const result = await (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+            const reason = stopReasonOf(result);
+            this.#settle(ledger, link.operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
+            return result;
+        } catch (error) {
+            this.#settle(ledger, link.operationId, "failed");
+            throw error;
+        }
+    }
+
+    #allocate(ledger: ModelRequestLedger, attempt: ModelRequestAttempt, model: unknown, context: unknown): ModelRequestLink {
+        if (model === null || typeof model !== "object") invalid("model is required for a model request");
+        const provider = Reflect.get(model, "provider");
+        const modelId = Reflect.get(model, "id");
+        const modelVersionValue = Reflect.get(model, "version");
+        const version = typeof modelVersionValue === "string" && modelVersionValue.length > 0 ? modelVersionValue : "1";
+        const identity = {
+            id: modelId,
+            provider,
+            version,
+            api: Reflect.get(model, "api") ?? null,
+            baseUrl: Reflect.get(model, "baseUrl") ?? null,
+            name: Reflect.get(model, "name") ?? null,
+        };
+        const modelDigest = digestOf(identity);
+        const bindingKey = `${String(provider)}\u0000${String(modelId)}\u0000${version}\u0000${String(identity.api)}\u0000${String(identity.baseUrl)}`;
+        let modelBindingRef = this.#bindings.get(bindingKey);
+        if (modelBindingRef === undefined) {
+            modelBindingRef = { id: uuidFromDigest(modelDigest), version, digest: modelDigest };
+            this.#bindings.set(bindingKey, modelBindingRef);
+        }
+        const contextDigest = digestOf(messagesOf(context));
+        const contextSnapshotRef = { id: uuidFromDigest(contextDigest), digest: contextDigest };
+        const latest = ledger.findLatest(attempt.parentPromptOperationId);
+        const frozenInput = {
+            parentPromptOperationId: attempt.parentPromptOperationId,
+            requestOrdinal: (latest?.requestOrdinal ?? 0) + 1,
+            contextSnapshotRef,
+            modelBindingRef,
+            requestManifest: {
+                messageManifestDigest: contextDigest,
+                toolSchemaDigest: digestOf(systemMessagesOf(context)),
+            },
+        };
+        return ledger.allocate({
+            contextSnapshotRef,
+            modelBindingRef,
+            admissionEpoch: attempt.admissionEpoch,
+            requestDigest: requestDigestOf(frozenInput),
+        });
+    }
+
+    /** 通过流自身的 result() 观察权威终态，不替换流对象、不消费迭代器。 */
+    #watchResult(stream: unknown, ledger: ModelRequestLedger, operationId: Uuid): void {
+        if (stream === null || typeof stream !== "object") return;
+        const result = Reflect.get(stream, "result");
+        if (typeof result !== "function") return;
+        let pending: unknown;
+        try {
+            pending = (result as (...args: unknown[]) => unknown).call(stream);
+        } catch {
+            return;
+        }
+        if (pending === null || typeof pending !== "object") return;
+        const then = Reflect.get(pending, "then");
+        if (typeof then !== "function") return;
+        const completion = new Promise<void>(resolve => {
+            try {
+                (then as (...args: unknown[]) => unknown).call(
+                    pending,
+                    (message: unknown) => {
+                        const reason = stopReasonOf(message);
+                        this.#settle(ledger, operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
+                        resolve();
+                    },
+                    () => {
+                        this.#settle(ledger, operationId, "failed");
+                        resolve();
+                    },
+                );
+            } catch {
+                // 终态观察尽力而为；prompt 本身仍会以 SDK 的终态为准。
+                resolve();
+            }
+        });
+        this.#pending.add(completion);
+        void completion.then(() => this.#pending.delete(completion));
+    }
+
+    #settle(ledger: ModelRequestLedger, operationId: Uuid, state: ModelRequestOutcome): void {
+        if (this.#settled.has(operationId)) return;
+        this.#settled.add(operationId);
+        try {
+            ledger.settle(operationId, { state });
+        } catch (error) {
+            if (this.#failure === undefined) this.#failure = error;
+        }
+    }
+}
+
 class WorkbenchFacade implements WorkbenchAgentSession {
     readonly sessionId: Uuid = randomUUID();
     readonly #session: PiAgentSession;
+    readonly #modelRequests: ModelRequestBridge;
     readonly #listeners = new Set<(event: SessionEventInput) => void>();
     readonly #unsubscribe: () => void;
     #active?: ActiveAttempt;
@@ -191,8 +453,9 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     #busy = false;
     #disposed = false;
 
-    constructor(session: PiAgentSession) {
+    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge) {
         this.#session = session;
+        this.#modelRequests = modelRequests;
         this.#unsubscribe = session.subscribe((event: PiSessionEvent) => this.#handle(event));
     }
 
@@ -206,6 +469,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         }
         let attemptId: Uuid = randomUUID();
         let parentPromptOperationId: Uuid = randomUUID();
+        let admissionEpoch = 0;
         if (identity !== undefined) {
             if (identity === null || typeof identity !== "object" || Array.isArray(identity)) {
                 invalid("prompt identity must be an object");
@@ -214,15 +478,30 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             validateContract("Uuid", identity.operationId);
             attemptId = identity.attemptId;
             parentPromptOperationId = identity.operationId;
+            if (identity.admissionEpoch !== undefined) {
+                if (!Number.isSafeInteger(identity.admissionEpoch) || identity.admissionEpoch < 0) {
+                    invalid("admissionEpoch must be a non-negative safe integer");
+                }
+                admissionEpoch = identity.admissionEpoch;
+            }
         }
         const attempt: ActiveAttempt = {
             attemptId,
             parentPromptOperationId,
+            admissionEpoch,
             requestOrdinal: 0,
             cancelRequested: false,
+            agentSettled: false,
+            agentAborted: false,
             settled: false,
             toolOperations: new Map(),
         };
+        // 先在发送前建立持久请求范围；失败即拒绝本次 prompt，不启动 SDK。
+        this.#modelRequests.begin(this.sessionId, {
+            attemptId,
+            parentPromptOperationId,
+            admissionEpoch,
+        });
         this.#active = attempt;
         this.#busy = true;
         const run = this.#runPrompt(text, attempt);
@@ -256,6 +535,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         this.#disposed = true;
         this.#listeners.clear();
         this.#unsubscribe();
+        this.#modelRequests.end(this.#active);
         try {
             this.#session.dispose();
         } catch {
@@ -287,14 +567,20 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     async #runPrompt(text: string, attempt: ActiveAttempt): Promise<string> {
         try {
             await this.#session.prompt(text, { expandPromptTemplates: false });
+            const modelFailure = await this.#modelRequests.finish(attempt);
+            if (modelFailure !== undefined && attempt.failure === undefined) attempt.failure = modelFailure;
+            if (attempt.agentSettled) this.#settle(attempt, attempt.agentAborted || attempt.cancelRequested);
             if (attempt.failure !== undefined) throw attempt.failure;
             return this.#session.getLastAssistantText() ?? "";
         } catch (error) {
             if (attempt.failure === undefined) attempt.failure = error;
-            // 正常 SDK 在 finally 中已发出 agent_settled；这里只补漏发的终态。
-            this.#settle(attempt, false);
+            // 子请求先结清，父回执才能按最终结果落定。
+            const modelFailure = await this.#modelRequests.finish(attempt);
+            if (modelFailure !== undefined && attempt.failure === undefined) attempt.failure = modelFailure;
+            this.#settle(attempt, attempt.agentAborted || attempt.cancelRequested);
             throw error;
         } finally {
+            await this.#modelRequests.finish(attempt);
             // 同一时刻只有一个在途轮次；取消/失败清理后新 prompt 才允许准入。
             this.#busy = false;
             this.#inflight = undefined;
@@ -378,7 +664,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                 const message = event.message;
                 if (message?.role !== "assistant") return;
                 if (message.stopReason === "error") {
-                    attempt.failure = new Error("the model response failed");
+                    attempt.failure = new Error(message.errorMessage ?? "the model response failed");
                     return;
                 }
                 if (message.stopReason === "aborted") return;
@@ -458,7 +744,9 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                 return;
             }
             case "agent_settled": {
-                this.#settle(attempt, event.aborted === true || attempt.cancelRequested);
+                // 父回执必须等模型请求子操作全部结清后再发；这里只记 SDK 的终态。
+                attempt.agentSettled = true;
+                attempt.agentAborted = event.aborted === true;
                 return;
             }
             default:
@@ -503,6 +791,8 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         ? physicalPath(options.sessionDirectory, "sessionDirectory", "directory")
         : physicalPath(options.sessionFile, "sessionFile", "file");
     if (isWithin(projectRoot, sessionTarget.path)) invalid("session storage must be outside the project root");
+    const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
+    const modelRequests = new ModelRequestBridge(modelRequestDirectory);
 
     const sdk = await loadPiSdk();
     const sessionManager = hasDirectory
@@ -518,7 +808,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         created = await sdk.createAgentSession({
             cwd: projectRoot,
             agentDir: agent.path,
-            modelRuntime: options.modelRuntime,
+            modelRuntime: modelRequests.wrap(options.modelRuntime),
             model: options.model,
             thinkingLevel,
             noTools: "builtin",
@@ -553,5 +843,5 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         }
         throw new ContractError("RuntimeUnavailable", "the Pi session discovered extensions instead of launching empty");
     }
-    return new WorkbenchFacade(created.session);
+    return new WorkbenchFacade(created.session, modelRequests);
 }

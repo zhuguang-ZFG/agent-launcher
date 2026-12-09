@@ -2,13 +2,14 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { ContractError } from "../../../packages/contracts/src/index.ts";
+import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
+import type { ModelRequestLink } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
@@ -217,6 +218,28 @@ function eventsOfKind(events: SessionEventInput[], kind: SessionEventInput["kind
     return events.filter(event => event.kind === kind);
 }
 
+interface StoredModelRequest {
+    link: ModelRequestLink;
+    settlement: { state: string } | null;
+}
+
+function storedModelRequests(directory: string): StoredModelRequest[] {
+    return readdirSync(directory)
+        .filter(name => name.endsWith(".model-request.json"))
+        .map(name => {
+            const raw: unknown = JSON.parse(readFileSync(join(directory, name), "utf8"));
+            if (raw === null || typeof raw !== "object") throw new Error("invalid model request record");
+            const link = validateContract("ModelRequestLink", Reflect.get(raw, "link"));
+            const settlementRaw = Reflect.get(raw, "settlement");
+            if (settlementRaw === null) return { link, settlement: null };
+            if (typeof settlementRaw !== "object") throw new Error("invalid model request settlement");
+            const state = Reflect.get(settlementRaw, "state");
+            if (typeof state !== "string") throw new Error("invalid model request settlement state");
+            return { link, settlement: { state } };
+        })
+        .sort((left, right) => left.link.requestOrdinal - right.link.requestOrdinal);
+}
+
 function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string): Promise<T> {
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error(`${label} timed out`)), milliseconds);
@@ -265,7 +288,13 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
         }
     });
 
-    const finalText = await run.session.prompt("read hello.txt");
+    const parentOperationId = randomUUID();
+    const attemptId = randomUUID();
+    const finalText = await run.session.prompt("read hello.txt", {
+        attemptId,
+        operationId: parentOperationId,
+        admissionEpoch: 11,
+    });
     assert.equal(finalText, "final answer");
     assert.equal(run.session.getLastAssistantText(), "final answer");
     assert.deepEqual(run.session.getActiveToolNames().sort(), ["project.inspect", "project.read"]);
@@ -307,7 +336,19 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.equal(results[0].payload.receipt.state, "succeeded");
     assert.equal(settled[0].payload.receipt.state, "succeeded");
     assert.equal(settled[0].payload.receipt.operationId, settled[0].operationId);
+    assert.equal(settled[0].operationId, parentOperationId);
     assert.ok(texts.some(event => event.payload.text === "final answer"));
+
+    // F09 6a：两次模型发送各自先落盘一个子操作，同父、序号递增、摘要不同且均结清。
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [parentOperationId, parentOperationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.attemptId), [attemptId, attemptId]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [11, 11]);
+    assert.equal(modelRequests[1].link.previousModelOperationId, modelRequests[0].link.operationId);
+    assert.notEqual(modelRequests[0].link.requestDigest, modelRequests[1].link.requestDigest);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
 
     const messages = run.session.getMessages();
     assert.ok(messages.some(message => message.role === "toolResult" && message.toolCallId === "call_1"));
@@ -371,6 +412,8 @@ test("real Pi cancel stops the next model request and settles cancelled", { time
     const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
     assert.equal(settled.length, 1);
     assert.equal(settled[0].payload.receipt.state, "cancelled");
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "cancelled"]);
     run.session.dispose();
 });
 
@@ -445,6 +488,13 @@ test("F09 SessionService supplies Pi identities and owns the parent settled rece
     assert.equal(settled[0].attemptId, accepted.attemptId);
     assert.equal(settled[0].operationId, operationId);
     assert.deepEqual(settled[0].payload.receipt, result.receipt);
+
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [operationId, operationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.attemptId), [accepted.attemptId, accepted.attemptId]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
 
     const text = events.find(event => event.kind === "text") as unknown as
         (MappedText & { attemptId: string; operationId: string; payload: { parentPromptOperationId: string } }) | undefined;
@@ -547,6 +597,8 @@ test("F09 SessionService cancellation persists Pi's settled receipt once", { tim
     assert.equal(forwarded.some(event => event.kind === "settled"), false,
         "the Pi bridge must not persist the parent settled receipt");
     assert.deepEqual(store.receipt(operationId), cancelled);
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "cancelled"]);
 });
 
 test("F09 same-tick cancel prevents the first model request", { timeout: 120_000 }, async (t) => {

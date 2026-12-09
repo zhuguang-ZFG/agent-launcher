@@ -40,7 +40,11 @@ export function createWorkbenchPromptRuntime(session: WorkbenchAgentSession): Pr
                 input.emit(event);
             });
             try {
-                await session.prompt(input.prompt, { attemptId: turn.attemptId, operationId: turn.operationId });
+                await session.prompt(input.prompt, {
+                    attemptId: turn.attemptId,
+                    operationId: turn.operationId,
+                    ...(input.admissionEpoch === undefined ? {} : { admissionEpoch: input.admissionEpoch }),
+                });
             } catch (error) {
                 if (turn.receipt !== undefined) return turn.receipt;
                 throw error;

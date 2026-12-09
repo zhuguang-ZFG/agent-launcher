@@ -3307,3 +3307,11 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 验证：新增 `tests/platform/runtime/workbench-workspace.test.ts` 5/5（双会话同时取消且各自恰好一次、终端尾部先持久化再 writer-ready、已持久 writer 回执无需 live ACK、缺失尾部保持 writer unresolved、stop 重放只读且不同 operation 不能复用栅栏、关闭幂等）；`node --test` 组合回归 38/38；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；运行平台 `-Suite runtime` 报告 `state=passed`、12 项检查零失败；`-Suite sessions` 报告 `state=passed`、11 项检查零失败。证据：`artifacts/f07-workspace-assembly-20261210/gate-report.json`、`artifacts/f07-workspace-assembly-20261210-sessions/gate-report.json`。
 
 限制：组合根尚未由 `bootstrap` 或桌面/CLI 入口实例化；`bootstrap` 仍没有 F09 `SessionService`/`PromptRuntime` 的会话附加协议和 `root.stop` 协议入口，因此本次不宣称产品 `stopRootAndExit` 已完成。没有运行真实模型、live SCM、UAC 或 ProgramData 写入；`executionAvailable` 保持 false。
+
+## 2026-12-10 F09 逐模型请求子操作与准入代际绑定
+
+`packages/agent-runtime/src/pi-session.ts` 在真实 Pi `ModelRuntime` 外包一层发送桥：每次 `stream`/`streamSimple`/`complete`/`completeSimple` 调用前，按当前 prompt 的父 OperationId、attempt、admission epoch 和实际 transcript 消息摘要，经 `ModelRequestLedger` 先持久分配子 OperationId、序号、ContextSnapshot/ModelBinding 引用与冻结摘要；发送后用流自身 `result()` 的权威终态结清，取消记为 `cancelled`，异常记为 `failed`；父 prompt 回执等待本轮全部子请求结清后才落定，关闭中的迟到发送直接拒绝。未进入 prompt 的内部调用直接透传，不替换流对象、不消费迭代器。`PromptStartInput` 增加可选 `admissionEpoch`，`SessionService` 以 `state.admissionEpoch + 1` 传入，`createWorkbenchPromptRuntime` 透传到 Pi 身份。
+
+验证：`node --test tests/platform/runtime/session.test.ts` 5/5；真实 Pi 文本→工具→最终回复产生 R1/R2 两条同父、序号 1/2、摘要不同且均 `settled` 的请求记录；取消场景第二条记录为 `cancelled`；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-model-requests-20261210-final/`、`artifacts/f09-model-requests-sessions-20261210-final/`。
+
+限制：本批只覆盖当前 Pi 模型发送入口与 F09 会话桥；模型流终止前仍由 SDK 决定 `result()`，若 SDK 不返回终态则记录保持未结清。产品入口、`bootstrap` 会话附加和 F08 外发策略/预算仍未接；未调用真实外部模型，`executionAvailable` 保持 false。

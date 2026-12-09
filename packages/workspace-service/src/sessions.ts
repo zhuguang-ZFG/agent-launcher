@@ -13,6 +13,8 @@ export interface PromptStartInput {
     attemptId: Uuid;
     operationId: Uuid;
     prompt: string;
+    /** 本次 prompt 冻结的输入准入代际；缺省 0，真实 SessionService 总会提供。 */
+    admissionEpoch?: number;
     emit: (event: SessionEventInput) => void;
 }
 
@@ -129,6 +131,7 @@ export class SessionService {
         try {
             receipt = await this.#runtime.start({
                 sessionId, attemptId, operationId, prompt: admission.prompt,
+                admissionEpoch: state.admissionEpoch + 1,
                 emit: event => { this.#store.append(sessionId, [event]); },
             });
         } catch {
