@@ -161,6 +161,20 @@ jobs:
           path: artifacts/runtime-gate/
           if-no-files-found: ignore
 
+  # Capacity admission, retention pins and cross-writer backup/restore are filesystem ledger probes
+  # on the pinned platform Node; the real disk-fill trial stays blocked until an isolated volume exists.
+  data-lifecycle:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Capacity, retention and backup recovery suites
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite data-lifecycle --scope development --artifacts artifacts/data-lifecycle-gate
+
   host-foundation:
     runs-on: windows-latest
     timeout-minutes: 20
