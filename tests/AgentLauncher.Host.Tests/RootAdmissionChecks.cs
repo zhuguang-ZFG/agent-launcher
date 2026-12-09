@@ -123,6 +123,9 @@ internal static class RootAdmissionChecks
             var replay = AuthorityPipeClient.AdmitRootAsync(authority.Descriptor with { Endpoint = endpoint },
                 authority.Process, request, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
             Require(replay == outcome, "The authenticated pipe replayed the admission with another receipt.");
+            var foreignOwner = request with { Owner = request.Owner with { UserSid = "S-1-5-32-544" } };
+            ExpectRefusal(() => AuthorityPipeClient.AdmitRootAsync(authority.Descriptor with { Endpoint = endpoint },
+                authority.Process, foreignOwner, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult(), "OwnerIdentityMismatch");
             var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(Path.Combine(coordination, RecordFile)))!;
             Require(record["rootAdmissionStarted"]!.GetValue<bool>() && record["roots"]!.AsArray().Count == 1,
                 "The pipe path did not persist the root admission.");
