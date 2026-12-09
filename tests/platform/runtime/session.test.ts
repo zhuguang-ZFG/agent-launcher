@@ -145,7 +145,7 @@ function reportUsage(res: ServerResponse, usage: ReportedUsage): void {
 
 function toolCallResponse(
     res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string,
-    usage: ReportedUsage = { input: 7, output: 2 },
+    usage: ReportedUsage = { input: 7, output: 2 }, terminal = true,
 ): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, {
@@ -164,7 +164,7 @@ function toolCallResponse(
         choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "" } }] }, finish_reason: "tool_calls" }],
     });
     reportUsage(res, usage);
-    res.write("data: [DONE]\n\n");
+    if (terminal) res.write("data: [DONE]\n\n");
     res.end();
 }
 
@@ -1419,4 +1419,42 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
     assert.equal(racingSummary.children[0].state, "usage-unknown",
         "an unsent request keeps its reservation instead of releasing it");
     assert.equal(racingSummary.children[0].cost > 0, true);
+});
+
+test("truncated OpenAI SSE without [DONE] never admits a tool call", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(
+                    response, "project.read", "call_truncated", JSON.stringify({ path: "hello.txt" }),
+                    { input: 7, output: 2 }, false,
+                );
+            } else {
+                textResponse(response, "should never be reached");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "truncated-sse");
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+
+    await assert.rejects(run.session.prompt("read hello.txt", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        admissionEpoch: 1,
+    }));
+    assert.equal(requests.length, 1, "the truncated stream must not produce a follow-up model request");
+    assert.equal(requests[0].body.messages.length > 0, true);
+    assert.equal(eventsOfKind(events, "tool-start").length, 0, "the unconfirmed tool call must not start");
+    assert.equal(run.session.getMessages().some(message => message.role === "toolResult"), false);
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(records.length, 1);
+    assert.equal(records[0].settlement?.state, "failed", "the truncated model request must settle as failed");
 });

@@ -40,6 +40,79 @@ const forbiddenToolNames = new Set([
 
 const thinkingLevels = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
+const openAiCompletionsApi = "openai-completions";
+const openAiSseDone = "[DONE]";
+
+function isOpenAiSseDoneLine(line: string): boolean {
+    const payload = /^data:[ \t]?(.*)$/u.exec(line);
+    return payload !== null && payload[1].trim() === openAiSseDone;
+}
+
+/**
+ * OpenAI-compatible SSE must end with `data: [DONE]`. EOF alone is not a terminal:
+ * a truncated stream can carry `finish_reason=tool_calls`, and Pi would otherwise treat
+ * that unverified frame as an executable tool contract.
+ */
+class OpenAiSseTerminalGuard {
+    #decoder = new TextDecoder();
+    #buffer = "";
+    #sawDone = false;
+
+    transform(chunk: Uint8Array, controller: { enqueue(value: Uint8Array): void }): void {
+        this.#buffer += this.#decoder.decode(chunk, { stream: true });
+        this.#consumeLines();
+        controller.enqueue(chunk);
+    }
+
+    flush(controller: { error(reason?: unknown): void }): void {
+        this.#buffer += this.#decoder.decode();
+        this.#consumeLines();
+        if (this.#buffer.length > 0 && isOpenAiSseDoneLine(this.#buffer.replace(/\r$/u, ""))) {
+            this.#sawDone = true;
+        }
+        if (!this.#sawDone) {
+            controller.error(new Error("OpenAI stream ended without [DONE]"));
+        }
+    }
+
+    #consumeLines(): void {
+        let newline = this.#buffer.indexOf("\n");
+        while (newline >= 0) {
+            const line = this.#buffer.slice(0, newline).replace(/\r$/u, "");
+            this.#buffer = this.#buffer.slice(newline + 1);
+            if (isOpenAiSseDoneLine(line)) this.#sawDone = true;
+            newline = this.#buffer.indexOf("\n");
+        }
+    }
+}
+
+/** Only OpenAI-compatible streaming responses get the stricter terminal; other providers have their own framing. */
+function withOpenAiTerminalGuard(model: unknown, options: unknown): unknown {
+    if (model === null || typeof model !== "object" || Reflect.get(model, "api") !== openAiCompletionsApi) {
+        return options;
+    }
+    const source = options !== null && typeof options === "object" ? options : {};
+    const configuredFetch = Reflect.get(source, "fetch");
+    const fetchImpl = typeof configuredFetch === "function" ? configuredFetch : globalThis.fetch;
+    if (typeof fetchImpl !== "function") return options;
+    const guardedFetch = async (input: unknown, init?: unknown): Promise<unknown> => {
+        const response = await (fetchImpl as (input: unknown, init?: unknown) => Promise<unknown>)(input, init);
+        if (response === null || typeof response !== "object") return response;
+        if (Reflect.get(response, "ok") !== true) return response;
+        const body = Reflect.get(response, "body");
+        if (body === null || typeof body !== "object") return response;
+        const guardedBody = (body as { pipeThrough(stream: unknown): unknown })
+            .pipeThrough(new TransformStream(new OpenAiSseTerminalGuard()));
+        const original = response as Response;
+        return new Response(guardedBody as ReadableStream, {
+            status: original.status,
+            statusText: original.statusText,
+            headers: original.headers,
+        });
+    };
+    return Object.assign({}, source, { fetch: guardedFetch });
+}
+
 export interface WorkbenchAgentSessionOptions {
     /** 物理项目根；工具只能读其真实路径以内。 */
     projectRoot: string;
@@ -599,10 +672,11 @@ class ModelRequestBridge {
     #stream(target: object, method: "stream" | "streamSimple", model: unknown, context: unknown, options: unknown): unknown {
         const original = Reflect.get(target, method, target);
         if (typeof original !== "function") throw new ContractError("RuntimeUnavailable", `modelRuntime.${method} is unavailable`);
+        const guardedOptions = withOpenAiTerminalGuard(model, options);
         const ledger = this.#ledger;
         const active = this.#attempt;
         if (ledger === undefined || active === undefined) {
-            return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+            return (original as (...args: unknown[]) => unknown).call(target, model, context, guardedOptions);
         }
         if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
         active.guard?.();
@@ -610,7 +684,7 @@ class ModelRequestBridge {
         let stream: unknown;
         try {
             this.#recheck(allocated);
-            stream = (original as (...args: unknown[]) => unknown).call(target, model, context, options);
+            stream = (original as (...args: unknown[]) => unknown).call(target, model, context, guardedOptions);
             if (allocated.snapshot !== undefined) this.#lastSnapshot = allocated.snapshot;
         } catch (error) {
             this.#settle(ledger, allocated.link.operationId, "failed");
