@@ -76,7 +76,10 @@ try {
                     // any Host exchange and without fencing a drain that never began.
                     if (name === "root.beginDrain") {
                         const operationId = validateContract("Uuid", (request as Record<string, unknown>).operationId);
-                        if (OperationJournal.find(store.read(), operationId)) throw new ContractError("OperationConflict");
+                        if (OperationJournal.find(store.read(), operationId) ||
+                            sessions.submission(operationId) !== undefined || sessions.receipt(operationId) !== undefined) {
+                            throw new ContractError("OperationConflict");
+                        }
                     }
                     // A confirmed query is the ACK-loss reconciliation path: the Host barrier is
                     // durable, so latch the same local fence instead of re-beginning or admitting input.

@@ -98,7 +98,7 @@ test("AP12.04 a workspace accepts root control attachment without requiring a te
     assert.equal(runtime.child.exitCode, null);
 });
 
-function seedRunningSession(directory: string): string {
+function seedRunningSession(directory: string): { sessionId: string; operationId: string } {
     const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
     const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
     workspace.close();
@@ -118,13 +118,13 @@ function seedRunningSession(directory: string): string {
                 submittedContentDigest: "a".repeat(64) },
         });
         assert.equal(sessions.inspect(sessionId).phase, "running");
-        return sessionId;
+        return { sessionId, operationId };
     } finally { sessions.close(); }
 }
 
 test("F07 product owner freezes an unowned running session before the Host acknowledges startup", { timeout: 10_000 }, async t => {
     let sessionId = "";
-    const runtime = await workspace(t, directory => { sessionId = seedRunningSession(directory); });
+    const runtime = await workspace(t, directory => { sessionId = seedRunningSession(directory).sessionId; });
     await runtime.stop();
     const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
     const sessions = SessionEventStore.open(join(runtime.directory, "events", "sessions.sqlite"), storeBinding);
@@ -440,6 +440,18 @@ test("AP12.04 a drain id already in the workspace journal conflicts before the H
     const host = await authority(t, runtime.claimId);
     assert.deepEqual(await runtime.exchange(host.attach), { result: null });
     assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: receiptId }), { error: "OperationConflict" });
+    assert.equal(host.requests.length, 0);
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
+    assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain"]);
+    assert.equal(runtime.child.exitCode, null);
+});
+
+test("AP12.04 a drain id already in a session ledger conflicts before the Host", { timeout: 10_000 }, async t => {
+    let operationId = "";
+    const runtime = await workspace(t, directory => { operationId = seedRunningSession(directory).operationId; });
+    const host = await authority(t, runtime.claimId);
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId }), { error: "OperationConflict" });
     assert.equal(host.requests.length, 0);
     assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
     assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain"]);
