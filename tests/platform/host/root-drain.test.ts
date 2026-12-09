@@ -191,6 +191,36 @@ test("F07 product startup rejects a junctioned session ledger before recovery wr
     }
 });
 
+test("F07 product startup refuses a dangling session ledger symlink without creating its target", { timeout: 10_000 }, async t => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-dangling-"));
+    const external = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-target-"));
+    const link = join(directory, "events", "sessions.sqlite");
+    const target = join(external, "sessions.sqlite");
+    mkdirSync(join(directory, "events"));
+    symlinkSync(target, link, "file");
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "d".repeat(64),
+            expectedPid: child.pid, rootPath: directory, create: true }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /OwnerIdentityMismatch/u);
+        assert.equal(stdout.length, 0);
+        assert.equal(existsSync(target), false);
+    } finally {
+        unlinkSync(link);
+        rmSync(external, { recursive: true, force: true });
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 async function authority(t: TestContext, claimId: string, mode = "normal") {
     const endpoint = `root-drain-${randomUUID()}`;
     const key = randomBytes(32);

@@ -19,12 +19,21 @@ function requirePhysicalSessionLedger(rootPath: string, eventsPath: string, sess
     if (!eventsMatch || lstatSync(eventsPath).isSymbolicLink()) {
         throw new ContractError("OwnerIdentityMismatch", "the session directory escapes the root");
     }
-    if (!existsSync(sessionPath)) return;
+    let ledgerEntry;
+    try {
+        ledgerEntry = lstatSync(sessionPath);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw error;
+    }
+    if (ledgerEntry.isSymbolicLink()) {
+        throw new ContractError("OwnerIdentityMismatch", "the session ledger escapes the root");
+    }
     const ledger = realpathSync.native(sessionPath);
     const expectedLedger = join(events, "sessions.sqlite");
     const ledgerMatch = process.platform === "win32"
         ? ledger.toLowerCase() === expectedLedger.toLowerCase() : ledger === expectedLedger;
-    if (!ledgerMatch || lstatSync(sessionPath).isSymbolicLink()) {
+    if (!ledgerMatch) {
         throw new ContractError("OwnerIdentityMismatch", "the session ledger escapes the root");
     }
 }
