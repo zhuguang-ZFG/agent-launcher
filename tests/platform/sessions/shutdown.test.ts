@@ -14,7 +14,7 @@ import type {
 } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { recoverSessions } from "../../../packages/workspace-service/src/lifecycle/recovery.ts";
-import type { BoundRootControl, RootChildStop, RootDrainIntent, RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import type { BoundRootControl, RootChildStop, RootDrainIntent, RootWriterReady, RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import {
     RootAdmissionGate, ShutdownCoordinator, terminalTailWatermarks,
 } from "../../../packages/workspace-service/src/lifecycle/shutdown.ts";
@@ -65,16 +65,34 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
     let intent: RootDrainIntent | undefined;
     let childStop: RootChildStop | undefined;
     let writerStop: RootWriterStop | undefined;
+    let writerReady = false;
     let childEffects = 0;
     let writerEffects = 0;
+    const stopWriter = () => {
+        assert.equal(childStop?.state, "children-stopped", "writer stop requires a complete child receipt");
+        if (!writerStop) {
+            writerEffects++;
+            writerStop = options.writer === "unresolved"
+                ? {
+                    schemaVersion: 1, state: "writer-unresolved", writerClaimId: claimId, parentExited: false,
+                    exitCode: null, jobEmpty: false, fenceError: "OwnerRecoveryRequired", processRecordError: null,
+                }
+                : {
+                    schemaVersion: 1, state: "writer-stopped", writerClaimId: claimId, parentExited: true,
+                    exitCode: 0, jobEmpty: true, fenceError: null, processRecordError: null,
+                };
+            intent!.writerStop = structuredClone(writerStop);
+        }
+        return structuredClone(writerStop);
+    };
     const control: BoundRootControl = {
         owner: structuredClone(binding),
         workspaceClaimId: claimId,
-        async dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop> {
+        async dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady> {
             assert.equal(Object.keys(input as object).length, 2);
             const { name, operationId } = input as { name: string; operationId: string };
             assert.ok(["root.beginDrain", "root.queryDrain", "root.stopChildren", "root.queryChildren",
-                "root.stopWriter", "root.queryWriter"].includes(name), `unexpected ${name}`);
+                "root.readyWriter", "root.stopWriter", "root.queryWriter"].includes(name), `unexpected ${name}`);
             requests.push(name);
             if (name === "root.beginDrain") {
                 if (!intent) {
@@ -119,23 +137,18 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
                 if (!childStop) throw new ContractError("OperationConflict");
                 return structuredClone(childStop);
             }
-            if (name === "root.stopWriter") {
-                assert.equal(childStop?.state, "children-stopped", "writer stop requires a complete child receipt");
-                writerEffects++;
-                if (!writerStop) {
-                    writerStop = options.writer === "unresolved"
-                        ? {
-                            schemaVersion: 1, state: "writer-unresolved", writerClaimId: claimId, parentExited: false,
-                            exitCode: null, jobEmpty: false, fenceError: "OwnerRecoveryRequired", processRecordError: null,
-                        }
-                        : {
-                            schemaVersion: 1, state: "writer-stopped", writerClaimId: claimId, parentExited: true,
-                            exitCode: 0, jobEmpty: true, fenceError: null, processRecordError: null,
-                        };
-                    intent.writerStop = structuredClone(writerStop);
-                }
+            if (name === "root.readyWriter") {
+                // Readiness is non-durable: the Host stops the writer only after this reply has
+                // been consumed and the peer has closed. No receipt exists to query here.
+                assert.equal(childStop?.state, "children-stopped", "writer readiness requires a complete child receipt");
+                writerReady = true;
                 if (options.dropWriter) throw new ContractError("HostAuthorityUnavailable");
-                return structuredClone(writerStop);
+                return { schemaVersion: 1, state: "writer-ready", writerClaimId: claimId } satisfies RootWriterReady;
+            }
+            if (name === "root.stopWriter") {
+                const receipt = stopWriter();
+                if (options.dropWriter) throw new ContractError("HostAuthorityUnavailable");
+                return receipt;
             }
             if (name === "root.queryWriter") {
                 if (!writerStop) throw new ContractError("OperationConflict");
@@ -146,7 +159,14 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
         dispose(): void { /* in-memory double */ },
     };
     t.after(() => undefined);
-    return { control, requests, childEffects: () => childEffects, writerEffects: () => writerEffects };
+    return {
+        control, requests, childEffects: () => childEffects, writerEffects: () => writerEffects,
+        /** The Host stops the writer after the ready peer has closed; the writer cannot observe it. */
+        stopWriterAfterReady() {
+            assert.equal(writerReady, true, "the Host only stops a writer that reported readiness");
+            return stopWriter();
+        },
+    };
 }
 
 interface SessionOptions {
@@ -259,8 +279,10 @@ test("AP12.04 stopRootAndExit fences admission synchronously before the first aw
     assert.equal(f.started.length, 1);
 
     const outcome = await stopping;
-    assert.equal(outcome.complete, true);
-    assert.deepEqual(host.requests, ["root.beginDrain", "root.stopChildren", "root.stopWriter"]);
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
+    assert.deepEqual(host.requests, ["root.beginDrain", "root.stopChildren", "root.readyWriter"]);
 
     // The original operation still replays read-only after the fence closed.
     const again = await f.service.submit({
@@ -289,7 +311,9 @@ test("AP12.04 concurrent user cancel and shutdown share one cancel and keep the 
     assert.equal((await userCancel)?.state, "cancelled");
     const outcome = await stopping;
     assert.equal(f.cancelCalls(), 1);
-    assert.equal(outcome.complete, true);
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
 
     // A late successful start cannot overwrite the first durable terminal state or reopen input.
     f.finish(operationId, { operationId, state: "succeeded" });
@@ -337,15 +361,22 @@ test("AP12.04 cross-ledger operation ids are rejected before any Host exchange",
 
     // The first legitimate shutdown freezes its tuple; a foreign tuple or digest is a conflict.
     const frozenId = randomUUID();
-    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, true);
+    const firstStop = await control.stop(stopInput(claimId, frozenId));
+    assert.equal(firstStop.complete, false);
+    assert.equal(firstStop.writerReady, true);
     const exchanged = [...host.requests];
     await assert.rejects(control.stop({ ...stopInput(claimId, frozenId), owner: { ...binding, ownerId: randomUUID() } }),
         { code: "OperationConflict" });
     assert.deepEqual(host.requests, exchanged);
-    // The same tuple replays read-only: no second begin, child stop or writer stop.
-    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, true);
+    // The same tuple replays read-only: no second begin, child stop or writer readiness.
+    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, false);
     assert.deepEqual(host.requests.slice(exchanged.length), ["root.queryDrain"]);
+    // The Host stops the writer after the ready peer closes; the replay can now read that receipt.
+    host.stopWriterAfterReady();
+    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, true);
+    assert.deepEqual(host.requests.slice(exchanged.length), ["root.queryDrain", "root.queryDrain"]);
     assert.equal(host.requests.filter(name => name === "root.beginDrain").length, 1);
+    assert.equal(host.requests.filter(name => name === "root.readyWriter").length, 1);
     assert.equal(host.childEffects(), 1);
     assert.equal(host.writerEffects(), 1);
 });
@@ -361,7 +392,9 @@ test("AP12.04 a fresh foreign tuple neither fences the root nor sends a Host com
         operationId: randomUUID() }), { code: "OwnerIdentityMismatch" });
     assert.equal(f.gate.closed, false);
     assert.deepEqual(host.requests, []);
-    assert.equal((await control.stop(stopInput(claimId))).complete, true);
+    const outcome = await control.stop(stopInput(claimId));
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
     assert.equal(f.gate.closed, true);
 });
 
@@ -371,9 +404,30 @@ test("AP12.04 a lost begin acknowledgement reconciles read-only without re-begin
     const host = authority(t, claimId, undefined, { dropBegin: true });
     const control = coordinator(f.store(), f.service, f.gate, host.control);
     const outcome = await control.stop(stopInput(claimId));
-    assert.equal(outcome.complete, true);
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
     assert.deepEqual(outcome.reconciled, ["beginDrain"]);
-    assert.deepEqual(host.requests, ["root.beginDrain", "root.queryDrain", "root.stopChildren", "root.stopWriter"]);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
+    assert.deepEqual(host.requests, ["root.beginDrain", "root.queryDrain", "root.stopChildren", "root.readyWriter"]);
+});
+
+test("AP12.04 a lost writer-ready acknowledgement never invents a durable stop", { timeout: 20_000 }, async t => {
+    const f = openSessions(t);
+    const claimId = randomUUID();
+    const host = authority(t, claimId, undefined, { dropWriter: true });
+    const control = coordinator(f.store(), f.service, f.gate, host.control);
+    const outcome = await control.stop(stopInput(claimId));
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, false);
+    assert.deepEqual(outcome.reconciled, []);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
+    // The miss is reconciled by reading the drain intent; the Host cannot have written the
+    // receipt before the peer closes, and the writer never re-sends readiness or queries its
+    // own post-mortem receipt.
+    assert.deepEqual(host.requests, ["root.beginDrain", "root.stopChildren", "root.readyWriter", "root.queryDrain"]);
+    assert.equal(host.requests.filter(name => name === "root.readyWriter").length, 1);
+    assert.equal(host.requests.includes("root.queryWriter"), false);
+    assert.equal(host.writerEffects(), 0);
 });
 
 test("AP12.04 an unresolved child receipt never stops the writer", { timeout: 20_000 }, async t => {
@@ -386,6 +440,7 @@ test("AP12.04 an unresolved child receipt never stops the writer", { timeout: 20
     assert.equal(outcome.childStop?.state, "children-unresolved");
     assert.ok(outcome.unresolved.some(label => label.startsWith("process:")));
     assert.equal(host.writerEffects(), 0);
+    assert.equal(host.requests.includes("root.readyWriter"), false);
     assert.equal(host.requests.includes("root.stopWriter"), false);
 });
 
@@ -458,13 +513,23 @@ test("AP12.04 recovery with an empty active map cannot settle an admitted prompt
 test("AP12.04 an unresolved writer receipt never reports completion", { timeout: 20_000 }, async t => {
     const f = openSessions(t);
     const claimId = randomUUID();
+    const operationId = randomUUID();
     const host = authority(t, claimId, undefined, { writer: "unresolved" });
     const control = coordinator(f.store(), f.service, f.gate, host.control);
-    const outcome = await control.stop(stopInput(claimId));
+    const outcome = await control.stop(stopInput(claimId, operationId));
     assert.equal(outcome.complete, false);
-    assert.equal(outcome.writerStop?.state, "writer-unresolved");
-    assert.ok(outcome.unresolved.includes("writer"));
-    assert.ok(outcome.errors.includes("OwnerRecoveryRequired"));
+    assert.equal(outcome.writerReady, true);
+    assert.equal(outcome.writerStop, null);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
+    assert.equal(host.writerEffects(), 0);
+
+    // The surviving Host records the unresolved receipt after the writer is gone; a later
+    // read-only inspection observes it and never upgrades it to completion.
+    assert.equal(host.stopWriterAfterReady().state, "writer-unresolved");
+    const observation = await control.inspect(stopInput(claimId, operationId));
+    assert.equal(observation.found, true);
+    assert.equal(observation.writerStop?.state, "writer-unresolved");
+    assert.ok(observation.errors.includes("OwnerRecoveryRequired"));
     assert.equal(host.writerEffects(), 1);
 });
 
@@ -500,18 +565,21 @@ test("AP12.04 the writer stops last, after settlements and the terminal tail wat
     const control = coordinator(f.store(), f.service, f.gate, wrapper, { tail });
 
     const operationId = randomUUID();
+    const stopId = randomUUID();
     const running = f.submit(operationId);
-    const outcome = await control.stop(stopInput(claimId));
-    assert.equal(outcome.complete, true);
+    const outcome = await control.stop(stopInput(claimId, stopId));
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
 
     const at = (label: string) => order.indexOf(label);
-    assert.equal(order[order.length - 1], "root.stopWriter");
+    assert.equal(order[order.length - 1], "root.readyWriter");
     assert.ok(at("root.stopChildren") < at("cancel"));
     assert.ok(at("cancel") < at(`watermark:${target.terminalId}`));
-    assert.ok(at(`watermark:${target.terminalId}`) < at("root.stopWriter"));
+    assert.ok(at(`watermark:${target.terminalId}`) < at("root.readyWriter"));
+    assert.equal(order.includes("root.queryWriter"), false);
     assert.equal(host.childEffects(), 1);
-    assert.equal(host.writerEffects(), 1);
-    assert.deepEqual(outcome.unresolved, []);
+    assert.equal(host.writerEffects(), 0);
 
     // The final watermark was consumed before the commit and only then projected exited.
     assert.equal(commits.length, 1);
@@ -523,10 +591,17 @@ test("AP12.04 the writer stops last, after settlements and the terminal tail wat
     assert.equal(f.store().inspect(f.sessionId).inputAccepting, false);
     f.finish(operationId, { operationId, state: "succeeded" });
     assert.equal((await running).receipt.state, "cancelled");
-    assert.deepEqual(outcome.writerStop, {
+
+    // The Host records the final receipt only after this writer is gone; the write-side outcome
+    // cannot contain it, but a later read-only inspection can.
+    assert.equal(host.stopWriterAfterReady().state, "writer-stopped");
+    const observation = await control.inspect(stopInput(claimId, stopId));
+    assert.equal(observation.writerReady, true);
+    assert.deepEqual(observation.writerStop, {
         schemaVersion: 1, state: "writer-stopped", writerClaimId: claimId, parentExited: true,
         exitCode: 0, jobEmpty: true, fenceError: null, processRecordError: null,
     });
+    assert.equal(host.writerEffects(), 1);
 });
 
 test("AP12.04 reopen keeps the drain fence and inspection stays read-only", { timeout: 20_000 }, async t => {
@@ -536,12 +611,15 @@ test("AP12.04 reopen keeps the drain fence and inspection stays read-only", { ti
     const control = coordinator(f.store(), f.service, f.gate, host.control);
     const operationId = randomUUID();
     const outcome = await control.stop(stopInput(claimId, operationId));
-    assert.equal(outcome.complete, true);
+    assert.equal(outcome.complete, false);
+    assert.equal(outcome.writerReady, true);
+    assert.deepEqual(outcome.unresolved, ["writer"]);
     const exchanged = host.requests.length;
+    host.stopWriterAfterReady();
 
     const observation = await control.inspect(stopInput(claimId, operationId));
     assert.equal(observation.found, true);
-    assert.deepEqual(observation.writerStop, outcome.writerStop);
+    assert.equal(observation.writerStop?.state, "writer-stopped");
     assert.deepEqual(host.requests.slice(exchanged), ["root.queryDrain"]);
     assert.equal(f.gate.closed, true);
 

@@ -6,7 +6,7 @@ import type {
 import type { SessionEventStore } from "../events.ts";
 import type { AdmissionFence, SessionService } from "../sessions.ts";
 import type { TerminalService } from "../terminals/service.ts";
-import { checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop } from "./root-drain.ts";
+import { checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterReady, checkedRootWriterStop } from "./root-drain.ts";
 import type { BoundRootControl, RootChildStop, RootDrainIntent, RootWriterStop } from "./root-drain.ts";
 
 const terminalStates = new Set<OperationReceipt["state"]>(["succeeded", "failed", "cancelled"]);
@@ -24,11 +24,16 @@ export interface ShutdownOutcome {
     operationId: Uuid;
     /**
      * True only after the child receipt is complete, every session/F05/terminal participant is
-     * durably settled and the Host confirmed `writer-stopped`; any unknown keeps the root draining.
+     * durably settled and a durable `writer-stopped` receipt was observed by this coordinator.
+     * A live writer cannot observe the receipt for its own termination; `writerReady` reports the
+     * non-durable acknowledgement and `unresolved` keeps `writer` until a surviving observer
+     * reads the Host record.
      */
     complete: boolean;
     childStop: RootChildStop | null;
     writerStop: RootWriterStop | null;
+    /** True only after the Host acknowledged `root.readyWriter` in this operation. */
+    writerReady: boolean;
     /** Lost replies that were reconciled through a read-only query instead of a retried stop. */
     reconciled: Array<"beginDrain" | "stopChildren" | "stopWriter">;
     /** Participant labels that still block completion (`session:`/`operation:`/`terminal:`/`process:`/`writer`). */
@@ -42,6 +47,7 @@ export interface ShutdownObservation {
     found: boolean;
     childStop: RootChildStop | null;
     writerStop: RootWriterStop | null;
+    writerReady: boolean;
     errors: OperationErrorCode[];
 }
 
@@ -120,6 +126,7 @@ interface ShutdownOperation {
     intent: RootDrainIntent | null;
     childStop: RootChildStop | null;
     writerStop: RootWriterStop | null;
+    writerReady: boolean;
     reconciled: Array<"beginDrain" | "stopChildren" | "stopWriter">;
     unresolved: Set<string>;
     errors: Set<OperationErrorCode>;
@@ -147,7 +154,7 @@ function codeOf(error: unknown): OperationErrorCode {
 
 function operationOf(request: FrozenStopRequest): ShutdownOperation {
     return {
-        request, intent: null, childStop: null, writerStop: null,
+        request, intent: null, childStop: null, writerStop: null, writerReady: false,
         reconciled: [], unresolved: new Set(), errors: new Set(),
     };
 }
@@ -161,6 +168,7 @@ function outcomeOf(operation: ShutdownOperation): ShutdownOutcome {
         complete,
         childStop: operation.childStop,
         writerStop: writer,
+        writerReady: operation.writerReady,
         reconciled: [...new Set(operation.reconciled)],
         unresolved: [...operation.unresolved].sort(),
         errors: [...operation.errors].sort(),
@@ -229,7 +237,7 @@ export class ShutdownCoordinator {
             return {
                 operationId: request.operationId, found: known.intent !== null,
                 childStop: structuredClone(known.childStop), writerStop: structuredClone(known.writerStop),
-                errors: [...known.errors].sort(),
+                writerReady: known.writerReady, errors: [...known.errors].sort(),
             };
         }
         this.#checkBinding(request);
@@ -238,7 +246,7 @@ export class ShutdownCoordinator {
         return {
             operationId: request.operationId, found: operation.intent !== null,
             childStop: structuredClone(operation.childStop), writerStop: structuredClone(operation.writerStop),
-            errors: [...operation.errors].sort(),
+            writerReady: operation.writerReady, errors: [...operation.errors].sort(),
         };
     }
 
@@ -387,21 +395,53 @@ export class ShutdownCoordinator {
         const intent = operation.intent;
         const childStop = operation.childStop;
         if (!intent || !childStop || childStop.state !== "children-stopped") throw new ContractError("OperationConflict");
-        let result: unknown;
-        try {
-            result = await this.#control.dispatch({ name: "root.stopWriter", operationId });
-        } catch (error) {
-            // The writer is the authenticated pipe peer; its lost reply is queried once, never retried.
-            if (!(error instanceof ContractError) || error.code !== "HostAuthorityUnavailable") throw error;
-            operation.reconciled.push("stopWriter");
-            result = await this.#control.dispatch({ name: "root.queryWriter", operationId });
+        if (intent.writerStop !== undefined) {
+            this.#recordWriterStop(operation, checkedRootWriterStop(intent.writerStop, workspaceClaimId, intent));
+            return;
         }
-        const writerStop = checkedRootWriterStop(result, workspaceClaimId, intent);
+        try {
+            checkedRootWriterReady(await this.#control.dispatch({ name: "root.readyWriter", operationId }), workspaceClaimId);
+            operation.writerReady = true;
+        } catch (error) {
+            if (!(error instanceof ContractError) ||
+                (error.code !== "HostAuthorityUnavailable" && error.code !== "OperationConflict")) throw error;
+            // The Host stops the writer only after the pipe closes. A lost readiness reply may
+            // therefore mean the writer is already being terminated; only a read-only intent
+            // query can reveal a receipt that a prior observer persisted. Never claim the stop
+            // from the non-durable acknowledgement itself.
+            await this.#reconcileWriterReceipt(operation);
+        }
+        if (operation.writerStop === null) operation.unresolved.add("writer");
+    }
+
+    #recordWriterStop(operation: ShutdownOperation, writerStop: RootWriterStop): void {
         operation.writerStop = writerStop;
-        if (writerStop.state !== "writer-stopped") {
-            operation.unresolved.add("writer");
-            if (writerStop.fenceError !== null) operation.errors.add(validateContract("OperationErrorCode", writerStop.fenceError));
-            if (writerStop.processRecordError !== null) operation.errors.add(validateContract("OperationErrorCode", writerStop.processRecordError));
+        if (writerStop.state === "writer-stopped") {
+            operation.unresolved.delete("writer");
+            return;
+        }
+        operation.unresolved.add("writer");
+        if (writerStop.fenceError !== null) operation.errors.add(validateContract("OperationErrorCode", writerStop.fenceError));
+        if (writerStop.processRecordError !== null) operation.errors.add(validateContract("OperationErrorCode", writerStop.processRecordError));
+    }
+
+    /** Read-only: the writer itself cannot query the receipt after the Host has stopped it. */
+    async #reconcileWriterReceipt(operation: ShutdownOperation): Promise<void> {
+        const { operationId, owner, workspaceClaimId } = operation.request;
+        try {
+            const intent = checkedRootDrainIntent(
+                await this.#control.dispatch({ name: "root.queryDrain", operationId }), owner, workspaceClaimId, operationId);
+            operation.intent = intent;
+            if (intent.childStop !== undefined) operation.childStop = structuredClone(intent.childStop);
+            if (intent.writerStop !== undefined) {
+                this.#recordWriterStop(operation, checkedRootWriterStop(intent.writerStop, workspaceClaimId, intent));
+                if (!operation.reconciled.includes("stopWriter")) operation.reconciled.push("stopWriter");
+            }
+        } catch (error) {
+            // A transport miss is not knowledge; a contract failure is. Leave the writer unresolved.
+            if (!(error instanceof ContractError) || error.code !== "HostAuthorityUnavailable") {
+                operation.errors.add(codeOf(error));
+            }
         }
     }
 
@@ -430,14 +470,8 @@ export class ShutdownCoordinator {
             }
         }
         if (operation.childStop.state !== "children-stopped") return;
-        if (operation.writerStop === null && intent.writerStop !== undefined) operation.writerStop = structuredClone(intent.writerStop);
-        if (operation.writerStop === null) {
-            try {
-                operation.writerStop = checkedRootWriterStop(await this.#control.dispatch({ name: "root.queryWriter", operationId }),
-                    workspaceClaimId, intent);
-            } catch (error) {
-                if (codeOf(error) !== "OperationConflict") operation.errors.add(codeOf(error));
-            }
+        if (operation.writerStop === null && intent.writerStop !== undefined) {
+            this.#recordWriterStop(operation, checkedRootWriterStop(intent.writerStop, workspaceClaimId, intent));
         }
     }
 }
