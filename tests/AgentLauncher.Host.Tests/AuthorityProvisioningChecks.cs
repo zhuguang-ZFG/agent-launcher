@@ -358,6 +358,37 @@ internal static class AuthorityProvisioningChecks
             evidence["authorityIdentityStable"] = true;
         });
 
+        Check("F06 restart refuses admission while a data-root claim is unknown", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            fixture.Authority.Dispose();
+            var rootPath = NewDirectory(run, "unknown-root");
+            using var root = DirectoryLease.Open(rootPath);
+            RootAdmissionRequest request;
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                request = RootRequest(restarted, root);
+                restarted.AdmitRoot(request, NativeIdentity.Current());
+            }
+            var node = JsonNode.Parse(Record(fixture.Directory))!;
+            var claim = node["resourceClaims"]!.AsArray().Single(value => value!["resourceKind"]!.GetValue<string>() == "data-root")!;
+            claim["state"] = "unknown";
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                var before = Record(fixture.Directory);
+                ExpectCode(() => restarted.AdmitRoot(request, NativeIdentity.Current()), "OwnerRecoveryRequired");
+                var other = RootRequest(restarted, root);
+                ExpectCode(() => restarted.AdmitRoot(other, NativeIdentity.Current()), "OwnerRecoveryRequired");
+                Require(Record(fixture.Directory).SequenceEqual(before),
+                    "A refused unknown-claim admission rewrote the authority record.");
+            }
+            evidence["unknownReplayRefusal"] = "OwnerRecoveryRequired";
+            evidence["unknownPhysicalRefusal"] = "OwnerRecoveryRequired";
+            evidence["recordStable"] = true;
+        });
+
         Check("F06 provisioning inspection rejects deleted or replaced coordination lock identities", evidence =>
         {
             foreach (var replace in new[] { false, true })
@@ -830,6 +861,12 @@ internal static class AuthorityProvisioningChecks
     private static bool IsNonce(string? value) => value is not null &&
         (Guid.TryParseExact(value, "D", out var nonce) && nonce != Guid.Empty || IsDigest(value));
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static void ExpectCode(Action action, string code)
+    {
+        try { action(); }
+        catch (ContractError error) when (error.Code == code) { return; }
+        throw new InvalidOperationException("Expected authority contract refusal " + code + ".");
+    }
     private static void ExpectRefusal(Action action)
     {
         try { action(); }

@@ -327,13 +327,16 @@ internal sealed partial class HostAuthority : IDisposable
                 if (existing != request.Owner || prior is null || prior.ResourceIdentity != physicalIdentity ||
                     prior.RootId != existing.RootId || prior.RestoreGeneration != existing.RestoreGeneration)
                     throw new ContractError("OperationConflict");
+                if (prior.State != "held") throw new ContractError("OwnerRecoveryRequired");
                 return new(existing, ProvisioningRecordDigest());
             }
             if (admittedRoots.Values.Any(binding => binding.OwnerId == request.Owner.OwnerId ||
-                    binding.RootClaimId == request.Owner.RootClaimId) ||
-                resourceClaims.Any(claim => claim.ResourceKind == "data-root" &&
-                    StringComparer.Ordinal.Equals(claim.ResourceIdentity, physicalIdentity)))
+                    binding.RootClaimId == request.Owner.RootClaimId))
                 throw new ContractError("OperationConflict");
+            var physical = resourceClaims.FirstOrDefault(claim => claim.ResourceKind == "data-root" &&
+                StringComparer.Ordinal.Equals(claim.ResourceIdentity, physicalIdentity));
+            if (physical is not null)
+                throw new ContractError(physical.State == "held" ? "OperationConflict" : "OwnerRecoveryRequired");
 
             var token = resourceClaims.Length == 0 ? 1 : resourceClaims.Max(claim => claim.FencingToken) + 1;
             if (token > 9_007_199_254_740_991) throw Recovery();
