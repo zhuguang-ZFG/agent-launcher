@@ -579,6 +579,12 @@ internal static class RootDrainControlChecks
                 survived.WorkspaceClaimId == writer.ClaimId &&
                 AuthorityJson.Bytes(survivedReceipt).SequenceEqual(AuthorityJson.Bytes(receipt)),
                 "A surviving observer did not read the durable writer receipt by operation id.");
+            using (new AuthorityPipeServer(authority, [authority.Process]))
+            {
+                var alongsideDiscovery = RootDrainStatus.ObserveAt(coordinator, operationId, registry, "0.1.0-alpha.1");
+                Require(AuthorityJson.Bytes(alongsideDiscovery.WriterStop!).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                    "A read-only query collided with the descriptor discovery endpoint.");
+            }
             var absent = RootDrainStatus.ObserveAt(coordinator, Id(), registry, "0.1.0-alpha.1");
             Require(absent.State == "absent" && absent.Error == "OperationConflict" &&
                 absent.WriterStop is null && absent.ChildStop is null,
@@ -877,13 +883,17 @@ internal static class RootDrainControlChecks
                 "The refusal fixture's writer did not stop with a complete receipt.");
             var wrongOwner = authority.ClaimRoot(NewDirectory(scope, "wrong-root")).Binding;
             var before = File.ReadAllBytes(Record(coordinator));
+            var queryDescriptor = authority.Descriptor with
+            {
+                Endpoint = AuthorityPipeServer.QueryEndpoint(authority.Descriptor.Endpoint),
+            };
             var refusals = new List<string>();
             foreach (var (candidate, claim) in new[] { (wrongOwner, workspace.Claim.ClaimId), (owner, Id()) })
-                refusals.Add(Refusal(() => AuthorityPipeClient.QueryRootStatusAsync(authority.Descriptor, authority.Process,
+                refusals.Add(Refusal(() => AuthorityPipeClient.QueryRootStatusAsync(queryDescriptor, authority.Process,
                     candidate, claim, operation, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult()));
             Require(before.SequenceEqual(File.ReadAllBytes(Record(coordinator))),
                 "A refused root status query changed the durable authority record.");
-            var served = AuthorityPipeClient.QueryRootStatusAsync(authority.Descriptor, authority.Process, owner,
+            var served = AuthorityPipeClient.QueryRootStatusAsync(queryDescriptor, authority.Process, owner,
                 workspace.Claim.ClaimId, operation, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
             Require(served.State == "found" && served.OperationId == operation && served.WriterStop is { } writerStop &&
                 AuthorityJson.Bytes(writerStop).SequenceEqual(AuthorityJson.Bytes(receipt)),

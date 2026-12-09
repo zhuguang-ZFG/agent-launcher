@@ -42,7 +42,11 @@ internal static class RootDrainStatus
         try
         {
             var target = HostAuthority.ReadRootDrainTarget(coordinationDirectory, registry, productVersion, operationId);
-            return AuthorityPipeClient.QueryRootStatusAsync(target.Descriptor, target.Process, target.Owner,
+            var queryDescriptor = target.Descriptor with
+            {
+                Endpoint = AuthorityPipeServer.QueryEndpoint(target.Descriptor.Endpoint),
+            };
+            return AuthorityPipeClient.QueryRootStatusAsync(queryDescriptor, target.Process, target.Owner,
                 target.WorkspaceClaimId, operationId, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
         }
         catch (ContractError error)

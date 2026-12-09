@@ -46,6 +46,8 @@ internal sealed class AuthorityPipeServer : IDisposable
 
     internal string Endpoint { get; }
 
+    internal static string QueryEndpoint(string descriptorEndpoint) => descriptorEndpoint + "-Query";
+
     internal AuthorityPipeServer(HostAuthority authority, IReadOnlyList<ProcessEvidence> allowedClients, TerminalPipeBinding? terminal = null,
         Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply = null,
         RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null,
@@ -71,7 +73,8 @@ internal sealed class AuthorityPipeServer : IDisposable
         this.dropRootReply = dropRootReply;
         this.dropWriteReply = dropWriteReply;
         authority.VerifyDiscovery();
-        Endpoint = root is not null ? "ChipDeck-Root-" + Guid.NewGuid().ToString("N") :
+        Endpoint = allowSameUserReadOnly ? QueryEndpoint(authority.Descriptor.Endpoint) :
+            root is not null ? "ChipDeck-Root-" + Guid.NewGuid().ToString("N") :
             terminal?.LaunchKey is null ? authority.Descriptor.Endpoint : "ChipDeck-Terminal-" + Guid.NewGuid().ToString("N");
         pipe = new NamedPipeServerStream(Endpoint, PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance,
@@ -114,7 +117,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                     throw new ContractError("OwnerIdentityMismatch");
                 byte[] response;
                 (RootProcessClaim Workspace, string OperationId)? acknowledgedWriterReady = null;
-                if (name.GetString() == "describe" && frame.Length <= AuthorityJson.MaxBytes)
+                if (name.GetString() == "describe" && !allowSameUserReadOnly && frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<DescribeRequest>(payload);
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
