@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -904,6 +905,70 @@ internal static class RootDrainControlChecks
                 "The live Host did not serve the exact receipt to its bound owner and workspace claim.");
             evidence["refusedWith"] = refusals;
             evidence["servedReceipt"] = served;
+        });
+
+        Check("F07 root status CLI serves the persisted writer receipt after writer exit", evidence =>
+        {
+            // The real Host CLI validates the store's recorded product version against its own
+            // informational version, so this fixture must be opened with that exact string.
+            var productVersion = typeof(HostAuthority).Assembly
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                ?? throw new InvalidOperationException("The Host assembly carries no informational version.");
+            var scope = NewDirectory(run, "status-cli");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, productVersion);
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var operation = Id();
+            authority.BeginRootDrainOperation(workspace.Claim, operation);
+            Require(authority.StopRootDrainChildren(workspace.Claim, operation).State == "children-stopped",
+                "The CLI fixture's empty child partition was not stopped.");
+            var receipt = authority.StopRootDrainWriter(workspace.Claim, operation);
+            Require(receipt.State == "writer-stopped" && writerProcess.WaitForExit(5000),
+                "The CLI fixture's writer did not stop with a complete receipt.");
+            var receiptBytes = AuthorityJson.Bytes(receipt);
+            var recordBefore = File.ReadAllBytes(Record(coordinator));
+            // The surviving Host runs in this standard-user process; the CLI child inherits that token.
+            var elevatedParent = BootstrapProcess.IsElevated();
+            Require(!elevatedParent, "The CLI fixture requires a non-elevated standard-user parent.");
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("Missing harness executable."))
+            { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            foreach (var value in new[] { typeof(HostAuthority).Assembly.Location,
+                "authority", "root-drain", "status", "--operation-id", operation, "--coordination-store", coordinator })
+                start.ArgumentList.Add(value);
+            using var cli = Process.Start(start) ?? throw new InvalidOperationException("The root status CLI did not start.");
+            var errors = cli.StandardError.ReadToEndAsync();
+            string output;
+            string stderr;
+            try
+            {
+                output = cli.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+                stderr = errors.WaitAsync(TimeSpan.FromSeconds(20)).GetAwaiter().GetResult();
+                Require(cli.WaitForExit(20_000), "The root status CLI did not exit: " + output + stderr);
+            }
+            finally
+            {
+                if (!cli.HasExited) { cli.Kill(entireProcessTree: true); cli.WaitForExit(2000); }
+            }
+            Require(cli.ExitCode == 0, "The root status CLI failed with exit " + cli.ExitCode + ": " + output + stderr);
+            using var document = JsonDocument.Parse(output);
+            var result = AuthorityJson.Read<RootDrainStatusResult>(document.RootElement);
+            Require(result.State == "found" && result.OperationId == operation &&
+                result.WorkspaceClaimId == workspace.Claim.ClaimId && result.WriterStop is { } served &&
+                AuthorityJson.Bytes(served).SequenceEqual(receiptBytes),
+                "The real Host CLI did not serve the persisted writer receipt: " + output + stderr);
+            Require(writerProcess.HasExited, "The CLI query resurrected the stopped writer.");
+            var preserved = recordBefore.SequenceEqual(File.ReadAllBytes(Record(coordinator)));
+            Require(preserved, "The root status CLI changed the durable authority record.");
+            evidence["productVersion"] = productVersion;
+            evidence["cliExitCode"] = cli.ExitCode;
+            evidence["elevatedParent"] = elevatedParent;
+            evidence["recordBytesPreserved"] = preserved;
+            evidence["receipt"] = receipt;
         });
 
         return checks;
