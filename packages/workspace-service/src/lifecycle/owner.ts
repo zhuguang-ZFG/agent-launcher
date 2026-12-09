@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { ContractError, validateContract } from "../../../contracts/src/index.ts";
 import type { RootOwnerBinding, Uuid } from "../../../contracts/src/index.ts";
@@ -9,6 +9,25 @@ import { recoverSessions } from "./recovery.ts";
 
 export const workspaceLedgerFile = "workspace.sqlite";
 export const workspaceSessionFile = "events/sessions.sqlite";
+
+function requirePhysicalSessionLedger(rootPath: string, eventsPath: string, sessionPath: string): void {
+    const root = realpathSync.native(rootPath);
+    const events = realpathSync.native(eventsPath);
+    const expectedEvents = join(root, "events");
+    const eventsMatch = process.platform === "win32"
+        ? events.toLowerCase() === expectedEvents.toLowerCase() : events === expectedEvents;
+    if (!eventsMatch || lstatSync(eventsPath).isSymbolicLink()) {
+        throw new ContractError("OwnerIdentityMismatch", "the session directory escapes the root");
+    }
+    if (!existsSync(sessionPath)) return;
+    const ledger = realpathSync.native(sessionPath);
+    const expectedLedger = join(events, "sessions.sqlite");
+    const ledgerMatch = process.platform === "win32"
+        ? ledger.toLowerCase() === expectedLedger.toLowerCase() : ledger === expectedLedger;
+    if (!ledgerMatch || lstatSync(sessionPath).isSymbolicLink()) {
+        throw new ContractError("OwnerIdentityMismatch", "the session ledger escapes the root");
+    }
+}
 
 export interface WorkspaceOwnerBinding {
     binding: RootOwnerBinding;
@@ -32,15 +51,18 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
     const store = create ? WorkspaceStore.create(ledger, storeBinding) : WorkspaceStore.open(ledger, storeBinding);
     let sessions: SessionEventStore | undefined;
     try {
-        const sessionPath = join(rootPath, workspaceSessionFile);
+        const eventsPath = join(rootPath, "events");
+        const sessionPath = join(eventsPath, "sessions.sqlite");
+        if (create) mkdirSync(eventsPath, { recursive: true });
         if (!create && !existsSync(sessionPath)) {
             // A root that already passed owner binding must never ACK with an empty history.
             // Without durable proof that no session ledger ever existed, create an empty one is data loss.
             throw new ContractError("StorageUnavailable", "the initialized root has no session ledger");
         }
+        // Verify the physical ledger before either journal is recovered; a junction can pass binding checks.
+        requirePhysicalSessionLedger(rootPath, eventsPath, sessionPath);
         // Do not mutate the workspace journal on a startup that is already doomed to fail closed.
         if (!create) new OperationJournal(store).recover(new Date().toISOString());
-        if (create) mkdirSync(join(rootPath, "events"), { recursive: true });
         sessions = create
             ? SessionEventStore.create(sessionPath, storeBinding)
             : SessionEventStore.open(sessionPath, storeBinding);

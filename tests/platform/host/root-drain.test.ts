@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -156,6 +156,39 @@ test("F07 product startup refuses an initialized root whose session ledger is mi
     assert.match(stderr, /StorageUnavailable/u);
     assert.equal(stdout.length, 0);
     assert.equal(existsSync(ledger), false);
+});
+
+test("F07 product startup rejects a junctioned session ledger before recovery writes", { timeout: 10_000 }, async t => {
+    const first = await workspace(t);
+    await first.stop();
+    const events = join(first.directory, "events");
+    const external = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-escape-"));
+    const outsideEvents = join(external, "events");
+    renameSync(events, outsideEvents);
+    symlinkSync(outsideEvents, events, "junction");
+    const ledger = join(outsideEvents, "sessions.sqlite");
+    const before = readFileSync(ledger);
+
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "c".repeat(64),
+            expectedPid: child.pid, rootPath: first.directory, create: false }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /OwnerIdentityMismatch/u);
+        assert.equal(stdout.length, 0);
+        assert.deepEqual(readFileSync(ledger), before);
+    } finally {
+        unlinkSync(events);
+        rmSync(external, { recursive: true, force: true });
+    }
 });
 
 async function authority(t: TestContext, claimId: string, mode = "normal") {
