@@ -570,8 +570,9 @@ internal static class RootDrainControlChecks
             Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)), "Recovery inspection changed the writer receipt.");
             Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, Id()),
                 "OperationConflict");
-            // The writer's pipe is gone; a surviving app can read the same record by operation id
-            // and must receive the durable receipt without a stop or a replayed writer command.
+            // The writer's pipe is gone; a surviving Host serves the same record by operation id
+            // and must return the durable receipt without a stop or a replayed writer command.
+            using var statusServer = new AuthorityPipeServer(authority, [authority.Process], allowSameUserReadOnly: true);
             var survived = RootDrainStatus.ObserveAt(coordinator, operationId, registry, "0.1.0-alpha.1");
             var survivedReceipt = survived.WriterStop ?? throw new InvalidOperationException("The surviving observer returned no writer receipt.");
             Require(survived.State == "found" && survived.DrainState == "draining" && survived.OperationId == operationId &&
@@ -813,8 +814,82 @@ internal static class RootDrainControlChecks
                 workspace.Claim.ClaimId, operation);
             Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)),
                 "The surviving Host inspection did not return the durable bootstrap writer receipt.");
+            // The surviving same-user app reads the receipt through the live Host pipe instead of
+            // opening the fixed coordination store, which only the service identity may open.
+            var hosted = RootDrainStatus.ObserveAtHost(coordinator, operation, registry, "0.1.0-alpha.1");
+            Require(hosted.State == "found" && hosted.OperationId == operation && hosted.WorkspaceClaimId == workspace.Claim.ClaimId &&
+                hosted.WriterStop is { } hostedWriter && AuthorityJson.Bytes(hostedWriter).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The live Host did not serve the durable bootstrap writer receipt: " + AuthorityJson.Bytes(hosted).Length + " bytes");
+            // A separate non-elevated process must obtain the very same persisted receipt from the
+            // live Host pipe after the writer exited, without writing or stopping anything itself.
+            var recordBeforeChild = File.ReadAllBytes(Record(coordinator));
+            var writerExitedBeforeChild = writerProcess.HasExited;
+            var start = new ProcessStartInfo(Environment.ProcessPath ?? throw new InvalidOperationException("Missing harness executable."))
+            { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
+            foreach (var value in new[] { typeof(RootDrainControlChecks).Assembly.Location, "--root-drain-query-child",
+                "--coordination-store", coordinator, "--operation-id", operation, "--product-version", "0.1.0-alpha.1" })
+                start.ArgumentList.Add(value);
+            using var queryChild = Process.Start(start) ?? throw new InvalidOperationException("Root status child did not start.");
+            var childErrors = queryChild.StandardError.ReadToEndAsync();
+            string childOutput;
+            string childStderr;
+            try
+            {
+                childOutput = queryChild.StandardOutput.ReadToEndAsync().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+                childStderr = childErrors.GetAwaiter().GetResult();
+                Require(queryChild.WaitForExit(10_000), "Root status child did not exit: " + childOutput + childStderr);
+            }
+            finally
+            {
+                if (!queryChild.HasExited) { queryChild.Kill(entireProcessTree: true); queryChild.WaitForExit(2000); }
+            }
+            Require(queryChild.ExitCode == 0, "Root status child failed with exit " + queryChild.ExitCode + ": " + childStderr);
+            using var childDocument = JsonDocument.Parse(childOutput);
+            var childResult = AuthorityJson.Read<RootDrainStatusResult>(childDocument.RootElement);
+            Require(childResult.State == "found" && childResult.OperationId == operation &&
+                childResult.WriterStop is { } childWriter && AuthorityJson.Bytes(childWriter).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The separate same-user process did not obtain the persisted writer receipt from the live Host: " + childOutput);
+            Require(recordBeforeChild.SequenceEqual(File.ReadAllBytes(Record(coordinator))) && writerProcess.HasExited == writerExitedBeforeChild,
+                "The surviving Host query changed the durable record or the stopped writer's state.");
+            evidence["hostedReceipt"] = hosted;
+            evidence["childProcessId"] = queryChild.Id;
             evidence["receipt"] = receipt;
             evidence["writerExitObserved"] = true;
+        });
+
+        Check("F07 root status query refuses a wrong owner or claim without returning a receipt", evidence =>
+        {
+            var scope = NewDirectory(run, "status-refusal");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var operation = Id();
+            authority.BeginRootDrainOperation(workspace.Claim, operation);
+            Require(authority.StopRootDrainChildren(workspace.Claim, operation).State == "children-stopped",
+                "The refusal fixture's empty child partition was not stopped.");
+            var receipt = authority.StopRootDrainWriter(workspace.Claim, operation);
+            Require(receipt.State == "writer-stopped" && writerProcess.WaitForExit(5000),
+                "The refusal fixture's writer did not stop with a complete receipt.");
+            var wrongOwner = authority.ClaimRoot(NewDirectory(scope, "wrong-root")).Binding;
+            var before = File.ReadAllBytes(Record(coordinator));
+            var refusals = new List<string>();
+            foreach (var (candidate, claim) in new[] { (wrongOwner, workspace.Claim.ClaimId), (owner, Id()) })
+                refusals.Add(Refusal(() => AuthorityPipeClient.QueryRootStatusAsync(authority.Descriptor, authority.Process,
+                    candidate, claim, operation, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult()));
+            Require(before.SequenceEqual(File.ReadAllBytes(Record(coordinator))),
+                "A refused root status query changed the durable authority record.");
+            var served = AuthorityPipeClient.QueryRootStatusAsync(authority.Descriptor, authority.Process, owner,
+                workspace.Claim.ClaimId, operation, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            Require(served.State == "found" && served.OperationId == operation && served.WriterStop is { } writerStop &&
+                AuthorityJson.Bytes(writerStop).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The live Host did not serve the exact receipt to its bound owner and workspace claim.");
+            evidence["refusedWith"] = refusals;
+            evidence["servedReceipt"] = served;
         });
 
         return checks;
@@ -862,6 +937,12 @@ internal static class RootDrainControlChecks
         try { action(); }
         catch (ContractError error) when (error.Code == code) { return; }
         throw new InvalidOperationException("Expected " + code);
+    }
+    private static string Refusal(Action action)
+    {
+        try { action(); }
+        catch (ContractError error) { return error.Code; }
+        throw new InvalidOperationException("The refused root status query returned a result.");
     }
 
     private const string TransportFixture = """

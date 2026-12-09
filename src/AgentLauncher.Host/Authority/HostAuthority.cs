@@ -40,6 +40,7 @@ internal sealed partial class HostAuthority : IDisposable
     private ProvisioningAdministratorProof? resumeAdministrator;
     private Action? verifyResumeCustody;
     private byte[] publishedRecord;
+    private AuthorityPipeServer? readOnlyQueryServer;
     private bool rootAdmissionStarted;
     private bool faulted;
     private bool disposed;
@@ -267,6 +268,18 @@ internal sealed partial class HostAuthority : IDisposable
         {
             RequireUsable();
             VerifyAuthorityOrFault();
+        }
+    }
+
+    // One same-user read-only pipe per surviving authority. It exposes only describe
+    // and the persisted root-drain tuple query; it never accepts root/terminal commands.
+    internal void EnsureReadOnlyQueryServer()
+    {
+        lock (sync)
+        {
+            RequireUsable();
+            if (readOnlyQueryServer is not null) return;
+            readOnlyQueryServer = new AuthorityPipeServer(this, [Process], allowSameUserReadOnly: true);
         }
     }
 
@@ -771,38 +784,49 @@ internal sealed partial class HostAuthority : IDisposable
 
     public void Dispose()
     {
-        lock (sync)
+        AuthorityPipeServer? queryServer = null;
+        try
         {
-            if (disposed) return;
-            disposed = true;
-            try
+            lock (sync)
             {
-                foreach (var process in liveProcesses.Values) process.Dispose();
-                foreach (var terminal in terminalsByRoot.Values.SelectMany(sessions => sessions)) terminal.ReleaseCustody();
-                foreach (var project in legacyProjects.Values) project.Dispose();
-                foreach (var owner in owners.Values) owner.Dispose();
-            }
-            finally
-            {
-                try { coordinatorProcessProof?.Dispose(); }
+                if (disposed) return;
+                disposed = true;
+                queryServer = readOnlyQueryServer;
+                readOnlyQueryServer = null;
+                try
+                {
+                    foreach (var process in liveProcesses.Values) process.Dispose();
+                    foreach (var terminal in terminalsByRoot.Values.SelectMany(sessions => sessions)) terminal.ReleaseCustody();
+                    foreach (var project in legacyProjects.Values) project.Dispose();
+                    foreach (var owner in owners.Values) owner.Dispose();
+                }
                 finally
                 {
-                    try { resumeAdministrator?.Dispose(); }
+                    try { coordinatorProcessProof?.Dispose(); }
                     finally
                     {
-                        try { provisioningRegistrationProof?.Dispose(); }
+                        try { resumeAdministrator?.Dispose(); }
                         finally
                         {
-                            try { provisioningPayloadStageProof?.Dispose(); }
+                            try { provisioningRegistrationProof?.Dispose(); }
                             finally
                             {
-                                try { ownershipLock.Dispose(); }
-                                finally { directory.Dispose(); }
+                                try { provisioningPayloadStageProof?.Dispose(); }
+                                finally
+                                {
+                                    try { ownershipLock.Dispose(); }
+                                    finally { directory.Dispose(); }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+        finally
+        {
+            // The serving loop can be waiting to enter QueryRootDrainStatus; never join it under sync.
+            queryServer?.Dispose();
         }
     }
 

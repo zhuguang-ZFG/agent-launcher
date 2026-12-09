@@ -27,6 +27,21 @@ internal static class Program
         if (args is ["--root-drain-recovery-child", "--scratch", var recoveryScratch, "--schemas", var recoverySchemas,
             "--node", var recoveryNode])
             return RootDrainControlChecks.RunRecoveryChild(ValidateScratch(recoveryScratch), recoverySchemas, recoveryNode);
+        if (args is ["--root-drain-query-child", "--coordination-store", var queryStore, "--operation-id", var queryOperation,
+            "--product-version", var queryVersion])
+        {
+            try
+            {
+                var result = RootDrainStatus.ObserveAtHost(queryStore, queryOperation, ContractRegistry.LoadEmbedded(), queryVersion);
+                Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+                return result.ExitCode;
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Console.Error.WriteLine(error is ContractError contract ? contract.Code : error.GetType().Name + ": " + error.Message);
+                return 1;
+            }
+        }
         if (args is ["--root-drain-checks", "--scratch", var drainScratch, "--schemas", var drainSchemas,
             "--node", var drainNode, "--workspace-runtime", var drainRuntime, "--manifest-digest", var drainManifest])
         {

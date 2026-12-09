@@ -98,6 +98,47 @@ internal sealed partial class HostAuthority
         }
     }
 
+    // Read-only surviving-Host query. The writer may already be gone; the durable tuple
+    // owner + workspace claim + operation is the authority, not a live process handle.
+    internal RootDrainStatusResult QueryRootDrainStatus(RootOwnerBinding owner, string workspaceClaimId, string operationId)
+    {
+        lock (sync)
+        {
+            RequireUsable();
+            AuthorityJson.Validate(registry, "RootOwnerBinding", owner);
+            AuthorityJson.Validate(registry, "Uuid", workspaceClaimId);
+            AuthorityJson.Validate(registry, "Uuid", operationId);
+            if (owner.UserSid != Process.UserSid || NativeIdentity.Current().UserSid != owner.UserSid)
+                throw new ContractError("OwnerIdentityMismatch");
+            var intent = rootDrainIntents.SingleOrDefault(value => value.Owner == owner &&
+                value.WorkspaceClaimId == workspaceClaimId && value.OperationId == operationId)
+                ?? throw new ContractError("OperationConflict");
+            VerifyCurrent();
+            var copy = CopyDrain(intent);
+            return new(1, operationId, "found", copy.State, copy.WorkspaceClaimId, copy.ChildStop, copy.WriterStop, null);
+        }
+    }
+
+    // Read-only store discovery for the caller: returns only the tuple and pinned Host,
+    // never the durable child/writer receipts. The receipt must come from the Host pipe.
+    internal static RootDrainTarget ReadRootDrainTarget(string coordinationDirectory, ContractRegistry registry,
+        string productVersion, string operationId)
+    {
+        AuthorityJson.Validate(registry, "Uuid", operationId);
+        using var directory = DirectoryLease.Open(coordinationDirectory);
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        var matches = record.RootDrainIntents.Where(value => value.OperationId == operationId).ToArray();
+        if (matches.Length == 0) throw new ContractError("OperationConflict");
+        if (matches.Length != 1) throw Recovery();
+        var intent = matches[0];
+        if (NativeIdentity.Current().UserSid != intent.Owner.UserSid || record.Process.UserSid != intent.Owner.UserSid)
+            throw new ContractError("OwnerIdentityMismatch");
+        var again = directory.Read(RecordFile);
+        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
+        return new(intent.Owner, intent.WorkspaceClaimId, record.Descriptor, record.Process);
+    }
+
     // Read-only recovery inspection. It neither acquires execution custody nor changes the old fence.
     internal static RootDrainIntent InspectRootDrainOperation(string coordinationDirectory, ContractRegistry registry, string productVersion,
         RootOwnerBinding owner, string workspaceClaimId, string operationId)
@@ -402,26 +443,6 @@ internal sealed partial class HostAuthority
             RequireOriginalDrain(intent, workspace, operationId);
             return CopyWriterStop(intent.WriterStop ?? throw new ContractError("OperationConflict"));
         }
-    }
-
-    // Read-only recovery inspection by operation id. A surviving app may know only the operation,
-    // not the original owner tuple; the record still proves which root and claim owned it.
-    internal static RootDrainIntent InspectRootDrainOperation(string coordinationDirectory, ContractRegistry registry,
-        string productVersion, string operationId)
-    {
-        AuthorityJson.Validate(registry, "Uuid", operationId);
-        using var directory = DirectoryLease.Open(coordinationDirectory);
-        var bytes = directory.Read(RecordFile) ?? throw Recovery();
-        var record = ValidatePrevious(bytes, directory, registry, productVersion);
-        var matches = record.RootDrainIntents.Where(value => value.OperationId == operationId).ToArray();
-        if (matches.Length == 0) throw new ContractError("OperationConflict");
-        if (matches.Length != 1) throw Recovery();
-        var intent = matches[0];
-        if (NativeIdentity.Current().UserSid != intent.Owner.UserSid || record.Process.UserSid != intent.Owner.UserSid)
-            throw new ContractError("OwnerIdentityMismatch");
-        var again = directory.Read(RecordFile);
-        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
-        return CopyDrain(intent);
     }
 
     // Read-only recovery inspection of the writer-stop receipt; it neither stops nor records anything.

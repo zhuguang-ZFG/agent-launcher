@@ -26,12 +26,16 @@ internal sealed record RootPipeResponse(int ProtocolVersion, string Nonce, strin
 internal sealed record RootChildPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootChildStop? Result, string? Error);
 internal sealed record RootWriterPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootWriterStop? Result, string? Error);
 internal sealed record RootWriterReadyPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootWriterReady? Result, string? Error);
+internal sealed record RootStatusQuery(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
+    RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
+internal sealed record RootStatusResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainStatusResult? Result, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
 {
     private readonly HostAuthority authority;
     private readonly ProcessEvidence[] allowedClients;
+    private readonly bool allowSameUserReadOnly;
     private readonly TerminalPipeBinding? terminal;
     private readonly RootPipeBinding? root;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
@@ -44,10 +48,14 @@ internal sealed class AuthorityPipeServer : IDisposable
 
     internal AuthorityPipeServer(HostAuthority authority, IReadOnlyList<ProcessEvidence> allowedClients, TerminalPipeBinding? terminal = null,
         Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply = null,
-        RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null)
+        RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null,
+        bool allowSameUserReadOnly = false)
     {
         this.authority = authority;
         this.allowedClients = allowedClients.ToArray();
+        if (allowSameUserReadOnly && (terminal is not null || root is not null))
+            throw new ContractError("OwnerIdentityMismatch");
+        this.allowSameUserReadOnly = allowSameUserReadOnly;
         if (this.allowedClients.Length == 0 || this.allowedClients.Any(client => client.UserSid != authority.Process.UserSid))
             throw new ContractError("HostAuthorityUnavailable");
         if (terminal is not null && (!this.allowedClients.Contains(terminal.Workspace) || !terminal.Session.BelongsTo(authority)))
@@ -83,7 +91,8 @@ internal sealed class AuthorityPipeServer : IDisposable
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
                 var peer = NativeIdentity.PipePeer(pipe, serverSide: true);
-                if (!allowedClients.Contains(peer)) throw new ContractError("OwnerIdentityMismatch");
+                var readOnlyPeer = allowSameUserReadOnly && peer.UserSid == authority.Process.UserSid;
+                if (!allowedClients.Contains(peer) && !readOnlyPeer) throw new ContractError("OwnerIdentityMismatch");
                 string? expectedNonce = null;
                 var launchKey = root?.Workspace.Process == peer ? root.LaunchKey : terminal?.Workspace == peer ? terminal.LaunchKey : null;
                 if (launchKey is { } key)
@@ -112,6 +121,20 @@ internal sealed class AuthorityPipeServer : IDisposable
                     authority.VerifyDiscovery();
                     response = AuthorityJson.Bytes(new DescribeResponse(1, request.Nonce,
                         new(authority.Descriptor, authority.Process, authority.ExecutionAvailable)));
+                }
+                else if (name.GetString() == "root.queryStatus" && allowSameUserReadOnly && frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<RootStatusQuery>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    try
+                    {
+                        var result = authority.QueryRootDrainStatus(request.Owner, request.WorkspaceClaimId, request.OperationId);
+                        response = AuthorityJson.Bytes(new RootStatusResponse(1, request.Nonce, request.OperationId, result, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new RootStatusResponse(1, request.Nonce, request.OperationId, null, error.Code));
+                    }
                 }
                 else if (name.GetString() == "terminal.write" && terminal is { } bound && bound.Workspace == peer)
                 {
@@ -275,6 +298,21 @@ internal static class AuthorityPipeClient
             AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new TerminalPipeQuery(1, "terminal.queryWrite", nonce,
                 expected.AuthorityId, expected.AuthorityEpoch, reservation)), token),
             (bytes, nonce) => ReadTerminalResponse(registry, reservation, bytes, nonce), cancellationToken);
+
+    internal static Task<RootDrainStatusResult> QueryRootStatusAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
+        RootOwnerBinding owner, string workspaceClaimId, string operationId, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new RootStatusQuery(1, "root.queryStatus", nonce,
+                expected.AuthorityId, expected.AuthorityEpoch, owner, workspaceClaimId, operationId)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<RootStatusResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.OperationId != operationId)
+                    throw new ContractError("OwnerIdentityMismatch");
+                if (response.Result is { } result && response.Error is null) return result;
+                if (response.Result is null && response.Error is { Length: > 0 } code) throw new ContractError(code);
+                throw new ContractError("InvalidContract");
+            }, cancellationToken);
 
     private static TerminalWriteResult ReadTerminalResponse(ContractRegistry registry, PendingTerminalWrite reservation, byte[] bytes, string nonce)
     {

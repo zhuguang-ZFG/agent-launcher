@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 
 namespace AgentLauncher.Host.Authority;
 
@@ -13,26 +14,36 @@ internal sealed record RootDrainStatusResult(int SchemaVersion, string Operation
     internal int ExitCode => State == "found" ? 0 : 4;
 }
 
+// Store discovery only: the caller learns the tuple and the exact owning Host process.
+// Receipts intentionally stay out of this type and come from the authenticated pipe.
+internal sealed record RootDrainTarget(RootOwnerBinding Owner, string WorkspaceClaimId,
+    HostAuthorityDescriptor Descriptor, ProcessEvidence Process);
+
 internal static class RootDrainStatus
 {
-    internal static RootDrainStatusResult Observe(string operationId, ContractRegistry registry, string productVersion)
+    internal static RootDrainStatusResult Observe(string operationId, string? coordinationDirectory,
+        ContractRegistry registry, string productVersion)
     {
         if (!OperatingSystem.IsWindows())
-            return new(1, operationId, "unavailable", null, null, null, null, "PlatformNotSupported");
-        var store = FixedCoordinationStore.ObserveForPlan();
-        if (store.State != "present" || store.ErrorCode is not null || store.Path is null)
-            return new(1, operationId, "unavailable", null, null, null, null, store.ErrorCode ?? "HostAuthorityUnavailable");
-        return ObserveAt(store.Path, operationId, registry, productVersion);
+            return Unavailable(operationId, "PlatformNotSupported");
+        if (string.IsNullOrWhiteSpace(coordinationDirectory))
+            return Unavailable(operationId, "CoordinationStoreRequired");
+        return ObserveAtHost(coordinationDirectory, operationId, registry, productVersion);
     }
 
-    // Isolated native-test seam. Production callers use the fixed store above.
+    // Isolated native-test seam; no fixed-store read and no direct receipt read.
     internal static RootDrainStatusResult ObserveAt(string coordinationDirectory, string operationId,
+        ContractRegistry registry, string productVersion) =>
+        ObserveAtHost(coordinationDirectory, operationId, registry, productVersion);
+
+    internal static RootDrainStatusResult ObserveAtHost(string coordinationDirectory, string operationId,
         ContractRegistry registry, string productVersion)
     {
         try
         {
-            var intent = HostAuthority.InspectRootDrainOperation(coordinationDirectory, registry, productVersion, operationId);
-            return new(1, operationId, "found", intent.State, intent.WorkspaceClaimId, intent.ChildStop, intent.WriterStop, null);
+            var target = HostAuthority.ReadRootDrainTarget(coordinationDirectory, registry, productVersion, operationId);
+            return AuthorityPipeClient.QueryRootStatusAsync(target.Descriptor, target.Process, target.Owner,
+                target.WorkspaceClaimId, operationId, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
         }
         catch (ContractError error)
         {
@@ -44,5 +55,13 @@ internal static class RootDrainStatus
             };
             return new(1, operationId, state, null, null, null, null, error.Code);
         }
+        catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException or
+            System.ComponentModel.Win32Exception or OperationCanceledException or ObjectDisposedException)
+        {
+            return Unavailable(operationId, "HostAuthorityUnavailable");
+        }
     }
+
+    private static RootDrainStatusResult Unavailable(string operationId, string error) =>
+        new(1, operationId, "unavailable", null, null, null, null, error);
 }
