@@ -123,6 +123,8 @@ AP12.04终端创建准入子范围：`artifacts/omp-F06-terminal-prepare/gate-01
 
 AP12.04旧终端附加拒绝子范围：`artifacts/omp-F06-terminal-attachment/green-01/host-foundation-report.json` 55/55。真实工作区拒绝已关闭旧代际且不改变机器协调记录，同一进程可附加后继代际并完成断管回查。保留断言失败的`red-01`；未计公开GUI/CLI终端服务。
 
+AP12.04 F05根准入栅栏子范围：`artifacts/f07-8d-fence-005228/host-foundation-report.json` 退出0、276/276、零失败/跳过、输入零变化、清理通过；含契约8d §5六项`F07 writer stop`检查。Node shutdown 16/16（新增3项真实SQLite：关闭后新F05操作零记录零效果、`beforeAdmission`期间关闭以cancelled结算且同ID重放零效果、终端写零预留零适配器调用）。该结果只证明F05/终端准入消费同一栅栏及既有writer-stop Host子范围；协调器未产品组装、`bindTerminal`/rename/archive未接线、反向OperationId预留未实现，公开start/跨SID/真实两根停止仍开放。
+
 AP02.07旧Worker停派子范围：`artifacts/omp-F06-legacy-fence/green-01/task-stop-results.json` 12/12、退出0。指定旧根的Monitor重启后仍不签发新授权；真实已运行任务可查询、可停止，尚未获恢复授权的挂起runner不执行。未证明所有旧根或旧包均受同一机器准入约束。
 
 AP02.07旧根排空子范围：`artifacts/omp-F06-legacy-drain/gate-03/legacy-cutover-results.json` 1/1，原停止回归11/11。保留在途授权与未核实占用；只有对应旧根的持久空账本和原Job空集才能确认。该结果不授权公开Host接管。

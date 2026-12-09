@@ -14,7 +14,7 @@ internal static class CoordinatorServiceRuntime
         HostAuthority? authority = null;
         try
         {
-            proof = CoordinatorServiceProcessProof.Observe();
+            proof = CoordinatorServiceProcessProof.ObserveServiceSelf();
             cancellationToken.ThrowIfCancellationRequested();
             var registry = ContractRegistry.LoadEmbedded();
             authority = HostAuthority.AcquireFixedCoordinatorServiceHandoff(registry, productVersion, proof);

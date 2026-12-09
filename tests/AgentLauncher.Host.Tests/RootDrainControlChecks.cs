@@ -522,6 +522,13 @@ internal static class RootDrainControlChecks
             _ = writerProcess.Handle;
             var child = authority.PrepareRootProcess(owner, Id(), Idle(), rootPath, [], nodeDigest);
             using var childProcess = Process.GetProcessById(child.Process.Identity.Pid);
+            // Another root's original writer must already exist before this root starts draining.
+            var otherPath = NewDirectory(scope, "other");
+            var otherRoot = authority.ClaimRoot(otherPath).Binding;
+            var otherWriter = authority.PrepareRootProcess(otherRoot, Id(), Idle(), otherPath, [], nodeDigest, workspaceWriter: true);
+            authority.ResumeRootProcess(otherRoot, otherWriter.ClaimId);
+            using var otherWriterProcess = Process.GetProcessById(otherWriter.Process.Identity.Pid);
+            _ = otherWriterProcess.Handle;
             var operationId = Id();
             authority.BeginRootDrainOperation(writer, operationId);
             var childReceipt = authority.StopRootDrainChildren(writer, operationId);
@@ -542,6 +549,12 @@ internal static class RootDrainControlChecks
                     .ToDictionary(claim => claim.GetProperty("claimId").GetString()!, claim => claim.GetProperty("state").GetString()!);
                 Require(states[writer.ClaimId] == "stopped" && states[child.ClaimId] == "stopped",
                     "The writer claim was not persisted stopped with the receipt.");
+                var otherClaim = storedRecord.RootElement.GetProperty("processClaims").EnumerateArray()
+                    .Single(claim => claim.GetProperty("claimId").GetString() == otherWriter.ClaimId);
+                Require(otherClaim.GetProperty("state").GetString() == "registered" &&
+                    otherClaim.GetProperty("workspaceWriter").GetBoolean(),
+                    "This root's stops changed another root's registered writer claim.");
+                Require(!otherWriterProcess.HasExited, "This root's stops stopped another root's writer process.");
                 var released = storedRecord.RootElement.GetProperty("resourceClaims").EnumerateArray()
                     .Single(claim => claim.GetProperty("claimId").GetString() == slot.ClaimId).GetProperty("state").GetString();
                 Require(released == "released", "The stopped writer's execution resource was not released in the same record.");
@@ -553,15 +566,24 @@ internal static class RootDrainControlChecks
             Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)), "Recovery inspection changed the writer receipt.");
             Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, Id()),
                 "OperationConflict");
-            var secondPath = NewDirectory(scope, "other");
-            var second = authority.ClaimRoot(secondPath).Binding;
-            var other = authority.PrepareRootProcess(second, Id(), Idle(), secondPath, [], nodeDigest);
-            var drained = authority.DrainRoot(second);
-            Require(drained.FenceError is null && drained.ProcessRecordError is null && drained.StoppedProcesses.Contains(other.ClaimId),
+            // The untouched root still admits and runs a new process after this root's stops.
+            var admitted = authority.PrepareRootProcess(otherRoot, Id(), Idle(), otherPath, [], nodeDigest);
+            authority.ResumeRootProcess(otherRoot, admitted.ClaimId);
+            using var admittedProcess = Process.GetProcessById(admitted.Process.Identity.Pid);
+            _ = admittedProcess.Handle;
+            Require(!otherWriterProcess.HasExited && !admittedProcess.HasExited,
+                "Another root stopped admitting or running after this root's stops.");
+            var drained = authority.DrainRoot(otherRoot);
+            Require(drained.FenceError is null && drained.ProcessRecordError is null &&
+                drained.StoppedProcesses.Contains(otherWriter.ClaimId) && drained.StoppedProcesses.Contains(admitted.ClaimId),
                 "Another root no longer admits or drains normally.");
+            Require(otherWriterProcess.WaitForExit(5000) && admittedProcess.WaitForExit(5000),
+                "This root's writer stop left another root's processes outside its own drain.");
             evidence["receipt"] = receipt;
             evidence["releasedResource"] = slot.ClaimId;
-            evidence["otherRootClaim"] = other.ClaimId;
+            evidence["otherRootWriterSurvived"] = true;
+            evidence["otherRootWriterClaim"] = otherWriter.ClaimId;
+            evidence["otherRootAdmission"] = admitted.ClaimId;
         });
 
         Check("F07 writer stop publication failure preserves the original record and fails closed", evidence =>
@@ -707,27 +729,31 @@ internal static class RootDrainControlChecks
             Require(authority.StopRootDrainChildren(claim, operation).State == "children-stopped",
                 "The transport fixture could not complete the child receipt.");
             var key = RandomNumberGenerator.GetBytes(32);
-            using var server = new AuthorityPipeServer(authority, [claim.Process], root: new(claim, key));
-            var before = File.ReadAllBytes(Record(coordinator));
-            foreach (var mode in new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" })
+            using (var server = new AuthorityPipeServer(authority, [claim.Process], root: new(claim, key)))
             {
-                var response = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
-                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
-                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode });
-                Require(response.GetProperty("accepted").GetBoolean() == false && before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) &&
-                    !writerProcess.HasExited, "Altered writer transport request mutated authority: " + mode);
+                var before = File.ReadAllBytes(Record(coordinator));
+                foreach (var mode in new[] { "owner", "claim", "epoch", "extra", "nonce", "oversize", "query" })
+                {
+                    var response = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                        authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                        owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode });
+                    Require(response.GetProperty("accepted").GetBoolean() == false && before.SequenceEqual(File.ReadAllBytes(Record(coordinator))) &&
+                        !writerProcess.HasExited, "Altered writer transport request mutated authority: " + mode);
+                }
+                try
+                {
+                    // The writer is the authenticated pipe peer; its reply may be lost after the stop.
+                    _ = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
+                        authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
+                        owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
+                }
+                catch (Exception error) when (error is IOException or OperationCanceledException)
+                {
+                }
+                Require(writerProcess.WaitForExit(5000), "The authenticated original writer stop did not close the writer.");
             }
-            try
-            {
-                // The writer is the authenticated pipe peer; its reply may be lost after the stop.
-                _ = ExchangeFixture(new { endpoint = server.Endpoint, key = Convert.ToHexStringLower(key),
-                    authorityId = authority.Descriptor.AuthorityId, authorityEpoch = authority.Descriptor.AuthorityEpoch,
-                    owner = root.Binding, workspaceClaimId = claim.ClaimId, operationId = operation, mode = "valid" });
-            }
-            catch (Exception error) when (error is IOException or OperationCanceledException)
-            {
-            }
-            Require(writerProcess.WaitForExit(5000), "The authenticated original writer stop did not close the writer.");
+            // Dispose joined the serving loop, so the stop's publication is complete and no authority
+            // record handle is open while this inspection opens the same directory.
             var receipt = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", root.Binding, claim.ClaimId, operation);
             Require(receipt.State == "writer-stopped" && receipt.WriterClaimId == claim.ClaimId,
                 "The authenticated stop persisted no authoritative receipt.");

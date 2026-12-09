@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalize, ContractError, validateContract } from "../../../contracts/src/index.ts";
 import type { OperationReceipt, Sha256, TerminalWriteRequest, TerminalWriteResult, UtcTimestamp, Uuid } from "../../../contracts/src/index.ts";
+import type { AdmissionFence } from "../sessions.ts";
 import type { WorkspaceStore } from "../store.ts";
 import { authorizeDispatch, matchesRevocation, requireOperationControl, requireOperationRead } from "./authorization.ts";
 import type { CheckCurrent, OperationContext, RevocationRequest } from "./authorization.ts";
@@ -19,6 +20,14 @@ export interface DispatcherOptions {
     beforeAdmission?: (request: FrozenOperationRequest) => void | Promise<void>;
     /** Trusted recovery adapter resolves and checks the evidence digest against the original operation. */
     verifyEvidence?: (request: FrozenOperationRequest, evidence: string) => "unexecuted" | "completed" | undefined;
+    /** Local root admission fence; once closed no new operation or terminal write is admitted. */
+    fence?: AdmissionFence;
+    /**
+     * Cross-ledger reservation probe: a persisted root-drain intent already owns this id.
+     * Checked synchronously before the first write; a hold observed during beforeAdmission
+     * cancels the held operation like the fence does.
+     */
+    reserved?: (operationId: Uuid) => boolean;
 }
 
 function requireRecord(state: StoreState, operationId: Uuid): OperationRecord {
@@ -106,6 +115,8 @@ export class OperationDispatcher {
         }
 
         verifyDigests();
+        if (this.#options.reserved?.(request.operationId)) throw new ContractError("OperationConflict");
+        if (this.#options.fence?.closed) throw new ContractError("ResourceBusy");
         if (terminalInput) {
             const { write, clientId } = terminalInput;
             const terminal = this.#options.terminal;
@@ -116,6 +127,10 @@ export class OperationDispatcher {
                 const record = OperationJournal.prepare(state, request, caller.scopeId, caller.actor, at);
                 if (caller.source !== undefined) record.source = caller.source;
                 if (caller.capability !== undefined) record.capability = caller.capability;
+                if (this.#options.reserved?.(request.operationId) || this.#options.fence?.closed) {
+                    OperationJournal.cancelBeforeDispatch(state, record, at);
+                    return undefined;
+                }
                 OperationJournal.authorize(record, at);
                 const evaluated = authorizeDispatch(state, record, at, this.#options.checkCurrent);
                 if (evaluated.allow)
@@ -144,6 +159,14 @@ export class OperationDispatcher {
         const decision = this.#store.transaction(state => {
             const record = requireRecord(state, request.operationId);
             if (record.phase === "result" && record.receipt.state === "cancelled") return undefined;
+            if (this.#options.reserved?.(record.request.operationId)) {
+                OperationJournal.cancelBeforeDispatch(state, record, this.#now());
+                return undefined;
+            }
+            if (this.#options.fence?.closed) {
+                OperationJournal.cancelBeforeDispatch(state, record, this.#now());
+                return undefined;
+            }
             const evaluated = authorizeDispatch(state, record, this.#now(), this.#options.checkCurrent);
             return OperationJournal.admit(state, record, evaluated) ? evaluated : undefined;
         });

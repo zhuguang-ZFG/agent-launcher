@@ -40,6 +40,11 @@ const suites = new Map([
         'tests/platform/embedded-tools/inspect.test.ts',
     ]],
     ['commands-cli', [
+        'tests/platform/commands/parser.test.ts',
+        'tests/platform/commands/help.test.ts',
+        'tests/platform/commands/preview.test.ts',
+        'tests/platform/commands/availability.test.ts',
+        'tests/platform/commands/compatibility.test.ts',
         'tests/platform/cli/onboarding.test.ts',
         'tests/platform/cli/terminal.test.ts',
         'tests/platform/cli/output.test.ts',
@@ -287,11 +292,16 @@ try {
             if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required commands-cli test missing: ${file}`);
         }
         for (const [file, tap] of [
+            ['tests/platform/commands/parser.test.ts', 'commands-parser.tap'],
+            ['tests/platform/commands/help.test.ts', 'commands-help.tap'],
+            ['tests/platform/commands/preview.test.ts', 'commands-preview.tap'],
+            ['tests/platform/commands/availability.test.ts', 'commands-availability.tap'],
+            ['tests/platform/commands/compatibility.test.ts', 'commands-compatibility.tap'],
             ['tests/platform/cli/onboarding.test.ts', 'commands-cli-onboarding.tap'],
             ['tests/platform/cli/terminal.test.ts', 'commands-cli-terminal.tap'],
             ['tests/platform/cli/output.test.ts', 'commands-cli-output.tap'],
         ]) {
-            const check = runSourceCheck(artifactDir, { file, tap, name: 'CLI onboarding, terminal and output probes', timeout: 120_000 });
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Shared command registry, parser, preview and CLI probes', timeout: 120_000 });
             report.checks.push(check);
             if (check.state !== 'passed') throw new Error(check.error);
         }

@@ -3214,3 +3214,13 @@ AuthorityPipe 复用真实 Windows peer 核对、私有启动 key 的 HMAC 证�
 首次完整隔离 Host 门禁265项中246通过、19失败：18项旧夹具用已退役codex身份创建可执行历史，1项预置断言仍要求authority v15。仅把四份夹具中的可执行身份改为现行chipdeck（实际命令仍为隔离Node），并把版本断言同步为16；保留全部旧进程/claim/保全断言。完整重跑265/265通过、零失败/跳过、退出0且隔离清理通过，证据为 `artifacts/root-drain-control-20261208/host-foundation-corrected/host-foundation-report.json`。独立审查已核对这五份夹具仅含身份和版本修正，未削弱断言。CI新增固定.NET8/.NET10/Node的隔离Host作业，固定SDK归档长度与SHA512后执行新控制套件及完整ownership门禁；原完整Host成品门禁仍保持未满足。本批提交、PR及远端CI尚待交付，成功回执后补；不提前推进依赖阶段。
 
 范围：本批只交F06步骤8b内部屏障/原操作查询子范围，不关闭完整F06/F07/AP12.04。会话输入与停止屏障排序、F05/session跨账本ID约束、子任务结算、尾部输出保存、最终writer退出及可恢复停止回执仍为F07步骤8d后续。完整崩溃点恢复、SCM/第二SID与公开Host start未验收。下一步只读准备见 `artifacts/root-drain-control-20261208/f07-preparation/report.md`。接管原150路径仅三份相关文档更新，其余既有更名/监控/技能改动保持；未切生产配置或选中运行包。
+
+## 2026-12-09：F07 8d F05 根准入栅栏与 writer 停止复核
+
+F07 8d 的 F05 侧缺口：`OperationDispatcher` 不消费 `RootAdmissionGate`。新增可选 `fence`（`AdmissionFence`，类型来自 `sessions.ts`）；`#submit` 在既有操作只读重放与摘要校验之后、任何 journal 写入之前，栅栏关闭即以 `ResourceBusy` 拒绝新操作。普通操作在 `beforeAdmission` 等待后的最终准入事务内、终端写在唯一准入事务内再次复核同一栅栏：关闭时对原记录执行 `OperationJournal.cancelBeforeDispatch`，跳过 approve/admit/effect；终端写不再预留或调用适配器。既有操作（含已结算回执）在栅栏关闭后仍可只读重放。
+
+新增 3 项 shutdown 回归（真实临时 SQLite + 真实 Dispatcher）：关闭后新 F05 操作零记录零效果；`beforeAdmission` 期间关闭栅栏的在途请求以 cancelled 结算、批准转 cancelled、同 ID 重放同回执且零效果；关闭后终端写零预留零适配器调用。shutdown 16/16（原 13 + 新 3）、dispatcher 22/22、operations authorization 6/6、capacity 3/3。
+
+对已提交的 writer-stop/settlement（`e869be7`）批次在当前树复跑完整隔离 ownership 门禁：`artifacts/f07-8d-fence-005228/host-foundation-report.json` 退出 0、276/276 原生检查、零失败/跳过、`inputChanges` 0、清理通过；含契约 8d §5 六项 `F07 writer stop ...` requiredTests 全过。`fullHostSuitePassed=false`、`authorityReady=false` 为既有公开准入口径。
+
+限制：`ShutdownCoordinator` 与 owner/recovery 尚未在产品组装；`RootAdmissionGate` 已在 bootstrap 每根一实例组装并传入 `bindTerminal`，`root.beginDrain` 持久意图返回后同步关闭；`root.queryDrain` 确认原意图（ACK 丢失只核对、不重发 begin）同样闩锁本地栅栏，新终端写 `ResourceBusy` 且零 journal 行、零 Host 终端调用（root-first/terminal-first 与 drop-begin 三条 bootstrap 回归）。`SessionService.renameSession`/`setSessionArchived` 已消费栅栏：关闭后新操作抛 `ResourceBusy`，已提交的同 OperationId 仍只读重放原回执（1 项回归）。反向 OperationId 预留已实现 dispatcher 侧 `reserved` 探针：无本地记录时在首次写入前抛 `OperationConflict`（同 ID 不同请求摘要的既有冲突语义），`beforeAdmission` 等待期间观察到预留则按 `cancelBeforeDispatch` 取消，终端写在唯一事务内复核；新增 3 项回归覆盖入口拒绝、在途取消与已准入只读重放。Host `RootDrainIntent` 已在 bootstrap 接线：成功的 `root.beginDrain`/`root.queryDrain` 记录 operationId 并注入 dispatcher `reserved`，终端用该 id 写返回 `OperationConflict`（root-first/terminal-first 两条 bootstrap 回归）。bootstrap 在发出 `root.beginDrain` 前用 `OperationJournal.find` 拒绝与既有 F05 记录同 OperationId 的 drain（`OperationConflict`、零 Host 请求、不闩锁），新回归先以已终结的 `terminal.write` 记录制造冲突并验证随后新 ID 仍可 begin。公开 Host start、跨 SID、真实两根本地停止仍开放；生产配置与选中包未切换。

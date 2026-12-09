@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import type { OperationReceipt, SubmissionAssociation } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
+import { RootAdmissionGate } from "../../../packages/workspace-service/src/lifecycle/shutdown.ts";
 import { SessionService, type PromptRuntime } from "../../../packages/workspace-service/src/sessions.ts";
 
 const binding = { rootId: "172f6310-4569-435d-9a22-c88dd4cc6f17", restoreGeneration: "44444444-4444-4444-8444-444444444444" };
@@ -78,6 +79,29 @@ test("AP02.02 metadata and prompt operations cannot reuse one another's identity
     assert.throws(() => f.service.renameSession(f.sessionId, operationId, f.store.inspect(f.sessionId).revision, "伪装元数据"), { code: "OperationConflict" });
     assert.equal(f.store.listHistory().sessions[0].title, "原标题");
     assert.throws(() => f.service.renameSession(f.sessionId, metadataId, 2, "原标题"), { code: "OperationConflict" });
+});
+
+test("AP12.04 a closed root fence refuses new metadata operations and replays committed ones", { timeout: 20_000 }, async t => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-f07-metadata-fence-"));
+    const store = SessionEventStore.create(join(directory, "sessions.sqlite"), binding);
+    const gate = new RootAdmissionGate();
+    const service = new SessionService(store, {
+        start() { throw new Error("metadata operations must not start prompts"); },
+        async cancel() { throw new Error("metadata operations must not cancel prompts"); },
+    }, gate);
+    t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+    const sessionId = randomUUID();
+    service.open(sessionId);
+    const renameId = randomUUID();
+    const renamed = service.renameSession(sessionId, renameId, 1, "原标题");
+    gate.close(randomUUID());
+
+    assert.throws(() => service.renameSession(sessionId, randomUUID(), 2, "新标题"), { code: "ResourceBusy" });
+    assert.throws(() => service.setSessionArchived(sessionId, randomUUID(), 2, true), { code: "ResourceBusy" });
+    assert.deepEqual(service.renameSession(sessionId, renameId, 1, "原标题"), renamed);
+    assert.equal(store.receipt(renameId)?.state, "succeeded");
+    assert.equal(store.inspect(sessionId).revision, 2);
+    assert.throws(() => service.open(randomUUID()), { code: "ResourceBusy" });
 });
 
 test("AP02.03 late and duplicate receipts preserve the first terminal projection through reopen", async t => {

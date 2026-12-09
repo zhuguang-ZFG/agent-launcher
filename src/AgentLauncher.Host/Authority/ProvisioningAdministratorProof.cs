@@ -13,6 +13,9 @@ internal sealed class ProvisioningAdministratorProof : IDisposable
 {
     private const uint TokenQuery = 0x0008;
     private const int ErrorNoToken = 1008;
+    private const uint SeGroupEnabled = 0x00000004;
+    private const uint SeGroupUseForDenyOnly = 0x00000010;
+    private static readonly SecurityIdentifier Administrators = new(WellKnownSidType.BuiltinAdministratorsSid, null);
     private readonly object sync = new();
     private readonly SafeAccessTokenHandle token;
     private readonly byte[] statistics;
@@ -74,12 +77,54 @@ internal sealed class ProvisioningAdministratorProof : IDisposable
         try
         {
             using var identity = new WindowsIdentity(token.DangerousGetHandle());
-            if (identity.User?.Value != process.UserSid || !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                throw Denied();
+            if (identity.User?.Value != process.UserSid || !IsAdministrator(token)) throw Denied();
         }
         catch (Exception error) when (error is UnauthorizedAccessException or ArgumentException or System.Security.SecurityException)
-        { throw Unavailable("primary-token-administrator-membership:" + error.GetType().Name, error.HResult); }
+        { throw Unavailable("primary-token-identity:" + error.GetType().Name, error.HResult); }
         return statistics;
+    }
+
+    // WindowsPrincipal.IsInRole has returned AccessDenied for this read-only
+    // TOKEN_QUERY handle. The proof needs only the kernel group list of the
+    // exact retained token: Administrators must be enabled in it and must not
+    // be deny-only. SID pointers are read while their buffer is still alive.
+    private static bool IsAdministrator(SafeAccessTokenHandle token)
+    {
+        var expected = new byte[Administrators.BinaryLength];
+        Administrators.GetBinaryForm(expected, 0);
+        int size;
+        if (!GetTokenInformation(token, 2, IntPtr.Zero, 0, out size))
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error != 122 || size <= 0 || size > 1_048_576) throw Unavailable("GetTokenInformation.size:2", error);
+        }
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (!GetTokenInformation(token, 2, buffer, size, out var returned) || returned < 8 || returned > size)
+                throw Unavailable("GetTokenInformation.read:2", Marshal.GetLastWin32Error());
+            var count = Marshal.ReadInt32(buffer);
+            var entrySize = (IntPtr.Size + sizeof(uint) + 7) & ~7;
+            if (count < 0 || 8L + (long)count * entrySize > returned) throw Unavailable("TokenGroups.layout");
+            for (var index = 0; index < count; index++)
+            {
+                var entry = buffer + 8 + index * entrySize;
+                var attributes = unchecked((uint)Marshal.ReadInt32(entry, IntPtr.Size));
+                if ((attributes & SeGroupEnabled) != 0 && (attributes & SeGroupUseForDenyOnly) == 0 &&
+                    SameSid(Marshal.ReadIntPtr(entry), expected))
+                    return true;
+            }
+            return false;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static bool SameSid(IntPtr sid, byte[] expected)
+    {
+        if (sid == IntPtr.Zero || !IsValidSid(sid) || GetLengthSid(sid) != expected.Length) return false;
+        for (var index = 0; index < expected.Length; index++)
+            if (Marshal.ReadByte(sid, index) != expected[index]) return false;
+        return true;
     }
 
     private static void RejectThreadToken()
@@ -147,4 +192,8 @@ internal sealed class ProvisioningAdministratorProof : IDisposable
         out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int kind, IntPtr information, int size, out int returned);
+    [DllImport("advapi32.dll", ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsValidSid(IntPtr sid);
+    [DllImport("advapi32.dll", ExactSpelling = true)]
+    private static extern int GetLengthSid(IntPtr sid);
 }

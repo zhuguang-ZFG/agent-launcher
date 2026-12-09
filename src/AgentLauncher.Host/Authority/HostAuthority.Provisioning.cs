@@ -382,7 +382,7 @@ internal sealed partial class HostAuthority
         HostAuthority? authority = null;
         try
         {
-            directory = FixedCoordinationStore.OpenVerified();
+            directory = FixedCoordinationStore.OpenVerifiedForService();
             ownershipLock = directory.OpenExclusive(LockFile, out _, existingOnly: true);
             if (ownershipLock.Length != 0) throw Recovery();
             var lockIdentity = directory.GetOwnershipLockIdentity(ownershipLock, LockFile);
@@ -447,7 +447,7 @@ internal sealed partial class HostAuthority
         string operationId;
         string planDigest;
         string handoffNonce;
-        using (var directory = FixedCoordinationStore.OpenVerified())
+        using (var directory = FixedCoordinationStore.OpenVerifiedForService())
         {
             var bytes = directory.Read(RecordFile) ?? throw Recovery();
             var record = ValidatePrevious(bytes, directory, registry, productVersion);
