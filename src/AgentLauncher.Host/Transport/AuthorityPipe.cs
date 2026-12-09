@@ -32,10 +32,12 @@ internal sealed record RootStatusQuery(int ProtocolVersion, string Name, string 
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
 internal sealed record RootStatusResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainStatusResult? Result, string? Error);
 internal sealed record ProvisioningQueryRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId,
-    string AuthorityEpoch, string OperationId, string RecordDigest);
+    string AuthorityEpoch, string OperationId, string? RecordDigest);
 internal sealed record ProvisioningQueryResponse(int ProtocolVersion, string Nonce, string OperationId, string? Phase,
-    long Revision, string? RecordDigest, bool Ready, string? Error);
-internal sealed record ProvisioningQueryStatus(string OperationId, string Phase, long Revision, string RecordDigest, bool Ready);
+    long Revision, string? RecordDigest, bool Ready, string? Error,
+    HostAuthorityDescriptor? Authority = null, ProcessEvidence? Server = null);
+internal sealed record ProvisioningQueryStatus(string OperationId, string Phase, long Revision, string RecordDigest, bool Ready,
+    HostAuthorityDescriptor? Authority = null, ProcessEvidence? Server = null);
 internal sealed record RootAdmitRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
     RootOwnerBinding Owner, string RootPath, string PhysicalIdentity, string LockIdentity, string OperationId);
 internal sealed record RootAdmitResponse(int ProtocolVersion, string Nonce, RootOwnerBinding? Owner, string? RecordDigest, string? Error);
@@ -173,9 +175,11 @@ internal sealed class AuthorityPipeServer : IDisposable
                     try
                     {
                         var status = query(request.OperationId);
-                        if (status.RecordDigest != request.RecordDigest) throw new ContractError("OperationConflict");
+                        if (request.RecordDigest is { Length: > 0 } expected && status.RecordDigest != expected)
+                            throw new ContractError("OperationConflict");
                         response = AuthorityJson.Bytes(new ProvisioningQueryResponse(1, request.Nonce, request.OperationId,
-                            status.Phase, status.Revision, status.RecordDigest, status.Ready, null));
+                            status.Phase, status.Revision, status.RecordDigest, status.Ready, null,
+                            status.Authority, status.Server));
                     }
                     catch (ContractError error)
                     {
@@ -421,8 +425,65 @@ internal static class AuthorityPipeClient
                 if (response.Phase is null || response.RecordDigest is null || response.Revision < 1)
                     throw new ContractError("InvalidContract");
                 return new ProvisioningQueryStatus(response.OperationId, response.Phase, response.Revision,
-                    response.RecordDigest, response.Ready);
+                    response.RecordDigest, response.Ready, response.Authority, response.Server);
             }, cancellationToken, crossUser: true);
+
+    internal static Task<ProvisioningQueryStatus> QueryProvisioningStatusFromManifestAsync(ProvisioningManifest manifest,
+        uint expectedServerPid, TimeSpan timeout, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        if (expectedServerPid == 0)
+            throw new ContractError("HostAuthorityUnavailable");
+        return ExchangeForManifestAsync(AuthorityPipeServer.QueryEndpoint(manifest.Body.Endpoint), expectedServerPid, timeout,
+            (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new ProvisioningQueryRequest(1, "provisioning.queryStatus",
+                nonce, manifest.Body.AuthorityId, manifest.Body.AuthorityEpoch, manifest.Body.OperationId, null)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<ProvisioningQueryResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce ||
+                    response.OperationId != manifest.Body.OperationId)
+                    throw new ContractError("OwnerIdentityMismatch");
+                if (response.Error is { Length: > 0 } code) throw new ContractError(code);
+                if (response.Phase is null || response.RecordDigest is null || response.Revision < 1 ||
+                    response.Authority is null || response.Server is null)
+                    throw new ContractError("InvalidContract");
+                return new ProvisioningQueryStatus(response.OperationId, response.Phase, response.Revision,
+                    response.RecordDigest, response.Ready, response.Authority, response.Server);
+            }, cancellationToken);
+    }
+
+    private static async Task<T> ExchangeForManifestAsync<T>(string endpoint, uint expectedServerPid, TimeSpan timeout,
+        Func<Stream, string, CancellationToken, Task> send, Func<byte[], string, T> readResponse,
+        CancellationToken cancellationToken)
+    {
+        if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromSeconds(5) ||
+            string.IsNullOrWhiteSpace(endpoint) || endpoint.Length > 128 ||
+            endpoint.Any(character => !char.IsAsciiLetterOrDigit(character) && character != '-') ||
+            expectedServerPid == 0)
+            throw new ContractError("OwnerIdentityMismatch");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
+            PipeOptions.Asynchronous);
+        try
+        {
+            await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
+            if (NativeIdentity.PipePeerProcessId(pipe, serverSide: false) != expectedServerPid)
+                throw new ContractError("OwnerIdentityMismatch");
+            var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            await send(pipe, nonce, deadline.Token).ConfigureAwait(false);
+            var response = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token).ConfigureAwait(false);
+            if (NativeIdentity.PipePeerProcessId(pipe, serverSide: false) != expectedServerPid)
+                throw new ContractError("OwnerIdentityMismatch");
+            return readResponse(response, nonce);
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or
+            System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+        {
+            throw new ContractError("HostAuthorityUnavailable");
+        }
+    }
 
     internal static Task<RootAdmissionOutcome> AdmitRootAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
         RootAdmissionRequest request, TimeSpan timeout, bool crossUser = false, CancellationToken cancellationToken = default) =>

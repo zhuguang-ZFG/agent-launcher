@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Principal;
 using AgentLauncher.Host.Protocol;
 
@@ -8,9 +9,9 @@ namespace AgentLauncher.Host.Authority;
 // the authenticated service and the original HostAuthority record.
 internal sealed record ProvisioningManifestBody(int SchemaVersion, string MachineName, string? MachineGuid,
     string ProvisioningId, string OperationId, string PlanDigest, string RequestDigest, string AuthorityId,
-    string AuthorityEpoch, string ServiceName, string AccountName, string ServiceSid, string Endpoint,
-    string InstallRoot, string PayloadDigest, string RawManifestDigest, string CanonicalManifestDigest,
-    string ServiceConfigurationDigest, int ProtocolVersion, string[] ClientSids);
+    string AuthorityEpoch, string CoordinationStoreIdentity, string ServiceName, string AccountName, string ServiceSid,
+    string Endpoint, string InstallRoot, string PayloadDigest, string RawManifestDigest, string CanonicalManifestDigest,
+    string ServiceConfigurationDigest, string PublishedAt, int ProtocolVersion, string[] ClientSids);
 
 internal sealed record ProvisioningManifest(int SchemaVersion, ProvisioningManifestBody Body, string ManifestDigest);
 
@@ -20,6 +21,14 @@ internal static class ProvisioningManifestContract
 
     internal static ProvisioningManifest ReadFixedForClient() =>
         ReadForClient(Path.Combine(FixedCoordinationStore.ResolvePath(), DirectoryLease.ManifestFile), Administrators);
+
+    internal static bool TryReadFixedForClient(out ProvisioningManifest? manifest)
+    {
+        var path = Path.Combine(FixedCoordinationStore.ResolvePath(), DirectoryLease.ManifestFile);
+        if (!File.Exists(path)) { manifest = null; return false; }
+        manifest = ReadForClient(path, Administrators);
+        return true;
+    }
 
     // Ordinary-user path: the coordination directory grants traverse only, so
     // the manifest is opened by its fixed absolute name. The exact protected
@@ -54,9 +63,9 @@ internal static class ProvisioningManifestContract
         var frozen = intent.FrozenPlan;
         return new(1, frozen.Machine.MachineName, frozen.Machine.MachineGuid, intent.ProvisioningId,
             intent.OperationId, intent.PlanDigest, intent.RequestDigest, intent.AuthorityId, intent.AuthorityEpoch,
-            frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid, endpoint, installRoot,
-            receipt.PayloadDigest, receipt.RawManifestDigest, receipt.CanonicalManifestDigest,
-            receipt.ServiceConfigurationDigest, 1, frozen.Policy.ClientSids.ToArray());
+            intent.StoreIdentity, frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid,
+            endpoint, installRoot, receipt.PayloadDigest, receipt.RawManifestDigest, receipt.CanonicalManifestDigest,
+            receipt.ServiceConfigurationDigest, receipt.PublishedAt, 1, frozen.Policy.ClientSids.ToArray());
     }
 
     internal static byte[] Bytes(ProvisioningManifestBody body)
@@ -90,11 +99,13 @@ internal static class ProvisioningManifestContract
             body.MachineGuid is not null && !Guid.TryParse(body.MachineGuid, out _) ||
             !Uuid(body.ProvisioningId) || !Uuid(body.OperationId) || !Digest(body.PlanDigest) ||
             !Digest(body.RequestDigest) || !Uuid(body.AuthorityId) || !Uuid(body.AuthorityEpoch) ||
+            !Text(body.CoordinationStoreIdentity, 512) ||
             body.ServiceName != AuthorityPlanning.ServiceName || body.AccountName != AuthorityPlanning.AccountName ||
             body.ServiceSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
             !Endpoint(body.Endpoint) || !Root(body.InstallRoot) || !Digest(body.PayloadDigest) ||
             !Digest(body.RawManifestDigest) || !Digest(body.CanonicalManifestDigest) ||
-            !Digest(body.ServiceConfigurationDigest) || body.ProtocolVersion != 1 ||
+            !Digest(body.ServiceConfigurationDigest) || !Timestamp(body.PublishedAt) ||
+            body.ProtocolVersion != 1 ||
             body.ClientSids is not { Length: > 0 and <= 32 } || body.ClientSids.Any(sid => !Sid(sid)) ||
             body.ClientSids.Distinct(StringComparer.Ordinal).Count() != body.ClientSids.Length)
             throw Recovery();
@@ -108,6 +119,11 @@ internal static class ProvisioningManifestContract
 
     private static bool Digest(string value) => value is { Length: 64 } && value.All(character =>
         character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static bool Timestamp(string value) =>
+        DateTime.TryParseExact(value, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture,
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var parsed) &&
+        parsed.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture) == value;
 
     private static bool Sid(string value)
     {

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 
 namespace AgentLauncher.Host.Tests;
 
@@ -87,6 +88,59 @@ internal static class AuthorityDiscoveryChecks
                 Require(refused, "Discovery accepted a noncanonical operation ID.");
             }
             evidence["refusedOperationIds"] = 4;
+        });
+
+        Check("F06 manifest discovery binds SCM service PID, image and live writer evidence", evidence =>
+        {
+            var status = VerifiedStatus();
+            var authority = Descriptor(status, out var server);
+            var endpoint = "ChipDeck-Authority-" + new string('a', 64);
+            authority = authority with { Endpoint = endpoint };
+            var installRoot = @"C:\fixture\coordinator\bin\payload";
+            var body = new ProvisioningManifestBody(1, authority.MachineIdentity, "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
+                "4876b995-cf18-4949-8492-0df6a3fce8e9", OperationId, Digest("plan"), Digest("request"),
+                authority.AuthorityId, authority.AuthorityEpoch, authority.CoordinationStoreIdentity,
+                AuthorityPlanning.ServiceName, AuthorityPlanning.AccountName,
+                AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), endpoint, installRoot,
+                Digest("payload"), Digest("manifest"), Digest("manifest"), Digest("configuration"),
+                "2026-12-07T00:00:00.000Z", 1, [server.UserSid]);
+            var manifest = ProvisioningManifestContract.Read(ProvisioningManifestContract.Bytes(body));
+            var service = new ServiceObservation("running")
+            {
+                ServiceSidType = 3, CurrentState = 4, ProcessId = (uint)server.Identity.Pid,
+                ImagePath = "\"" + Path.Combine(installRoot, "AgentLauncher.Host.exe") + "\" authority serve",
+            };
+            var query = new ProvisioningQueryStatus(OperationId, "provisioned", 8, Digest("record"), true, authority, server);
+            var discovered = AuthorityManifestDiscovery.Create(OperationId, manifest, service, query, registry);
+            Require(discovered.State == "provisioned" && discovered.ExitCode == 0 && discovered.AuthorityReady &&
+                !discovered.ExecutionAvailable && discovered.Authority == authority && discovered.Server == server &&
+                discovered.RecordDigest == Digest("record") && discovered.PayloadDigest == Digest("payload") &&
+                discovered.ServiceConfigurationDigest == Digest("configuration") &&
+                discovered.PublishedAt == body.PublishedAt,
+                "Manifest discovery lost the SCM, pipe or receipt bindings.");
+            var refused = new[]
+            {
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service with { ProcessId = (uint)server.Identity.Pid + 1 }, query, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service with { State = "stopped" }, query, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service with { ImagePath = @"C:\other\AgentLauncher.Host.exe" }, query, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service, query with { Revision = 7 }, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service, query with { Ready = false }, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service, query with { Server = server with { UserSid = "S-1-5-18" } }, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service, query with
+                {
+                    Authority = authority with { CoordinationStoreIdentity = "volume|fileid128:9" }
+                }, registry),
+                AuthorityManifestDiscovery.Create(OperationId, manifest, service, query with
+                {
+                    Authority = authority with { AuthorityEpoch = Guid.NewGuid().ToString("D") }
+                }, registry),
+            };
+            foreach (var projection in refused)
+                Require(projection.State == "unavailable" && projection.ExitCode == 4 && !projection.AuthorityReady &&
+                    projection.Authority is null && projection.Server is null,
+                    "Manifest discovery accepted unbound SCM or live-writer evidence.");
+            evidence["manifest"] = manifest.Body;
+            evidence["refusedProjections"] = refused.Length;
         });
 
         return results;

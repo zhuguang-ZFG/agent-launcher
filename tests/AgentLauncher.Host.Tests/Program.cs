@@ -71,6 +71,16 @@ internal static class Program
                 checks = planningChecks }, Json));
             return planningFailures == 0 && planningChecks.Count > 0 ? 0 : 1;
         }
+        if (args is ["--discovery-checks", "--schemas", var discoverySchemas])
+        {
+            var discoveryChecks = AuthorityDiscoveryChecks.Run(discoverySchemas);
+            var discoveryFailures = discoveryChecks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = discoveryChecks.Count,
+                passed = discoveryChecks.Count - discoveryFailures, failed = discoveryFailures, skipped = 0,
+                setupError = (string?)null, exitCode = discoveryFailures == 0 && discoveryChecks.Count > 0 ? 0 : 1,
+                checks = discoveryChecks }, Json));
+            return discoveryFailures == 0 && discoveryChecks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--command-boundary-checks"])
         {
             var checks = HostCommandBoundaryChecks.Run();

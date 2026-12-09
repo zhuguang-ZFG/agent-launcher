@@ -39,7 +39,9 @@ internal static class Program
                 Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
                 return 2;
             }
-            var result = AuthorityDiscovery.Observe(discoveryId, Protocol.ContractRegistry.LoadEmbedded(), version);
+            var registry = Protocol.ContractRegistry.LoadEmbedded();
+            var result = AuthorityManifestDiscovery.TryObserve(discoveryId, registry, version) ??
+                AuthorityDiscovery.Observe(discoveryId, registry, version);
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.ExitCode;
         }

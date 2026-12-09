@@ -451,7 +451,13 @@ internal sealed partial class HostAuthority
         {
             var intent = VerifyFixedCoordinatorServiceCore();
             if (intent.OperationId != operationId) throw new ContractError("OperationConflict");
-            return new(intent.OperationId, intent.Phase, intent.Revision, ProvisioningRecordDigest(), true);
+            var descriptor = Descriptor with
+            {
+                CoordinatorProcessIdentity = Process.Identity,
+                BootIdentity = Process.BootIdentity
+            };
+            return new(intent.OperationId, intent.Phase, intent.Revision, ProvisioningRecordDigest(), true,
+                descriptor, Process);
         }
     }
 
