@@ -60,7 +60,7 @@ internal static class AuthorityStatus
             if (!AuthorityJson.Bytes(original).AsSpan().SequenceEqual(AuthorityJson.Bytes(again)))
                 return Create(operationId, store, service, observationError: "OwnerRecoveryRequired");
             proof.VerifyStillValid();
-            return result with { State = "provisioned", CurrentHealth = "running-identity-verified", Blockers = [], Error = null };
+            return VerifiedProvisioned(result);
         }
         catch (ContractError error)
         {
@@ -72,6 +72,25 @@ internal static class AuthorityStatus
                 Blockers = [new(code, "service-process", "当前固定服务进程无法与原预置回执及受保护 payload 一起核验。")],
             };
         }
+    }
+
+    // Only the independently verified service-process branch above may turn a
+    // provisioned receipt into an authority-ready status. Execution stays closed
+    // until the service itself owns root admission and persisted fencing.
+    internal static AuthorityStatusResult VerifiedProvisioned(AuthorityStatusResult observed)
+    {
+        ArgumentNullException.ThrowIfNull(observed);
+        if (observed.CurrentHealth != "identity-unverified")
+            throw new ContractError("InvalidContract");
+        return observed with
+        {
+            State = "provisioned",
+            CurrentHealth = "running-identity-verified",
+            Blockers = [],
+            Error = null,
+            AuthorityReady = true,
+            ExecutionAvailable = false,
+        };
     }
 
     // Neither observer owns a lock spanning the directory and SCM. Confirm both
