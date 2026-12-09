@@ -23,7 +23,11 @@ internal static class CoordinatorServiceRuntime
             cancellationToken.ThrowIfCancellationRequested();
             if (needsCompletion) authority.CompleteFixedCoordinatorServiceHandoff();
             cancellationToken.ThrowIfCancellationRequested();
+            authority.AdvanceFixedUpgradeFromService();
+            cancellationToken.ThrowIfCancellationRequested();
             authority.EnsureFixedProvisioningQueryServer();
+            cancellationToken.ThrowIfCancellationRequested();
+            authority.CompleteFixedUpgrade();
             cancellationToken.ThrowIfCancellationRequested();
             var retained = authority;
             authority = null;

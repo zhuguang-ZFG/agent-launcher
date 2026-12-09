@@ -77,6 +77,70 @@ internal static class ProvisioningPayloadStager
         catch { store?.Dispose(); ancestors.Dispose(); throw; }
     }
 
+    internal sealed record UpgradePayloadStage(string BinDirectoryIdentity, string TargetDirectoryIdentity,
+        string RawManifestDigest, long FileCount, long TotalBytes);
+
+    // Stages one content-addressed upgrade payload under the original bin. An
+    // existing target is adopted only after reopening it through the verified
+    // bin, checking its protected descriptor and reproducing the exact manifest
+    // closure. A crash between copy and record publication therefore resumes
+    // without deleting or rewriting a partially observed target.
+    internal static UpgradePayloadStage StageUpgradePayload(UpgradeIntent intent, string sourcePayload)
+    {
+        ArgumentNullException.ThrowIfNull(intent);
+        var storePath = FixedCoordinationStore.ResolvePath();
+        var serviceSid = new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName));
+        var ancestors = OpenProgramDataAnchors(storePath);
+        DirectoryLease? store = null;
+        DirectoryLease? bin = null;
+        try
+        {
+            store = DirectoryLease.OpenFixed(storePath, serviceSid, ancestors.Leases);
+            if (store.IdentityKey != intent.StoreIdentity) throw Recovery("The fixed store identity changed before the upgrade payload stage.");
+            bin = store.ReopenPayloadChild("bin", serviceSid, AdministratorsSid);
+            if (bin.IdentityKey != intent.BinDirectoryIdentity)
+                throw Recovery("The payload bin identity changed before the upgrade payload stage.");
+            var existing = bin.TryReopenPayloadChild(intent.TargetPayloadDigest, serviceSid, AdministratorsSid);
+            if (existing is not null)
+            {
+                using (existing)
+                {
+                    if (intent.TargetDirectoryIdentity.Length != 0 &&
+                        existing.IdentityKey != intent.TargetDirectoryIdentity)
+                        throw Recovery("The existing upgrade payload directory identity changed.");
+                    var observed = CoordinatorPayloadInspection.InspectAt(existing.Path);
+                    if (observed.State != "Observed" || observed.PayloadDigest != intent.TargetPayloadDigest ||
+                        observed.ManifestDigest != intent.TargetManifestDigest ||
+                        observed.FileCount != intent.FileCount || observed.TotalBytes != intent.TotalBytes)
+                        throw Recovery("The existing upgrade payload does not reproduce the frozen target closure.");
+                    return new(bin.IdentityKey, existing.IdentityKey, observed.ManifestDigest!, observed.FileCount,
+                        observed.TotalBytes);
+                }
+            }
+            var source = CoordinatorPayloadInspection.InspectAt(sourcePayload);
+            if (source.State != "Observed" || source.PayloadDigest != intent.TargetPayloadDigest ||
+                source.ManifestDigest != intent.TargetManifestDigest ||
+                source.FileCount != intent.FileCount || source.TotalBytes != intent.TotalBytes)
+                throw Recovery("The upgrade source payload differs from the frozen target closure.");
+            var stage = StageIntoExistingBin(sourcePayload, store.IdentityKey, bin, intent.OperationId,
+                intent.OperationId, intent.PlanDigest, source, serviceSid, AdministratorsSid, null, null, store);
+            bin = null;
+            store = null;
+            try
+            {
+                return new(stage.Receipt.BinDirectoryIdentity, stage.Receipt.TargetDirectoryIdentity,
+                    stage.Receipt.RawManifestDigest, stage.Receipt.FileCount, stage.Receipt.TotalBytes);
+            }
+            finally { stage.Dispose(); }
+        }
+        finally
+        {
+            bin?.Dispose();
+            store?.Dispose();
+            ancestors.Dispose();
+        }
+    }
+
     // Re-proves a persisted payload stage after the original staging writer
     // exited. The original receipt retains no handles, so content, manifest
     // hash, directory identities, per-file identities and the sealed closure

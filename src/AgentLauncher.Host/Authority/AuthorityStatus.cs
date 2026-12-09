@@ -9,9 +9,13 @@ internal sealed record AuthorityStatusProvisioning(string ProvisioningId, string
     long Revision, string Phase, string AuthorityId, string AuthorityEpoch);
 internal sealed record AuthorityStatusReceipt(int SchemaVersion, string ProvisioningId, string OperationId,
     string PlanDigest, string PayloadDigest, string ServiceConfigurationDigest, string PublishedAt, string HealthState);
+internal sealed record AuthorityStatusUpgrade(string OperationId, string PlanDigest, long Revision, string Phase,
+    string OriginalPayloadDigest, string TargetPayloadDigest, string ScmState);
+
 internal sealed record AuthorityStatusResult(int SchemaVersion, string OperationId, string State,
     AuthorityStatusProvisioning? Provisioning, AuthorityStatusReceipt? ProvisionedReceipt, string ServiceState,
-    string CurrentHealth, ImmutableArray<PlanBlocker> Blockers, string? Error, bool AuthorityReady, bool ExecutionAvailable)
+    string CurrentHealth, ImmutableArray<PlanBlocker> Blockers, string? Error, bool AuthorityReady, bool ExecutionAvailable,
+    AuthorityStatusUpgrade? Upgrade = null)
 {
     [JsonIgnore]
     internal int ExitCode => State is "RecoveryRequired" or "unavailable" ? 4 : 0;
@@ -61,7 +65,7 @@ internal static class AuthorityStatus
                 return Create(operationId, store, service, observationError: "OwnerRecoveryRequired");
             original = target.Intent;
         }
-        var result = Create(operationId, store, service, original);
+        var result = Create(operationId, store, service, original, upgrade: target?.Upgrade);
         if (target is not { Intent.ProvisionedReceipt: not null } || result.CurrentHealth != "identity-unverified") return result;
 
         // A receipt records a past publication. Only independent OS-derived proof
@@ -89,7 +93,7 @@ internal static class AuthorityStatus
         catch (Exception error) when (error is not OutOfMemoryException) { return null; }
         if (target.Intent.Phase != "provisioned" || target.Intent.ProvisionedReceipt is null ||
             target.Process.UserSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)) return null;
-        var result = Create(operationId, store, service, target.Intent);
+        var result = Create(operationId, store, service, target.Intent, upgrade: target.Upgrade);
         return ObserveVerifiedProvisioning(result, target, store, service,
             () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent, verified);
     }
@@ -99,18 +103,33 @@ internal static class AuthorityStatus
         Func<MachineProvisioningIntent> stableReread, Action<HostAuthorityDescriptor, ProcessEvidence, string>? verified)
     {
         var original = target.Intent;
+        result = result with { Upgrade = MapUpgrade(target.Upgrade) };
         if (original.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
         try
         {
             using var proof = CoordinatorServiceProcessProof.Observe();
             proof.VerifyStillValid();
+            var upgrade = target.Upgrade;
+            var effectivePayload = upgrade?.Phase switch
+            {
+                "handoff-pending" or "new-started" or "committed" => upgrade.TargetPayloadDigest,
+                "rollback-started" or "rolled-back" => upgrade.OriginalPayloadDigest,
+                _ => target.Intent.ProvisionedReceipt?.PayloadDigest,
+            };
+            var effectiveImage = upgrade?.Phase switch
+            {
+                "handoff-pending" or "new-started" or "committed" => upgrade.TargetImagePath,
+                "rollback-started" or "rolled-back" => upgrade.OriginalImagePath,
+                _ => original.FrozenPlan.Policy.ImagePath,
+            };
             if (original.ProvisionedReceipt is not { } receipt ||
                 proof.ServiceSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
                 proof.ProcessEvidence.Identity.Pid != service.ProcessId ||
                 proof.ProcessEvidence.UserSid != receipt.ServiceProcess.UserSid ||
-                proof.ProcessEvidence.Identity.ExecutableDigest != receipt.ServiceProcess.Identity.ExecutableDigest ||
-                proof.ServiceObservation?.ImagePath != original.FrozenPlan.Policy.ImagePath ||
-                Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest)
+                effectivePayload == receipt.PayloadDigest &&
+                    proof.ProcessEvidence.Identity.ExecutableDigest != receipt.ServiceProcess.Identity.ExecutableDigest ||
+                proof.ServiceObservation?.ImagePath != effectiveImage ||
+                Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != effectivePayload)
                 throw HostAuthority.Recovery();
             MachineProvisioningIntent again;
             try { again = stableReread(); }
@@ -144,9 +163,14 @@ internal static class AuthorityStatus
             {
                 State = recovery ? "RecoveryRequired" : "unavailable", CurrentHealth = "identity-unverified", Error = code,
                 Blockers = [new(code, "service-process", "当前固定服务进程无法与原预置回执、受保护 payload 及写入器实时验证一起核验。")],
+                Upgrade = MapUpgrade(target.Upgrade),
             };
         }
     }
+
+    private static AuthorityStatusUpgrade? MapUpgrade(UpgradeIntent? intent) => intent is null ? null :
+        new(intent.OperationId, intent.PlanDigest, intent.Revision, intent.Phase,
+            intent.OriginalPayloadDigest, intent.TargetPayloadDigest, intent.ScmState);
 
     // Only the independently verified service-process branch above may turn a
     // provisioned receipt into an authority-ready status. Execution stays closed
@@ -189,7 +213,8 @@ internal static class AuthorityStatus
     // Pure result assembly. Candidate original-record data is supplied only after
     // the production observer's same-record, fixed-store, and original-lock checks.
     internal static AuthorityStatusResult Create(string operationId, FixedCoordinationStore.PlanObservation store,
-        ServiceObservation service, MachineProvisioningIntent? validatedIntent = null, string? observationError = null)
+        ServiceObservation service, MachineProvisioningIntent? validatedIntent = null, string? observationError = null,
+        UpgradeIntent? upgrade = null)
     {
         ValidateOperationId(operationId);
         ArgumentNullException.ThrowIfNull(store);
@@ -223,8 +248,14 @@ internal static class AuthorityStatus
             return Failure("RecoveryRequired", "RecoveryRequired", "scm", "原机器预置记录仍存在，但固定服务不存在或正在删除。", provisioning, receipt);
         if (service.State is not ("stopped" or "running") || service.Error is not null)
             return Failure("unavailable", "HostAuthorityUnavailable", "scm", "固定服务当前状态不可完整观测。", provisioning, receipt);
+        var effectivePolicy = upgrade?.Phase switch
+        {
+            "handoff-pending" or "new-started" or "committed" => original.FrozenPlan.Policy with { ImagePath = upgrade.TargetImagePath },
+            "rollback-started" or "rolled-back" => original.FrozenPlan.Policy with { ImagePath = upgrade.OriginalImagePath },
+            _ => original.FrozenPlan.Policy,
+        };
         if (original.Phase is not ("service-configured" or "handoff-pending" or "service-owned" or "provisioned") ||
-            !MatchesFrozenService(service, original.FrozenPlan.Policy))
+            !MatchesFrozenService(service, effectivePolicy))
             return Failure("RecoveryRequired", "RecoveryRequired", "scm", "固定服务与原记录持久阶段或冻结服务策略不一致。", provisioning, receipt);
         if (original.Phase == "provisioned")
             return service.State == "running" && service.CurrentState == 4 && service.ProcessId is > 0
@@ -237,10 +268,12 @@ internal static class AuthorityStatus
 
         AuthorityStatusResult Success(string state, string health, AuthorityStatusProvisioning? intent = null,
             AuthorityStatusReceipt? publishedReceipt = null) =>
-            new(1, operationId, state, intent, publishedReceipt, service.State, health, [], null, false, false);
+            new(1, operationId, state, intent, publishedReceipt, service.State, health, [], null, false, false,
+                MapUpgrade(upgrade));
         AuthorityStatusResult Failure(string state, string code, string subject, string detail,
             AuthorityStatusProvisioning? intent = null, AuthorityStatusReceipt? publishedReceipt = null, string health = "unavailable") =>
-            new(1, operationId, state, intent, publishedReceipt, service.State, health, [new(code, subject, detail)], code, false, false);
+            new(1, operationId, state, intent, publishedReceipt, service.State, health, [new(code, subject, detail)], code, false, false,
+                MapUpgrade(upgrade));
     }
 
     private static bool StoreObserved(FixedCoordinationStore.PlanObservation store) =>

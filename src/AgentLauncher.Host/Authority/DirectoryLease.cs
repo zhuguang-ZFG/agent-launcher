@@ -791,7 +791,15 @@ internal sealed class DirectoryLease : IDisposable
         }
     }
 
-    internal void PublishManifest(byte[] bytes, SecurityIdentifier? owner = null)
+    internal void PublishManifest(byte[] bytes, SecurityIdentifier? owner = null) =>
+        PublishManifestCore(bytes, owner, replace: false);
+
+    // Rollback replaces the target locator with the frozen original manifest only
+    // after the existing publication parses as a complete, tamper-evident manifest.
+    internal void ReplaceManifest(byte[] bytes, SecurityIdentifier? owner = null) =>
+        PublishManifestCore(bytes, owner, replace: true);
+
+    private void PublishManifestCore(byte[] bytes, SecurityIdentifier? owner, bool replace)
     {
         lock (gate)
         {
@@ -804,7 +812,8 @@ internal sealed class DirectoryLease : IDisposable
                 if (existing is not null)
                 {
                     if (existing.AsSpan().SequenceEqual(bytes)) return;
-                    throw Recovery("The published provisioning manifest differs from the frozen operation.");
+                    if (!replace) throw Recovery("The published provisioning manifest differs from the frozen operation.");
+                    _ = ProvisioningManifestContract.Read(existing);
                 }
                 VerifyCore();
                 owner ??= ProvisioningStoreCreator.ReadDescriptor(directory).Owner ??
@@ -826,7 +835,7 @@ internal sealed class DirectoryLease : IDisposable
                     VerifyCore();
                     if (ValidateManifestFile(temporary, temporaryName, owner) != identity)
                         throw Recovery("The temporary provisioning manifest identity changed.");
-                    RenameRelative(temporary, ManifestFile, false);
+                    RenameRelative(temporary, ManifestFile, replace);
                     renamed = true;
                     stream.Flush(true);
                     if (ValidateManifestFile(temporary, ManifestFile, owner) != identity)

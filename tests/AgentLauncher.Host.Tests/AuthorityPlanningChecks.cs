@@ -205,7 +205,7 @@ internal static class AuthorityPlanningChecks
             var machine = Machine();
             var store = AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2",
                 SecurityDescriptorDigest = Digest("target") };
-            var service = new ServiceObservation("stopped");
+            var service = new ServiceObservation("stopped") { ImagePath = "C:\\fixture\\bin\\AgentLauncher.Host.exe" };
             var lifecycle = Lifecycle(machine, store.TargetIdentity!, claims:
                 [new("process", "claim-running", "running", "root-1", Guid.NewGuid().ToString("D"), CurrentSid())]);
             var target = CompletePayload() with { PayloadDigest = Digest("upgrade-payload"),
@@ -218,9 +218,13 @@ internal static class AuthorityPlanningChecks
                 "Service-upgrade did not bind the original record and target payload.");
             Require(result.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" &&
                     blocker.Subject == "process:claim-running") &&
-                result.Plan.Blockers.Any(blocker => blocker.Subject == "protocol-compatibility") &&
-                result.Plan.Blockers.Any(blocker => blocker.Subject == "upgrade-apply"),
-                "Service-upgrade did not block on live work or unimplemented apply steps.");
+                result.Plan.Blockers.All(blocker => blocker.Subject != "protocol-compatibility" &&
+                    blocker.Subject != "upgrade-apply"),
+                "Service-upgrade did not block only on live work after apply became available.");
+            var incompatible = AuthorityPlanning.Create("service-upgrade", machine, CurrentSid(), store,
+                service, target with { ProtocolVersion = 2 }, lifecycle);
+            Require(incompatible.Plan.Blockers.Any(blocker => blocker.Subject == "protocol-compatibility"),
+                "An incompatible target protocol was accepted.");
             var same = AuthorityPlanning.Create("service-upgrade", machine, CurrentSid(), store, service,
                 CompletePayload(), lifecycle);
             Require(same.Plan.Blockers.Any(blocker => blocker.Subject == "target-payload" &&
@@ -285,7 +289,7 @@ internal static class AuthorityPlanningChecks
     private static MachinePlanIdentity Machine() => new("fixture-machine", Guid.NewGuid().ToString());
     private static PayloadObservation CompletePayload() => new("Observed", Digest("payload"), Digest("manifest"),
         "C:\\fixture\\coordinator-payload", "C:\\fixture\\coordinator-payload\\payload-manifest.json", "admin-reviewed-digest", 9, 1024,
-        null, "synthetic static closure");
+        null, "synthetic static closure", 1, 1);
     private static AuthorityLifecycleInventory Lifecycle(MachinePlanIdentity machine, string storeIdentity,
         LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null, string phase = "provisioned",
         LifecycleInstallInventory[]? installs = null, LifecycleRetentionPinInventory[]? pins = null) =>
@@ -295,7 +299,7 @@ internal static class AuthorityPlanningChecks
             Digest("configuration"), AuthorityPlanning.ServiceName, AuthorityPlanning.AccountName,
             AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), "C:\\fixture\\bin\\AgentLauncher.Host.exe",
             CurrentSid() is { } sid ? [sid] : [], roots ?? [], claims ?? [], [], [], false, null, null,
-            Digest("record"), installs ?? [], pins ?? []);
+            Digest("record"), installs ?? [], pins ?? [], 1, 1);
 
     private static string? CurrentSid()
     {

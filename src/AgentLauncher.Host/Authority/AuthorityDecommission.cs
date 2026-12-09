@@ -55,6 +55,10 @@ internal sealed class NativeDecommissionEffects : IDecommissionEffects
             {
                 if (bin.IdentityKey != binIdentity)
                     return DecommissionEffectResult.Failed("identity-mismatch", "The fixed bin identity changed.");
+                using var target = bin.TryReopenPayloadChild(payloadDigest, null, new SecurityIdentifier("S-1-5-32-544"));
+                if (target is null) return DecommissionEffectResult.Ok("absent");
+                if (target.IdentityKey != targetIdentity)
+                    return DecommissionEffectResult.Failed("identity-mismatch", "The installed payload identity changed.");
                 bin.DeletePayloadChild(payloadDigest, targetIdentity);
             }
             return DecommissionEffectResult.Ok("removed");
@@ -283,6 +287,15 @@ internal static class AuthorityDecommissionApply
                 }
                 case "scm-retired":
                 {
+                    if (current.PreviousPayloadDigest is { } previousDigest &&
+                        current.PreviousTargetDirectoryIdentity is { } previousIdentity)
+                    {
+                        var previous = effects.DeletePayload(authority.StorePath,
+                            previousDigest, current.BinDirectoryIdentity, previousIdentity);
+                        if (!previous.Succeeded)
+                            return Failure(operationId, planDigest, current.Phase, current.Revision, current.ScmState,
+                                previous.Error, "被升级替换的旧 payload 清理未完成；SCM 已退休，可在同一操作下恢复。", []);
+                    }
                     var removed = effects.DeletePayload(authority.StorePath,
                         current.PayloadDigest, current.BinDirectoryIdentity, current.TargetDirectoryIdentity);
                     if (!removed.Succeeded)

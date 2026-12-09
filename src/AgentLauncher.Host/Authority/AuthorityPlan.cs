@@ -183,6 +183,12 @@ internal static class AuthorityPlanning
                 blockers.Add(new("EvidenceIncomplete", "target-payload", payload.Detail));
             else if (payload.PayloadDigest == lifecycle.PayloadDigest)
                 blockers.Add(new("EvidenceIncomplete", "target-payload", "目标 payload 与原 payload 摘要相同，不构成升级计划。"));
+            else if (payload.ProtocolVersion != lifecycle.ProtocolVersion ||
+                payload.ResourceNamespaceVersion != lifecycle.ResourceNamespaceVersion)
+                blockers.Add(new("EvidenceIncomplete", "protocol-compatibility",
+                    "目标 payload 的协议或资源命名空间版本与原 HostAuthority 记录不兼容。"));
+            if (lifecycle.ImagePath is null || !SameImagePath(service.ImagePath, lifecycle.ImagePath))
+                blockers.Add(new("RecoveryRequired", "scm", "固定服务的实际映像路径与原记录不一致；不能作为升级回退基线。"));
             foreach (var claim in lifecycle.Claims)
             {
                 if (claim.State is "released" or "exited" or "stopped" or "expired" or "completed" or "cancelled") continue;
@@ -193,10 +199,6 @@ internal static class AuthorityPlanning
                 blockers.Add(new("RecoveryRequired", "root-admission", "根准入已开始；升级前必须按原阶段完成准入关闭或恢复。"));
             if (lifecycle.RootRecoveryOperationId is not null)
                 blockers.Add(new("RecoveryRequired", "root-recovery", "仍有 RootRecoveryIntent；升级不能越过原恢复操作。"));
-            blockers.Add(new("EvidenceIncomplete", "protocol-compatibility",
-                "目标 payload 的 Host/协议兼容范围尚未作为可核验输入提供。"));
-            blockers.Add(new("EvidenceIncomplete", "upgrade-apply",
-                "升级 apply 的准入关闭、排空、handoff 与旧 payload 回退事务尚未交付；本计划只读。"));
             return;
         }
         if (action != "decommission")
@@ -246,4 +248,34 @@ internal static class AuthorityPlanning
 
     private static bool IsDigest(string? value) => value is { Length: 64 } && value.All(character =>
         character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static bool SameImagePath(string? actual, string expected)
+    {
+        var actualPath = ImagePathArgument(actual);
+        var expectedPath = ImagePathArgument(expected);
+        if (actualPath is null || expectedPath is null) return false;
+        try
+        {
+            return Path.IsPathFullyQualified(actualPath) &&
+                string.Equals(Path.GetFullPath(actualPath), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static string? ImagePathArgument(string? value)
+    {
+        if (value is null) return null;
+        var text = value.Trim();
+        if (text.Length == 0) return null;
+        if (text[0] == '"')
+        {
+            var end = text.IndexOf('"', 1);
+            return end <= 1 ? null : text[1..end];
+        }
+        var space = text.IndexOf(' ');
+        return space < 0 ? text : text[..space];
+    }
 }

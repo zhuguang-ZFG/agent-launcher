@@ -54,6 +54,13 @@ internal static class ProvisioningManifestContract
         catch (ContractError) { throw Recovery(); }
         catch (Exception error) when (error is not OutOfMemoryException) { throw Recovery(); }
     }
+    internal static string ImagePath(string storePath, string payloadDigest)
+    {
+        if (string.IsNullOrWhiteSpace(storePath) || !Path.IsPathFullyQualified(storePath) || !Digest(payloadDigest))
+            throw Recovery();
+        return "\"" + Path.Combine(storePath, "bin", payloadDigest, "AgentLauncher.Host.exe") + "\" authority serve";
+    }
+
     internal static ProvisioningManifestBody Create(MachineProvisioningIntent intent, string endpoint)
     {
         ArgumentNullException.ThrowIfNull(intent);
@@ -71,6 +78,29 @@ internal static class ProvisioningManifestContract
             intent.StoreIdentity, frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid,
             endpoint, installRoot, receipt.PayloadDigest, receipt.RawManifestDigest, receipt.CanonicalManifestDigest,
             receipt.ServiceConfigurationDigest, receipt.PublishedAt, 1, frozen.Policy.ClientSids.ToArray());
+    }
+
+    internal static ProvisioningManifestBody CreateForUpgrade(MachineProvisioningIntent provisioning,
+        UpgradeIntent upgrade, string endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(provisioning);
+        ArgumentNullException.ThrowIfNull(upgrade);
+        if (provisioning.FrozenPlan is null || provisioning.ProvisionedReceipt is not { } receipt ||
+            provisioning.PayloadStage is not { } stage || provisioning.Phase != "provisioned" || provisioning.Revision != 8 ||
+            upgrade.OriginalPayloadDigest != receipt.PayloadDigest ||
+            upgrade.OriginalPayloadDigest != stage.PayloadDigest ||
+            upgrade.OriginalServiceConfigurationDigest != receipt.ServiceConfigurationDigest ||
+            upgrade.TargetPayloadDigest == upgrade.OriginalPayloadDigest) throw Recovery();
+        var frozen = provisioning.FrozenPlan;
+        var storePath = frozen.CoordinationStore.Path ?? throw Recovery();
+        var installRoot = Path.Combine(storePath, "bin", upgrade.TargetPayloadDigest);
+        if (!Path.IsPathFullyQualified(installRoot) || !Path.IsPathFullyQualified(storePath)) throw Recovery();
+        return new(1, frozen.Machine.MachineName, frozen.Machine.MachineGuid, provisioning.ProvisioningId,
+            provisioning.OperationId, provisioning.PlanDigest, provisioning.RequestDigest,
+            provisioning.AuthorityId, provisioning.AuthorityEpoch, provisioning.StoreIdentity,
+            frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid, endpoint, installRoot,
+            upgrade.TargetPayloadDigest, upgrade.TargetRawManifestDigest, upgrade.TargetManifestDigest,
+            upgrade.TargetServiceConfigurationDigest, upgrade.RecordedAt, 1, frozen.Policy.ClientSids.ToArray());
     }
 
     internal static byte[] Bytes(ProvisioningManifestBody body)

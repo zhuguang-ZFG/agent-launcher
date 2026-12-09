@@ -864,6 +864,232 @@ internal static class AuthorityProvisioningChecks
             evidence["resumedPhase"] = resumed.Phase;
         });
 
+        Check("F06 service activation commit is a no-op without an upgrade intent", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var before = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            fixture.Authority.Dispose();
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.CompleteFixedUpgrade();
+                service.CompleteFixedUpgrade();
+            }
+            var after = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(after.RecordDigest == before.RecordDigest && after.PayloadDigest == before.PayloadDigest &&
+                HostAuthority.ReadUpgrade(fixture.Directory, before.OperationId, registry, ProductVersion) is null,
+                "An activation without an upgrade intent changed the provisioning record.");
+            evidence["upgradeIntent"] = "absent";
+        });
+
+        Check("F06 service upgrade commits the target payload through the fixed service handoff", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects { OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload };
+            var started = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(started.State == "started" && started.Phase == "handoff-pending" && started.Revision == 4 &&
+                effects.Stops == 1 && effects.Stages == 1 && effects.Configures == 1 && effects.Starts == 1 &&
+                effects.HealthChecks == 1 && effects.LastConfiguredImage == targetImage,
+                "The upgrade did not stage and hand off the exact target payload once: " +
+                started.State + "/" + started.Phase + "/" + started.Error + " detail=" + started.Detail + " effects=" +
+                effects.Stops + "," + effects.Stages + "," + effects.Configures + "," + effects.Starts + "," + effects.HealthChecks);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var upgraded = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(upgraded.Intent.Phase == "committed" && upgraded.Intent.Revision == 6 &&
+                upgraded.Intent.TargetPayloadDigest == targetPayload && upgraded.Intent.TargetImagePath == targetImage &&
+                upgraded.Intent.BinDirectoryIdentity == "fixture-bin-file-id" &&
+                upgraded.Intent.TargetDirectoryIdentity == "fixture-upgrade-target-file-id" &&
+                upgraded.Intent.ServiceProcess == upgraded.Provisioning.ProvisionedReceipt!.ServiceProcess,
+                "The service-owned commit lost its target or live process binding.");
+            var committed = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(committed.PayloadDigest == targetPayload && committed.ImagePath == targetImage &&
+                committed.ServiceConfigurationDigest == upgraded.Intent.TargetServiceConfigurationDigest &&
+                committed.OperationId == original.OperationId && committed.RecordDigest == upgraded.RecordDigest,
+                "The upgraded lifecycle inventory did not report the effective target payload and image.");
+            var manifest = File.ReadAllText(Path.Combine(fixture.Directory, "provisioning-manifest.json"));
+            Require(manifest.Contains(targetPayload, StringComparison.Ordinal) && !manifest.Contains(original.PayloadDigest!, StringComparison.Ordinal),
+                "The upgrade did not replace the client manifest with the target payload.");
+            evidence["phases"] = new[] { "intent-recorded", "payload-staged", "scm-configured", "handoff-pending", "new-started", "committed" };
+            evidence["targetPayload"] = targetPayload;
+            evidence["effects"] = new { effects.Stops, effects.Stages, effects.Configures, effects.Starts, effects.HealthChecks };
+        });
+
+        Check("F06 service upgrade resume continues a staged payload without replaying staging", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var interrupted = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload, FailConfigure = true,
+            };
+            var failed = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, interrupted, () => { });
+            Require(failed.State == "RecoveryRequired" && interrupted.Stages == 1 && interrupted.Configures == 1,
+                "A configuration interruption did not stop after the staged payload was published.");
+            var staged = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(staged.Intent.Phase == "payload-staged" && staged.Intent.Revision == 2 &&
+                staged.Intent.TargetDirectoryIdentity == "fixture-upgrade-target-file-id",
+                "The interrupted upgrade did not persist its staged closure.");
+            var resumedEffects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload,
+            };
+            var resumed = AuthorityUpgradeApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest, registry,
+                ProductVersion, resumedEffects, () => { });
+            Require(resumed.State == "started" && resumed.Phase == "handoff-pending" &&
+                resumedEffects.Stops == 1 && resumedEffects.Stages == 0 && resumedEffects.Configures == 1 &&
+                resumedEffects.LastConfiguredImage == targetImage,
+                "Resume replayed payload staging instead of continuing the persisted closure: " +
+                resumed.State + "/" + resumed.Phase + "/" + resumed.Error + " detail=" + resumed.Detail + " effects=" +
+                resumedEffects.Stops + "," + resumedEffects.Stages + "," + resumedEffects.Configures);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var committed = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(committed.Intent.Phase == "committed" && committed.Intent.Revision == 6,
+                "The resumed upgrade did not reach the service-owned commit.");
+            evidence["interruptedPhase"] = staged.Intent.Phase;
+            evidence["resumedStageEffects"] = resumedEffects.Stages;
+            evidence["resumedPhase"] = committed.Intent.Phase;
+        });
+
+        Check("F06 service upgrade resume restages an interrupted staging phase", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            using (var interrupted = HostAuthority.ResumeUpgradeForTest(fixture.Directory, plan, operation,
+                plan.PlanDigest, registry, ProductVersion, () => { }))
+            {
+                var staging = interrupted.BeginUpgradeTargetStaging(interrupted.Upgrade!);
+                Require(staging.Phase == "payload-staged" && staging.Revision == 2 &&
+                    staging.TargetDirectoryIdentity.Length == 0,
+                    "The interrupted staging fixture did not persist an unbound payload phase.");
+            }
+            var persisted = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(persisted.Intent.Phase == "payload-staged" && persisted.Intent.TargetDirectoryIdentity.Length == 0,
+                "The interrupted staging phase did not survive the writer exit.");
+            var effects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload,
+            };
+            var resumed = AuthorityUpgradeApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(resumed.State == "started" && resumed.Phase == "handoff-pending" &&
+                effects.Stages == 1 && effects.Configures == 1 && effects.LastConfiguredImage == targetImage,
+                "Resume did not re-stage an incomplete payload phase: " + resumed.State + "/" + resumed.Phase + "/" +
+                resumed.Error + " detail=" + resumed.Detail + " effects=" + effects.Stages + "," +
+                effects.Configures + "," + effects.LastConfiguredImage);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var committed = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(committed.Intent.Phase == "committed" && committed.Intent.Revision == 6,
+                "The restaged upgrade did not reach the service-owned commit.");
+            evidence["persistedPhase"] = persisted.Intent.Phase;
+            evidence["restageEffects"] = effects.Stages;
+            evidence["resumedPhase"] = committed.Intent.Phase;
+        });
+
+        Check("F06 service upgrade rolls back to the original payload when target health fails", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload, FailTargetHealth = true,
+            };
+            var rolled = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(rolled.State == "rolled-back" && rolled.Phase == "rolled-back" &&
+                effects.Stops == 2 && effects.Configures == 2 && effects.Starts == 2 && effects.HealthChecks == 2 &&
+                effects.LastConfiguredImage == original.ImagePath,
+                "A target health failure did not restore the original service configuration: " +
+                rolled.State + "/" + rolled.Phase + "/" + rolled.Error + " detail=" + rolled.Detail + " effects=" +
+                effects.Stops + "," + effects.Configures + "," + effects.Starts + "," + effects.HealthChecks);
+            var rollback = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(rollback.Intent.Phase == "rollback-started" && rollback.Intent.Revision == 7 &&
+                rollback.Intent.ServiceProcess is null && rollback.Intent.RollbackServiceProcess is null,
+                "Rollback was not persisted before the original service supplied its process proof.");
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                var completed = service.CompleteUpgradeRollbackFromServiceForTest(original.ImagePath!);
+                Require(completed.Phase == "rolled-back" && completed.Revision == 8 &&
+                    completed.RollbackServiceProcess == service.Process,
+                    "The restored service did not commit the rollback phase.");
+            }
+            var restored = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(restored.PayloadDigest == original.PayloadDigest &&
+                restored.ServiceConfigurationDigest == original.ServiceConfigurationDigest &&
+                restored.ImagePath == original.ImagePath,
+                "Rollback did not restore the effective original payload and image.");
+            evidence["failedTargetImage"] = targetImage;
+            evidence["restoredImage"] = restored.ImagePath;
+            evidence["effects"] = new { effects.Stops, effects.Configures, effects.Starts, effects.HealthChecks };
+        });
+
+        Check("F06 decommission after an upgrade removes both target and superseded payloads", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects { OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload };
+            var started = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(started.State == "started", "The prerequisite upgrade did not start: " +
+                started.State + "/" + started.Phase + "/" + started.Error);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var upgraded = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(upgraded.PayloadDigest == targetPayload, "The prerequisite upgrade did not commit.");
+            var decommissionPlan = DecommissionPlan(fixture, upgraded);
+            var retirement = Guid.NewGuid().ToString("D");
+            var retiredEffects = new RecordingDecommissionEffects();
+            var retired = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, decommissionPlan, retirement,
+                decommissionPlan.PlanDigest, registry, ProductVersion, retiredEffects, () => { });
+            Require(retired.State == "retired" && retired.Phase == "committed" && retiredEffects.PayloadDeletes == 2,
+                "Decommission did not remove the upgraded target and the superseded payload: " +
+                retired.State + "/" + retired.Phase + "/" + retired.Error + " detail=" + retired.Detail +
+                " deletes=" + retiredEffects.PayloadDeletes + " serviceDeletes=" + retiredEffects.ServiceDeletes);
+            var tombstone = HostAuthority.ReadDecommission(fixture.Directory, retirement, registry, ProductVersion)!;
+            Require(tombstone.Intent.PayloadDigest == targetPayload &&
+                tombstone.Intent.PreviousPayloadDigest == original.PayloadDigest,
+                "The retirement tombstone lost the superseded payload identity.");
+            evidence["removedPayloads"] = new[] { tombstone.Intent.PreviousPayloadDigest, tombstone.Intent.PayloadDigest };
+            evidence["payloadDeletes"] = retiredEffects.PayloadDeletes;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
@@ -1088,6 +1314,91 @@ internal static class AuthorityProvisioningChecks
         Require(result.Plan.State == "reviewable" && result.Plan.Blockers.IsEmpty,
             "The synthetic decommission plan was not reviewable.");
         return result;
+    }
+
+    private static AuthorityPlanResult UpgradePlan(Fixture fixture, AuthorityLifecycleInventory lifecycle,
+        out string targetPayload, out string targetImage)
+    {
+        targetPayload = Hash("upgrade target payload");
+        var target = new PayloadObservation("Observed", targetPayload, Hash("upgrade target manifest"),
+            Path.Combine(fixture.Directory, "upgrade-payload"),
+            Path.Combine(fixture.Directory, "upgrade-payload", "payload-manifest.json"), "admin-reviewed-digest",
+            3, 2048, null, "Synthetic content-addressed upgrade target.", lifecycle.ProtocolVersion,
+            (int)lifecycle.ResourceNamespaceVersion);
+        var store = new FixedCoordinationStore.PlanObservation("present", fixture.Directory, [], null,
+            lifecycle.StoreIdentity, null, null, null);
+        var service = new ServiceObservation("running")
+        {
+            ServiceName = lifecycle.ServiceName, AccountName = lifecycle.AccountName,
+            ImagePath = lifecycle.ImagePath, CurrentState = 4,
+        };
+        var result = AuthorityPlanning.Create("service-upgrade",
+            new(lifecycle.MachineName, lifecycle.MachineGuid), lifecycle.ClientSids[0], store, service, target, lifecycle);
+        Require(result.Plan.State == "reviewable" && result.Plan.Blockers.IsEmpty,
+            "The synthetic service-upgrade plan was not reviewable: " +
+            string.Join(",", result.Plan.Blockers.Select(blocker => blocker.Subject)));
+        targetImage = ProvisioningManifestContract.ImagePath(fixture.Directory, targetPayload);
+        Require(result.Plan.Policy.ImagePath == targetImage, "The frozen upgrade image path does not bind the target payload.");
+        return result;
+    }
+
+    private sealed class RecordingUpgradeEffects : IUpgradeEffects
+    {
+        internal string OriginalPayload = "";
+        internal string TargetPayload = "";
+        internal int Stops;
+        internal int Stages;
+        internal int Configures;
+        internal int Starts;
+        internal int HealthChecks;
+        internal int Deletes;
+        internal bool FailConfigure;
+        internal bool FailTargetHealth;
+        internal string? LastConfiguredImage;
+
+        public UpgradeEffectResult StopService(string payloadDigest)
+        {
+            Stops++;
+            return UpgradeEffectResult.Ok("stopped");
+        }
+
+        public UpgradeEffectResult StagePayload(UpgradeIntent intent,
+            out ProvisioningPayloadStager.UpgradePayloadStage? stage)
+        {
+            Stages++;
+            stage = new("fixture-bin-file-id", "fixture-upgrade-target-file-id", intent.TargetManifestDigest,
+                intent.FileCount, intent.TotalBytes);
+            return UpgradeEffectResult.Ok("staged");
+        }
+
+        public UpgradeEffectResult ConfigureService(string storePath, string payloadDigest, string imagePath)
+        {
+            Configures++;
+            LastConfiguredImage = imagePath;
+            if (FailConfigure) throw new IOException("synthetic configuration interruption");
+            return UpgradeEffectResult.Ok("configured");
+        }
+
+        public UpgradeEffectResult StartService()
+        {
+            Starts++;
+            return UpgradeEffectResult.Ok("started");
+        }
+
+        public UpgradeEffectResult VerifyHealth(string operationId, string expectedPayloadDigest)
+        {
+            HealthChecks++;
+            return FailTargetHealth && expectedPayloadDigest == TargetPayload
+                ? UpgradeEffectResult.Failed("unhealthy", "target-health-failed")
+                : UpgradeEffectResult.Ok("running");
+        }
+
+        public UpgradeEffectResult DeletePayload(string storePath, string payloadDigest, string binIdentity,
+            string targetIdentity)
+        {
+            Deletes++;
+            return UpgradeEffectResult.Ok("removed");
+        }
     }
 
     private sealed class RecordingDecommissionEffects : IDecommissionEffects

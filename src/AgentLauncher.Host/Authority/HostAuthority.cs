@@ -38,6 +38,7 @@ internal sealed partial class HostAuthority : IDisposable
     private ProductInstallRegistration[] productInstallRegistrations = [];
     private RetentionPin[] retentionPins = [];
     private DecommissionIntent? decommissionIntent;
+    private UpgradeIntent? upgradeIntent;
     private readonly VolumeAdmissionPolicy? volumePolicy;
     private CoordinatorServiceProcessProof? coordinatorProcessProof;
     private ProcessEvidence? recordedProcessOverride;
@@ -63,7 +64,8 @@ internal sealed partial class HostAuthority : IDisposable
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MachineProvisioningIntent? MachineProvisioningIntent = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProductInstallRegistration[]? ProductInstallRegistrations = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RetentionPin[]? RetentionPins = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecommissionIntent? DecommissionIntent = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecommissionIntent? DecommissionIntent = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UpgradeIntent? UpgradeIntent = null);
 
     private sealed record EmptyRecovery(ReadOnlyMemory<byte> Record, NativeIdentity.ExitWitness Exit);
 
@@ -128,9 +130,11 @@ internal sealed partial class HostAuthority : IDisposable
 
     private ProcessEvidence RecordedProcess => recordedProcessOverride ?? Process;
 
-    internal HostAuthorityDescriptor Descriptor { get; }
+    internal HostAuthorityDescriptor Descriptor { get; private set; }
     internal ProcessEvidence Process { get; }
     internal bool ExecutionAvailable => false;
+    internal bool IsFixedStore() => StringComparer.OrdinalIgnoreCase.Equals(directory.Path,
+        FixedCoordinationStore.ResolvePath());
 
     internal static HostAuthority OpenFixed(ContractRegistry registry, string productVersion, VolumeAdmissionPolicy? volumePolicy = null) =>
         Open(FixedCoordinationStore.OpenVerified(), registry, productVersion, volumePolicy);
@@ -1065,7 +1069,7 @@ internal sealed partial class HostAuthority : IDisposable
     private byte[] RecordBytes(RootOwnerBinding[] roots, SharedResourceClaim[] claims, VolumeReservation[] reservations,
         RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
         RootDrainIntent[]? drains = null, ProductInstallRegistration[]? installs = null, RetentionPin[]? pins = null,
-        DecommissionIntent? decommission = null)
+        DecommissionIntent? decommission = null, UpgradeIntent? upgrade = null)
     {
         var allRoots = roots.Concat(admittedRoots.Values.Where(binding =>
             roots.All(root => root.RootId != binding.RootId))).ToArray();
@@ -1076,14 +1080,17 @@ internal sealed partial class HostAuthority : IDisposable
         pins ??= retentionPins;
         AuthorityLifecycleLedger.Validate(installs, pins);
         decommission ??= decommissionIntent;
-        ValidateDecommission(decommission, machineProvisioningIntent, Descriptor, lockIdentity.Key, installs, pins);
+        upgrade ??= upgradeIntent;
+        ValidateDecommission(decommission, machineProvisioningIntent, Descriptor, lockIdentity.Key, installs, pins, upgrade);
+        ValidateUpgrade(upgrade, machineProvisioningIntent, Descriptor, lockIdentity.Key);
         var kind = machineProvisioningIntent is null
             ? decommission?.Phase == "committed" ? "retired" : "isolated"
             : "provisioning";
         var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, allRoots, claims, reservations,
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
             kind, drains ?? rootDrainIntents, rootRecoveryIntent,
-            machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins, decommission);
+            machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins, decommission,
+            upgrade);
         ValidateRootDrainIntents(record, registry);
         return AuthorityJson.Bytes(record);
     }
@@ -1106,6 +1113,7 @@ internal sealed partial class HostAuthority : IDisposable
         AuthorityJson.Validate(registry, "HostAuthorityDescriptor", previous.Descriptor);
         ValidateProcess(previous.Process, registry);
         AuthorityLifecycleLedger.Validate(previous.ProductInstallRegistrations, previous.RetentionPins);
+        ValidateUpgrade(previous.UpgradeIntent, previous.MachineProvisioningIntent, previous.Descriptor, previous.LockIdentity);
         if (previous.Roots is null || previous.ResourceClaims is null || previous.VolumeReservations is null || previous.ProcessClaims is null ||
             previous.DeviceTopology is null || previous.LegacyAttempts is null || previous.RootDrainIntents is null ||
             previous.Descriptor.CoordinatorProcessIdentity != previous.Process.Identity ||

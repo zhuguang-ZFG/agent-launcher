@@ -35,7 +35,8 @@ internal sealed record DecommissionIntent(int SchemaVersion, string OperationId,
     string OriginalRecordDigest, long OriginalRevision, string AuthorityId, string AuthorityEpoch,
     string StoreIdentity, string BinDirectoryIdentity, string TargetDirectoryIdentity,
     string PayloadDigest, string ServiceConfigurationDigest,
-    long Revision, string Phase, string ScmState, string PayloadState, string RecordedAt);
+    long Revision, string Phase, string ScmState, string PayloadState, string RecordedAt,
+    string? PreviousPayloadDigest = null, string? PreviousTargetDirectoryIdentity = null);
 
 internal sealed partial class HostAuthority
 {
@@ -324,7 +325,7 @@ internal sealed partial class HostAuthority
     // read-only projection validates the stable record without touching the lock;
     // the caller must still authenticate the live writer before reporting ready.
     internal sealed record ProvisioningStatusTarget(MachineProvisioningIntent Intent, HostAuthorityDescriptor Descriptor,
-        ProcessEvidence Process, string RecordDigest);
+        ProcessEvidence Process, string RecordDigest, UpgradeIntent? Upgrade = null);
 
     internal static ProvisioningStatusTarget ReadFixedProvisioningTarget(ContractRegistry registry,
         string productVersion, string operationId)
@@ -370,13 +371,31 @@ internal sealed partial class HostAuthority
                 claim.RootId + ":" + claim.OperationId, "held", claim.RootId, claim.OperationId, null)))
             .ToArray();
         var recovery = record.RootRecoveryIntent;
+        var upgrade = record.UpgradeIntent;
+        var effectivePayload = upgrade?.Phase switch
+        {
+            "handoff-pending" or "new-started" or "committed" => upgrade.TargetPayloadDigest,
+            "rollback-started" or "rolled-back" => upgrade.OriginalPayloadDigest,
+            _ => intent.ProvisionedReceipt?.PayloadDigest ?? intent.PayloadStage?.PayloadDigest,
+        };
+        var effectiveConfiguration = upgrade?.Phase switch
+        {
+            "handoff-pending" or "new-started" or "committed" => upgrade.TargetServiceConfigurationDigest,
+            "rollback-started" or "rolled-back" => upgrade.OriginalServiceConfigurationDigest,
+            _ => intent.ProvisionedReceipt?.ServiceConfigurationDigest ?? intent.ServiceConfigurationDigest,
+        };
+        var effectiveImage = upgrade?.Phase switch
+        {
+            "handoff-pending" or "new-started" or "committed" => upgrade.TargetImagePath,
+            "rollback-started" or "rolled-back" => upgrade.OriginalImagePath,
+            _ => frozen.Policy.ImagePath,
+        };
         return new(1, frozen.Machine.MachineName, frozen.Machine.MachineGuid, intent.ProvisioningId,
             intent.OperationId, intent.PlanDigest, intent.RequestDigest, intent.Revision, intent.Phase,
             intent.StoreIdentity, intent.LockIdentity, intent.AuthorityId, intent.AuthorityEpoch,
-            intent.ProvisionedReceipt?.PayloadDigest ?? intent.PayloadStage?.PayloadDigest,
-            intent.ProvisionedReceipt?.ServiceConfigurationDigest ?? intent.ServiceConfigurationDigest,
+            effectivePayload, effectiveConfiguration,
             frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid,
-            frozen.Policy.ImagePath, frozen.Policy.ClientSids.ToArray(),
+            effectiveImage, frozen.Policy.ClientSids.ToArray(),
             record.Roots.Select(root => new LifecycleRootInventory(root.RootId, root.RestoreGeneration, root.OwnerId,
                 root.OwnerEpoch, root.UserSid, root.RootClaimId)).ToArray(),
             claims, record.DeviceTopology.Select(claim => claim.RootId).ToArray(),
@@ -390,7 +409,8 @@ internal sealed partial class HostAuthority
                 install.InstallState, install.PendingOperationId)).ToArray(),
             (record.RetentionPins ?? []).Select(pin => new LifecycleRetentionPinInventory(pin.Id,
                 pin.ArtifactOrGenerationId, pin.Reason, pin.OwnerRef, pin.DependencyRefs.ToArray(), pin.CreatedAt,
-                pin.ReleaseCondition)).ToArray());
+                pin.ReleaseCondition)).ToArray(),
+            record.Descriptor.ProtocolVersion, record.Descriptor.ResourceNamespaceVersion);
     }
 
     private static ProvisioningStatusTarget ReadProvisioningTarget(DirectoryLease directory, ContractRegistry registry,
@@ -404,7 +424,7 @@ internal sealed partial class HostAuthority
         var again = directory.Read(RecordFile);
         if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
         return new(CopyProvisioning(intent), record.Descriptor, record.Process,
-            Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            Convert.ToHexStringLower(SHA256.HashData(bytes)), record.UpgradeIntent);
     }
 
     private static MachineProvisioningIntent InspectProvisioningCore(DirectoryLease directory, ContractRegistry registry,
@@ -725,23 +745,41 @@ internal sealed partial class HostAuthority
         var record = ValidatePrevious(bytes, directory, registry, productVersion);
         var intent = record.MachineProvisioningIntent ?? throw Recovery();
         var serviceSid = AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName);
+        var upgrade = record.UpgradeIntent;
         if (record.CoordinationKind != "provisioning" || intent.SchemaVersion != 2 ||
             intent.Phase != "provisioned" || intent.Revision != 8 || intent.ProvisionedReceipt is not { } receipt ||
-            receipt.ServiceProcess != record.Process || record.Process.UserSid != serviceSid ||
-            record.Process != intent.ProvisionedReceipt.ServiceProcess ||
+            record.Process.UserSid != serviceSid ||
             intent.LockIdentity != lockIdentity.Key || record.LockIdentity != lockIdentity.Key ||
             intent.StoreIdentity != directory.IdentityKey || intent.AuthorityId != record.Descriptor.AuthorityId ||
             intent.AuthorityEpoch != record.Descriptor.AuthorityEpoch) throw Recovery();
+        var effectivePayload = upgrade?.Phase switch
+        {
+            "handoff-pending" or "new-started" or "committed" => upgrade.TargetPayloadDigest,
+            "rollback-started" or "rolled-back" => upgrade.OriginalPayloadDigest,
+            "intent-recorded" or "payload-staged" or "scm-configured" =>
+                throw Recovery(),
+            null => receipt.PayloadDigest,
+            _ => throw Recovery(),
+        };
+        var activeRecordProcess = upgrade?.Phase switch
+        {
+            "new-started" or "committed" => upgrade.ServiceProcess ?? throw Recovery(),
+            "rolled-back" => upgrade.RollbackServiceProcess ?? throw Recovery(),
+            "rollback-started" => record.Process,
+            _ => receipt.ServiceProcess,
+        };
+        if (activeRecordProcess != record.Process) throw Recovery();
         var serviceProcess = test ? record.Process : proof?.ProcessEvidence ?? throw Recovery();
         if (!test)
         {
             if (proof is null || proof.ServiceSid != serviceSid ||
                 NativeIdentity.Current() != serviceProcess || serviceProcess.UserSid != serviceSid ||
-                Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest) throw Recovery();
+                Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != effectivePayload) throw Recovery();
             proof.VerifyStillValid();
         }
         var authority = new HostAuthority(directory, ownershipLock, lockIdentity, registry, productVersion,
             record.Descriptor, serviceProcess, intent, record.Process, proof, test);
+        authority.upgradeIntent = upgrade;
         authority.admittedRoots.Clear();
         foreach (var binding in record.Roots) authority.admittedRoots.Add(binding.RootId, binding);
         authority.resourceClaims = record.ResourceClaims;
@@ -759,7 +797,8 @@ internal sealed partial class HostAuthority
     }
 
     private static void ValidateDecommission(DecommissionIntent? intent, MachineProvisioningIntent? provisioning,
-        HostAuthorityDescriptor descriptor, string lockIdentity, ProductInstallRegistration[] installs, RetentionPin[] pins)
+        HostAuthorityDescriptor descriptor, string lockIdentity, ProductInstallRegistration[] installs, RetentionPin[] pins,
+        UpgradeIntent? upgrade)
     {
         if (intent is null) return;
         var phaseRevision = intent.Phase switch
@@ -785,6 +824,10 @@ internal sealed partial class HostAuthority
             intent.AuthorityId != descriptor.AuthorityId || intent.AuthorityEpoch != descriptor.AuthorityEpoch ||
             intent.ScmState is not ("present" or "stopped" or "removed" or "absent" or "marked-for-delete") ||
             intent.PayloadState is not ("present" or "removed" or "absent") ||
+            (intent.PreviousPayloadDigest is null) != (intent.PreviousTargetDirectoryIdentity is null) ||
+            intent.PreviousPayloadDigest is not null && (!IsSha256(intent.PreviousPayloadDigest) ||
+                string.IsNullOrEmpty(intent.PreviousTargetDirectoryIdentity) ||
+                intent.PreviousPayloadDigest == intent.PayloadDigest) ||
             installs.Length != 0 || pins.Length != 0)
             throw Recovery();
         var scmRetired = intent.Phase is "scm-retired" or "payload-removed" or "committed";
@@ -801,11 +844,19 @@ internal sealed partial class HostAuthority
         }
         if (provisioning is not { Phase: "provisioned", Revision: 8 } ||
             provisioning.ProvisionedReceipt is not { } receipt || provisioning.PayloadStage is not { } stage ||
-            provisioning.OperationId == intent.OperationId ||
-            receipt.PayloadDigest != intent.PayloadDigest ||
-            receipt.ServiceConfigurationDigest != intent.ServiceConfigurationDigest ||
-            stage.PayloadDigest != intent.PayloadDigest || stage.BinDirectoryIdentity != intent.BinDirectoryIdentity ||
-            stage.TargetDirectoryIdentity != intent.TargetDirectoryIdentity ||
+            provisioning.OperationId == intent.OperationId)
+            throw Recovery();
+        var upgraded = upgrade is { Phase: "new-started" or "committed" };
+        var expectedPayload = upgraded ? upgrade!.TargetPayloadDigest : receipt.PayloadDigest;
+        var expectedConfiguration = upgraded ? upgrade!.TargetServiceConfigurationDigest : receipt.ServiceConfigurationDigest;
+        var expectedTargetIdentity = upgraded ? upgrade!.TargetDirectoryIdentity : stage.TargetDirectoryIdentity;
+        if (upgraded && (intent.PreviousPayloadDigest != receipt.PayloadDigest ||
+                intent.PreviousTargetDirectoryIdentity != stage.TargetDirectoryIdentity) ||
+            !upgraded && intent.PreviousPayloadDigest is not null ||
+            expectedPayload != intent.PayloadDigest ||
+            expectedConfiguration != intent.ServiceConfigurationDigest ||
+            stage.BinDirectoryIdentity != intent.BinDirectoryIdentity ||
+            expectedTargetIdentity != intent.TargetDirectoryIdentity ||
             provisioning.StoreIdentity != intent.StoreIdentity || provisioning.LockIdentity != lockIdentity)
             throw Recovery();
     }
@@ -845,7 +896,8 @@ internal sealed partial class HostAuthority
     private static void ValidateProvisioning(AuthorityRecord record, DirectoryLease directory, ContractRegistry registry)
     {
         ValidateDecommission(record.DecommissionIntent, record.MachineProvisioningIntent, record.Descriptor,
-            record.LockIdentity, record.ProductInstallRegistrations ?? [], record.RetentionPins ?? []);
+            record.LockIdentity, record.ProductInstallRegistrations ?? [], record.RetentionPins ?? [], record.UpgradeIntent);
+        ValidateUpgrade(record.UpgradeIntent, record.MachineProvisioningIntent, record.Descriptor, record.LockIdentity);
         var intent = record.MachineProvisioningIntent;
         if (intent is null)
         {
@@ -920,7 +972,14 @@ internal sealed partial class HostAuthority
         {
             var receipt = intent.ProvisionedReceipt ?? throw Recovery();
             ValidateProvisioningReceipt(intent, receipt);
-            if (receipt.ServiceProcess != record.Process) throw Recovery();
+            var activeProcess = record.UpgradeIntent switch
+            {
+                { Phase: "new-started" or "committed", ServiceProcess: { } service } => service,
+                { Phase: "rolled-back", RollbackServiceProcess: { } rollback } => rollback,
+                { Phase: "rollback-started" } => record.Process,
+                _ => receipt.ServiceProcess,
+            };
+            if (activeProcess != record.Process) throw Recovery();
         }
         if (intent.Phase is "intent-recorded" or "payload-staging-intent" or "payload-staged" or "scm-create-intent" or "service-configured" or "handoff-pending")
         {

@@ -27,4 +27,5 @@ internal sealed record AuthorityLifecycleInventory(int SchemaVersion, string Mac
     string? RootRecoveryPhase,
     string RecordDigest,
     LifecycleInstallInventory[] ProductInstalls,
-    LifecycleRetentionPinInventory[] RetentionPins);
+    LifecycleRetentionPinInventory[] RetentionPins,
+    int ProtocolVersion = 0, long ResourceNamespaceVersion = 0);

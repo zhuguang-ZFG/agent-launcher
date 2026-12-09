@@ -19,6 +19,7 @@ internal sealed partial class HostAuthority
         recordedProcessOverride = record.Process;
         machineProvisioningIntent = record.MachineProvisioningIntent;
         decommissionIntent = record.DecommissionIntent;
+        upgradeIntent = record.UpgradeIntent;
         productInstallRegistrations = record.ProductInstallRegistrations ?? [];
         retentionPins = record.RetentionPins ?? [];
         decommissionAdministrator = administrator;
@@ -248,6 +249,9 @@ internal sealed partial class HostAuthority
             var lockIdentity = directory.GetOwnershipLockIdentity(ownership, LockFile);
             var bytes = directory.Read(RecordFile) ?? throw Recovery();
             var record = ValidatePrevious(bytes, directory, registry, productVersion);
+            if (record.UpgradeIntent is { Phase: "intent-recorded" or "payload-staged" or "scm-configured" or
+                "handoff-pending" or "rollback-started" })
+                throw Recovery();
             var provisioning = record.MachineProvisioningIntent;
             var decommission = record.DecommissionIntent;
             var lifecycle = frozenPlan.Plan.Lifecycle ?? throw Recovery();
@@ -273,6 +277,11 @@ internal sealed partial class HostAuthority
             else
             {
                 var receipt = provisioning.ProvisionedReceipt ?? throw Recovery();
+                var upgrade = record.UpgradeIntent;
+                var upgraded = upgrade is { Phase: "new-started" or "committed" };
+                var effectivePayload = upgraded ? upgrade!.TargetPayloadDigest : receipt.PayloadDigest;
+                var effectiveConfiguration = upgraded ? upgrade!.TargetServiceConfigurationDigest :
+                    receipt.ServiceConfigurationDigest;
                 if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != lifecycle.RecordDigest ||
                     provisioning.SchemaVersion != 2 || provisioning.Phase != "provisioned" ||
                     provisioning.Revision != 8 || provisioning.OperationId != lifecycle.OperationId ||
@@ -281,10 +290,10 @@ internal sealed partial class HostAuthority
                     provisioning.AuthorityId != lifecycle.AuthorityId ||
                     provisioning.AuthorityEpoch != lifecycle.AuthorityEpoch ||
                     provisioning.StoreIdentity != lifecycle.StoreIdentity ||
-                    provisioning.PayloadStage is not { } stage || receipt.PayloadDigest != lifecycle.PayloadDigest ||
-                    stage.PayloadDigest != lifecycle.PayloadDigest || stage.BinDirectoryIdentity is null ||
-                    stage.TargetDirectoryIdentity is null ||
-                    receipt.ServiceConfigurationDigest != lifecycle.ServiceConfigurationDigest ||
+                    provisioning.PayloadStage is not { } stage || receipt.PayloadDigest != stage.PayloadDigest ||
+                    effectivePayload != lifecycle.PayloadDigest ||
+                    stage.BinDirectoryIdentity is null || stage.TargetDirectoryIdentity is null ||
+                    effectiveConfiguration != lifecycle.ServiceConfigurationDigest ||
                     record.CoordinationKind != "provisioning" ||
                     provisioning.LockIdentity != lockIdentity.Key ||
                     provisioning.StoreIdentity != directory.IdentityKey ||
@@ -317,21 +326,27 @@ internal sealed partial class HostAuthority
         var original = machineProvisioningIntent ?? throw Recovery();
         var receipt = original.ProvisionedReceipt ?? throw Recovery();
         var stage = original.PayloadStage ?? throw Recovery();
+        var upgraded = upgradeIntent is { Phase: "new-started" or "committed" };
+        var payloadDigest = upgraded ? upgradeIntent!.TargetPayloadDigest : receipt.PayloadDigest;
+        var targetIdentity = upgraded ? upgradeIntent!.TargetDirectoryIdentity : stage.TargetDirectoryIdentity;
+        var configurationDigest = upgraded ? upgradeIntent!.TargetServiceConfigurationDigest : receipt.ServiceConfigurationDigest;
         if (decommissionIntent is { } existing)
         {
             if (existing.OperationId != operationId || existing.PlanDigest != planDigest ||
                 existing.OriginalRevision != original.Revision ||
-                existing.PayloadDigest != receipt.PayloadDigest ||
+                existing.PayloadDigest != payloadDigest ||
                 existing.BinDirectoryIdentity != stage.BinDirectoryIdentity ||
-                existing.TargetDirectoryIdentity != stage.TargetDirectoryIdentity)
+                existing.TargetDirectoryIdentity != targetIdentity)
                 throw Recovery();
             return existing;
         }
         var intent = new DecommissionIntent(1, operationId, planDigest,
             Convert.ToHexStringLower(SHA256.HashData(publishedRecord)), original.Revision,
             Descriptor.AuthorityId, Descriptor.AuthorityEpoch, original.StoreIdentity,
-            stage.BinDirectoryIdentity, stage.TargetDirectoryIdentity, receipt.PayloadDigest,
-            receipt.ServiceConfigurationDigest, 1, "intent-recorded", scmState, "present", Now());
+            stage.BinDirectoryIdentity, targetIdentity, payloadDigest,
+            configurationDigest, 1, "intent-recorded", scmState, "present", Now(),
+            upgraded ? receipt.PayloadDigest : null,
+            upgraded ? stage.TargetDirectoryIdentity : null);
         WriteDecommission(intent);
         return intent;
     }
@@ -365,6 +380,7 @@ internal sealed partial class HostAuthority
         if (current.Phase != "payload-removed" || current.PayloadState is not ("removed" or "absent"))
             throw Recovery();
         machineProvisioningIntent = null;
+        upgradeIntent = null;
         var next = current with { Revision = 5, Phase = "committed", RecordedAt = Now() };
         WriteDecommission(next);
         return next;
