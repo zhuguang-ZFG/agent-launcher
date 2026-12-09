@@ -1,0 +1,136 @@
+// F09 工作台会话装配入口：显式校验隔离路径/模型/资源，只注册 project.inspect 与 project.read。
+// 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
+
+import { ContractError } from "../../contracts/src/index.ts";
+import { createWorkbenchAgentSession } from "./pi-session.ts";
+import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
+import type { PiToolDefinition } from "./sdk.ts";
+import { inspectTool } from "./tools/inspect.ts";
+import { readTool } from "./tools/read.ts";
+
+export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessionOptions, "customTools"> {
+    /** 可选显式工具集；只允许 project.inspect/project.read，缺省由本模块构建。 */
+    customTools?: PiToolDefinition[];
+}
+
+const allowedToolNames = new Set(["project.inspect", "project.read"]);
+
+function invalid(message: string): never {
+    throw new ContractError("InvalidInput", message);
+}
+
+function toolError(toolCallId: string, error: unknown): unknown {
+    const code = error instanceof ContractError ? error.code : "ToolFailed";
+    const message = error instanceof ContractError ? error.message : "the tool failed";
+    const bounded = message.slice(0, 512);
+    return {
+        content: [{ type: "text", text: JSON.stringify({ toolCallId, error: { code, message: bounded } }) }],
+        details: { toolCallId, code, message: bounded },
+        structuredContent: { toolCallId, error: { code, message: bounded } },
+        isError: true,
+    };
+}
+
+function aborted(signal: AbortSignal | undefined): void {
+    if (signal?.aborted === true) throw new ContractError("OperationConflict", "tool execution was cancelled");
+}
+
+/** 构建受限只读工具定义；参数 schema 是纯 JSON Schema，由 vendored pi-schema 校验。 */
+export function createProjectTools(projectRoot: string): PiToolDefinition[] {
+    const inspect: PiToolDefinition = {
+        name: "project.inspect",
+        label: "Inspect project path",
+        description: "Inspect metadata for a path inside the project root and list at most 200 direct directory entries.",
+        promptSnippet: "project.inspect {path} - show project path metadata and a shallow directory listing",
+        parameters: {
+            type: "object",
+            properties: {
+                path: { type: "string", minLength: 1, maxLength: 4096, description: "Path relative to the project root." },
+            },
+            required: ["path"],
+            additionalProperties: false,
+        },
+        async execute(toolCallId, params, signal) {
+            try {
+                aborted(signal);
+                const result = inspectTool(projectRoot, { path: params.path as string });
+                const structuredContent = { toolCallId, ...result };
+                return {
+                    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+                    details: structuredContent,
+                    structuredContent,
+                };
+            } catch (error) {
+                return toolError(toolCallId, error);
+            }
+        },
+    };
+    const read: PiToolDefinition = {
+        name: "project.read",
+        label: "Read project file",
+        description: "Read a UTF-8/UTF-16/GBK text file inside the project root, optionally limited to a line range.",
+        promptSnippet: "project.read {path, startLine?, endLine?} - read a text file inside the project root",
+        parameters: {
+            type: "object",
+            properties: {
+                path: { type: "string", minLength: 1, maxLength: 4096, description: "Path relative to the project root." },
+                startLine: { type: "integer", minimum: 1, description: "First line to return (1-based)." },
+                endLine: { type: "integer", minimum: 1, description: "Last line to return (inclusive)." },
+            },
+            required: ["path"],
+            additionalProperties: false,
+        },
+        async execute(toolCallId, params, signal) {
+            try {
+                aborted(signal);
+                const result = readTool(projectRoot, {
+                    path: params.path as string,
+                    startLine: params.startLine as number | undefined,
+                    endLine: params.endLine as number | undefined,
+                });
+                const structuredContent = { toolCallId, ...result };
+                const metadata = {
+                    toolCallId,
+                    path: result.path,
+                    byteFormat: result.byteFormat,
+                    truncated: result.truncated,
+                    ...(result.truncationNote === undefined ? {} : { truncationNote: result.truncationNote }),
+                    byteLength: result.byteLength,
+                    ...(result.startLine === undefined ? {} : { startLine: result.startLine }),
+                    ...(result.endLine === undefined ? {} : { endLine: result.endLine }),
+                    lineCount: result.lineCount,
+                };
+                return {
+                    content: [{ type: "text", text: `${JSON.stringify(metadata)}\n---\n${result.text}` }],
+                    details: structuredContent,
+                    structuredContent,
+                };
+            } catch (error) {
+                return toolError(toolCallId, error);
+            }
+        },
+    };
+    return [inspect, read];
+}
+
+function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
+    if (!Array.isArray(value) || value.length !== allowedToolNames.size) {
+        invalid("customTools must contain exactly project.inspect and project.read");
+    }
+    const names = new Set(value.map(tool => tool.name));
+    if (names.size !== allowedToolNames.size || [...names].some(name => !allowedToolNames.has(name))) {
+        invalid("customTools may only contain project.inspect and project.read");
+    }
+    return value;
+}
+
+/** 创建固定 vendor SDK 的只读工作台会话；路径/模型/资源验证由适配器统一执行。 */
+export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions): Promise<WorkbenchAgentSession> {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        invalid("workbench session options are required");
+    }
+    const customTools = options.customTools === undefined
+        ? createProjectTools(options.projectRoot)
+        : validateExplicitTools(options.customTools);
+    return createWorkbenchAgentSession({ ...options, customTools });
+}

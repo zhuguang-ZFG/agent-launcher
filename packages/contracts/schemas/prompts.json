@@ -1,0 +1,1399 @@
+{
+  "$defs": {
+    "InstructionClass": {
+      "enum": [
+        "platform-invariant",
+        "platform-default",
+        "runtime-contract",
+        "current-user-task",
+        "project-policy",
+        "user-preference",
+        "optional-skill",
+        "external-data"
+      ]
+    },
+    "InstructionStrength": {
+      "enum": [
+        "non-overridable",
+        "mandatory",
+        "recommendation",
+        "guidance",
+        "none"
+      ]
+    },
+    "InstructionOverrideRule": {
+      "enum": [
+        "never",
+        "explicit-user-waiver",
+        "higher-priority",
+        "not-applicable"
+      ]
+    },
+    "InstructionScope": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "worktreeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "pathPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "targetRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "taskKinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 32
+        }
+      },
+      "additionalProperties": false
+    },
+    "InstructionAppliesWhen": {
+      "type": "object",
+      "properties": {
+        "taskKinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 32
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 32
+        },
+        "changedPaths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "maxItems": 1024
+        }
+      },
+      "additionalProperties": false
+    },
+    "InstructionContributionPolicy": {
+      "type": "object",
+      "properties": {
+        "policyVersion": {
+          "const": "chipdeck-instruction-policy@1"
+        },
+        "sourceRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "instructionClass": {
+          "$ref": "#/$defs/InstructionClass"
+        },
+        "strength": {
+          "$ref": "#/$defs/InstructionStrength"
+        },
+        "scope": {
+          "$ref": "#/$defs/InstructionScope"
+        },
+        "appliesWhen": {
+          "$ref": "#/$defs/InstructionAppliesWhen"
+        },
+        "overrideRule": {
+          "$ref": "#/$defs/InstructionOverrideRule"
+        }
+      },
+      "required": [
+        "policyVersion",
+        "sourceRef",
+        "instructionClass",
+        "strength",
+        "scope",
+        "appliesWhen",
+        "overrideRule"
+      ],
+      "additionalProperties": false
+    },
+    "InstructionDisposition": {
+      "enum": [
+        "included",
+        "overridden",
+        "not-applicable",
+        "data-only",
+        "blocked"
+      ]
+    },
+    "InstructionResolutionEntry": {
+      "type": "object",
+      "properties": {
+        "sourceRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "policyRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "instructionClass": {
+          "$ref": "#/$defs/InstructionClass"
+        },
+        "strength": {
+          "$ref": "#/$defs/InstructionStrength"
+        },
+        "applicable": {
+          "type": "boolean"
+        },
+        "disposition": {
+          "$ref": "#/$defs/InstructionDisposition"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "overriddenByRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        }
+      },
+      "required": [
+        "sourceRef",
+        "policyRef",
+        "instructionClass",
+        "strength",
+        "applicable",
+        "disposition",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "InstructionConflictResolution": {
+      "enum": [
+        "priority",
+        "scope",
+        "not-applicable",
+        "explicit-waiver",
+        "blocked"
+      ]
+    },
+    "InstructionResolutionConflict": {
+      "type": "object",
+      "properties": {
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "resolution": {
+          "$ref": "#/$defs/InstructionConflictResolution"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "sourceRefs",
+        "resolution",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "InstructionResolutionRecord": {
+      "type": "object",
+      "properties": {
+        "policyVersion": {
+          "const": "chipdeck-instruction-resolution@1"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstructionResolutionEntry"
+          },
+          "maxItems": 4096
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InstructionResolutionConflict"
+          },
+          "maxItems": 1024
+        }
+      },
+      "required": [
+        "policyVersion",
+        "entries",
+        "conflicts"
+      ],
+      "additionalProperties": false
+    },
+    "PromptRole": {
+      "enum": [
+        "plan",
+        "build",
+        "review",
+        "debug",
+        "integration"
+      ]
+    },
+    "PromptTemplateVariable": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+        },
+        "schemaId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "sourceScope": {
+          "enum": [
+            "host",
+            "project-binding",
+            "user-preference"
+          ]
+        },
+        "missing": {
+          "enum": [
+            "reject",
+            "omit-section"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "schemaId",
+        "required",
+        "sourceScope",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
+    "PromptTemplateVersion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "kind": {
+          "enum": [
+            "core",
+            "role",
+            "domain",
+            "runtime-context",
+            "project",
+            "preference"
+          ]
+        },
+        "locale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "contentRef": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "digest": {
+              "$ref": "#/$defs/Sha256"
+            }
+          },
+          "required": [
+            "id",
+            "digest"
+          ],
+          "additionalProperties": false
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateVariable"
+          },
+          "maxItems": 32
+        },
+        "provenanceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 64
+        },
+        "runtimePolicyRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "sha256",
+        "kind",
+        "locale",
+        "contentRef",
+        "variables",
+        "provenanceRefs",
+        "runtimePolicyRef"
+      ],
+      "additionalProperties": false
+    },
+    "PromptTemplateRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "PromptSourceDigestRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionRequestV1": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "role": {
+          "$ref": "#/$defs/PromptRole"
+        },
+        "templateRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "runtimeContextRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "projectInstructionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 256
+        },
+        "preferenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 64
+        },
+        "skillRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 128
+        },
+        "contextSelectionRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "modelBindingRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "budgetRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        }
+      },
+      "required": [
+        "sessionId",
+        "expectedSessionRevision",
+        "role",
+        "templateRefs",
+        "runtimeContextRef",
+        "projectInstructionRefs",
+        "preferenceRefs",
+        "skillRefs",
+        "contextSelectionRef",
+        "modelBindingRef",
+        "budgetRef"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionRequestV2": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "expectedSessionRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "role": {
+          "$ref": "#/$defs/PromptRole"
+        },
+        "templateRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "runtimeContextRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "projectInstructionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 256
+        },
+        "preferenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 64
+        },
+        "skillRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptSourceDigestRef"
+          },
+          "maxItems": 128
+        },
+        "contextSelectionRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "modelBindingRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "budgetRef": {
+          "$ref": "#/$defs/PromptSourceDigestRef"
+        },
+        "instructionPolicyRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          },
+          "maxItems": 512
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "sessionId",
+        "expectedSessionRevision",
+        "role",
+        "templateRefs",
+        "runtimeContextRef",
+        "projectInstructionRefs",
+        "preferenceRefs",
+        "skillRefs",
+        "contextSelectionRef",
+        "modelBindingRef",
+        "budgetRef",
+        "instructionPolicyRefs"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionRequest": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PromptCompositionRequestV1"
+        },
+        {
+          "$ref": "#/$defs/PromptCompositionRequestV2"
+        }
+      ]
+    },
+    "PromptCompositionSectionRole": {
+      "enum": [
+        "platform",
+        "project-instruction",
+        "preference",
+        "skill",
+        "data"
+      ]
+    },
+    "PromptCompositionSection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "role": {
+          "$ref": "#/$defs/PromptCompositionSectionRole"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "tokenCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "required": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "sourceRefs",
+        "contentDigest",
+        "tokenCount",
+        "required"
+      ],
+      "additionalProperties": false
+    },
+    "ClassifiedPromptCompositionSection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "role": {
+          "$ref": "#/$defs/PromptCompositionSectionRole"
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "tokenCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "instructionClass": {
+          "$ref": "#/$defs/InstructionClass"
+        },
+        "strength": {
+          "$ref": "#/$defs/InstructionStrength"
+        },
+        "disposition": {
+          "$ref": "#/$defs/InstructionDisposition"
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "sourceRefs",
+        "contentDigest",
+        "tokenCount",
+        "required",
+        "instructionClass",
+        "strength",
+        "disposition"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionTokenizer": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "method": {
+          "enum": [
+            "exact",
+            "upper-bound"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "method"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionBudget": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "mandatory": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "tools": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "history": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "selectedData": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "outputReserve": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "limit",
+        "mandatory",
+        "tools",
+        "history",
+        "selectedData",
+        "outputReserve"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionExcludedSource": {
+      "type": "object",
+      "properties": {
+        "sourceRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "sourceRef",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionManifestV1": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "templateRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCompositionSection"
+          },
+          "maxItems": 1024
+        },
+        "variablesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "effectiveHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "composerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "adapterVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tokenizer": {
+          "$ref": "#/$defs/PromptCompositionTokenizer"
+        },
+        "budget": {
+          "$ref": "#/$defs/PromptCompositionBudget"
+        },
+        "excludedSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCompositionExcludedSource"
+          },
+          "maxItems": 256
+        },
+        "conflictSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "templateRefs",
+        "sections",
+        "variablesDigest",
+        "effectiveHash",
+        "composerVersion",
+        "adapterVersion",
+        "tokenizer",
+        "budget",
+        "excludedSources",
+        "conflictSources"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionRuntimeContextRef": {
+      "type": "object",
+      "properties": {
+        "schemaId": {
+          "const": "ChipDeckRuntimePromptContext.v2"
+        },
+        "modeBindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "modeRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "schemaId",
+        "modeBindingRef",
+        "modeRevision"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionManifestV2": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "runtimeContext": {
+          "$ref": "#/$defs/PromptCompositionRuntimeContextRef"
+        },
+        "templateRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCompositionSection"
+          },
+          "maxItems": 1024
+        },
+        "variablesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "effectiveHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "composerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "adapterVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tokenizer": {
+          "$ref": "#/$defs/PromptCompositionTokenizer"
+        },
+        "budget": {
+          "$ref": "#/$defs/PromptCompositionBudget"
+        },
+        "excludedSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCompositionExcludedSource"
+          },
+          "maxItems": 256
+        },
+        "conflictSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "runtimeContext",
+        "templateRefs",
+        "sections",
+        "variablesDigest",
+        "effectiveHash",
+        "composerVersion",
+        "adapterVersion",
+        "tokenizer",
+        "budget",
+        "excludedSources",
+        "conflictSources"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionManifestV3": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 3
+        },
+        "runtimeContext": {
+          "$ref": "#/$defs/PromptCompositionRuntimeContextRef"
+        },
+        "instructionResolution": {
+          "$ref": "#/$defs/InstructionResolutionRecord"
+        },
+        "templateRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptTemplateRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ClassifiedPromptCompositionSection"
+          },
+          "maxItems": 1024
+        },
+        "variablesDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "effectiveHash": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "composerVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "adapterVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "tokenizer": {
+          "$ref": "#/$defs/PromptCompositionTokenizer"
+        },
+        "budget": {
+          "$ref": "#/$defs/PromptCompositionBudget"
+        },
+        "excludedSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PromptCompositionExcludedSource"
+          },
+          "maxItems": 256
+        },
+        "conflictSources": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "runtimeContext",
+        "instructionResolution",
+        "templateRefs",
+        "sections",
+        "variablesDigest",
+        "effectiveHash",
+        "composerVersion",
+        "adapterVersion",
+        "tokenizer",
+        "budget",
+        "excludedSources",
+        "conflictSources"
+      ],
+      "additionalProperties": false
+    },
+    "PromptCompositionManifest": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/PromptCompositionManifestV1"
+        },
+        {
+          "$ref": "#/$defs/PromptCompositionManifestV2"
+        },
+        {
+          "$ref": "#/$defs/PromptCompositionManifestV3"
+        }
+      ]
+    },
+    "RuntimeContextProduct": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextSession": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextProject": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "worktreeId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "rootRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "id",
+        "worktreeId",
+        "rootRevision",
+        "displayName"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextTarget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "revision",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextCommand": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "definitionDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "definitionDigest"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextAuthorization": {
+      "type": "object",
+      "properties": {
+        "permissionEpoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "capabilityManifestDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "permissionEpoch",
+        "capabilityManifestDigest"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextBudget": {
+      "type": "object",
+      "properties": {
+        "inputTokenLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outputReserve": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxToolCalls": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxModelRequests": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "inputTokenLimit",
+        "outputReserve",
+        "maxToolCalls",
+        "maxModelRequests"
+      ],
+      "additionalProperties": false
+    },
+    "ChipDeckRuntimePromptContextV1": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "product": {
+          "$ref": "#/$defs/RuntimeContextProduct"
+        },
+        "session": {
+          "$ref": "#/$defs/RuntimeContextSession"
+        },
+        "project": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeContextProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeContextTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/PromptRole"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeContextCommand"
+          },
+          "maxItems": 512
+        },
+        "toolSchemaDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "authorization": {
+          "$ref": "#/$defs/RuntimeContextAuthorization"
+        },
+        "budget": {
+          "$ref": "#/$defs/RuntimeContextBudget"
+        },
+        "sourceSelectionDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "product",
+        "session",
+        "project",
+        "target",
+        "role",
+        "commands",
+        "toolSchemaDigest",
+        "authorization",
+        "budget",
+        "sourceSelectionDigest"
+      ],
+      "additionalProperties": false
+    },
+    "RuntimeContextMode": {
+      "type": "object",
+      "properties": {
+        "bindingRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "selection": {
+          "$ref": "#/$defs/ModeSelection"
+        },
+        "limits": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/AutoRunLimits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "bindingRef",
+        "revision",
+        "selection",
+        "limits"
+      ],
+      "additionalProperties": false
+    },
+    "ChipDeckRuntimePromptContextV2": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 2
+        },
+        "mode": {
+          "$ref": "#/$defs/RuntimeContextMode"
+        },
+        "product": {
+          "$ref": "#/$defs/RuntimeContextProduct"
+        },
+        "session": {
+          "$ref": "#/$defs/RuntimeContextSession"
+        },
+        "project": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeContextProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "target": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/RuntimeContextTarget"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "role": {
+          "$ref": "#/$defs/PromptRole"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuntimeContextCommand"
+          },
+          "maxItems": 512
+        },
+        "toolSchemaDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "authorization": {
+          "$ref": "#/$defs/RuntimeContextAuthorization"
+        },
+        "budget": {
+          "$ref": "#/$defs/RuntimeContextBudget"
+        },
+        "sourceSelectionDigest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "mode",
+        "product",
+        "session",
+        "project",
+        "target",
+        "role",
+        "commands",
+        "toolSchemaDigest",
+        "authorization",
+        "budget",
+        "sourceSelectionDigest"
+      ],
+      "additionalProperties": false
+    },
+    "ChipDeckRuntimePromptContext": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ChipDeckRuntimePromptContextV1"
+        },
+        {
+          "$ref": "#/$defs/ChipDeckRuntimePromptContextV2"
+        }
+      ]
+    }
+  }
+}

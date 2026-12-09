@@ -47,6 +47,7 @@ export interface SessionSnapshot {
         nextPage?: SnapshotPageReference;
     };
     contextSnapshotRef?: DigestReference;
+    modeRevision?: number;
 }
 
 export type SessionEvent = {

@@ -1,0 +1,387 @@
+{
+  "schemaVersion": 1,
+  "schemaPurpose": "source-asset-manifest-not-runtime-dto",
+  "product": "Embit",
+  "bundleVersion": "2.0.0-design",
+  "status": "design-assets-not-runtime-installed",
+  "createdAt": "2026-12-07",
+  "encoding": "UTF-8-no-BOM-LF",
+  "originalTemplates": true,
+  "upstreamTextCopied": false,
+  "runtimeContextSchemaId": "ChipDeckRuntimePromptContext.v2",
+  "runtimeContextSchemaVersion": 2,
+  "compositionRequestSchemaVersion": 2,
+  "compositionManifestSchemaVersion": 3,
+  "runtimeImplementationStatus": "not-implemented-or-verified-by-this-asset-bundle",
+  "instructionPolicyStatus": "pending-trusted-runtime-binding-per-prompt-spec-section-3",
+  "runtimePolicyRef": "existing-Host-ContextService-CommandRegistry-policy",
+  "compositionOrder": [
+    "core",
+    "selected-role",
+    "optional-selected-domain",
+    "runtime-context",
+    "tool-definitions",
+    "project-instructions",
+    "user-preferences",
+    "selected-skills",
+    "source-data",
+    "conversation"
+  ],
+  "roleSelection": "exactly-one",
+  "domainSelection": {
+    "policy": "zero-or-one-per-scoped-request",
+    "legacyTemplateId": "chipdeck.embedded",
+    "legacyAndScopedDomainsMutuallyExclusive": true,
+    "multiTarget": "explicit-target-scope-and-stage-selection; never-load-all-domains-by-default"
+  },
+  "templates": [
+    {
+      "id": "chipdeck.embedded",
+      "version": "1.0.0-design",
+      "path": "embedded.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "d28fcc02063eea3220036a8b2740654d2528f38bddff2ccf2f0fbf1296ad42ca",
+      "bytes": 2872,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "explicit-legacy-domain-selection",
+      "maxDesignTokens": 2000
+    },
+    {
+      "id": "chipdeck.roles.build",
+      "version": "1.0.0-design",
+      "path": "roles/build.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "d88f3f63dee27f9cd8a5417c54c0a0304f09243e3d54f86ccb3091211bdcf4f5",
+      "bytes": 957,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=build",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.debug",
+      "version": "1.0.0-design",
+      "path": "roles/debug.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "1650419a9698615e7905db5c4fbf81f71a4ef76fb4dc2d23599c7e41141630fa",
+      "bytes": 1047,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=debug",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.integration",
+      "version": "1.0.0-design",
+      "path": "roles/integration.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "7efca3bce3f88bd9d604bd5b9cd87af4bdd420ff62166572afb3437b20c575a4",
+      "bytes": 1147,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=integration",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.plan",
+      "version": "1.0.0-design",
+      "path": "roles/plan.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "babd6878c2f31a16a484d50b507f325817a0feb6b14a703b364983eee9e3292e",
+      "bytes": 1041,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=plan",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.roles.review",
+      "version": "1.0.0-design",
+      "path": "roles/review.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "a1266b6b581af0d12bd1c8ff73fcdc49773647428336d2a56a6e849640d6d009",
+      "bytes": 847,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "role=review",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.core",
+      "version": "2.0.0-design",
+      "path": "core.zh-CN.md",
+      "kind": "core",
+      "locale": "zh-CN",
+      "sha256": "ba0630e421a3578967ecc476a1395b8ac5c864d041be366549d9df3f0b14d7a3",
+      "bytes": 2937,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "always",
+      "maxDesignTokens": 1800
+    },
+    {
+      "id": "chipdeck.runtime-context",
+      "version": "2.0.0-design",
+      "path": "runtime-context.zh-CN.md",
+      "kind": "runtime-context",
+      "locale": "zh-CN",
+      "sha256": "07a596b8f00fb45d637bd02f99933447c8ba9bf5d59c8e691f749bcf73c0b96f",
+      "bytes": 314,
+      "authorship": "original-chipdeck-design",
+      "variables": [
+        {
+          "name": "runtime_context_json",
+          "schemaId": "ChipDeckRuntimePromptContext.v2",
+          "sourceScope": "host",
+          "required": true,
+          "missing": "reject",
+          "render": "canonical-json-no-recursion"
+        }
+      ],
+      "loadWhen": "always",
+      "maxDesignTokens": 1500
+    },
+    {
+      "id": "chipdeck.roles.plan.ask",
+      "version": "2.0.0-design",
+      "path": "roles/plan.ask.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "0cf9a009f8c5d8b1ed9df3e9dc6d745f2278ce15a1a64ca9dcdee4c287aa5c07",
+      "bytes": 619,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "mode=ask",
+      "maxDesignTokens": 1000,
+      "promptRole": "plan"
+    },
+    {
+      "id": "chipdeck.roles.plan.research",
+      "version": "2.0.0-design",
+      "path": "roles/plan.research.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "3ff57d5bfb6bfba33b55aacc456b960e0bd55fab2e84146645f8588b837ba6f3",
+      "bytes": 747,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "mode=research",
+      "maxDesignTokens": 1000,
+      "promptRole": "plan"
+    },
+    {
+      "id": "chipdeck.roles.plan.learn",
+      "version": "2.0.0-design",
+      "path": "roles/plan.learn.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "0924f7091ea59d5698fb874152ff5ca998acad23141fa258fddd53bf08fb14b0",
+      "bytes": 758,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "mode=learn",
+      "maxDesignTokens": 1000,
+      "promptRole": "plan"
+    },
+    {
+      "id": "chipdeck.roles.debug.optimize",
+      "version": "2.0.0-design",
+      "path": "roles/debug.optimize.zh-CN.md",
+      "kind": "role",
+      "locale": "zh-CN",
+      "sha256": "6aae8f7ea9761d4711206c40707364931ab4428ae8d85f18305910066cb21971",
+      "bytes": 820,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "mode=optimize",
+      "maxDesignTokens": 1000,
+      "promptRole": "debug"
+    },
+    {
+      "id": "chipdeck.domains.mcu",
+      "version": "2.0.0-design",
+      "path": "domains/mcu.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "ca81c4be2ff1bb325fed5df77ff7d33bbf3b7a5d7be3e17244bdf393a3d02cc8",
+      "bytes": 849,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "explicit-domain=mcu",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.domains.linux",
+      "version": "2.0.0-design",
+      "path": "domains/linux.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "3ae75bb93f9bf0f7f0f27433386cb7973f16ac5b96434aa4031b813822c98021",
+      "bytes": 849,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "explicit-domain=linux",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.domains.programmable-logic",
+      "version": "2.0.0-design",
+      "path": "domains/programmable-logic.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "bc2354f7b6ac5ab08e8811c8f841302e311abd1c79f43aaf75e92aa2d85773fb",
+      "bytes": 882,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "explicit-domain=programmable-logic",
+      "maxDesignTokens": 1000
+    },
+    {
+      "id": "chipdeck.domains.plc",
+      "version": "2.0.0-design",
+      "path": "domains/plc.zh-CN.md",
+      "kind": "domain",
+      "locale": "zh-CN",
+      "sha256": "1f26ec585e50b501823642dff40c3b219eacec0e8e94ac187e531840819d9ec5",
+      "bytes": 922,
+      "authorship": "original-chipdeck-design",
+      "variables": [],
+      "loadWhen": "explicit-domain=plc",
+      "maxDesignTokens": 1000
+    }
+  ],
+  "modeBindings": [
+    {
+      "requiredMode": "ask",
+      "promptRole": "plan",
+      "templateId": "chipdeck.roles.plan.ask",
+      "resourceStage": "F09",
+      "serviceBindingStage": "F09",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "plan",
+      "promptRole": "plan",
+      "templateId": "chipdeck.roles.plan",
+      "resourceStage": "F09",
+      "serviceBindingStage": "F09",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "build",
+      "promptRole": "build",
+      "templateId": "chipdeck.roles.build",
+      "resourceStage": "F09",
+      "serviceBindingStage": "F09",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "review",
+      "promptRole": "review",
+      "templateId": "chipdeck.roles.review",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "debug",
+      "promptRole": "debug",
+      "templateId": "chipdeck.roles.debug",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "research",
+      "promptRole": "plan",
+      "templateId": "chipdeck.roles.plan.research",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "learn",
+      "promptRole": "plan",
+      "templateId": "chipdeck.roles.plan.learn",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "integration",
+      "promptRole": "integration",
+      "templateId": "chipdeck.roles.integration",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    },
+    {
+      "requiredMode": "optimize",
+      "promptRole": "debug",
+      "templateId": "chipdeck.roles.debug.optimize",
+      "resourceStage": "S09",
+      "serviceBindingStage": "S10",
+      "runtimeAvailability": "not-verified",
+      "validationStatus": "design-only"
+    }
+  ],
+  "sourceReferences": [
+    {
+      "id": "chipdeck-prompts-v1-design",
+      "path": "../manifest.json",
+      "sha256": "da6810dd5fcb02e50ae083e259dcb29ca988f99049e7e1a02f0faa260498b47f",
+      "use": "unchanged-five-role-and-legacy-domain-bytes; original ChipDeck content"
+    }
+  ],
+  "tokenAccounting": {
+    "status": "not-measured-against-model-tokenizer",
+    "mandatoryDesignTarget": 4800,
+    "method": "exact-tokenizer-or-conservative-upper-bound",
+    "overflow": "reject-after-dropping-only-optional-context",
+    "claim": "UTF-8 byte reduction is not a measured token or quality improvement"
+  },
+  "evaluation": {
+    "executionStatus": "not-run",
+    "realModelCalls": 0,
+    "realDeviceOperations": 0,
+    "fixtureStatus": "v2-legal-service-bound-builder-and-behavior-suite-pending-S09-S10",
+    "legacySuite": "../eval-cases.json",
+    "legacySuiteScope": "v1-baseline-only-not-v2-mode-validation"
+  },
+  "acceptance": [
+    "AP21.01",
+    "AP21.03",
+    "AP21.05",
+    "AP16.04",
+    "AP16.06"
+  ],
+  "legacySourceValidation": {
+    "status": "partial-legacy-manifest-core-drift-preexisting",
+    "observedAt": "2026-12-08",
+    "scope": "unchanged copied role/domain files checked individually; no claim of full v1 bundle integrity",
+    "excludedLegacyCore": {
+      "path": "../core.zh-CN.md",
+      "declaredSha256": "d732462e0fccb2c954fbb7c4c415ed2b42c524b3ab98fb0a181e4844286ee2ed",
+      "declaredBytes": 4232,
+      "observedSha256": "61acba675d2052a763979041d936730d8530047a56c765d11ffd111484fb8e68",
+      "observedBytes": 4222,
+      "sameAsRepositoryHEAD": true,
+      "action": "legacy core not copied; reject mismatched legacy bundle loading; do not rewrite old manifest or snapshot"
+    }
+  }
+}

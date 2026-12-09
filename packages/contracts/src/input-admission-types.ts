@@ -1,4 +1,5 @@
 import type { ContentRef } from "./context.ts";
+import type { WorkMode } from "./modes.ts";
 import type { DigestReference, ImmutableReference, Sha256, Uuid } from "./operations.ts";
 
 export interface InputCapabilities {
@@ -65,6 +66,8 @@ export interface SessionInputEntry {
     entryRevision: number;
     state: "queued" | "consuming" | "consumed" | "withdrawn" | "cancelled" | "needs-review";
     promptOperationId?: Uuid;
+    workMode?: WorkMode;
+    modeBindingRef?: ImmutableReference;
 }
 
 export interface WithdrawInputRequest {
