@@ -2,11 +2,11 @@
 // 本类只组合已交付的真实服务；模型执行仍由 WorkbenchAgentSession 具体实现承担。
 
 import { ContractError } from "../../contracts/src/index.ts";
-import type { OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid } from "../../contracts/src/index.ts";
+import type { ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "../../workspace-service/src/events.ts";
 import type { SessionAttributes } from "../../workspace-service/src/events.ts";
 import { SessionService } from "../../workspace-service/src/sessions.ts";
-import type { PromptCancelInput, PromptRuntime, PromptStartInput } from "../../workspace-service/src/sessions.ts";
+import type { PromptCancelInput, PromptRuntime, PromptStartInput, SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { RootAdmissionGate, ShutdownCoordinator, workspaceTerminalTails } from "../../workspace-service/src/lifecycle/shutdown.ts";
 import type {
     RootOperationLedger, ShutdownObservation, ShutdownOutcome, StopRootInput,
@@ -25,6 +25,8 @@ export interface WorkbenchWorkspaceOptions {
     /** Durable F05 ledger projection; absent keeps the writer alive as unresolved. */
     ledger?: RootOperationLedger;
     gate?: RootAdmissionGate;
+    /** 可选当前模式投影；带模式绑定的 prompt 在准入前比较。 */
+    mode?: SessionModeResolver;
     /** Close the event store with this workspace; the caller usually owns it. */
     ownsStore?: boolean;
 }
@@ -33,6 +35,8 @@ export interface WorkbenchSessionPrompt {
     operationId: Uuid;
     prompt: string;
     submission: SubmissionAssociation;
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
 }
 
 /** Routes SessionService's per-session runtime calls to the attached Pi agent. */
@@ -82,7 +86,7 @@ export class WorkbenchWorkspace {
         this.#store = options.store;
         this.#gate = options.gate ?? new RootAdmissionGate();
         this.#ownsStore = options.ownsStore ?? false;
-        this.#service = new SessionService(this.#store, this.#router, this.#gate);
+        this.#service = new SessionService(this.#store, this.#router, this.#gate, options.mode);
         this.#coordinator = new ShutdownCoordinator({
             control: options.control,
             gate: this.#gate,
@@ -126,6 +130,8 @@ export class WorkbenchWorkspace {
             operationId: input.operationId,
             prompt: input.prompt,
             submission: input.submission,
+            ...(input.modeBindingRef === undefined ? {} : { modeBindingRef: input.modeBindingRef }),
+            ...(input.modeRevision === undefined ? {} : { modeRevision: input.modeRevision }),
         });
     }
 

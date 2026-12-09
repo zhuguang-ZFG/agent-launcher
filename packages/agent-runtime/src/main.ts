@@ -7,6 +7,7 @@ import type { SessionEventStore, SessionAttributes } from "../../workspace-servi
 import type { RootOperationLedger, RootAdmissionGate } from "../../workspace-service/src/lifecycle/shutdown.ts";
 import type { BoundRootControl } from "../../workspace-service/src/lifecycle/root-drain.ts";
 import type { TerminalService } from "../../workspace-service/src/terminals/service.ts";
+import type { SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
@@ -160,6 +161,8 @@ export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionO
     terminals?: TerminalService;
     ledger?: RootOperationLedger;
     gate?: RootAdmissionGate;
+    /** Optional current mode projection; prompts with a mode binding are checked before admission. */
+    mode?: SessionModeResolver;
     attributes?: SessionAttributes;
     /** Close the caller-provided store with the workspace. */
     ownsStore?: boolean;
@@ -182,7 +185,7 @@ export async function createWorkbenchWorkspace(
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench workspace options are required");
     }
-    const { store, control, terminals, ledger, gate, attributes, ownsStore, ...sessionOptions } = options;
+    const { store, control, terminals, ledger, gate, mode, attributes, ownsStore, ...sessionOptions } = options;
     if (store === null || typeof store !== "object" || Array.isArray(store) ||
         control === null || typeof control !== "object" || Array.isArray(control)) {
         invalid("store and control are required");
@@ -196,6 +199,7 @@ export async function createWorkbenchWorkspace(
             ...(terminals === undefined ? {} : { terminals }),
             ...(ledger === undefined ? {} : { ledger }),
             ...(gate === undefined ? {} : { gate }),
+            ...(mode === undefined ? {} : { mode }),
             ...(ownsStore === undefined ? {} : { ownsStore }),
         });
         const snapshot = workspace.attach(session, attributes);

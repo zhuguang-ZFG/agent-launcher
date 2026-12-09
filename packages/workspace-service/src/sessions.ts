@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
-    OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
+    ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "./events.ts";
 import type {
@@ -34,7 +34,18 @@ export interface PromptAdmission {
     operationId: Uuid;
     prompt: string;
     submission: SubmissionAssociation;
+    /** 提交方冻结的模式绑定；两者同时出现时，准入前必须与当前模式状态一致。 */
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
 }
+
+/** 当前会话模式投影；由模式服务提供，SessionService 只做准入比较，不复制模式状态。 */
+export interface SessionModeBinding {
+    readonly revision: number;
+    readonly bindingRef: ImmutableReference | null;
+}
+
+export type SessionModeResolver = (sessionId: Uuid) => SessionModeBinding;
 
 /** 根准入 fence：关闭后不可撤销，shutdown 编排在第一个 await 前同步关闭它。 */
 export interface AdmissionFence {
@@ -50,13 +61,16 @@ export class SessionService {
     readonly #store: SessionEventStore;
     readonly #runtime: PromptRuntime;
     readonly #fence: AdmissionFence | undefined;
+    readonly #mode: SessionModeResolver | undefined;
     readonly #active = new Map<Uuid, { operationId: Uuid; attemptId: Uuid }>();
     readonly #cancels = new Map<Uuid, Promise<OperationReceipt | undefined>>();
 
-    constructor(store: SessionEventStore, runtime: PromptRuntime, fence?: AdmissionFence) {
+    constructor(store: SessionEventStore, runtime: PromptRuntime, fence?: AdmissionFence, mode?: SessionModeResolver) {
         this.#store = store;
         this.#runtime = runtime;
         this.#fence = fence;
+        if (mode !== undefined && typeof mode !== "function") throw new ContractError("InvalidContract");
+        this.#mode = mode;
     }
 
     open(sessionId: Uuid, attributes?: SessionAttributes): SessionSnapshot {
@@ -85,6 +99,31 @@ export class SessionService {
         return this.#store.setSessionArchived(sessionId, { operationId, expectedRevision, archived });
     }
 
+    /** 提交方声明模式绑定时，必须在准入前与当前模式投影逐项一致；未声明则保留历史/非模式入口。 */
+    #requireCurrentMode(sessionId: Uuid, admission: PromptAdmission): void {
+        const reference = admission.modeBindingRef;
+        const revision = admission.modeRevision;
+        if (reference === undefined && revision === undefined) return;
+        if (reference === undefined || revision === undefined ||
+            !Number.isSafeInteger(revision) || revision < 0) {
+            throw new ContractError("InvalidContract", "mode admission requires both a binding reference and a non-negative revision");
+        }
+        if (this.#mode === undefined) {
+            throw new ContractError("ModeUnavailable", "no current mode projection is attached to this session service");
+        }
+        const frozen = validateContract("ImmutableReference", structuredClone(reference));
+        const current = this.#mode(sessionId);
+        if (current === null || typeof current !== "object" ||
+            !Number.isSafeInteger(current.revision) || current.revision < 0) {
+            throw new ContractError("ModeUnavailable", "the current mode projection is malformed");
+        }
+        if (current.revision !== revision || current.bindingRef === null ||
+            current.bindingRef.id !== frozen.id || current.bindingRef.version !== frozen.version ||
+            current.bindingRef.digest !== frozen.digest) {
+            throw new ContractError("ModeBindingStale", "the submitted mode binding is not the current session mode");
+        }
+    }
+
     /** 关闭的根不再接受新操作；已提交的同 OperationId 仍只读重放原回执。 */
     #requireAdmission(operationId: Uuid): void {
         if (this.#fence?.closed && this.#store.receipt(operationId) === undefined)
@@ -111,6 +150,7 @@ export class SessionService {
             return { receipt, resumed: true };
         }
         if (this.#store.receipt(operationId)) throw new ContractError("OperationConflict");
+        this.#requireCurrentMode(sessionId, admission);
         // 根准入关闭后只允许原操作只读回放，任何新 prompt/start 一律拒绝（在第一个 await 前同步判定）。
         if (this.#fence?.closed) throw new ContractError("ResourceBusy");
         const state = this.#store.inspect(sessionId);

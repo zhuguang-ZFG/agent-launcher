@@ -2,12 +2,12 @@
 // 宿主持有生命周期（open/prompt/cancel/snapshot/close），终态仍由 SessionService 唯一持久化。
 
 import type {
-    OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
+    ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "../../workspace-service/src/events.ts";
 import type { SessionAttributes } from "../../workspace-service/src/events.ts";
 import { SessionService } from "../../workspace-service/src/sessions.ts";
-import type { AdmissionFence } from "../../workspace-service/src/sessions.ts";
+import type { AdmissionFence, SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import type { WorkbenchAgentSession } from "./pi-session.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 
@@ -16,12 +16,16 @@ export interface WorkbenchSessionHostOptions {
     session: WorkbenchAgentSession;
     /** 可选根准入 fence：关闭后宿主只允许原操作只读回放。 */
     fence?: AdmissionFence;
+    /** 可选当前模式投影；提交带模式绑定时用它拒绝 stale 绑定。 */
+    mode?: SessionModeResolver;
 }
 
 export interface WorkbenchSessionPrompt {
     operationId: Uuid;
     prompt: string;
     submission: SubmissionAssociation;
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
 }
 
 /** 单会话宿主：不在宿主层复制会话状态，所有投影都取自 SessionEventStore。 */
@@ -38,6 +42,7 @@ export class WorkbenchSessionHost {
             options.store,
             createWorkbenchPromptRuntime(options.session),
             options.fence,
+            options.mode,
         );
     }
 
@@ -57,6 +62,8 @@ export class WorkbenchSessionHost {
             operationId: input.operationId,
             prompt: input.prompt,
             submission: input.submission,
+            ...(input.modeBindingRef === undefined ? {} : { modeBindingRef: input.modeBindingRef }),
+            ...(input.modeRevision === undefined ? {} : { modeRevision: input.modeRevision }),
         });
     }
 

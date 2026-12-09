@@ -28,6 +28,13 @@
 - 发送成功后桥记住该次冻结快照，下一次发送把 `parentContextId` 指向上一次；session.test 断言 R2.parentContextId=R1.id、R1 无 parent。session 6/6、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-lineage-runtime-20261210/`。
 - 限制：每请求重建完整快照，血缘已接但尚未沿 tool-result/compaction 建增量 child 链（压缩识别未接线）；产品入口仍未接。
 
+## 2026-12-10 F09 模式准入闸门
+
+- `SessionService` 新增可选 `SessionModeResolver`。prompt 同时携带 `modeRevision`/`modeBindingRef` 时，在追加 accepted 或启动 runtime 之前与当前模式投影比较；revision 或引用任一不一致抛 `ModeBindingStale`，没有 resolver 抛 `ModeUnavailable`，只带一半字段抛 `InvalidContract`。不带模式字段的入口保持原行为。
+- `WorkbenchSessionHost`、`WorkbenchWorkspace`、`createWorkbenchWorkspace` 把 resolver 与 prompt 模式字段透传；真实模式服务仍由调用方提供，未在本层复制模式状态。
+- 验证：`input-admission` 7/7；`-Suite sessions` 11 项、`-Suite runtime` 12 项均 `state=passed`；`tsc` 退出 0。证据：`artifacts/f09-mode-sessions-20261210/`、`artifacts/f09-mode-runtime-20261210/`。
+- 限制：产品 Host 尚未装配真实模式服务；调用方必须显式提供 resolver。
+
 ## 2026-12-10 F09 应用层工作台装配
 
 - `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
