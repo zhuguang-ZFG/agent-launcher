@@ -3385,3 +3385,11 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 验证：`node --test tests/platform/runtime/session.test.ts` 5/5；真实 Pi 文本→工具→最终回复产生 R1/R2 两条同父、序号 1/2、摘要不同且均 `settled` 的请求记录；取消场景第二条记录为 `cancelled`；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-model-requests-20261210-final/`、`artifacts/f09-model-requests-sessions-20261210-final/`。
 
 限制：本批只覆盖当前 Pi 模型发送入口与 F09 会话桥；模型流终止前仍由 SDK 决定 `result()`，若 SDK 不返回终态则记录保持未结清。产品入口和 `bootstrap` 会话附加仍未接；F08 外发/预算闸门见 2026-12-10 F08→F09 记录，未调用真实外部模型，`executionAvailable` 保持 false。
+
+## 2026-12-10 F09 工具执行边界模式复核
+
+`ToolExecutionGate` 增加同步 `currentGuard`。每个 prompt 在 reset 后绑定当前 attempt 的模式复核闭包；包装工具的 `assert()` 先读取本轮 latch，再在 `tool.execute` 紧前重新解析当前模式绑定。`tool_execution_start` 只作为 advisory 事件：订阅者在事件后推进 revision 时，执行边界仍抛 `ModeBindingStale` 并锁住后续工具体，Pi 生成配对的失败工具结果，父回执按失败落定，旧轮不会发出后续模型请求。
+
+验证：新增真实 Pi 回归 `F09 mode change after tool-start blocks the tool body`，仅在 `tool-start` 订阅回调内推进 revision；断言工具结果 `failed/ModeBindingStale`、工具内容不含 `hello world`、仅 1 次模型请求、父回执失败，随后新 revision 的合法 prompt 可准入。临时移除执行边界复核时该用例在旧行为上失败（工具结果 `succeeded`），恢复后通过。`session.test.ts` 9/9 + `workbench-workspace.test.ts` 7/7 组合 16/16；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-boundary-runtime-20261210/gate-report.json`、`artifacts/f09-tool-boundary-sessions-20261210/gate-report.json`。
+
+限制：该复核覆盖 Pi 包装工具入口；SDK 内部绕过 custom tool 的调用不在此闸门内。产品 Host 的模式服务与工具执行消费方仍未接，`executionAvailable` 保持 false。

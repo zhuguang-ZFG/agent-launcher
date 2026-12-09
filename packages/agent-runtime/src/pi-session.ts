@@ -118,6 +118,7 @@ interface ActiveAttempt {
 /** A per-session tool latch: once the frozen mode binding goes stale, no tool body may run. */
 class ToolExecutionGate {
     #blocked?: ContractError;
+    #currentGuard?: () => void;
     #recordResult?: (toolCallId: string, result: unknown) => void;
 
     block(error: ContractError): void {
@@ -126,6 +127,14 @@ class ToolExecutionGate {
 
     assert(): void {
         if (this.#blocked !== undefined) throw this.#blocked;
+        // Re-resolve the active mode binding synchronously at the execution boundary. The Pi
+        // `tool_execution_start` event is advisory: subscribers may advance the revision before
+        // the tool body reaches `execute`.
+        this.#currentGuard?.();
+    }
+
+    setCurrentGuard(guard: (() => void) | undefined): void {
+        this.#currentGuard = guard;
     }
 
     setResultRecorder(recorder: (toolCallId: string, result: unknown) => void): void {
@@ -797,6 +806,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             };
         }
         this.#toolGate.reset();
+        this.#toolGate.setCurrentGuard(attempt.guard);
         // 先在发送前建立持久请求范围；失败即拒绝本次 prompt，不启动 SDK。
         // 必须传入同一个 attempt 对象：finish(attempt) 以身份判断是否关闭当前请求范围。
         this.#modelRequests.begin(this.sessionId, attempt);

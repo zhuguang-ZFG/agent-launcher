@@ -482,6 +482,88 @@ test("F09 stale mode binding blocks undispatched tools and the next model reques
     assert.equal(requests.length, 2);
 });
 
+test("F09 mode change after tool-start blocks the tool body", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_start_race", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-start-race");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed before the tool body");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    let advanced = false;
+    run.session.subscribe(event => {
+        events.push(event);
+        // The start event has already passed the advisory check; advance only here so the
+        // synchronous execution-boundary check is the sole thing that can reject the body.
+        if (event.kind === "tool-start" && !advanced) {
+            advanced = true;
+            currentRevision = 2;
+        }
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(advanced, true);
+    assert.equal(requests.length, 1, "the stale turn must not start a follow-up model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_start_race");
+    assert.equal(starts[0].payload.status, "running");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ModeBindingStale");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_start_race");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u,
+        "the stale tool body must not read project content");
+
+    // The blocked turn releases busyship; the now-current revision admits a legal prompt.
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2);
+});
+
 test("F09 mode change after a tool result blocks the next model request", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
     const server = createServer((request, response) => {
