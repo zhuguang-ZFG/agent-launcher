@@ -68,6 +68,8 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
     let childEffects = 0;
     let writerEffects = 0;
     const control: BoundRootControl = {
+        owner: structuredClone(binding),
+        workspaceClaimId: claimId,
         async dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop> {
             assert.equal(Object.keys(input as object).length, 2);
             const { name, operationId } = input as { name: string; operationId: string };
@@ -348,6 +350,21 @@ test("AP12.04 cross-ledger operation ids are rejected before any Host exchange",
     assert.equal(host.writerEffects(), 1);
 });
 
+test("AP12.04 a fresh foreign tuple neither fences the root nor sends a Host command", { timeout: 20_000 }, async t => {
+    const f = openSessions(t);
+    const claimId = randomUUID();
+    const host = authority(t, claimId);
+    const control = coordinator(f.store(), f.service, f.gate, host.control);
+    await assert.rejects(control.stop({ owner: { ...binding, ownerId: randomUUID() }, workspaceClaimId: claimId,
+        operationId: randomUUID() }), { code: "OwnerIdentityMismatch" });
+    await assert.rejects(control.stop({ owner: binding, workspaceClaimId: randomUUID(),
+        operationId: randomUUID() }), { code: "OwnerIdentityMismatch" });
+    assert.equal(f.gate.closed, false);
+    assert.deepEqual(host.requests, []);
+    assert.equal((await control.stop(stopInput(claimId))).complete, true);
+    assert.equal(f.gate.closed, true);
+});
+
 test("AP12.04 a lost begin acknowledgement reconciles read-only without re-beginning", { timeout: 20_000 }, async t => {
     const f = openSessions(t);
     const claimId = randomUUID();
@@ -458,6 +475,8 @@ test("AP12.04 the writer stops last, after settlements and the terminal tail wat
     const host = authority(t, claimId, target);
     const order = f.order;
     const wrapper: BoundRootControl = {
+        owner: host.control.owner,
+        workspaceClaimId: host.control.workspaceClaimId,
         dispatch(input: unknown) {
             order.push((input as { name: string }).name);
             return host.control.dispatch(input);
