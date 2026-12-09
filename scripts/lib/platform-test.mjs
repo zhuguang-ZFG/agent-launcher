@@ -1,14 +1,14 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { buildSource, physicalFiles, proposedOutput, testCounts } from './platform-build.mjs';
+import { buildSource, proposedOutput, testCounts } from './platform-build.mjs';
+import { verifyProductPackage } from './product-package.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-const digestPattern = /^[a-f0-9]{64}$/i;
 const baseline = 'tests/platform/runtime/source-baseline.test.ts';
 const publishedCatalog = 'tests/platform/runtime/published-catalog.test.ts';
 const compatibility = 'tests/platform/runtime/runtime-compatibility.test.ts';
@@ -68,6 +68,7 @@ const suites = new Map([
     ]],
     ['runtime', [
         'tests/platform/runtime/session.test.ts',
+        'tests/platform/runtime/session-host.test.ts',
         'tests/platform/runtime/read-tool.test.ts',
         'tests/platform/runtime/prompt.test.ts',
         'tests/platform/runtime/modes.test.ts',
@@ -82,37 +83,14 @@ const suites = new Map([
         'tests/platform/storage/capacity.test.ts',
         'tests/platform/backup/recovery.test.ts',
     ]],
+    ['distribution', [
+        'tests/platform/package/verifier.test.mjs',
+    ]],
 ]);
 
 function verifyProduct(path, expected) {
-    if (!path || !digestPattern.test(expected ?? '')) throw new Error('Supply explicit package directory and manifest SHA-256');
-    const directory = resolve(path);
-    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() || realpathSync.native(directory) !== directory) {
-        throw new Error('Package directory must be a physical directory');
-    }
-    const manifestPath = join(directory, 'package-manifest.json');
-    if (!lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile()) {
-        throw new Error('Product package-manifest.json is required; a source manifest is not a product package');
-    }
-    const bytes = readFileSync(manifestPath);
-    const digest = sha256(bytes);
-    if (digest !== expected.toLowerCase()) throw new Error('Product package manifest SHA-256 mismatch');
-    const manifest = JSON.parse(bytes);
-    if (manifest?.schemaVersion !== 1 || manifest.phase !== 'product' || !Array.isArray(manifest.files) || manifest.files.length === 0) {
-        throw new Error('Expected a versioned product package manifest');
-    }
-    const listed = new Map();
-    for (const file of manifest.files) {
-        if (typeof file?.path !== 'string' || !digestPattern.test(file.sha256) || listed.has(file.path)) {
-            throw new Error('Invalid or duplicate product file entry');
-        }
-        listed.set(file.path, file.sha256.toLowerCase());
-    }
-    const actual = physicalFiles(directory).filter(({ path }) => path !== 'package-manifest.json');
-    if (actual.length !== listed.size || actual.some(({ path, sha256 }) => sha256 !== listed.get(path))) {
-        throw new Error('Product payload differs from its manifest');
-    }
-    return { directory, digest, consumed: false };
+    const receipt = verifyProductPackage(path, expected);
+    return { directory: receipt.directory, digest: receipt.manifestDigest, consumed: false };
 }
 
 function runSourceCheck(artifactDirectory, { file, tap, name, timeout }) {
@@ -363,6 +341,7 @@ try {
             ['tests/platform/sessions/modes.test.ts', 'sessions-modes.tap'],
             ['tests/platform/runtime/prompt.test.ts', 'runtime-prompt.tap'],
             ['tests/platform/runtime/session.test.ts', 'runtime-session.tap'],
+            ['tests/platform/runtime/session-host.test.ts', 'runtime-session-host.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Pi runtime session, tool, prompt and mode probes', timeout: 600_000 });
             report.checks.push(check);
@@ -370,6 +349,20 @@ try {
         }
         report.runtime = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'runtime');
+    }
+    if (values.suite === 'distribution' || values.suite === 'all') {
+        for (const file of suites.get('distribution')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required distribution test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/package/verifier.test.mjs', 'distribution-product-package.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Product package manifest and payload verification', timeout: 120_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.distribution = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'distribution');
     }
     if (values.suite === 'data-lifecycle' || values.suite === 'all') {
         for (const file of suites.get('data-lifecycle')) {
