@@ -371,7 +371,15 @@ internal sealed partial class HostAuthority
             claims, record.DeviceTopology.Select(claim => claim.RootId).ToArray(),
             record.LegacyAttempts.Select(attempt => attempt.AttemptId.ToString("D")).ToArray(),
             record.RootAdmissionStarted, recovery?.OperationId, recovery?.Phase,
-            Convert.ToHexStringLower(SHA256.HashData(bytes)));
+            Convert.ToHexStringLower(SHA256.HashData(bytes)),
+            (record.ProductInstallRegistrations ?? []).Select(install => new LifecycleInstallInventory(
+                install.InstallId, install.OwnerSid, install.InstallKind, install.InstallRootIdentity,
+                install.DataRootBindings.Select(binding => new LifecycleDataRootBinding(binding.RootId,
+                    binding.RestoreGeneration)).ToArray(), install.ProductVersion, install.PackageManifestDigest,
+                install.InstallState, install.PendingOperationId)).ToArray(),
+            (record.RetentionPins ?? []).Select(pin => new LifecycleRetentionPinInventory(pin.Id,
+                pin.ArtifactOrGenerationId, pin.Reason, pin.OwnerRef, pin.DependencyRefs.ToArray(), pin.CreatedAt,
+                pin.ReleaseCondition)).ToArray());
     }
 
     private static ProvisioningStatusTarget ReadProvisioningTarget(DirectoryLease directory, ContractRegistry registry,

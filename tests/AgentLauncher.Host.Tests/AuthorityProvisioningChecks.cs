@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
@@ -80,6 +81,44 @@ internal static class AuthorityProvisioningChecks
                 "Reading lifecycle inventory changed the record or created another file.");
             evidence["inventory"] = inventory;
             evidence["recordDigest"] = inventory.RecordDigest;
+        });
+
+        Check("F06 lifecycle inventory reads durable install and retention ledgers", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var bytes = WriteSyntheticProvisionedRecord(fixture);
+            var installOperation = Guid.NewGuid().ToString("D");
+            var registration = new ProductInstallRegistration("install-fixture", NativeIdentity.Current().UserSid,
+                "managed", "volume|fileid128:install", [new("root-1", "generation-1")], "1.0.0",
+                Hash("package manifest"), "pending", installOperation);
+            var pin = new RetentionPin("pin-fixture", "artifact-1", "evidence", "owner-1", ["artifact-2"],
+                "2026-12-07T00:00:00.000Z", "artifact-2-committed");
+            var node = JsonNode.Parse(bytes)!;
+            node["productInstallRegistrations"] = JsonSerializer.SerializeToNode(new[] { registration }, AuthorityJson.Options);
+            node["retentionPins"] = JsonSerializer.SerializeToNode(new[] { pin }, AuthorityJson.Options);
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            var inventory = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var readInstall = inventory.ProductInstalls.Single();
+            var readPin = inventory.RetentionPins.Single();
+            Require(readInstall.InstallId == registration.InstallId && readInstall.OwnerSid == registration.OwnerSid &&
+                    readInstall.InstallKind == registration.InstallKind &&
+                    readInstall.InstallRootIdentity == registration.InstallRootIdentity &&
+                    readInstall.DataRootBindings.SequenceEqual([new LifecycleDataRootBinding("root-1", "generation-1")]) &&
+                    readInstall.ProductVersion == registration.ProductVersion &&
+                    readInstall.PackageManifestDigest == registration.PackageManifestDigest &&
+                    readInstall.InstallState == registration.InstallState &&
+                    readInstall.PendingOperationId == registration.PendingOperationId &&
+                    readPin.Id == pin.Id && readPin.ArtifactOrGenerationId == pin.ArtifactOrGenerationId &&
+                    readPin.Reason == pin.Reason && readPin.OwnerRef == pin.OwnerRef &&
+                    readPin.DependencyRefs.SequenceEqual(pin.DependencyRefs) && readPin.CreatedAt == pin.CreatedAt &&
+                    readPin.ReleaseCondition == pin.ReleaseCondition,
+                "The lifecycle inventory lost durable install or retention records.");
+            node["productInstallRegistrations"]![0]!["installState"] = "bogus";
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            ExpectCode(() => HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion), "RecoveryRequired");
+            evidence["installs"] = inventory.ProductInstalls.Length;
+            evidence["pins"] = inventory.RetentionPins.Length;
+            evidence["invalidStateRefused"] = true;
         });
 
         Check("F06 provisioning rejects changed requests and blocks root and resource admission", evidence =>

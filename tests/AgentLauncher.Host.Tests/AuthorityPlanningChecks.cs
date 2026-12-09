@@ -99,12 +99,33 @@ internal static class AuthorityPlanningChecks
             Require(result.Plan.Blockers.Any(blocker => blocker.Code == "OwnerBusy" && blocker.Subject == "roots") &&
                 result.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" && blocker.Subject == "resource:claim-held") &&
                 !result.Plan.Blockers.Any(blocker => blocker.Subject == "process:claim-exited") &&
-                result.Plan.Blockers.Any(blocker => blocker.Subject == "install-registration") &&
-                result.Plan.Blockers.Any(blocker => blocker.Subject == "retention-pins"),
-                "Decommission did not enumerate live owners/claims or fake missing registration evidence.");
+                !result.Plan.Blockers.Any(blocker => blocker.Subject is "install-registration" or "retention-pins") &&
+                result.Plan.Blockers.Any(blocker => blocker.Subject == "decommission-apply"),
+                "Decommission did not enumerate live owners/claims or invented missing ledger evidence.");
+            var ledger = Lifecycle(machine, store.TargetIdentity!, installs:
+                [new("install-1", CurrentSid()!, "managed", "volume|fileid128:3", [new("root-1", "generation-1")],
+                    "1.0.0", Digest("package"), "active", null)],
+                pins:
+                [new("pin-1", "artifact-1", "evidence", "owner-1", ["artifact-2"],
+                    "2026-12-07T00:00:00.000Z", "artifact-2-committed")]);
+            var held = AuthorityPlanning.Create("decommission", machine, CurrentSid(), store, service,
+                CompletePayload(), ledger);
+            Require(held.Plan.State == "blocked" &&
+                held.Plan.Blockers.Any(blocker => blocker.Code == "OwnerBusy" && blocker.Subject == "install:install-1") &&
+                held.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" && blocker.Subject == "retention-pin:pin-1") &&
+                held.Plan.Lifecycle == ledger,
+                "Decommission did not block on durable install registrations and retention pins.");
+            var serialized = AuthorityJson.Read<AuthorityPlanResult>(AuthorityJson.Bytes(held));
+            Require(serialized.PlanDigest == held.PlanDigest &&
+                WireJson.Digest(AuthorityJson.Bytes(serialized.Plan)) == held.PlanDigest &&
+                serialized.Plan.Lifecycle is { ProductInstalls.Length: 1, RetentionPins.Length: 1 } restored &&
+                restored.ProductInstalls[0].InstallId == "install-1" &&
+                restored.RetentionPins[0].DependencyRefs.SequenceEqual(["artifact-2"]),
+                "A serialized decommission plan did not preserve its ledger inventory or canonical digest.");
             Require(result.Plan.Changes.Any(change => change.Contains("tombstone", StringComparison.Ordinal)),
                 "Decommission plan omitted the final tombstone step.");
             evidence["blockers"] = result.Plan.Blockers;
+            evidence["ledgerBlockers"] = held.Plan.Blockers;
             evidence["lifecycle"] = result.Plan.Lifecycle;
         });
         Check("F06 decommission plan refuses an unreadable original record without inventing inventory", evidence =>
@@ -260,14 +281,15 @@ internal static class AuthorityPlanningChecks
         "C:\\fixture\\coordinator-payload", "C:\\fixture\\coordinator-payload\\payload-manifest.json", "admin-reviewed-digest", 9, 1024,
         null, "synthetic static closure");
     private static AuthorityLifecycleInventory Lifecycle(MachinePlanIdentity machine, string storeIdentity,
-        LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null, string phase = "provisioned") =>
+        LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null, string phase = "provisioned",
+        LifecycleInstallInventory[]? installs = null, LifecycleRetentionPinInventory[]? pins = null) =>
         new(1, machine.MachineName, machine.MachineGuid, Guid.NewGuid().ToString("D"),
             Guid.NewGuid().ToString("D"), Digest("plan"), Digest("request"), 8, phase, storeIdentity,
             Digest("lock"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Digest("payload"),
             Digest("configuration"), AuthorityPlanning.ServiceName, AuthorityPlanning.AccountName,
             AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), "C:\\fixture\\bin\\AgentLauncher.Host.exe",
             CurrentSid() is { } sid ? [sid] : [], roots ?? [], claims ?? [], [], [], false, null, null,
-            Digest("record"));
+            Digest("record"), installs ?? [], pins ?? []);
 
     private static string? CurrentSid()
     {

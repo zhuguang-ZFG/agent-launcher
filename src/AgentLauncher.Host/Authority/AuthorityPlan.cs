@@ -218,10 +218,18 @@ internal static class AuthorityPlanning
             blockers.Add(new("RecoveryRequired", "root-admission", "根准入已开始；退役前必须先完成原准入或恢复。"));
         if (lifecycle.RootRecoveryOperationId is not null)
             blockers.Add(new("RecoveryRequired", "root-recovery", "仍有 RootRecoveryIntent；退役不能越过原恢复操作。"));
-        blockers.Add(new("EvidenceIncomplete", "install-registration",
-            "ProductInstallRegistration 尚未实现，无法证明没有 active/pending/unknown 安装实例。"));
-        blockers.Add(new("EvidenceIncomplete", "retention-pins",
-            "RetentionPin 账本尚未实现，无法证明没有未决机器保留。"));
+        foreach (var install in lifecycle.ProductInstalls)
+        {
+            if (install.InstallState == "committed") continue;
+            blockers.Add(new(install.InstallState is "active" or "pending" ? "OwnerBusy" : "ClaimUnknown",
+                "install:" + install.InstallId,
+                "安装登记仍为 " + install.InstallState + "；退役前必须完成原安装/卸载操作并撤销登记。"));
+        }
+        foreach (var pin in lifecycle.RetentionPins)
+            blockers.Add(new("ClaimHeld", "retention-pin:" + pin.Id,
+                "仍有未决 RetentionPin；必须先核对其依赖终态并按释放条件结算。"));
+        blockers.Add(new("EvidenceIncomplete", "decommission-apply",
+            "退役 apply 的准入关闭、排空、SCM 退休与 tombstone 事务尚未交付；本计划只读。"));
     }
 
     internal static string ServiceSid(string name)

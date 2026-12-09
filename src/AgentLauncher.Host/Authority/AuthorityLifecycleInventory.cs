@@ -8,6 +8,15 @@ internal sealed record LifecycleRootInventory(string RootId, string RestoreGener
 internal sealed record LifecycleClaimInventory(string Kind, string Id, string State, string? RootId,
     string? OperationId, string? OwnerSid);
 
+internal sealed record LifecycleDataRootBinding(string RootId, string RestoreGeneration);
+
+internal sealed record LifecycleInstallInventory(string InstallId, string OwnerSid, string InstallKind,
+    string InstallRootIdentity, LifecycleDataRootBinding[] DataRootBindings, string ProductVersion,
+    string PackageManifestDigest, string InstallState, string? PendingOperationId);
+
+internal sealed record LifecycleRetentionPinInventory(string Id, string ArtifactOrGenerationId, string Reason,
+    string OwnerRef, string[] DependencyRefs, string CreatedAt, string ReleaseCondition);
+
 internal sealed record AuthorityLifecycleInventory(int SchemaVersion, string MachineName, string? MachineGuid,
     string ProvisioningId, string OperationId, string PlanDigest, string RequestDigest, long Revision, string Phase,
     string StoreIdentity, string LockIdentity, string AuthorityId, string AuthorityEpoch, string? PayloadDigest,
@@ -16,4 +25,6 @@ internal sealed record AuthorityLifecycleInventory(int SchemaVersion, string Mac
     string[] LegacyAttemptIds, bool RootAdmissionStarted,
     string? RootRecoveryOperationId,
     string? RootRecoveryPhase,
-    string RecordDigest);
+    string RecordDigest,
+    LifecycleInstallInventory[] ProductInstalls,
+    LifecycleRetentionPinInventory[] RetentionPins);

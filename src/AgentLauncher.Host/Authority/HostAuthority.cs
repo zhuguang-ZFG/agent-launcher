@@ -35,6 +35,8 @@ internal sealed partial class HostAuthority : IDisposable
     private SharedResourceClaim[] resourceClaims = [];
     private DeviceTopologyClaim[] deviceTopology = [];
     private VolumeReservation[] volumeReservations = [];
+    private ProductInstallRegistration[] productInstallRegistrations = [];
+    private RetentionPin[] retentionPins = [];
     private readonly VolumeAdmissionPolicy? volumePolicy;
     private CoordinatorServiceProcessProof? coordinatorProcessProof;
     private ProcessEvidence? recordedProcessOverride;
@@ -54,7 +56,9 @@ internal sealed partial class HostAuthority : IDisposable
         RootProcessClaim[] ProcessClaims, DeviceTopologyClaim[] DeviceTopology, LegacyAttemptRecord[] LegacyAttempts,
         bool RootAdmissionStarted, string LockIdentity, string CoordinationKind, RootDrainIntent[] RootDrainIntents,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootRecoveryIntent? RootRecoveryIntent = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MachineProvisioningIntent? MachineProvisioningIntent = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] MachineProvisioningIntent? MachineProvisioningIntent = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProductInstallRegistration[]? ProductInstallRegistrations = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RetentionPin[]? RetentionPins = null);
 
     private sealed record EmptyRecovery(ReadOnlyMemory<byte> Record, NativeIdentity.ExitWitness Exit);
 
@@ -1050,16 +1054,20 @@ internal sealed partial class HostAuthority : IDisposable
 
     private byte[] RecordBytes(RootOwnerBinding[] roots, SharedResourceClaim[] claims, VolumeReservation[] reservations,
         RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
-        RootDrainIntent[]? drains = null)
+        RootDrainIntent[]? drains = null, ProductInstallRegistration[]? installs = null, RetentionPin[]? pins = null)
     {
         var allRoots = roots.Concat(admittedRoots.Values.Where(binding =>
             roots.All(root => root.RootId != binding.RootId))).ToArray();
         foreach (var binding in allRoots) AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
         ValidateLegacyAttempts(attempts ?? legacyAttempts, allRoots.ToDictionary(root => root.RootId, StringComparer.Ordinal),
             claims, processes ?? processClaims, reservations);
+        installs ??= productInstallRegistrations;
+        pins ??= retentionPins;
+        AuthorityLifecycleLedger.Validate(installs, pins);
         var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, allRoots, claims, reservations,
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
-            machineProvisioningIntent is null ? "isolated" : "provisioning", drains ?? rootDrainIntents, rootRecoveryIntent, machineProvisioningIntent);
+            machineProvisioningIntent is null ? "isolated" : "provisioning", drains ?? rootDrainIntents, rootRecoveryIntent,
+            machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins);
         ValidateRootDrainIntents(record, registry);
         return AuthorityJson.Bytes(record);
     }
@@ -1081,6 +1089,7 @@ internal sealed partial class HostAuthority : IDisposable
         if (previous.ProductVersion != productVersion) throw new ContractError("OwnerVersionConflict");
         AuthorityJson.Validate(registry, "HostAuthorityDescriptor", previous.Descriptor);
         ValidateProcess(previous.Process, registry);
+        AuthorityLifecycleLedger.Validate(previous.ProductInstallRegistrations, previous.RetentionPins);
         if (previous.Roots is null || previous.ResourceClaims is null || previous.VolumeReservations is null || previous.ProcessClaims is null ||
             previous.DeviceTopology is null || previous.LegacyAttempts is null || previous.RootDrainIntents is null ||
             previous.Descriptor.CoordinatorProcessIdentity != previous.Process.Identity ||
