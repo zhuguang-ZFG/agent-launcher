@@ -7,6 +7,11 @@ namespace AgentLauncher.Host.Authority;
 // Result of one bounded apply/resume invocation. It describes only persisted
 // stages this helper could reach or observe; it never asserts deployment
 // readiness, authority admission or execution availability.
+// Durable slice a repair plan was reviewed against. Resume rechecks it under
+// the original ownership lock before any staged effect, so a record that
+// advanced after review cannot borrow the approval.
+internal sealed record AuthorityResumeExpectation(long Revision, string Phase, string RecordDigest);
+
 internal sealed record AuthorityApplyResult(int SchemaVersion, string OperationId, string PlanDigest, string State,
     string? Phase, long? Revision, string ServiceState, CoordinatorServiceStartResult? Start, string? Error,
     string? Detail, ImmutableArray<PlanBlocker> Blockers, AuthorityStatusResult? Original,
@@ -52,7 +57,7 @@ internal static class AuthorityApply
     }
 
     internal static AuthorityApplyResult Resume(string operationId, string planDigest, ContractRegistry registry,
-        string productVersion)
+        string productVersion, AuthorityResumeExpectation? reviewed = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
@@ -71,6 +76,10 @@ internal static class AuthorityApply
         if (original.PlanDigest != planDigest)
             return Failure(operationId, planDigest, "RecoveryRequired", "RecoveryRequired", original.Phase,
                 original.Revision, null, "原记录绑定了另一份冻结计划摘要；禁止按新计划恢复。", ImmutableArray<PlanBlocker>.Empty);
+        if (reviewed is not null && (original.Revision != reviewed.Revision || original.Phase != reviewed.Phase))
+            return Failure(operationId, planDigest, "RecoveryRequired", "RecoveryRequired", original.Phase,
+                original.Revision, null,
+                "原记录在 repair 计划审阅后已推进；禁止沿用旧审批，请重新生成并审阅计划。", ImmutableArray<PlanBlocker>.Empty);
         if (original.Phase is "handoff-pending" or "service-owned" or "provisioned")
             return ObserveOriginal(operationId, planDigest, registry, productVersion);
         if (original.SchemaVersion != 2 || original.Phase is not ("intent-recorded" or "payload-staging-intent" or
@@ -81,7 +90,7 @@ internal static class AuthorityApply
         HostAuthority? authority = null;
         try
         {
-            authority = HostAuthority.ResumeFixedProvisioning(registry, productVersion, operationId, planDigest);
+            authority = HostAuthority.ResumeFixedProvisioning(registry, productVersion, operationId, planDigest, reviewed);
             return original.Phase is "intent-recorded" or "payload-staging-intent"
                 ? ContinueStaging(authority, original)
                 : ContinueFromStoredPayload(authority, original);
@@ -94,9 +103,10 @@ internal static class AuthorityApply
     }
 
     // Repair is a separately approved recovery plan over the original
-    // provisioning transaction. The repair plan digest is only the approval
-    // envelope; the original frozen plan digest and OperationId remain the
-    // durable transaction identity and are revalidated by Resume.
+    // provisioning transaction. The repair plan digest approves the exact
+    // canonical review snapshot; its original plan digest, OperationId,
+    // revision, phase and record digest must still match the bytes reopened
+    // under the original ownership lock before any staged effect continues.
     internal static AuthorityApplyResult Repair(AuthorityPlanResult repairPlan, string operationId, string planDigest,
         ContractRegistry registry, string productVersion)
     {
@@ -106,11 +116,17 @@ internal static class AuthorityApply
         if (!IsCanonicalOperationId(operationId) || !IsSha256(planDigest))
             return Invalid(operationId ?? "", planDigest ?? "", "操作 ID 或计划摘要无效。");
         if (repairPlan.Plan.Action != "repair" || repairPlan.Plan.State != "reviewable" ||
-            repairPlan.PlanDigest != planDigest || repairPlan.Plan.Lifecycle is not { } lifecycle ||
-            lifecycle.OperationId != operationId || !IsSha256(lifecycle.PlanDigest))
+            repairPlan.PlanDigest != planDigest ||
+            WireJson.Digest(AuthorityJson.Bytes(repairPlan.Plan)) != planDigest ||
+            repairPlan.Plan.Lifecycle is not { } lifecycle ||
+            lifecycle.SchemaVersion != 1 || lifecycle.OperationId != operationId ||
+            lifecycle.Revision < 1 || !IsSha256(lifecycle.PlanDigest) || !IsSha256(lifecycle.RecordDigest) ||
+            lifecycle.Phase is not ("intent-recorded" or "payload-staging-intent" or "payload-staged" or
+                "scm-create-intent" or "service-configured"))
             return Invalid(operationId, planDigest,
-                "repair 计划本身、原 OperationId 或原计划摘要不一致，或计划未通过只读前置检查。");
-        return Resume(operationId, lifecycle.PlanDigest, registry, productVersion);
+                "repair 计划本身、原 OperationId 或原计划摘要不一致，计划内容与摘要不符，或计划未通过只读前置检查。");
+        return Resume(operationId, lifecycle.PlanDigest, registry, productVersion,
+            new(lifecycle.Revision, lifecycle.Phase, lifecycle.RecordDigest));
     }
 
     // rev1: start staging under the same request. rev2: a crash during staging

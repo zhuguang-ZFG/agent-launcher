@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace AgentLauncher.Host.Authority;
 
 // Read-only projection of the durable authority record used by lifecycle
@@ -16,6 +14,6 @@ internal sealed record AuthorityLifecycleInventory(int SchemaVersion, string Mac
     string? ServiceConfigurationDigest, string ServiceName, string AccountName, string ServiceSid, string? ImagePath,
     string[] ClientSids, LifecycleRootInventory[] Roots, LifecycleClaimInventory[] Claims, string[] DeviceTopologyRoots,
     string[] LegacyAttemptIds, bool RootAdmissionStarted,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RootRecoveryOperationId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RootRecoveryPhase,
+    string? RootRecoveryOperationId,
+    string? RootRecoveryPhase,
     string RecordDigest);

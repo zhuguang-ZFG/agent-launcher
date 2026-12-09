@@ -29,6 +29,10 @@ internal static class AuthorityPlanningChecks
                 "The frozen fixed service policy or payload-derived image path changed.");
             Require(result.Plan.PolicyDigest.Length == 64 && result.PlanDigest.Length == 64 &&
                 result.Plan.Policy.ServiceSid == AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), "The service policy digest or virtual service SID is invalid.");
+            var roundtripped = AuthorityJson.Read<AuthorityPlanResult>(AuthorityJson.Bytes(result));
+            Require(roundtripped.PlanDigest == result.PlanDigest &&
+                WireJson.Digest(AuthorityJson.Bytes(roundtripped.Plan)) == result.PlanDigest,
+                "The CLI plan file could not be read back without changing its canonical digest.");
             evidence["planDigest"] = result.PlanDigest;
             evidence["policy"] = result.Plan.Policy;
         });
@@ -151,16 +155,23 @@ internal static class AuthorityPlanningChecks
             var plan = AuthorityPlanning.Create("repair", machine, CurrentSid(), store,
                 new ServiceObservation("stopped"), CompletePayload(), lifecycle);
             var registry = ContractRegistry.LoadEmbedded();
+            var roundtripped = AuthorityJson.Read<AuthorityPlanResult>(AuthorityJson.Bytes(plan));
+            Require(roundtripped.PlanDigest == plan.PlanDigest &&
+                WireJson.Digest(AuthorityJson.Bytes(roundtripped.Plan)) == plan.PlanDigest,
+                "A serialized review plan did not preserve the canonical digest, so the CLI would reject a valid repair.");
             var wrongAction = AuthorityApply.Repair(plan with { Plan = plan.Plan with { Action = "provision" } },
                 lifecycle.OperationId, plan.PlanDigest, registry, "0.1.0-alpha.1");
             var wrongDigest = AuthorityApply.Repair(plan, lifecycle.OperationId, Digest("another-plan"), registry, "0.1.0-alpha.1");
             var wrongOperation = AuthorityApply.Repair(plan, Guid.NewGuid().ToString("D"), plan.PlanDigest, registry, "0.1.0-alpha.1");
             var blocked = AuthorityApply.Repair(plan with { Plan = plan.Plan with { State = "blocked" } },
                 lifecycle.OperationId, plan.PlanDigest, registry, "0.1.0-alpha.1");
-            Require(new[] { wrongAction, wrongDigest, wrongOperation, blocked }.All(result =>
+            var tampered = AuthorityApply.Repair(plan with { Plan = plan.Plan with {
+                    Changes = plan.Plan.Changes.Add("tampered after review") } },
+                lifecycle.OperationId, plan.PlanDigest, registry, "0.1.0-alpha.1");
+            Require(new[] { wrongAction, wrongDigest, wrongOperation, blocked, tampered }.All(result =>
                     result.State == "invalid-plan" && result.Error == "InvalidRequest"),
-                "Repair apply accepted a plan that did not bind the original operation or was not reviewable.");
-            evidence["refusals"] = 4;
+                "Repair apply accepted a plan that did not bind the original operation, was not reviewable, or its content no longer matched its digest.");
+            evidence["refusals"] = 5;
         });
         Check("F06 service-upgrade plan binds old and target payload without claiming apply", evidence =>
         {

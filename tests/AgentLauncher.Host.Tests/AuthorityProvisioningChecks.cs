@@ -633,6 +633,19 @@ internal static class AuthorityProvisioningChecks
                 operationId, checkpoint.PlanDigest, exit).Dispose());
             AssertRecord(coordinator, bytes);
             child.Exit();
+            var reviewed = HostAuthority.InspectProvisioning(coordinator, registry, ProductVersion, operationId,
+                checkpoint.PlanDigest);
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision + 1, reviewed.Phase, Hash(bytes))).Dispose());
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision, reviewed.Phase, Hash("stale record bytes"))).Dispose());
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision,
+                    reviewed.Phase == "intent-recorded" ? "payload-staged" : "intent-recorded", Hash(bytes))).Dispose());
+            AssertRecord(coordinator, bytes);
             ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
                 operationId, Hash("another plan"), exit).Dispose());
             ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
@@ -654,6 +667,7 @@ internal static class AuthorityProvisioningChecks
                 handoffOperation, handoffCheckpoint.PlanDigest, handoffExit).Dispose());
             AssertRecord(handoffCoordinator, handoffBytes);
             evidence["liveWriterRefused"] = true;
+            evidence["staleReviewedSnapshotRefused"] = 3;
             evidence["changedPlanAndOperationRefused"] = 2;
             evidence["postHandoffRefused"] = true;
             Require(settled.SequenceEqual(Record(coordinator)), "A refused resume rewrote the original record.");
