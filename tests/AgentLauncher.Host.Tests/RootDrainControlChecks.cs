@@ -581,6 +581,10 @@ internal static class RootDrainControlChecks
                 "A surviving observer did not read the durable writer receipt by operation id.");
             using (new AuthorityPipeServer(authority, [authority.Process]))
             {
+                var description = AuthorityPipeClient.DescribeAsync(authority.Descriptor, authority.Process,
+                    TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+                Require(description.Descriptor.Endpoint == authority.Descriptor.Endpoint,
+                    "Descriptor discovery did not remain available beside the read-only query.");
                 var alongsideDiscovery = RootDrainStatus.ObserveAt(coordinator, operationId, registry, "0.1.0-alpha.1");
                 Require(AuthorityJson.Bytes(alongsideDiscovery.WriterStop!).SequenceEqual(AuthorityJson.Bytes(receipt)),
                     "A read-only query collided with the descriptor discovery endpoint.");
