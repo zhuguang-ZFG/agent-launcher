@@ -776,7 +776,10 @@ internal static class RootDrainControlChecks
 
         Check("F07 stopped bootstrap writer leaves the durable receipt to surviving Host inspection", evidence =>
         {
-            var scope = NewDirectory(run, "writer-bootstrap-receipt");
+            // The session ledger adds "-journal" beside events/sessions.sqlite. Keep this
+            // fixture's scope short so the CI TEMP prefix stays below the Windows MAX_PATH
+            // boundary; this check covers receipt ownership, not long-path support.
+            var scope = NewDirectory(run, "receipt");
             var coordinator = NewDirectory(scope, "authority");
             using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
             var rootPath = NewDirectory(scope, "root");
