@@ -261,10 +261,12 @@ for (const order of ["root-first", "terminal-first"]) {
         const operationId = randomUUID();
         assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId }), { result: host.intent() });
         assert.deepEqual(await runtime.exchange({ name: "root.queryDrain", operationId }), { result: host.intent() });
-        assert.deepEqual(await runtime.exchange({ name: "terminal.write", operationId: randomUUID(), payload: {
-            target: terminal.target, writerLeaseId: terminal.writer.id, writerLeaseEpoch: terminal.writer.epoch, inputSequence: 1,
+        const payload = { target: terminal.target, writerLeaseId: terminal.writer.id,
+            writerLeaseEpoch: terminal.writer.epoch, inputSequence: 1,
             bytesDigest: createHash("sha256").update("fenced").digest("hex"),
-            bytesBase64: Buffer.from("fenced").toString("base64") } }), { error: "ResourceBusy" });
+            bytesBase64: Buffer.from("fenced").toString("base64") };
+        assert.deepEqual(await runtime.exchange({ name: "terminal.write", operationId, payload }), { error: "OperationConflict" });
+        assert.deepEqual(await runtime.exchange({ name: "terminal.write", operationId: randomUUID(), payload }), { error: "ResourceBusy" });
         assert.deepEqual(await runtime.exchange(host.attach), { error: "OperationConflict" });
     });
 }

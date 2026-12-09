@@ -47,6 +47,7 @@ function respond(value: unknown): void {
 try {
     const { binding, nonce, claimId, store } = bindWorkspaceOwner(readFrame(65_536));
     const gate = new RootAdmissionGate();
+    const reservedIds = new Set<string>();
     let terminal: BoundTerminal | undefined;
     let root: BoundRootControl | undefined;
     try {
@@ -66,15 +67,15 @@ try {
                     result = { result: null };
                 } else if (name === undefined) {
                     if (terminal) throw new ContractError("OperationConflict");
-                    terminal = bindTerminal(request, binding, store, gate);
+                    terminal = bindTerminal(request, binding, store, gate, id => reservedIds.has(id));
                     result = { result: null };
-                } else if (name === "root.beginDrain") {
+                } else if (name === "root.beginDrain" || name === "root.queryDrain") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     const intent = await root.dispatch(request) as RootDrainIntent;
-                    gate.close(intent.operationId);
+                    reservedIds.add(intent.operationId);
+                    if (name === "root.beginDrain") gate.close(intent.operationId);
                     result = { result: intent };
-                } else if (name === "root.queryDrain" ||
-                    name === "root.stopChildren" || name === "root.queryChildren" ||
+                } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     result = { result: await root.dispatch(request) };
