@@ -457,6 +457,7 @@ class ModelRequestBridge {
     /** Last persisted snapshot survives prompt scopes so the next turn keeps its lineage. */
     #contextHead?: ContextSnapshot;
     #compactionParent?: ContextSnapshot;
+    #cancelled = false;
     #admittedToolCalls?: ReadonlySet<string>;
     #failure?: unknown;
     #closing = false;
@@ -486,6 +487,7 @@ class ModelRequestBridge {
         this.#reserved.clear();
         this.#lastSnapshot = this.#contextHead;
         this.#compactionParent = undefined;
+        this.#cancelled = false;
         this.#admittedToolCalls = undefined;
         if (this.#egress !== undefined) {
             const contentDirectory = join(this.#directory, "context", sessionId);
@@ -526,6 +528,11 @@ class ModelRequestBridge {
         this.#recordToolOutcome(toolCallId, {
             error: { message: failureMessage(error, "tool execution failed") },
         });
+    }
+
+    /** Latch cancellation before a late model terminal can admit tool calls. */
+    markCancelled(): void {
+        this.#cancelled = true;
     }
 
     /**
@@ -629,7 +636,7 @@ class ModelRequestBridge {
             const calls = admission.commit({
                 admissionEpoch: attempt.admissionEpoch,
                 currentEpoch: attempt.admissionEpoch,
-                cancelled: false,
+                cancelled: this.#cancelled,
             });
             this.#admittedToolCalls = new Set(calls.map(call => call.toolCallId));
         } catch {
@@ -700,6 +707,7 @@ class ModelRequestBridge {
         this.#sessionId = undefined;
         this.#lastSnapshot = undefined;
         this.#compactionParent = undefined;
+        this.#cancelled = false;
         this.#admittedToolCalls = undefined;
         if (content !== undefined) {
             try {
@@ -1073,7 +1081,13 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     async cancel(): Promise<void> {
         if (this.#disposed) return;
         const attempt = this.#active;
-        if (attempt !== undefined) attempt.cancelRequested = true;
+        if (attempt !== undefined) {
+            attempt.cancelRequested = true;
+            this.#modelRequests.markCancelled();
+            // Cancellation wins over a model terminal that arrives later: block every tool body
+            // synchronously before abort settles, while Pi still emits paired failure results.
+            this.#toolGate.block(new ContractError("PermissionDenied", "the prompt was cancelled"));
+        }
         try {
             await this.#session.abort();
         } catch {

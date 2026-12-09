@@ -1603,3 +1603,44 @@ test("F08 failed Pi compaction keeps the last successful context as parent", { t
     const failedSummarySnapshot = storedSnapshot(snapshotDirectory, failedSummary.link.contextSnapshotRef);
     assert.notEqual(failedSummarySnapshot.id, firstSnapshot.id);
 });
+
+test("F09 cancellation at tool-start blocks the tool body and the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_cancel_body", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "cancel did not win");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "cancel-tool-body");
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    let cancelPromise: Promise<void> | undefined;
+    run.session.subscribe(event => {
+        events.push(event);
+        if (event.kind === "tool-start" && cancelPromise === undefined) {
+            cancelPromise = run.session.cancel();
+        }
+    });
+
+    const promptPromise = run.session.prompt("read hello.txt");
+    promptPromise.catch(() => {});
+    await withTimeout(promptPromise.catch(() => undefined), 60_000, "cancelled prompt");
+    if (cancelPromise !== undefined) await withTimeout(cancelPromise, 30_000, "cancel promise");
+    assert.equal(requests.length, 1, "cancellation must not send a follow-up model request");
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    const toolResult = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolResult, "Pi must record one paired failure result");
+    assert.doesNotMatch(JSON.stringify(toolResult.content), /hello world/u,
+        "the cancelled tool body must not read the project file");
+});
