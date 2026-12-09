@@ -25,6 +25,7 @@ internal sealed record RootPipeRequest(int ProtocolVersion, string Name, string 
 internal sealed record RootPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainIntent? Result, string? Error);
 internal sealed record RootChildPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootChildStop? Result, string? Error);
 internal sealed record RootWriterPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootWriterStop? Result, string? Error);
+internal sealed record RootWriterReadyPipeResponse(int ProtocolVersion, string Nonce, string OperationId, RootWriterReady? Result, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -103,6 +104,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                     nonce.ValueKind != JsonValueKind.String || nonce.GetString() != expectedNonce))
                     throw new ContractError("OwnerIdentityMismatch");
                 byte[] response;
+                (RootProcessClaim Workspace, string OperationId)? acknowledgedWriterReady = null;
                 if (name.GetString() == "describe" && frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<DescribeRequest>(payload);
@@ -133,13 +135,14 @@ internal sealed class AuthorityPipeServer : IDisposable
                         () => queryBinding.Session.QueryWrite(queryBinding.ClientId, request.Reservation)));
                 }
                 else if (name.GetString() is "root.beginDrain" or "root.queryDrain" or "root.stopChildren" or "root.queryChildren"
-                    or "root.stopWriter" or "root.queryWriter" &&
+                    or "root.readyWriter" or "root.stopWriter" or "root.queryWriter" &&
                     root is { } rootBinding && rootBinding.Workspace.Process == peer && frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<RootPipeRequest>(payload);
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
                     var child = request.Name is "root.stopChildren" or "root.queryChildren";
                     var writer = request.Name is "root.stopWriter" or "root.queryWriter";
+                    var ready = request.Name == "root.readyWriter";
                     try
                     {
                         if (request.Owner != rootBinding.Workspace.Owner || request.WorkspaceClaimId != rootBinding.Workspace.ClaimId)
@@ -150,6 +153,12 @@ internal sealed class AuthorityPipeServer : IDisposable
                                 ? authority.StopRootDrainChildren(rootBinding.Workspace, request.OperationId)
                                 : authority.QueryRootDrainChildren(rootBinding.Workspace, request.OperationId);
                             response = HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, receipt, null));
+                        }
+                        else if (ready)
+                        {
+                            var acknowledgement = authority.ReadyRootDrainWriter(rootBinding.Workspace, request.OperationId);
+                            response = HostAuthority.RootWriterReadyResponseBytes(new(1, request.Nonce, request.OperationId, acknowledgement, null));
+                            acknowledgedWriterReady = (rootBinding.Workspace, request.OperationId);
                         }
                         else if (writer)
                         {
@@ -173,6 +182,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                     catch (ContractError error)
                     {
                         response = child ? HostAuthority.RootChildResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
+                            : ready ? HostAuthority.RootWriterReadyResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
                             : writer ? HostAuthority.RootWriterResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code))
                             : HostAuthority.RootPipeResponseBytes(new(1, request.Nonce, request.OperationId, null, error.Code));
                     }
@@ -182,7 +192,14 @@ internal sealed class AuthorityPipeServer : IDisposable
                     root is null ? AuthorityJson.MaxBytes : WireJson.MaxFrameBytes).ConfigureAwait(false);
                 // Keep the OS peer connected while the client verifies the response.
                 // The client closes after its final identity check; no second command is accepted.
-                _ = await pipe.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false);
+                var peerClosed = await pipe.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false) == 0;
+                // The live writer can only report readiness; the Host stops it after the peer has
+                // consumed the acknowledgement and closed, so no final receipt can be lost in transit.
+                if (peerClosed && acknowledgedWriterReady is { } pending)
+                {
+                    try { authority.StopRootDrainWriter(pending.Workspace, pending.OperationId); }
+                    catch (ContractError) { }
+                }
             }
             catch (Exception error) when (error is IOException or OperationCanceledException or ContractError or
                 System.ComponentModel.Win32Exception or UnauthorizedAccessException or ObjectDisposedException)

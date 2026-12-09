@@ -105,6 +105,7 @@ export class AuthorityRootPipe {    readonly #path: string;
     }
     stopChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopChildren", operationId, result => result); }
     queryChildren(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryChildren", operationId, result => result); }
+    readyWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.readyWriter", operationId, result => result); }
     stopWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopWriter", operationId, result => result); }
     queryWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryWriter", operationId, result => result); }
 
@@ -159,4 +160,4 @@ export class AuthorityRootPipe {    readonly #path: string;
 }
 
 type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren"
-    | "root.stopWriter" | "root.queryWriter";
+    | "root.readyWriter" | "root.stopWriter" | "root.queryWriter";

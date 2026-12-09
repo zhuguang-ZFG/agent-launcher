@@ -88,7 +88,7 @@ try {
                     gate.close(intent.operationId);
                     result = { result: intent };
                 } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
-                    name === "root.stopWriter" || name === "root.queryWriter") {
+                    name === "root.readyWriter" || name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     result = { result: await root.dispatch(request) };
                 } else {
