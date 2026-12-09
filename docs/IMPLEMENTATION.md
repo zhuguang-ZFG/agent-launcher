@@ -1,5 +1,10 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F09 应用层工作台装配
+
+- `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
+- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；`root.stop` 产品协议和 F08 外发策略/预算仍未接。
+
 ## 2026-12-10 F06 用户根认领 CLI
 
 - 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。

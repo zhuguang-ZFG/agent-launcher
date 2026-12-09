@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
-import type { ModelRequestLink } from "../../../packages/contracts/src/index.ts";
+import type { ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
@@ -44,7 +45,9 @@ after(() => {
     rmSync(workspaceRoot, { recursive: true, force: true });
 });
 
-const { createWorkbenchPromptRuntime, createWorkbenchSession } = await import("../../../packages/agent-runtime/src/main.ts");
+// Pi resolves its agent paths at module load; isolate HOME/PI_CODING_AGENT_DIR before importing it.
+const { createWorkbenchPromptRuntime, createWorkbenchSession, createWorkbenchWorkspace } =
+    await import("../../../packages/agent-runtime/src/main.ts");
 const { createWorkbenchResourceLoader } = await import("../../../packages/agent-runtime/src/resources.ts");
 const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts");
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>;
@@ -667,4 +670,98 @@ test("F09 same-tick cancel prevents the first model request", { timeout: 120_000
     assert.equal(settled[0].payload.receipt.state, "cancelled");
     assert.equal(forwarded.some(event => event.kind === "settled"), false);
     assert.deepEqual(store.receipt(operationId), cancelled);
+});
+
+test("F09 app-layer workspace owns the real Pi agent and its parent receipt", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_workspace_assembly", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "workspace assembly answer");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-assembly-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), {
+        rootId: owner.rootId,
+        restoreGeneration: owner.restoreGeneration,
+    });
+    t.after(() => store.close());
+    const control: BoundRootControl = {
+        owner,
+        workspaceClaimId: randomUUID(),
+        dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        dispose: () => {},
+    };
+    const { workspace, session, snapshot } = await createWorkbenchWorkspace({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "sessions"),
+        store,
+        control,
+    });
+    t.after(() => workspace.close());
+
+    assert.equal(snapshot.sessionId, session.sessionId);
+    assert.deepEqual(workspace.sessionIds, [session.sessionId]);
+    const afterAttach = workspace.snapshot(session.sessionId).cursor;
+    const operationId = randomUUID();
+    const result = await workspace.prompt(session.sessionId, {
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId: session.sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    assert.equal(result.resumed, false);
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(result.receipt.operationId, operationId);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(store.receipt(operationId), result.receipt);
+    const state = store.inspect(session.sessionId);
+    assert.equal(state.phase, "idle");
+    assert.equal(state.inputAccepting, true);
+    const settled = store.read(session.sessionId, afterAttach).events.filter(event => event.kind === "settled");
+    assert.equal(settled.length, 1);
+    assert.equal((settled[0] as unknown as { operationId: string }).operationId, operationId);
+
+    const modelRequests = storedModelRequests(join(agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [operationId, operationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
 });

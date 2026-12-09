@@ -2,12 +2,19 @@
 // 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
 
 import { ContractError } from "../../contracts/src/index.ts";
+import type { SessionSnapshot } from "../../contracts/src/index.ts";
+import type { SessionEventStore, SessionAttributes } from "../../workspace-service/src/events.ts";
+import type { RootOperationLedger, RootAdmissionGate } from "../../workspace-service/src/lifecycle/shutdown.ts";
+import type { BoundRootControl } from "../../workspace-service/src/lifecycle/root-drain.ts";
+import type { TerminalService } from "../../workspace-service/src/terminals/service.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
 import { readTool } from "./tools/read.ts";
+import { WorkbenchWorkspace } from "./workbench-workspace.ts";
+import type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
 
 export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessionOptions, "customTools"> {
     /** 可选显式工具集；只允许 project.inspect/project.read，缺省由本模块构建。 */
@@ -139,6 +146,62 @@ export async function createWorkbenchSession(options: CreateWorkbenchSessionOpti
     return createWorkbenchAgentSession({ ...options, customTools });
 }
 
+export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionOptions {
+    /** Durable session event ledger shared with the workspace. Caller owns it unless ownsStore is true. */
+    store: SessionEventStore;
+    /** Authenticated F06 root control for the same root as the ledger binding. */
+    control: BoundRootControl;
+    terminals?: TerminalService;
+    ledger?: RootOperationLedger;
+    gate?: RootAdmissionGate;
+    attributes?: SessionAttributes;
+    /** Close the caller-provided store with the workspace. */
+    ownsStore?: boolean;
+}
+
+export interface CreatedWorkbenchWorkspace {
+    workspace: WorkbenchWorkspace;
+    session: WorkbenchAgentSession;
+    snapshot: SessionSnapshot;
+}
+
+/**
+ * F07/F09 app-layer assembly: create the real Pi agent, attach it to the root's shared
+ * session ledger/fence, and return the one workspace owner. A failed attach disposes the
+ * agent and any workspace state instead of leaving a half-attached runtime.
+ */
+export async function createWorkbenchWorkspace(
+    options: CreateWorkbenchWorkspaceOptions,
+): Promise<CreatedWorkbenchWorkspace> {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        invalid("workbench workspace options are required");
+    }
+    const { store, control, terminals, ledger, gate, attributes, ownsStore, ...sessionOptions } = options;
+    if (store === null || typeof store !== "object" || Array.isArray(store) ||
+        control === null || typeof control !== "object" || Array.isArray(control)) {
+        invalid("store and control are required");
+    }
+    const session = await createWorkbenchSession(sessionOptions);
+    let workspace: WorkbenchWorkspace | undefined;
+    try {
+        workspace = new WorkbenchWorkspace({
+            store,
+            control,
+            ...(terminals === undefined ? {} : { terminals }),
+            ...(ledger === undefined ? {} : { ledger }),
+            ...(gate === undefined ? {} : { gate }),
+            ...(ownsStore === undefined ? {} : { ownsStore }),
+        });
+        const snapshot = workspace.attach(session, attributes);
+        return { workspace, session, snapshot };
+    } catch (error) {
+        // The attach/construction failure is authoritative; cleanup must not replace it.
+        try { session.dispose(); } catch { /* keep the original failure */ }
+        try { workspace?.close(); } catch { /* keep the original failure */ }
+        throw error;
+    }
+}
+
 /** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
-export { WorkbenchWorkspace } from "./workbench-workspace.ts";
-export type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
+export { WorkbenchWorkspace };
+export type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions };
