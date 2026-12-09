@@ -4,6 +4,7 @@ import { OperationDispatcher } from "../operations/dispatcher.ts";
 import { AuthorityTerminalPipe } from "../operations/authority-terminal-pipe.ts";
 import { terminalResourceKey } from "../operations/terminal.ts";
 import type { WorkspaceStore } from "../store.ts";
+import type { AdmissionFence } from "../sessions.ts";
 
 export interface BoundTerminal {
     dispatch(input: unknown): Promise<unknown>;
@@ -11,7 +12,8 @@ export interface BoundTerminal {
 }
 
 /** Only the inherited Host channel may configure or dispatch this terminal. */
-export function bindTerminal(input: unknown, binding: RootOwnerBinding, store: WorkspaceStore): BoundTerminal {
+export function bindTerminal(input: unknown, binding: RootOwnerBinding, store: WorkspaceStore,
+    fence?: AdmissionFence): BoundTerminal {
     if (!input || typeof input !== "object" || Array.isArray(input)) throw new ContractError("InvalidContract");
     const { endpoint, launchKey, target, writer, lastInputSequence, resizeRevision, inputFrozen,
         scopeId, actor, grantVersion, approvedEpoch, definitionDigest, configurationDigest } = input as Record<string, unknown>;
@@ -34,6 +36,7 @@ export function bindTerminal(input: unknown, binding: RootOwnerBinding, store: W
     const state: TerminalControlState = { target: boundTarget, writerLease, lastInputSequence: lastInputSequence as number,
         resizeRevision: resizeRevision as number, inputFrozen };
     const dispatcher = new OperationDispatcher(store, {
+        fence,
         checkCurrent: intent => ({ definitionDigest: definition, configurationDigest: config, resourceKeys: [resourceKey],
             contentDigest: intent.contentDigest, preconditions: { writerLeaseEpoch: writerLease.epoch, inputSequence: intent.preconditions.inputSequence } }),
         effect: () => { throw new ContractError("InvalidInput"); },

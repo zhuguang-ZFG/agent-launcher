@@ -5,7 +5,8 @@ import { parseFrame } from "../../contracts/src/json.ts";
 import { bindWorkspaceOwner } from "./lifecycle/owner.ts";
 import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
-import { bindRootControl, type BoundRootControl } from "./lifecycle/root-drain.ts";
+import { bindRootControl, type BoundRootControl, type RootDrainIntent } from "./lifecycle/root-drain.ts";
+import { RootAdmissionGate } from "./lifecycle/shutdown.ts";
 
 const header = Buffer.alloc(4);
 
@@ -45,6 +46,7 @@ function respond(value: unknown): void {
 
 try {
     const { binding, nonce, claimId, store } = bindWorkspaceOwner(readFrame(65_536));
+    const gate = new RootAdmissionGate();
     let terminal: BoundTerminal | undefined;
     let root: BoundRootControl | undefined;
     try {
@@ -64,9 +66,14 @@ try {
                     result = { result: null };
                 } else if (name === undefined) {
                     if (terminal) throw new ContractError("OperationConflict");
-                    terminal = bindTerminal(request, binding, store);
+                    terminal = bindTerminal(request, binding, store, gate);
                     result = { result: null };
-                } else if (name === "root.beginDrain" || name === "root.queryDrain" ||
+                } else if (name === "root.beginDrain") {
+                    if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    const intent = await root.dispatch(request) as RootDrainIntent;
+                    gate.close(intent.operationId);
+                    result = { result: intent };
+                } else if (name === "root.queryDrain" ||
                     name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");

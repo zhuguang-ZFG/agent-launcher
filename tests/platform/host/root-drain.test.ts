@@ -1,7 +1,7 @@
 // F06 8b: inherited bootstrap control and authenticated root pipe; isolated Node fixture only.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
@@ -9,8 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
-import type { RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
 import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import { terminalResourceKey } from "../../../packages/workspace-service/src/operations/terminal.ts";
+import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
 
 const bootstrap = fileURLToPath(new URL("../../../packages/workspace-service/src/bootstrap.ts", import.meta.url));
 const binding: RootOwnerBinding = {
@@ -45,8 +47,9 @@ function frames(stream: NodeJS.ReadableStream) {
     };
 }
 
-async function workspace(t: TestContext) {
+async function workspace(t: TestContext, seed?: (directory: string) => void) {
     const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-root-control-"));
+    seed?.(directory);
     const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bootstrap], { windowsHide: true });
     const exit = once(child, "exit");
     let stderr = "";
@@ -54,7 +57,7 @@ async function workspace(t: TestContext) {
     const read = frames(child.stdout);
     const claimId = randomUUID();
     child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId, nonce: "a".repeat(64),
-        expectedPid: child.pid, rootPath: directory, create: true }));
+        expectedPid: child.pid, rootPath: directory, create: seed === undefined }));
     const ack = JSON.parse((await read()).toString());
     assert.equal(ack.claimId, claimId);
     t.after(async () => {
@@ -234,10 +237,21 @@ test("AP12.04 root controls prove the Host and query a dropped begin reply witho
 
 for (const order of ["root-first", "terminal-first"]) {
     test(`AP12.04 inherited root and legacy terminal attachments support ${order}`, { timeout: 10_000 }, async t => {
-        const runtime = await workspace(t);
+        const target: TerminalTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+            terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() };
+        const runtime = await workspace(t, directory => {
+            const store = WorkspaceStore.create(join(directory, "workspace.sqlite"),
+                { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+            try {
+                store.transaction(state => state.policies.push({ scopeId: "native-test", epoch: 1, grantVersion: 1,
+                    principals: ["fixture-operator"], allowedCapabilities: ["terminal.write"],
+                    allowedResourceKeys: [terminalResourceKey(target)], revokedSources: [], revokedCapabilities: [],
+                    canRead: true, canDispatch: true }));
+            } finally { store.close(); }
+        });
         const host = await authority(t, runtime.claimId);
         const terminal = { endpoint: "unused-terminal", launchKey: randomBytes(32).toString("hex"),
-            target: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() },
+            target,
             writer: { id: randomUUID(), epoch: 1, clientId: randomUUID() }, lastInputSequence: 0, resizeRevision: 0, inputFrozen: false,
             scopeId: "native-test", actor: "fixture-operator", grantVersion: 1, approvedEpoch: 1,
             definitionDigest: "a".repeat(64), configurationDigest: "b".repeat(64) };
@@ -247,6 +261,10 @@ for (const order of ["root-first", "terminal-first"]) {
         const operationId = randomUUID();
         assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId }), { result: host.intent() });
         assert.deepEqual(await runtime.exchange({ name: "root.queryDrain", operationId }), { result: host.intent() });
+        assert.deepEqual(await runtime.exchange({ name: "terminal.write", operationId: randomUUID(), payload: {
+            target: terminal.target, writerLeaseId: terminal.writer.id, writerLeaseEpoch: terminal.writer.epoch, inputSequence: 1,
+            bytesDigest: createHash("sha256").update("fenced").digest("hex"),
+            bytesBase64: Buffer.from("fenced").toString("base64") } }), { error: "ResourceBusy" });
         assert.deepEqual(await runtime.exchange(host.attach), { error: "OperationConflict" });
     });
 }
