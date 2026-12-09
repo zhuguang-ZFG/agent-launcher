@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 using Microsoft.Win32;
 
 namespace AgentLauncher.Host.Authority;
@@ -376,14 +377,73 @@ internal sealed partial class HostAuthority
 
     internal void VerifyFixedCoordinatorService()
     {
+        lock (sync) { _ = VerifyFixedCoordinatorServiceCore(); }
+    }
+
+    private MachineProvisioningIntent VerifyFixedCoordinatorServiceCore()
+    {
+        RequireProvisioningWriter();
+        var intent = machineProvisioningIntent ?? throw Recovery();
+        _ = RequireCurrentServiceProvisioning(intent.OperationId, intent.PlanDigest);
+        if (intent.Phase != "provisioned" || intent.ProvisionedReceipt is null) throw Recovery();
+        return intent;
+    }
+
+    // The service-owned query is guarded by the same retained-lock, record and
+    // live-process checks as the dispatcher's verify callback. A faulted writer
+    // returns no ready projection even if a post-rename rev 8 record remains.
+    internal ProvisioningQueryStatus QueryFixedProvisioningStatus(string operationId)
+    {
+        lock (sync)
+        {
+            var intent = VerifyFixedCoordinatorServiceCore();
+            if (intent.OperationId != operationId) throw new ContractError("OperationConflict");
+            return new(intent.OperationId, intent.Phase, intent.Revision, ProvisioningRecordDigest(), true);
+        }
+    }
+
+    internal void EnsureFixedProvisioningQueryServer()
+    {
+        lock (sync)
+        {
+            if (readOnlyQueryServer is not null) return;
+            var intent = VerifyFixedCoordinatorServiceCore();
+            if (intent.FrozenPlan.Policy.ClientSids.Length != 1) throw Recovery();
+            readOnlyQueryServer = new AuthorityPipeServer(this, [],
+                provisioningUserSid: intent.FrozenPlan.Policy.ClientSids[0], provisioningQuery: QueryFixedProvisioningStatus);
+        }
+    }
+
+    // The isolated first-record fixture uses the same query server and client
+    // round trip, but its verifier is the generic retained-lock/record check
+    // instead of the fixed-service proof. Restricted to revision 1 by construction.
+    internal void EnsureProvisioningQueryServerForTest()
+    {
+        lock (sync)
+        {
+            if (readOnlyQueryServer is not null) return;
+            var intent = machineProvisioningIntent ?? throw Recovery();
+            if (intent.SchemaVersion != 2 || intent.Revision != 1 || intent.FrozenPlan.Policy.ClientSids.Length != 1)
+                throw Recovery();
+            readOnlyQueryServer = new AuthorityPipeServer(this, [],
+                provisioningUserSid: Process.UserSid, provisioningQuery: QueryProvisioningStatusForTest);
+        }
+    }
+
+    internal ProvisioningQueryStatus QueryProvisioningStatusForTest(string operationId)
+    {
         lock (sync)
         {
             RequireProvisioningWriter();
             var intent = machineProvisioningIntent ?? throw Recovery();
-            _ = RequireCurrentServiceProvisioning(intent.OperationId, intent.PlanDigest);
-            if (intent.Phase != "provisioned" || intent.ProvisionedReceipt is null) throw Recovery();
+            if (intent.OperationId != operationId) throw new ContractError("OperationConflict");
+            return new(intent.OperationId, intent.Phase, intent.Revision, ProvisioningRecordDigest(),
+                intent.Phase == "provisioned" && intent.ProvisionedReceipt is not null);
         }
     }
+
+    private string ProvisioningRecordDigest() =>
+        Convert.ToHexStringLower(SHA256.HashData(publishedRecord));
 
     private MachineProvisioningIntent RequireCurrentServiceProvisioning(string operationId, string planDigest)
     {

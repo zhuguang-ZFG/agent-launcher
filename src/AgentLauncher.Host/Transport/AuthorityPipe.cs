@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.IO.Pipes;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text.Json;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
@@ -29,6 +31,11 @@ internal sealed record RootWriterReadyPipeResponse(int ProtocolVersion, string N
 internal sealed record RootStatusQuery(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
 internal sealed record RootStatusResponse(int ProtocolVersion, string Nonce, string OperationId, RootDrainStatusResult? Result, string? Error);
+internal sealed record ProvisioningQueryRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId,
+    string AuthorityEpoch, string OperationId, string RecordDigest);
+internal sealed record ProvisioningQueryResponse(int ProtocolVersion, string Nonce, string OperationId, string? Phase,
+    long Revision, string? RecordDigest, bool Ready, string? Error);
+internal sealed record ProvisioningQueryStatus(string OperationId, string Phase, long Revision, string RecordDigest, bool Ready);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -36,6 +43,8 @@ internal sealed class AuthorityPipeServer : IDisposable
     private readonly HostAuthority authority;
     private readonly ProcessEvidence[] allowedClients;
     private readonly bool allowSameUserReadOnly;
+    private readonly Func<string, ProvisioningQueryStatus>? provisioningQuery;
+    private readonly string? provisioningUserSid;
     private readonly TerminalPipeBinding? terminal;
     private readonly RootPipeBinding? root;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
@@ -51,14 +60,21 @@ internal sealed class AuthorityPipeServer : IDisposable
     internal AuthorityPipeServer(HostAuthority authority, IReadOnlyList<ProcessEvidence> allowedClients, TerminalPipeBinding? terminal = null,
         Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply = null,
         RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null,
-        bool allowSameUserReadOnly = false)
+        bool allowSameUserReadOnly = false, Func<string, ProvisioningQueryStatus>? provisioningQuery = null,
+        string? provisioningUserSid = null)
     {
         this.authority = authority;
-        this.allowedClients = allowedClients.ToArray();
+        if ((provisioningQuery is null) != (provisioningUserSid is null) ||
+            provisioningQuery is not null && (allowSameUserReadOnly || terminal is not null || root is not null || allowedClients.Count != 0))
+            throw new ContractError("OwnerIdentityMismatch");
+        this.provisioningQuery = provisioningQuery;
+        this.provisioningUserSid = provisioningUserSid;
+        this.allowedClients = provisioningQuery is null ? allowedClients.ToArray() : [];
         if (allowSameUserReadOnly && (terminal is not null || root is not null))
             throw new ContractError("OwnerIdentityMismatch");
         this.allowSameUserReadOnly = allowSameUserReadOnly;
-        if (this.allowedClients.Length == 0 || this.allowedClients.Any(client => client.UserSid != authority.Process.UserSid))
+        if (provisioningQuery is null &&
+            (this.allowedClients.Length == 0 || this.allowedClients.Any(client => client.UserSid != authority.Process.UserSid)))
             throw new ContractError("HostAuthorityUnavailable");
         if (terminal is not null && (!this.allowedClients.Contains(terminal.Workspace) || !terminal.Session.BelongsTo(authority)))
             throw new ContractError("OwnerIdentityMismatch");
@@ -72,13 +88,27 @@ internal sealed class AuthorityPipeServer : IDisposable
         this.root = root;
         this.dropRootReply = dropRootReply;
         this.dropWriteReply = dropWriteReply;
-        authority.VerifyDiscovery();
-        Endpoint = allowSameUserReadOnly ? QueryEndpoint(authority.Descriptor.Endpoint) :
+        if (provisioningQuery is null) authority.VerifyDiscovery();
+        Endpoint = provisioningQuery is not null || allowSameUserReadOnly ? QueryEndpoint(authority.Descriptor.Endpoint) :
             root is not null ? "ChipDeck-Root-" + Guid.NewGuid().ToString("N") :
             terminal?.LaunchKey is null ? authority.Descriptor.Endpoint : "ChipDeck-Terminal-" + Guid.NewGuid().ToString("N");
-        pipe = new NamedPipeServerStream(Endpoint, PipeDirection.InOut, 1,
-            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance,
-            4096, 4096);
+        if (provisioningQuery is not null)
+        {
+            var security = new PipeSecurity();
+            security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(authority.Process.UserSid),
+                PipeAccessRights.FullControl, AccessControlType.Allow));
+            if (!StringComparer.OrdinalIgnoreCase.Equals(provisioningUserSid, authority.Process.UserSid))
+                security.AddAccessRule(new PipeAccessRule(new SecurityIdentifier(provisioningUserSid!),
+                    PipeAccessRights.ReadWrite, AccessControlType.Allow));
+            pipe = NamedPipeServerStreamAcl.Create(Endpoint, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.FirstPipeInstance, 4096, 4096, security,
+                HandleInheritability.None, PipeAccessRights.ChangePermissions);
+        }
+        else
+        {
+            pipe = new NamedPipeServerStream(Endpoint, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly | PipeOptions.FirstPipeInstance, 4096, 4096);
+        }
         serving = ServeAsync();
     }
 
@@ -93,11 +123,16 @@ internal sealed class AuthorityPipeServer : IDisposable
                 accepted = true;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                var peer = NativeIdentity.PipePeer(pipe, serverSide: true);
-                var readOnlyPeer = allowSameUserReadOnly && peer.UserSid == authority.Process.UserSid;
-                if (!allowedClients.Contains(peer) && !readOnlyPeer) throw new ContractError("OwnerIdentityMismatch");
+                var peer = provisioningQuery is null ? NativeIdentity.PipePeer(pipe, serverSide: true) : null;
+                if (peer is not null)
+                {
+                    var readOnlyPeer = allowSameUserReadOnly && peer.UserSid == authority.Process.UserSid;
+                    if (!allowedClients.Contains(peer) && !readOnlyPeer) throw new ContractError("OwnerIdentityMismatch");
+                }
                 string? expectedNonce = null;
-                var launchKey = root?.Workspace.Process == peer ? root.LaunchKey : terminal?.Workspace == peer ? terminal.LaunchKey : null;
+                var launchKey = peer is null ? null :
+                    root?.Workspace.Process == peer ? root.LaunchKey :
+                    terminal?.Workspace == peer ? terminal.LaunchKey : null;
                 if (launchKey is { } key)
                 {
                     var challenge = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token, 32).ConfigureAwait(false);
@@ -111,13 +146,37 @@ internal sealed class AuthorityPipeServer : IDisposable
                 var payload = WireJson.Parse(frame);
                 if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String)
                     throw new ContractError("InvalidContract");
-                if (NativeIdentity.PipePeer(pipe, serverSide: true) != peer) throw new ContractError("OwnerIdentityMismatch");
+                if (peer is not null && NativeIdentity.PipePeer(pipe, serverSide: true) != peer)
+                    throw new ContractError("OwnerIdentityMismatch");
                 if (expectedNonce is not null && (!payload.TryGetProperty("nonce", out var nonce) ||
                     nonce.ValueKind != JsonValueKind.String || nonce.GetString() != expectedNonce))
                     throw new ContractError("OwnerIdentityMismatch");
                 byte[] response;
                 (RootProcessClaim Workspace, string OperationId)? acknowledgedWriterReady = null;
-                if (name.GetString() == "describe" && !allowSameUserReadOnly && frame.Length <= AuthorityJson.MaxBytes)
+                if (name.GetString() == "provisioning.queryStatus" && provisioningQuery is { } query &&
+                    frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    // The pipe DACL admits only the frozen provisioner SID. The
+                    // service verifies its own retained lock, current record and
+                    // process proof before answering; a faulted writer returns an
+                    // error instead of a durable-record-only readiness claim.
+                    var request = AuthorityJson.Read<ProvisioningQueryRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    try
+                    {
+                        var status = query(request.OperationId);
+                        if (status.RecordDigest != request.RecordDigest) throw new ContractError("OperationConflict");
+                        response = AuthorityJson.Bytes(new ProvisioningQueryResponse(1, request.Nonce, request.OperationId,
+                            status.Phase, status.Revision, status.RecordDigest, status.Ready, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new ProvisioningQueryResponse(1, request.Nonce, request.OperationId,
+                            null, 0, null, false, error.Code));
+                    }
+                }
+                else if (name.GetString() == "describe" && provisioningQuery is null && !allowSameUserReadOnly &&
+                    frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<DescribeRequest>(payload);
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
@@ -317,6 +376,24 @@ internal static class AuthorityPipeClient
                 throw new ContractError("InvalidContract");
             }, cancellationToken);
 
+    internal static Task<ProvisioningQueryStatus> QueryProvisioningStatusAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, string operationId, string recordDigest, TimeSpan timeout,
+        CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new ProvisioningQueryRequest(1, "provisioning.queryStatus",
+                nonce, expected.AuthorityId, expected.AuthorityEpoch, operationId, recordDigest)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<ProvisioningQueryResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.OperationId != operationId)
+                    throw new ContractError("OwnerIdentityMismatch");
+                if (response.Error is { Length: > 0 } code) throw new ContractError(code);
+                if (response.Phase is null || response.RecordDigest is null || response.Revision < 1)
+                    throw new ContractError("InvalidContract");
+                return new ProvisioningQueryStatus(response.OperationId, response.Phase, response.Revision,
+                    response.RecordDigest, response.Ready);
+            }, cancellationToken, crossUser: true);
+
     private static TerminalWriteResult ReadTerminalResponse(ContractRegistry registry, PendingTerminalWrite reservation, byte[] bytes, string nonce)
     {
         var response = AuthorityJson.Read<TerminalPipeResponse>(bytes);
@@ -333,7 +410,8 @@ internal static class AuthorityPipeClient
     }
 
     private static async Task<T> ExchangeAsync<T>(HostAuthorityDescriptor expected, ProcessEvidence trustedServer, TimeSpan timeout,
-        Func<Stream, string, CancellationToken, Task> send, Func<byte[], string, T> readResponse, CancellationToken cancellationToken)
+        Func<Stream, string, CancellationToken, Task> send, Func<byte[], string, T> readResponse, CancellationToken cancellationToken,
+        bool crossUser = false)
     {
         if (timeout <= TimeSpan.Zero || timeout > TimeSpan.FromSeconds(5) || expected.ProtocolVersion != 1 ||
             expected.BootIdentity != trustedServer.BootIdentity || expected.CoordinatorProcessIdentity != trustedServer.Identity ||
@@ -342,8 +420,9 @@ internal static class AuthorityPipeClient
             throw new ContractError("OwnerIdentityMismatch");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(timeout);
-        using var pipe = new NamedPipeClientStream(".", expected.Endpoint, PipeDirection.InOut,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var options = PipeOptions.Asynchronous;
+        if (!crossUser) options |= PipeOptions.CurrentUserOnly;
+        using var pipe = new NamedPipeClientStream(".", expected.Endpoint, PipeDirection.InOut, options);
         try
         {
             NativeIdentity.Verify(trustedServer);

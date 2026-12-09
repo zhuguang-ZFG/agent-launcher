@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 using Microsoft.Win32;
 
 namespace AgentLauncher.Host.Tests;
@@ -83,6 +84,40 @@ internal static class FixedProvisioningCreationChecks
             evidence["lockHeldByWriter"] = true;
             evidence["directInspectionRefused"] = true;
             evidence["recordDigest"] = read.RecordDigest;
+        });
+
+        Check("F06 provisioning status round-trips through the live writer query while it holds the lock", evidence =>
+        {
+            var parentPath = NewDirectory(root, "writer-query");
+            var target = Path.Combine(parentPath, "store");
+            var plan = FreezePlan(target);
+            var operationId = Guid.NewGuid().ToString("D");
+            using var parent = DirectoryLease.Open(parentPath);
+            using var created = parent.CreateExpectedAbsentForTest("store", ServiceSid, owner);
+            var creation = CreateInitialRecord(created, plan, operationId, registry);
+            using var authority = creation.Authority;
+            authority.EnsureProvisioningQueryServerForTest();
+            var digest = Hash(creation.FirstRecord);
+            var queryDescriptor = authority.Descriptor with
+            { Endpoint = AuthorityPipeServer.QueryEndpoint(authority.Descriptor.Endpoint) };
+            var reply = AuthorityPipeClient.QueryProvisioningStatusAsync(queryDescriptor, authority.Process, operationId, digest,
+                TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            Require(reply.OperationId == operationId && reply.Phase == "intent-recorded" && reply.Revision == 1 &&
+                reply.RecordDigest == digest && !reply.Ready,
+                "The live writer query did not return its retained record and non-ready phase.");
+            var faulted = typeof(HostAuthority).GetField("faulted", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            faulted.SetValue(authority, true);
+            var refused = false;
+            try
+            {
+                AuthorityPipeClient.QueryProvisioningStatusAsync(queryDescriptor, authority.Process, operationId, digest,
+                    TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            }
+            catch (ContractError error) { refused = error.Code == "OwnerRecoveryRequired"; }
+            Require(refused, "A faulted writer still answered the durable record as ready.");
+            evidence["queryPhase"] = reply.Phase;
+            evidence["queryRevision"] = reply.Revision;
+            evidence["faultRefused"] = true;
         });
 
         Check("F06 first provisioning writer rejects root and resource admission without publication", evidence =>

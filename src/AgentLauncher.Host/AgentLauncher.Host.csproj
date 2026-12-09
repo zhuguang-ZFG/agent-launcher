@@ -21,6 +21,10 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Reference Include="System.IO.Pipes.AccessControl">
+      <HintPath>$(NetCoreTargetingPackRoot)\Microsoft.NETCore.App.Ref\$(RuntimeFrameworkVersion)\ref\net10.0\System.IO.Pipes.AccessControl.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <InternalsVisibleTo Include="AgentLauncher.Host.Tests" />
     <EmbeddedResource Include="../../packages/contracts/schemas/*.json" LogicalName="ChipDeck.Contracts.%(Filename)%(Extension)" />
   </ItemGroup>

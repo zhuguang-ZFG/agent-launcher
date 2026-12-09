@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 
 namespace AgentLauncher.Host.Authority;
 
@@ -33,6 +34,7 @@ internal static class AuthorityStatus
             return CreateStableAbsence(operationId, store, service,
                 FixedCoordinationStore.ObserveForPlan(), CoordinatorServiceInspection.Observe());
         MachineProvisioningIntent? original = null;
+        HostAuthority.ProvisioningStatusTarget? target = null;
         if (store.State == "present" && store.ErrorCode is null)
         {
             try { original = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
@@ -42,17 +44,22 @@ internal static class AuthorityStatus
                     Create(operationId, store, service, observationError: error.Code);
             }
             catch (ContractError error) { return Create(operationId, store, service, observationError: error.Code); }
+            try { target = HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId); }
+            catch (ContractError error) { return Create(operationId, store, service, observationError: error.Code); }
+            if (!AuthorityJson.Bytes(original).AsSpan().SequenceEqual(AuthorityJson.Bytes(target.Intent)))
+                return Create(operationId, store, service, observationError: "OwnerRecoveryRequired");
+            original = target.Intent;
         }
         var result = Create(operationId, store, service, original);
-        if (original?.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
+        if (target is not { Intent.ProvisionedReceipt: not null } || result.CurrentHealth != "identity-unverified") return result;
 
-        // A receipt records a past publication. Only independent OS-derived proof,
-        // bound to that exact receipt and a stable original reread, can describe
-        // the service process as currently verified. This never opens admission.
-        // The live writer holds LockFile exclusively, so this branch authenticates
-        // the writer's process instead of retaining or weakening the lock.
-        return ObserveVerifiedProvisioning(result, original, store, service,
-            () => HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId));
+        // A receipt records a past publication. Only independent OS-derived proof
+        // plus the live writer's own verified query, bound to that exact receipt
+        // and a stable original reread, can describe the service as currently
+        // verified. The live writer holds LockFile exclusively, so status never
+        // retains or weakens the lock to get this answer.
+        return ObserveVerifiedProvisioning(result, target, store, service,
+            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
     }
 
     // The fixed service holds LockFile with share mode 0 for its lifetime. A
@@ -71,14 +78,15 @@ internal static class AuthorityStatus
         if (target.Intent.Phase != "provisioned" || target.Intent.ProvisionedReceipt is null ||
             target.Process.Identity.Pid != service.ProcessId) return null;
         var result = Create(operationId, store, service, target.Intent);
-        return ObserveVerifiedProvisioning(result, target.Intent, store, service,
+        return ObserveVerifiedProvisioning(result, target, store, service,
             () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
     }
 
     private static AuthorityStatusResult ObserveVerifiedProvisioning(AuthorityStatusResult result,
-        MachineProvisioningIntent original, FixedCoordinationStore.PlanObservation store, ServiceObservation service,
+        HostAuthority.ProvisioningStatusTarget target, FixedCoordinationStore.PlanObservation store, ServiceObservation service,
         Func<MachineProvisioningIntent> stableReread)
     {
+        var original = target.Intent;
         if (original.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
         try
         {
@@ -94,6 +102,16 @@ internal static class AuthorityStatus
             catch (ContractError error) { return Create(original.OperationId, store, service, observationError: error.Code); }
             if (!AuthorityJson.Bytes(original).AsSpan().SequenceEqual(AuthorityJson.Bytes(again)))
                 return Create(original.OperationId, store, service, observationError: "OwnerRecoveryRequired");
+
+            // The receipt only records a past publication. Ask the live writer,
+            // whose reply is guarded by VerifyFixedCoordinatorService, so a fault
+            // after a post-rename rev 8 publication cannot be certified as ready.
+            var query = target.Descriptor with { Endpoint = AuthorityPipeServer.QueryEndpoint(target.Descriptor.Endpoint) };
+            var reply = AuthorityPipeClient.QueryProvisioningStatusAsync(query, proof.ProcessEvidence, original.OperationId,
+                target.RecordDigest, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            if (!reply.Ready || reply.OperationId != original.OperationId || reply.Phase != original.Phase ||
+                reply.Revision != original.Revision || reply.RecordDigest != target.RecordDigest)
+                throw HostAuthority.Recovery();
             proof.VerifyStillValid();
             return VerifiedProvisioned(result);
         }
@@ -104,7 +122,7 @@ internal static class AuthorityStatus
             return result with
             {
                 State = recovery ? "RecoveryRequired" : "unavailable", CurrentHealth = "identity-unverified", Error = code,
-                Blockers = [new(code, "service-process", "当前固定服务进程无法与原预置回执及受保护 payload 一起核验。")],
+                Blockers = [new(code, "service-process", "当前固定服务进程无法与原预置回执、受保护 payload 及写入器实时验证一起核验。")],
             };
         }
     }
