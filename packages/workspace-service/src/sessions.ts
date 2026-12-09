@@ -62,11 +62,19 @@ export class SessionService {
     }
 
     renameSession(sessionId: Uuid, operationId: Uuid, expectedRevision: number, title: string): OperationReceipt {
+        this.#requireAdmission(operationId);
         return this.#store.renameSession(sessionId, { operationId, expectedRevision, title });
     }
 
     setSessionArchived(sessionId: Uuid, operationId: Uuid, expectedRevision: number, archived: boolean): OperationReceipt {
+        this.#requireAdmission(operationId);
         return this.#store.setSessionArchived(sessionId, { operationId, expectedRevision, archived });
+    }
+
+    /** 关闭的根不再接受新操作；已提交的同 OperationId 仍只读重放原回执。 */
+    #requireAdmission(operationId: Uuid): void {
+        if (this.#fence?.closed && this.#store.receipt(operationId) === undefined)
+            throw new ContractError("ResourceBusy");
     }
 
     snapshot(sessionId: Uuid, pageSize?: number): SessionSnapshot {
