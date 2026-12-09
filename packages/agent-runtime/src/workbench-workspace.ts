@@ -2,7 +2,7 @@
 // 本类只组合已交付的真实服务；模型执行仍由 WorkbenchAgentSession 具体实现承担。
 
 import { ContractError } from "../../contracts/src/index.ts";
-import type { ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid } from "../../contracts/src/index.ts";
+import type { ImmutableReference, OperationReceipt, SessionSnapshot, StopRootAndExitRequest, SubmissionAssociation, Uuid } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "../../workspace-service/src/events.ts";
 import type { SessionAttributes } from "../../workspace-service/src/events.ts";
 import { SessionService, requireCurrentMode } from "../../workspace-service/src/sessions.ts";
@@ -166,6 +166,12 @@ export class WorkbenchWorkspace {
     stopRoot(input: StopRootInput): Promise<ShutdownOutcome> {
         if (this.#closed) throw new ContractError("StorageUnavailable");
         return this.#coordinator.stop(input);
+    }
+
+    /** Public command boundary: root/restoreGeneration come from the request, operationId from the envelope. */
+    stopRootAndExit(request: StopRootAndExitRequest, operationId: Uuid): Promise<ShutdownOutcome> {
+        if (this.#closed) throw new ContractError("StorageUnavailable");
+        return this.#coordinator.stopAndExit(request, operationId);
     }
 
     inspectStop(input: StopRootInput): Promise<ShutdownObservation> {

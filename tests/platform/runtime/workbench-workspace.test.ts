@@ -343,6 +343,37 @@ test("AP12.04 a durable writer receipt completes the stop without a live readine
     }
 });
 
+test("AP12.04 stopRootAndExit validates the public root tuple before fencing", async () => {
+    const f = harness({ durable: true });
+    try {
+        const request = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+        await assert.rejects(
+            f.workspace.stopRootAndExit({ ...request, rootId: randomUUID() }, randomUUID()),
+            { code: "OwnerIdentityMismatch" },
+        );
+        await assert.rejects(
+            f.workspace.stopRootAndExit({ ...request, restoreGeneration: randomUUID() }, randomUUID()),
+            { code: "OwnerIdentityMismatch" },
+        );
+        assert.equal(f.workspace.gate.closed, false, "a foreign tuple must not fence the real root");
+        await assert.rejects(
+            f.workspace.stopRootAndExit({ rootId: "not-a-uuid", restoreGeneration: request.restoreGeneration }, randomUUID()),
+            { code: "InvalidContract" },
+        );
+        assert.equal(f.workspace.gate.closed, false);
+
+        f.terminals.attach({
+            target: f.target, cols: 80, rows: 24, lastInputSequence: 0, resizeRevision: 0,
+            inputFrozen: false, output: tailOutput(),
+        });
+        const outcome = await f.workspace.stopRootAndExit(request, randomUUID());
+        assert.equal(outcome.complete, true);
+        assert.equal(f.workspace.gate.closed, true);
+    } finally {
+        f.close();
+    }
+});
+
 test("AP12.04 a stopped terminal without a tail owner keeps the writer unresolved", async () => {
     const ready: string[] = [];
     const f = harness({ readyCalls: ready });

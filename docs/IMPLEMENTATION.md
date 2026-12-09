@@ -1,5 +1,12 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F07/F09 公开 stopRootAndExit 入口
+
+- `ShutdownCoordinator.stopAndExit(StopRootAndExitRequest, operationId)` 把公共契约的 `rootId`/`restoreGeneration` 绑定到已认证 `BoundRootControl.owner`，`workspaceClaimId` 与 owner 只取自控制管道；请求体不能自带或覆盖这些身份。root/restoreGeneration 不匹配时在关栅栏前抛 `OwnerIdentityMismatch`，非法请求或 operationId 抛 `InvalidContract`。
+- `WorkbenchWorkspace.stopRootAndExit` 暴露同一入口，`operationId` 由外层命令信封提供。成功路径复用既有协调器：先关准入栅栏，再停止/核对子进程与终端尾部，最后允许 Host 停 writer。
+- 验证：`workbench-workspace.test.ts` 7/7（外来 root、外来 generation 均不关栅栏，非法 root 拒绝，合法请求 `complete=true`）；`shutdown.test.ts` 24/24；组合 31/31；`tsc` 退出 0。
+- 限制：这只是传输中立的产品入口，`bootstrap`/桌面/CLI 尚未调用；没有新增 Host 命令、窗口关闭或托盘接线，不能宣称 `stopRootAndExit` 的产品 UI 面完成。
+
 ## 2026-12-10 F08 tool-result 增量 child 快照
 
 - `ModelRequestBridge` 现在把每个成功工具结果按 `toolCallId` 封存为 `application/json` 内容引用，并调用 `ContextService.createChildSnapshot` 生成增量 child；child 继承父来源与 egress 决策、追加结果来源、生成新的 `messageManifestDigest`/快照摘要，并原子持久化到同一 `context/<sessionId>/snapshots` 目录。
@@ -61,7 +68,7 @@
 ## 2026-12-10 F09 应用层工作台装配
 
 - `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
-- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；`root.stop` 产品协议仍未接，F08 外发和预算闸门见前两条。
+- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；传输中立的 `stopRootAndExit` 已接入 Workspace，仍无传输/UI 消费者；F08 外发和预算闸门见前两条。
 
 ## 2026-12-10 F06 用户根认领 CLI
 
@@ -3333,7 +3340,7 @@ F07 根停止 F05 账本上下文（2026-12-09）：新增 `packages/workspace-s
 
 验证：新增 `tests/platform/operations/root-ledger.test.ts` 3/3，覆盖授权前取消、重开后原回执、dispatching 仅请求取消、effect-unknown 保持 pending、终态幂等与未知 ID 拒绝；`shutdown.test.ts` 新增真实 SQLite/Dispatcher 的协调器集成用例，22/22；`node --test tests/platform/operations/*.test.ts` 62/62；`node --test tests/platform/host/root-drain.test.ts` 43/43；`tsc -p tsconfig.base.json --lib es2024 --noEmit` 退出 0。平台 `--suite operations` 在 `operations-typescript` 处退出 1，仍仅因既有 `tests/platform/sessions/shutdown.test.ts` 的 `Promise.withResolvers` 在 ES2023 默认 lib 下报 TS2550；报告保留在 `artifacts/f07-root-ledger-20261209/gate-report.json`，不记为通过。
 
-限制：`bootstrap` 仍不拥有 `SessionService`/`PromptRuntime`、`TerminalService`/durable tail sink，也未暴露 `root.stop` 协议入口；`ShutdownCoordinator` 仍只在测试与可注入账本中组装。上述账本已可供后续产品装配消费，但本轮没有用伪造取消、空的运行时或伪造 tail 宣称 `stopRootAndExit` 可完成。
+限制：`bootstrap` 仍不拥有 `SessionService`/`PromptRuntime`、`TerminalService`/durable tail sink，也未暴露 `root.stop` 协议入口；`ShutdownCoordinator` 仍只在测试与可注入账本中组装。上述账本已可供后续产品装配消费，但本轮没有用伪造取消、空的运行时或伪造 tail 宣称 `stopRootAndExit` 可完成。（后续 2026-12-10 已由 `ShutdownCoordinator.stopAndExit`/`WorkbenchWorkspace.stopRootAndExit` 提供传输中立入口；bootstrap/UI 消费者仍未接。）
 
 F07 默认类型检查兼容（2026-12-09）：`tests/platform/sessions/shutdown.test.ts` 不再使用 ES2024 的 `Promise.withResolvers`，改为本地 `deferred<T>()` 辅助；测试语义与断言不变。`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`node --test tests/platform/sessions/shutdown.test.ts` 22/22；`powershell -NoProfile -File scripts/test-platform.ps1 -Suite operations -ArtifactDirectory artifacts/f07-es2023-operations-20261209` 退出 0，报告 `state=passed`、9 项检查、零失败。此前 TS2550 失败保留在 `artifacts/f07-root-ledger-20261209/gate-report.json` 作为历史，不再代表当前树。产品组装阻塞不变：仍需真实 `SessionService`/`PromptRuntime` 拥有者与可审计的 terminal tail durable sink，之后才暴露 `root.stop`。
 
@@ -3369,7 +3376,7 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 
 验证：新增 `tests/platform/runtime/workbench-workspace.test.ts` 5/5（双会话同时取消且各自恰好一次、终端尾部先持久化再 writer-ready、已持久 writer 回执无需 live ACK、缺失尾部保持 writer unresolved、stop 重放只读且不同 operation 不能复用栅栏、关闭幂等）；`node --test` 组合回归 38/38；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；运行平台 `-Suite runtime` 报告 `state=passed`、12 项检查零失败；`-Suite sessions` 报告 `state=passed`、11 项检查零失败。证据：`artifacts/f07-workspace-assembly-20261210/gate-report.json`、`artifacts/f07-workspace-assembly-20261210-sessions/gate-report.json`。
 
-限制：组合根尚未由 `bootstrap` 或桌面/CLI 入口实例化；`bootstrap` 仍没有 F09 `SessionService`/`PromptRuntime` 的会话附加协议和 `root.stop` 协议入口，因此本次不宣称产品 `stopRootAndExit` 已完成。没有运行真实模型、live SCM、UAC 或 ProgramData 写入；`executionAvailable` 保持 false。
+限制：组合根尚未由 `bootstrap` 或桌面/CLI 入口实例化；`bootstrap` 仍没有 F09 `SessionService`/`PromptRuntime` 的会话附加协议和 `root.stop` 协议入口，因此本次不宣称产品 `stopRootAndExit` 已完成。没有运行真实模型、live SCM、UAC 或 ProgramData 写入；`executionAvailable` 保持 false。（后续 2026-12-10 已提供 `WorkbenchWorkspace.stopRootAndExit` 传输中立入口，传输/UI 消费者仍未接。）
 
 ## 2026-12-10 F09 逐模型请求子操作与准入代际绑定
 

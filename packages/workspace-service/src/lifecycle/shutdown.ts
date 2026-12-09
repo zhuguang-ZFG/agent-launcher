@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { canonicalize, ContractError, validateContract } from "../../../contracts/src/index.ts";
 import type {
-    EventCursor, OperationErrorCode, OperationReceipt, RootOwnerBinding, Sha256, TerminalSnapshot, TerminalTarget, Uuid,
+    EventCursor, OperationErrorCode, OperationReceipt, RootOwnerBinding, Sha256, StopRootAndExitRequest, TerminalSnapshot,
+    TerminalTarget, Uuid,
 } from "../../../contracts/src/index.ts";
 import type { SessionEventStore } from "../events.ts";
 import type { AdmissionFence } from "../sessions.ts";
@@ -235,6 +236,26 @@ export class ShutdownCoordinator {
         const operation = operationOf(request);
         this.#operations.set(request.operationId, operation);
         return this.#run(operation);
+    }
+
+    /**
+     * Product-shaped entry for the public StopRootAndExitRequest. The caller supplies the
+     * command's OperationId; the immutable owner/workspace claim comes from the authenticated
+     * control pipe, never from the request body. A foreign root tuple is rejected before fencing.
+     */
+    async stopAndExit(request: StopRootAndExitRequest, operationId: Uuid): Promise<ShutdownOutcome> {
+        const id = validateContract("Uuid", operationId);
+        let frozen: StopRootAndExitRequest;
+        try {
+            frozen = validateContract("StopRootAndExitRequest", request);
+        } catch {
+            throw new ContractError("InvalidContract");
+        }
+        const owner = this.#control.owner;
+        if (frozen.rootId !== owner.rootId || frozen.restoreGeneration !== owner.restoreGeneration) {
+            throw new ContractError("OwnerIdentityMismatch");
+        }
+        return this.stop({ owner, workspaceClaimId: this.#control.workspaceClaimId, operationId: id });
     }
 
     /** Read-only status for a frozen operation; never fences, begins, stops or resumes anything. */
