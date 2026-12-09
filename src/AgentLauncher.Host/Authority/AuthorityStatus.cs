@@ -36,29 +36,64 @@ internal static class AuthorityStatus
         if (store.State == "present" && store.ErrorCode is null)
         {
             try { original = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
+            catch (ContractError error) when (error.Code == "OwnerWriterActive")
+            {
+                return ObserveLiveProvisioning(operationId, registry, productVersion, store, service) ??
+                    Create(operationId, store, service, observationError: error.Code);
+            }
             catch (ContractError error) { return Create(operationId, store, service, observationError: error.Code); }
         }
         var result = Create(operationId, store, service, original);
-        if (original?.ProvisionedReceipt is not { } receipt || result.CurrentHealth != "identity-unverified") return result;
+        if (original?.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
 
         // A receipt records a past publication. Only independent OS-derived proof,
         // bound to that exact receipt and a stable original reread, can describe
         // the service process as currently verified. This never opens admission.
-        // An exclusive live writer or unsupported reader ACL fails closed above;
-        // status does not weaken the original lock or store policy to get a result.
+        // The live writer holds LockFile exclusively, so this branch authenticates
+        // the writer's process instead of retaining or weakening the lock.
+        return ObserveVerifiedProvisioning(result, original, store, service,
+            () => HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId));
+    }
+
+    // The fixed service holds LockFile with share mode 0 for its lifetime. A
+    // direct inspection therefore fails with a sharing violation while the
+    // writer is alive, and elevation cannot bypass that sharing conflict. Read
+    // the stable record without the lock, require it to describe the currently
+    // observed service process, then authenticate that live process. Failure
+    // returns null so the caller preserves the original inspection error.
+    private static AuthorityStatusResult? ObserveLiveProvisioning(string operationId, ContractRegistry registry,
+        string productVersion, FixedCoordinationStore.PlanObservation store, ServiceObservation service)
+    {
+        if (service.State != "running" || service.CurrentState != 4 || service.ProcessId is not > 0) return null;
+        HostAuthority.ProvisioningStatusTarget target;
+        try { target = HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId); }
+        catch (Exception error) when (error is not OutOfMemoryException) { return null; }
+        if (target.Intent.Phase != "provisioned" || target.Intent.ProvisionedReceipt is null ||
+            target.Process.Identity.Pid != service.ProcessId) return null;
+        var result = Create(operationId, store, service, target.Intent);
+        return ObserveVerifiedProvisioning(result, target.Intent, store, service,
+            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
+    }
+
+    private static AuthorityStatusResult ObserveVerifiedProvisioning(AuthorityStatusResult result,
+        MachineProvisioningIntent original, FixedCoordinationStore.PlanObservation store, ServiceObservation service,
+        Func<MachineProvisioningIntent> stableReread)
+    {
+        if (original.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
         try
         {
             using var proof = CoordinatorServiceProcessProof.Observe();
             proof.VerifyStillValid();
-            if (proof.ProcessEvidence != receipt.ServiceProcess ||
+            if (original.ProvisionedReceipt is not { } receipt ||
+                proof.ProcessEvidence != receipt.ServiceProcess ||
                 proof.ServiceObservation?.ImagePath != original.FrozenPlan.Policy.ImagePath ||
                 Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest)
                 throw HostAuthority.Recovery();
             MachineProvisioningIntent again;
-            try { again = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
-            catch (ContractError error) { return Create(operationId, store, service, observationError: error.Code); }
+            try { again = stableReread(); }
+            catch (ContractError error) { return Create(original.OperationId, store, service, observationError: error.Code); }
             if (!AuthorityJson.Bytes(original).AsSpan().SequenceEqual(AuthorityJson.Bytes(again)))
-                return Create(operationId, store, service, observationError: "OwnerRecoveryRequired");
+                return Create(original.OperationId, store, service, observationError: "OwnerRecoveryRequired");
             proof.VerifyStillValid();
             return VerifiedProvisioned(result);
         }

@@ -307,13 +307,50 @@ internal sealed partial class HostAuthority
         catch (Exception error) when (error is not OutOfMemoryException) { throw OwnershipError(error); }
     }
 
+    // The fixed service holds LockFile with share mode 0 for its lifetime, so a
+    // readiness reader cannot retain the lock while the writer is alive. This
+    // read-only projection validates the stable record without touching the lock;
+    // the caller must still authenticate the live writer before reporting ready.
+    internal sealed record ProvisioningStatusTarget(MachineProvisioningIntent Intent, HostAuthorityDescriptor Descriptor,
+        ProcessEvidence Process, string RecordDigest);
+
+    internal static ProvisioningStatusTarget ReadFixedProvisioningTarget(ContractRegistry registry,
+        string productVersion, string operationId)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        using var directory = FixedCoordinationStore.OpenVerified();
+        return ReadProvisioningTarget(directory, registry, productVersion, operationId);
+    }
+
+    internal static ProvisioningStatusTarget ReadProvisioningTarget(string coordinationDirectory, ContractRegistry registry,
+        string productVersion, string operationId)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        using var directory = DirectoryLease.Open(coordinationDirectory);
+        return ReadProvisioningTarget(directory, registry, productVersion, operationId);
+    }
+
+    private static ProvisioningStatusTarget ReadProvisioningTarget(DirectoryLease directory, ContractRegistry registry,
+        string productVersion, string operationId)
+    {
+        if (!GuidText(operationId)) throw Recovery();
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        var intent = record.MachineProvisioningIntent ?? throw Recovery();
+        if (intent.OperationId != operationId) throw new ContractError("OperationConflict");
+        var again = directory.Read(RecordFile);
+        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
+        return new(CopyProvisioning(intent), record.Descriptor, record.Process,
+            Convert.ToHexStringLower(SHA256.HashData(bytes)));
+    }
+
     private static MachineProvisioningIntent InspectProvisioningCore(DirectoryLease directory, ContractRegistry registry,
         string productVersion, string operationId, string? planDigest)
     {
             var bytes = directory.Read(RecordFile) ?? throw Recovery();
             var intent = ValidatePrevious(bytes, directory, registry, productVersion).MachineProvisioningIntent ?? throw Recovery();
             if (intent.OperationId != operationId || planDigest is not null && intent.PlanDigest != planDigest) throw Recovery();
-            using var ownership = directory.RetainReadOnlyFile(LockFile);
+            using var ownership = directory.RetainReadOnlyFile(LockFile, writerActive: true);
             if (ownership.Length != 0) throw Recovery();
             var actualLockIdentity = directory.GetOwnershipLockIdentity(ownership, LockFile).Key;
             var record = ValidatePrevious(bytes, directory, registry, productVersion);

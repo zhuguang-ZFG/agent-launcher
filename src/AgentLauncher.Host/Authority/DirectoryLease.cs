@@ -535,13 +535,13 @@ internal sealed class DirectoryLease : IDisposable
         }
     }
 
-    internal FileStream RetainReadOnlyFile(string name)
+    internal FileStream RetainReadOnlyFile(string name, bool writerActive = false)
     {
         lock (gate)
         {
             VerifyCore();
             ValidateName(name);
-            var handle = OpenRelative(name, GenericRead, 1, OpenExisting, 0, false)!;
+            var handle = OpenRelative(name, GenericRead, 1, OpenExisting, 0, false, busyCode: writerActive ? "OwnerWriterActive" : null)!;
             try
             {
                 _ = ValidateFile(handle, name);
@@ -670,7 +670,7 @@ internal sealed class DirectoryLease : IDisposable
         }
     }
 
-    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false)
+    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null)
     {
         // A leaf-only UNICODE_STRING plus RootDirectory prevents an alias/ancestor
         // retarget between validation and CreateFile from redirecting the operation.
@@ -702,6 +702,8 @@ internal sealed class DirectoryLease : IDisposable
                     Thread.Sleep(5);
                     continue;
                 }
+                if (!exclusive && error is 32 or 33 && busyCode is not null)
+                    throw new ContractError(busyCode, "The ownership file is held by a live writer.");
                 throw Recovery("The relative metadata file could not be opened (" + error.ToString(CultureInfo.InvariantCulture) + ").");
             }
         }

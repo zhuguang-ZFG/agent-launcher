@@ -1044,6 +1044,6 @@ internal sealed partial class HostAuthority : IDisposable
     internal static ContractError Recovery() => new("OwnerRecoveryRequired");
 
     internal static ContractError OwnershipError(Exception error) => error is ContractError contract &&
-        contract.Code is "ResourceBusy" or "OwnerVersionConflict" or "OwnerRecoveryRequired" or "OwnerEpochStale"
+        contract.Code is "ResourceBusy" or "OwnerWriterActive" or "OwnerVersionConflict" or "OwnerRecoveryRequired" or "OwnerEpochStale"
         ? contract : Recovery();
 }

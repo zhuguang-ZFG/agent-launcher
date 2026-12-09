@@ -64,6 +64,27 @@ internal static class FixedProvisioningCreationChecks
             evidence["firstPublishedPhase"] = "intent-recorded";
         });
 
+        Check("F06 provisioning status reads a stable record while the service writer holds the lock", evidence =>
+        {
+            var parentPath = NewDirectory(root, "lock-free-read");
+            var target = Path.Combine(parentPath, "store");
+            var plan = FreezePlan(target);
+            var operationId = Guid.NewGuid().ToString("D");
+            using var parent = DirectoryLease.Open(parentPath);
+            using var created = parent.CreateExpectedAbsentForTest("store", ServiceSid, owner);
+            var creation = CreateInitialRecord(created, plan, operationId, registry);
+            using var authority = creation.Authority;
+            ExpectRefusal(() => HostAuthority.InspectProvisioning(target, registry, ProductVersion, operationId, plan.PlanDigest), "OwnerWriterActive");
+            var read = HostAuthority.ReadProvisioningTarget(target, registry, ProductVersion, operationId);
+            Require(read.Intent.OperationId == operationId && read.Intent.Phase == "intent-recorded" &&
+                read.RecordDigest == Hash(creation.FirstRecord) && read.Process == authority.Process &&
+                read.Descriptor.AuthorityId == authority.Descriptor.AuthorityId,
+                "The lock-free read did not return the stable original record while the writer held the lock.");
+            evidence["lockHeldByWriter"] = true;
+            evidence["directInspectionRefused"] = true;
+            evidence["recordDigest"] = read.RecordDigest;
+        });
+
         Check("F06 first provisioning writer rejects root and resource admission without publication", evidence =>
         {
             var parentPath = NewDirectory(root, "admission");
