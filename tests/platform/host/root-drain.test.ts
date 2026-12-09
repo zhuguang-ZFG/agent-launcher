@@ -51,9 +51,19 @@ function frames(stream: NodeJS.ReadableStream) {
     };
 }
 
+function seedEmptySessionLedger(directory: string): void {
+    const path = join(directory, "events", "sessions.sqlite");
+    if (existsSync(path)) return;
+    mkdirSync(join(directory, "events"), { recursive: true });
+    const sessions = SessionEventStore.create(path,
+        { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+    sessions.close();
+}
+
 async function workspace(t: TestContext, seed?: (directory: string) => void) {
     const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-root-control-"));
     seed?.(directory);
+    if (seed) seedEmptySessionLedger(directory);
     const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bootstrap], { windowsHide: true });
     const exit = once(child, "exit");
     let closing: Promise<void> | undefined;
@@ -123,6 +133,29 @@ test("F07 product owner freezes an unowned running session before the Host ackno
         assert.equal(state.phase, "interrupted");
         assert.equal(state.inputAccepting, false);
     } finally { sessions.close(); }
+});
+
+test("F07 product startup refuses an initialized root whose session ledger is missing without recreating it", { timeout: 10_000 }, async t => {
+    const first = await workspace(t);
+    await first.stop();
+    const ledger = join(first.directory, "events", "sessions.sqlite");
+    rmSync(ledger);
+
+    const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+    const exit = once(child, "exit");
+    let stderr = "";
+    const stdout: Buffer[] = [];
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "b".repeat(64),
+        expectedPid: child.pid, rootPath: first.directory, create: false }));
+
+    const [code] = await exit;
+    assert.equal(code, 4);
+    assert.match(stderr, /StorageUnavailable/u);
+    assert.equal(stdout.length, 0);
+    assert.equal(existsSync(ledger), false);
 });
 
 async function authority(t: TestContext, claimId: string, mode = "normal") {

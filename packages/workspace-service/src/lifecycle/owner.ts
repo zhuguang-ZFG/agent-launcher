@@ -34,8 +34,13 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
     try {
         if (!create) new OperationJournal(store).recover(new Date().toISOString());
         const sessionPath = join(rootPath, workspaceSessionFile);
-        mkdirSync(join(rootPath, "events"), { recursive: true });
-        sessions = create || !existsSync(sessionPath)
+        if (!create && !existsSync(sessionPath)) {
+            // A root that already passed owner binding must never ACK with an empty history.
+            // Without durable proof that no session ledger ever existed, create an empty one is data loss.
+            throw new ContractError("StorageUnavailable", "the initialized root has no session ledger");
+        }
+        if (create) mkdirSync(join(rootPath, "events"), { recursive: true });
+        sessions = create
             ? SessionEventStore.create(sessionPath, storeBinding)
             : SessionEventStore.open(sessionPath, storeBinding);
         // Recovery is the product owner's startup step: it freezes unowned activity before any
