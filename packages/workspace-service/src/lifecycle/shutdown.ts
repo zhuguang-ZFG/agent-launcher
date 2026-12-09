@@ -208,6 +208,8 @@ export class ShutdownCoordinator {
             await this.#observe(known);
             return outcomeOf(known);
         }
+        // A fresh foreign tuple must not fence the real root or send beginDrain through its pipe.
+        this.#checkBinding(request);
         // The fence closes here, before the first await of this call: no runtime.start can slip in.
         this.#gate.close(request.operationId);
         const operation = operationOf(request);
@@ -230,6 +232,7 @@ export class ShutdownCoordinator {
                 errors: [...known.errors].sort(),
             };
         }
+        this.#checkBinding(request);
         const operation = operationOf(request);
         await this.#observe(operation);
         return {
@@ -237,6 +240,13 @@ export class ShutdownCoordinator {
             childStop: structuredClone(operation.childStop), writerStop: structuredClone(operation.writerStop),
             errors: [...operation.errors].sort(),
         };
+    }
+
+    #checkBinding(request: FrozenStopRequest): void {
+        if (request.workspaceClaimId !== this.#control.workspaceClaimId ||
+            canonicalize(request.owner) !== canonicalize(this.#control.owner)) {
+            throw new ContractError("OwnerIdentityMismatch");
+        }
     }
 
     #checkConflicts(request: FrozenStopRequest): void {

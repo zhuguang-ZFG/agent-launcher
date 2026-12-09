@@ -37,6 +37,9 @@ export interface RootDrainIntent {
 }
 
 export interface BoundRootControl {
+    /** Immutable tuple this authenticated pipe belongs to; compare before fencing or exchanging. */
+    readonly owner: RootOwnerBinding;
+    readonly workspaceClaimId: Uuid;
     dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop>;
     dispose(): void;
 }
@@ -176,6 +179,8 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
     const intents = new Map<Uuid, RootDrainIntent>();
     const remember = (intent: RootDrainIntent) => { intents.set(intent.operationId, intent); return intent; };
     return {
+        owner: structuredClone(owner),
+        workspaceClaimId: claim,
         async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop> {
             const input = object(value, ["name", "operationId"]);
             const operationId = validateContract("Uuid", input.operationId);
