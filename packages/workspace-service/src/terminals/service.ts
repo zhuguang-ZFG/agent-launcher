@@ -5,6 +5,7 @@ import type {
 } from "../../../contracts/src/index.ts";
 import { TerminalOutputBuffer } from "./output.ts";
 import { screenFormatVersion, TerminalScreen } from "./screen.ts";
+import type { ScreenState } from "./screen.ts";
 
 export interface TerminalAttach {
     target: TerminalTarget;
@@ -22,6 +23,8 @@ interface TerminalEntry {
     screen: TerminalScreen;
     output: TerminalOutputBuffer;
     pump: Promise<void>;
+    pumpFailed: boolean;
+    pumpError?: unknown;
 }
 
 export type TerminalPhase = TerminalSnapshot["phase"];
@@ -50,7 +53,7 @@ export class TerminalService {
             ...(input.writerLease === undefined ? {} : { writerLease: validateContract("WriterLease", input.writerLease) }),
         };
         validateContract("TerminalSnapshot", snapshot);
-        const entry: TerminalEntry = { snapshot, screen, output, pump: Promise.resolve() };
+        const entry: TerminalEntry = { snapshot, screen, output, pump: Promise.resolve(), pumpFailed: false };
         this.#entries.set(key, entry);
         entry.pump = this.#pump(key, entry, input.output);
         return structuredClone(entry.snapshot);
@@ -90,14 +93,33 @@ export class TerminalService {
         return structuredClone(entry.snapshot);
     }
 
-    /** 等待当前已附着的输出排空；不改变水位。 */
+    /** 等待当前已附着的输出排空；干净 EOF 正常返回，输出源异常则拒绝而不伪造尾部。 */
     async drain(target: TerminalTarget): Promise<void> {
-        await this.#entry(target).pump;
+        const entry = this.#entry(target);
+        await entry.pump;
+        if (entry.pumpFailed) {
+            if (entry.pumpError instanceof ContractError) throw entry.pumpError;
+            throw new ContractError("ProviderInterrupted");
+        }
     }
 
     screenStateRef(target: TerminalTarget): DigestReference {
         const entry = this.#entry(target);
         return entry.screen.screenStateRef(entry.snapshot.target.terminalId);
+    }
+
+    /**
+     * 排空后的同一水位取得完整快照与屏幕；调用方必须先持久化它再投影 exited。
+     * 快照摘要与当前屏幕不一致时拒绝，避免把不同水位的两部分写成一个尾部。
+     */
+    tailSnapshot(target: TerminalTarget): { snapshot: TerminalSnapshot; screen: ScreenState } {
+        const entry = this.#entry(target);
+        const screen = entry.screen.snapshot();
+        const ref = entry.screen.screenStateRef(entry.snapshot.target.terminalId);
+        if (entry.snapshot.screenStateRef.id !== ref.id || entry.snapshot.screenStateRef.digest !== ref.digest) {
+            throw new ContractError("StateCorrupt");
+        }
+        return { snapshot: structuredClone(entry.snapshot), screen };
     }
 
     static key(target: TerminalTarget): string {
@@ -121,8 +143,10 @@ export class TerminalService {
                 entry.snapshot = { ...entry.snapshot, outputCursor: entry.output.cursor,
                     screenStateRef: entry.screen.screenStateRef(entry.snapshot.target.terminalId) };
             }
-        } catch {
-            // 输出源异常不伪造屏内容；相位由调用方按 Host 事实标记。
+        } catch (error) {
+            // 输出源异常不伪造屏内容；保留失败供 drain 拒绝尾部提交，相位由调用方按 Host 事实标记。
+            entry.pumpFailed = true;
+            entry.pumpError = error;
         }
     }
 }

@@ -1,6 +1,7 @@
 // F09 真实 Pi SDK 回合：本地 OpenAI 兼容接收器，文本→工具→工具结果→最终文本与取消。
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -8,7 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { ContractError } from "../../../packages/contracts/src/index.ts";
+import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
+import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 
 const workspaceRoot = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-session-"));
 const isolated = {
@@ -39,7 +43,7 @@ after(() => {
     rmSync(workspaceRoot, { recursive: true, force: true });
 });
 
-const { createWorkbenchSession } = await import("../../../packages/agent-runtime/src/main.ts");
+const { createWorkbenchPromptRuntime, createWorkbenchSession } = await import("../../../packages/agent-runtime/src/main.ts");
 const { createWorkbenchResourceLoader } = await import("../../../packages/agent-runtime/src/resources.ts");
 const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts");
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>;
@@ -368,4 +372,247 @@ test("real Pi cancel stops the next model request and settles cancelled", { time
     assert.equal(settled.length, 1);
     assert.equal(settled[0].payload.receipt.state, "cancelled");
     run.session.dispose();
+});
+
+test("F09 SessionService supplies Pi identities and owns the parent settled receipt", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_session_service", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "bridge answer");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    // SessionService 的 durable 会话身份必须与 Pi 事件中的 sessionId 一致。
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const result = await service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    assert.equal(result.resumed, false);
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(result.receipt.operationId, operationId);
+    assert.equal(requests.length, 2);
+
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted, "the accepted event must carry SessionService's attempt identity");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false,
+        "the Pi bridge must not persist the parent settled receipt");
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.deepEqual(settled[0].payload.receipt, result.receipt);
+
+    const text = events.find(event => event.kind === "text") as unknown as
+        (MappedText & { attemptId: string; operationId: string; payload: { parentPromptOperationId: string } }) | undefined;
+    assert.ok(text, "the second model request must emit text");
+    assert.equal(text.attemptId, accepted.attemptId);
+    assert.equal(text.payload.parentPromptOperationId, operationId);
+    assert.equal(text.operationId, deriveModelChildOperationId(operationId, 2));
+
+    const toolStart = events.find(event => event.kind === "tool-start") as unknown as
+        (MappedToolStart & { attemptId: string }) | undefined;
+    assert.ok(toolStart, "the first model request must start the tool operation");
+    assert.equal(toolStart.attemptId, accepted.attemptId);
+    assert.equal(toolStart.payload.source.parentPromptOperationId, operationId);
+    assert.equal(toolStart.payload.source.sourceModelOperationId, deriveModelChildOperationId(operationId, 1));
+    assert.notEqual(toolStart.operationId, operationId);
+    assert.deepEqual(store.receipt(operationId), result.receipt);
+});
+
+test("F09 SessionService cancellation persists Pi's settled receipt once", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    let secondSeenResolve: (() => void) | undefined;
+    const secondSeen = new Promise<void>(resolve => {
+        secondSeenResolve = resolve;
+    });
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_session_cancel", JSON.stringify({ path: "hello.txt" }));
+                return;
+            }
+            if (requests.length === 2) {
+                secondSeenResolve?.();
+                return;
+            }
+            textResponse(response, "late answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service-cancel");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const running = service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    await withTimeout(secondSeen, 60_000, "second model request");
+    assert.equal(requests.length, 2);
+    const cancelled = await withTimeout(service.cancel(sessionId, operationId), 30_000, "session cancel");
+    const submitted = await running;
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(submitted.receipt.state, "cancelled");
+    // 真实 Pi 没有“不会再有请求”的可等待信号；保留有界观察窗捕获迟发请求。
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(requests.length, 2, "cancellation must not start another model request");
+
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted);
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false,
+        "the Pi bridge must not persist the parent settled receipt");
+    assert.deepEqual(store.receipt(operationId), cancelled);
+});
+
+test("F09 same-tick cancel prevents the first model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            textResponse(response, "must not be sent");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service-preflight-cancel");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const running = service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+    const cancelled = await withTimeout(service.cancel(sessionId, operationId), 30_000, "same-tick cancel");
+    const submitted = await running;
+
+    assert.equal(requests.length, 0, "a cancelled preflight must not send the first model request");
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(submitted.receipt.state, "cancelled");
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted);
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false);
+    assert.deepEqual(store.receipt(operationId), cancelled);
 });

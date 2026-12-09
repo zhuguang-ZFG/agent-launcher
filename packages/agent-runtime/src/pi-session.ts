@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { ContractError } from "../../contracts/src/index.ts";
+import { ContractError, validateContract } from "../../contracts/src/index.ts";
 import type { OperationErrorCode, OperationReceipt, Uuid } from "../../contracts/src/index.ts";
 import { deriveModelChildOperationId, mapRuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
 import type { RuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
@@ -43,10 +43,17 @@ export interface WorkbenchAgentSessionOptions {
     thinkingLevel?: string;
 }
 
+export interface WorkbenchPromptIdentity {
+    /** SessionService 分配的尝试身份。 */
+    attemptId: Uuid;
+    /** SessionService 分配的父 prompt 操作身份。 */
+    operationId: Uuid;
+}
+
 export interface WorkbenchAgentSession {
     readonly sessionId: Uuid;
     /** 运行一轮文本 prompt，返回最终 assistant 文本；busy 时同步抛 OperationConflict。 */
-    prompt(text: string): Promise<string>;
+    prompt(text: string, identity?: WorkbenchPromptIdentity): Promise<string>;
     /** 停止当前轮并等待 SDK 空闲；不改写为后续队列。 */
     cancel(): Promise<void>;
     dispose(): void;
@@ -189,7 +196,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         this.#unsubscribe = session.subscribe((event: PiSessionEvent) => this.#handle(event));
     }
 
-    prompt(text: string): Promise<string> {
+    prompt(text: string, identity?: WorkbenchPromptIdentity): Promise<string> {
         if (this.#disposed) throw new ContractError("OperationConflict", "the session is disposed");
         if (this.#busy) {
             throw new ContractError("OperationConflict", "a prompt is already in flight");
@@ -197,9 +204,20 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         if (typeof text !== "string" || text.trim().length === 0 || text.length > maxPromptLength) {
             throw new ContractError("InvalidInput", "prompt must be bounded non-empty text");
         }
+        let attemptId: Uuid = randomUUID();
+        let parentPromptOperationId: Uuid = randomUUID();
+        if (identity !== undefined) {
+            if (identity === null || typeof identity !== "object" || Array.isArray(identity)) {
+                invalid("prompt identity must be an object");
+            }
+            validateContract("Uuid", identity.attemptId);
+            validateContract("Uuid", identity.operationId);
+            attemptId = identity.attemptId;
+            parentPromptOperationId = identity.operationId;
+        }
         const attempt: ActiveAttempt = {
-            attemptId: randomUUID(),
-            parentPromptOperationId: randomUUID(),
+            attemptId,
+            parentPromptOperationId,
             requestOrdinal: 0,
             cancelRequested: false,
             settled: false,
@@ -344,6 +362,14 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         const attempt = this.#active;
         if (attempt === undefined || attempt.settled) return;
         switch (event.type) {
+            case "agent_start": {
+                // SDK preflight 期间 abort 不会记录；run 真正建立后在此用本轮取消状态补一次，
+                // 确保取消发生在首发模型请求之前时不发送请求。
+                if (attempt.cancelRequested) {
+                    void this.#session.abort().catch(() => {});
+                }
+                return;
+            }
             case "message_start": {
                 if (event.message?.role === "assistant") attempt.requestOrdinal++;
                 return;

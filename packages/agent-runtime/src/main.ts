@@ -4,6 +4,7 @@
 import { ContractError } from "../../contracts/src/index.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
+import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
 import { readTool } from "./tools/read.ts";
@@ -123,6 +124,9 @@ function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
     }
     return value;
 }
+
+/** F09 PromptRuntime 适配；父 settled 回执由 SessionService 持久化。 */
+export { createWorkbenchPromptRuntime };
 
 /** 创建固定 vendor SDK 的只读工作台会话；路径/模型/资源验证由适配器统一执行。 */
 export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions): Promise<WorkbenchAgentSession> {

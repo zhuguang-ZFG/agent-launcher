@@ -57,6 +57,7 @@ const suites = new Map([
         'tests/platform/sessions/history.test.ts',
         'tests/platform/sessions/runtime-events.test.ts',
         'tests/platform/sessions/shutdown.test.ts',
+        'tests/platform/sessions/terminal-tail.test.ts',
         'tests/platform/terminals/service.test.ts',
         'tests/platform/terminals/input.test.ts',
     ]],
@@ -320,6 +321,7 @@ try {
             ['tests/platform/sessions/history.test.ts', 'sessions-history.tap'],
             ['tests/platform/sessions/runtime-events.test.ts', 'sessions-runtime-events.tap'],
             ['tests/platform/sessions/shutdown.test.ts', 'sessions-shutdown.tap'],
+            ['tests/platform/sessions/terminal-tail.test.ts', 'sessions-terminal-tail.tap'],
             ['tests/platform/terminals/service.test.ts', 'sessions-terminal-service.tap'],
             ['tests/platform/terminals/input.test.ts', 'sessions-terminal-input.tap'],
         ]) {

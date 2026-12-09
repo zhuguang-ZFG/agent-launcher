@@ -7,14 +7,34 @@ import { pathToFileURL } from "node:url";
 import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../contracts/src/index.ts";
 import { reduceSession } from "../../contracts/src/session.ts";
 import type {
-    EventCursor, JsonValue, OperationReceipt, SessionEvent, SessionSnapshot, SnapshotPageReference, Uuid,
+    EventCursor, JsonValue, OperationReceipt, SessionEvent, SessionSnapshot, SnapshotPageReference,
+    TerminalSnapshot, TerminalTarget, Uuid,
 } from "../../contracts/src/index.ts";
 import type { StoreBinding } from "./operations/types.ts";
+import { screenFormatVersion } from "./terminals/screen.ts";
+import type { ScreenState } from "./terminals/screen.ts";
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 const segmentCapacity = 64;
 const defaultPageSize = 64;
 const artifactKind = 1;
+const terminalTailTable = `CREATE TABLE terminal_tails (
+    root_id TEXT NOT NULL,
+    restore_generation TEXT NOT NULL,
+    terminal_id TEXT NOT NULL,
+    terminal_generation INTEGER NOT NULL,
+    process_claim_id TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    snapshot_checksum TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    screen_checksum TEXT NOT NULL,
+    PRIMARY KEY (root_id, restore_generation, terminal_id, terminal_generation, process_claim_id)
+) STRICT;`;
+
+export interface TerminalTailRecord {
+    snapshot: TerminalSnapshot;
+    screen: ScreenState;
+}
 
 const schema = `CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -85,7 +105,8 @@ CREATE TABLE session_messages (
 CREATE TABLE index_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     revision INTEGER NOT NULL
-) STRICT`;
+) STRICT;
+${terminalTailTable}`;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 const envelopeFields = ["protocolVersion", "eventId", "streamId", "streamEpoch", "sessionId", "sequence", "timestampUtc"] as const;
@@ -299,8 +320,15 @@ export class SessionEventStore {
                 database.prepare("INSERT INTO index_meta VALUES (1, 0)").run();
             }
             const meta = database.prepare("SELECT schema_version, root_id, restore_generation FROM meta LIMIT 2").all();
-            corrupt(meta.length === 1 && meta[0].schema_version === schemaVersion &&
-                meta[0].root_id === binding.rootId && meta[0].restore_generation === binding.restoreGeneration);
+            corrupt(meta.length === 1 && meta[0].root_id === binding.rootId && meta[0].restore_generation === binding.restoreGeneration);
+            const storedVersion = Number(meta[0].schema_version);
+            corrupt(storedVersion === 2 || storedVersion === schemaVersion);
+            if (storedVersion === 2) {
+                database.exec(terminalTailTable);
+                database.prepare("UPDATE meta SET schema_version = ? WHERE id = 1").run(schemaVersion);
+            }
+            const migrated = database.prepare("SELECT schema_version FROM meta WHERE id = 1").get();
+            corrupt(migrated !== undefined && Number(migrated.schema_version) === schemaVersion);
             database.exec("COMMIT");
             return new SessionEventStore(database, structuredClone(binding));
         } catch (error) {
@@ -809,6 +837,68 @@ export class SessionEventStore {
         this.#requireOpen();
         const row = this.#db.prepare("SELECT session_id, content_digest FROM submissions WHERE operation_id = ?").get(operationId);
         return row === undefined ? undefined : { sessionId: row.session_id as string, contentDigest: row.content_digest as string };
+    }
+
+    /**
+     * 根停止前冻结最终终端尾部：屏幕与快照同水位、带摘要，一次写入后不可改写。
+     * 同一字节重放幂等；同一 target 的不同内容必须以 OperationConflict 拒绝。
+     */
+    commitTerminalTail(target: TerminalTarget, record: TerminalTailRecord): void {
+        this.#requireOpen();
+        const value = validateContract("TerminalTarget", target);
+        if (value.rootId !== this.#binding.rootId || value.restoreGeneration !== this.#binding.restoreGeneration) {
+            throw new ContractError("TerminalTargetStale");
+        }
+        const snapshot = validateContract("TerminalSnapshot", structuredClone(record.snapshot));
+        if (canonicalize(snapshot.target) !== canonicalize(value)) throw new ContractError("TerminalTargetStale");
+        const screen = structuredClone(record.screen);
+        if (screen === null || typeof screen !== "object" || Array.isArray(screen) ||
+            screen.formatVersion !== screenFormatVersion || screen.cols !== snapshot.cols || screen.rows !== snapshot.rows) {
+            throw new ContractError("InvalidContract");
+        }
+        const screenPayload = canonicalize(screen);
+        if (snapshot.screenStateRef.id !== value.terminalId || snapshot.screenStateRef.digest !== sha256(screenPayload)) {
+            throw new ContractError("StateCorrupt");
+        }
+        const snapshotPayload = canonicalize(snapshot);
+        this.#write(store => {
+            const existing = store.prepare("SELECT snapshot, snapshot_checksum, screen, screen_checksum FROM terminal_tails " +
+                "WHERE root_id = ? AND restore_generation = ? AND terminal_id = ? AND terminal_generation = ? AND process_claim_id = ?")
+                .get(value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId);
+            if (existing !== undefined) {
+                corrupt(sha256(existing.snapshot as string) === existing.snapshot_checksum &&
+                    sha256(existing.screen as string) === existing.screen_checksum);
+                if (existing.snapshot === snapshotPayload && existing.screen === screenPayload) return;
+                throw new ContractError("OperationConflict");
+            }
+            store.prepare("INSERT INTO terminal_tails VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+                value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId,
+                snapshotPayload, sha256(snapshotPayload), screenPayload, sha256(screenPayload));
+        });
+    }
+
+    /** 只读取回根停止时冻结的终端尾部；缺失返回 undefined，摘要或结构不符为 StateCorrupt。 */
+    readTerminalTail(target: TerminalTarget): TerminalTailRecord | undefined {
+        this.#requireOpen();
+        const value = validateContract("TerminalTarget", target);
+        if (value.rootId !== this.#binding.rootId || value.restoreGeneration !== this.#binding.restoreGeneration) return undefined;
+        const row = this.#db.prepare("SELECT snapshot, snapshot_checksum, screen, screen_checksum FROM terminal_tails " +
+            "WHERE root_id = ? AND restore_generation = ? AND terminal_id = ? AND terminal_generation = ? AND process_claim_id = ?")
+            .get(value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId);
+        if (row === undefined) return undefined;
+        corrupt(sha256(row.snapshot as string) === row.snapshot_checksum &&
+            sha256(row.screen as string) === row.screen_checksum);
+        let snapshot: TerminalSnapshot;
+        let screen: ScreenState;
+        try {
+            snapshot = validateContract("TerminalSnapshot", JSON.parse(row.snapshot as string));
+            screen = JSON.parse(row.screen as string) as ScreenState;
+        } catch {
+            throw new ContractError("StateCorrupt");
+        }
+        corrupt(canonicalize(snapshot.target) === canonicalize(value) &&
+            snapshot.screenStateRef.id === value.terminalId && snapshot.screenStateRef.digest === sha256(canonicalize(screen)));
+        return { snapshot, screen };
     }
 
     #stream(sessionId: Uuid): Record<string, unknown> | undefined {

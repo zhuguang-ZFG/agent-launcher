@@ -6,6 +6,7 @@ import type {
 import type { SessionEventStore } from "../events.ts";
 import type { AdmissionFence, SessionService } from "../sessions.ts";
 import type { TerminalService } from "../terminals/service.ts";
+import type { ScreenState } from "../terminals/screen.ts";
 import { checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterReady, checkedRootWriterStop } from "./root-drain.ts";
 import type { BoundRootControl, RootChildStop, RootDrainIntent, RootWriterStop } from "./root-drain.ts";
 
@@ -79,19 +80,25 @@ export interface TerminalTail {
 
 /** Adapter over the existing TerminalService: pump drain, watermark capture, durable commit, then exited projection. */
 export function terminalTailWatermarks(terminals: TerminalService,
-    commit: (target: TerminalTarget, snapshot: TerminalSnapshot) => void | Promise<void>): TerminalTail {
+    commit: (target: TerminalTarget, snapshot: TerminalSnapshot, screen: ScreenState) => void | Promise<void>): TerminalTail {
     return {
         async commitTailWatermark(target: TerminalTarget): Promise<EventCursor> {
             const initial = terminals.snapshot(target);
             if (initial.phase === "recovery-required") throw new ContractError("OwnerRecoveryRequired");
             await terminals.drain(target);
-            const snapshot = terminals.snapshot(target);
-            await commit(target, structuredClone(snapshot));
+            const { snapshot, screen } = terminals.tailSnapshot(target);
+            await commit(target, snapshot, screen);
             // Projection only after the tail watermark is durable; it proves no Job emptiness by itself.
             terminals.markExited(target);
             return structuredClone(snapshot.outputCursor);
         },
     };
+}
+
+/** Product assembly: write the final screen and watermark into the same session ledger before exit projection. */
+export function workspaceTerminalTails(terminals: TerminalService, store: SessionEventStore): TerminalTail {
+    return terminalTailWatermarks(terminals,
+        (target, snapshot, screen) => store.commitTerminalTail(target, { snapshot, screen }));
 }
 
 /** F05 ledger port supplied by the dispatcher owner; only a terminal receipt proves settlement. */
