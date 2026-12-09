@@ -620,6 +620,66 @@ test("AP12.04 a closed root fence refuses a new F05 operation before any journal
     assert.deepEqual(f.store.read().holds, []);
 });
 
+test("AP12.04 a persisted root-drain reservation refuses the operation before any journal write", { timeout: 20_000 }, async t => {
+    let probed: Uuid | undefined;
+    const f = fenceFixture(t, { reserved: id => { probed = id; return true; } });
+    const input = f.request("scope-grant");
+
+    await assert.rejects(f.dispatcher.submit(fenceContext, input), { code: "OperationConflict" });
+
+    assert.equal(probed, input.operationId);
+    assert.equal(f.effects(), 0);
+    assert.equal(f.dispatcher.status(fenceContext, input.operationId), undefined);
+    assert.deepEqual(f.store.read().operations, []);
+});
+
+test("AP12.04 a reservation observed during beforeAdmission cancels the held operation", { timeout: 20_000 }, async t => {
+    let releaseHeld!: () => void;
+    const held = new Promise<void>(resolve => { releaseHeld = resolve; });
+    let signalReached!: () => void;
+    const reached = new Promise<void>(resolve => { signalReached = resolve; });
+    let calls = 0;
+    const f = fenceFixture(t, {
+        beforeAdmission: async () => { signalReached(); await held; },
+        reserved: () => ++calls > 1,
+    });
+    const input = f.request("approval");
+    f.approve(input);
+
+    const pending = f.dispatcher.submit(fenceContext, input);
+    await reached;
+    releaseHeld();
+    const receipt = await pending;
+
+    assert.deepEqual(receipt, { operationId: input.operationId, state: "cancelled" });
+    assert.equal(f.effects(), 0);
+    const state = f.store.read();
+    assert.equal(state.operations.length, 1);
+    assert.equal(state.operations[0].phase, "result");
+    assert.deepEqual(state.operations[0].history.map(entry => entry.kind),
+        ["prepared", "authorized", "cancellation", "result"]);
+
+    const replay = await f.dispatcher.submit(fenceContext, input);
+    assert.deepEqual(replay, receipt);
+    assert.equal(calls, 2);
+    assert.equal(f.effects(), 0);
+});
+
+test("AP12.04 an admitted operation replays read-only after its id is reserved", { timeout: 20_000 }, async t => {
+    let reserved = false;
+    const f = fenceFixture(t, { reserved: () => reserved });
+    const input = f.request("scope-grant");
+
+    const first = await f.dispatcher.submit(fenceContext, input);
+    assert.equal(first.state, "succeeded");
+    reserved = true;
+    const replay = await f.dispatcher.submit(fenceContext, input);
+
+    assert.deepEqual(replay, first);
+    assert.equal(f.effects(), 1);
+    assert.equal(f.store.read().operations.length, 1);
+});
+
 test("AP12.04 a fence closed during beforeAdmission cancels the held operation and replays cancelled", { timeout: 20_000 }, async t => {
     const held = Promise.withResolvers<void>();
     const reached = Promise.withResolvers<void>();

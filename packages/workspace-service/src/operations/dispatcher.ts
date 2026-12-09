@@ -22,6 +22,12 @@ export interface DispatcherOptions {
     verifyEvidence?: (request: FrozenOperationRequest, evidence: string) => "unexecuted" | "completed" | undefined;
     /** Local root admission fence; once closed no new operation or terminal write is admitted. */
     fence?: AdmissionFence;
+    /**
+     * Cross-ledger reservation probe: a persisted root-drain intent already owns this id.
+     * Checked synchronously before the first write; a hold observed during beforeAdmission
+     * cancels the held operation like the fence does.
+     */
+    reserved?: (operationId: Uuid) => boolean;
 }
 
 function requireRecord(state: StoreState, operationId: Uuid): OperationRecord {
@@ -109,6 +115,7 @@ export class OperationDispatcher {
         }
 
         verifyDigests();
+        if (this.#options.reserved?.(request.operationId)) throw new ContractError("OperationConflict");
         if (this.#options.fence?.closed) throw new ContractError("ResourceBusy");
         if (terminalInput) {
             const { write, clientId } = terminalInput;
@@ -120,7 +127,7 @@ export class OperationDispatcher {
                 const record = OperationJournal.prepare(state, request, caller.scopeId, caller.actor, at);
                 if (caller.source !== undefined) record.source = caller.source;
                 if (caller.capability !== undefined) record.capability = caller.capability;
-                if (this.#options.fence?.closed) {
+                if (this.#options.reserved?.(request.operationId) || this.#options.fence?.closed) {
                     OperationJournal.cancelBeforeDispatch(state, record, at);
                     return undefined;
                 }
@@ -152,6 +159,10 @@ export class OperationDispatcher {
         const decision = this.#store.transaction(state => {
             const record = requireRecord(state, request.operationId);
             if (record.phase === "result" && record.receipt.state === "cancelled") return undefined;
+            if (this.#options.reserved?.(record.request.operationId)) {
+                OperationJournal.cancelBeforeDispatch(state, record, this.#now());
+                return undefined;
+            }
             if (this.#options.fence?.closed) {
                 OperationJournal.cancelBeforeDispatch(state, record, this.#now());
                 return undefined;
