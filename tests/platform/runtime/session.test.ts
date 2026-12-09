@@ -230,13 +230,13 @@ interface MappedToolStart {
 interface MappedToolResult {
     kind: "tool-result";
     operationId: string;
-    payload: { toolCallId: string; source: ModelToolSourceShape; receipt: { state: string; operationId: string } };
+    payload: { toolCallId: string; source: ModelToolSourceShape; receipt: { state: string; operationId: string; error?: { code: string } } };
 }
 
 interface MappedSettled {
     kind: "settled";
     operationId: string;
-    payload: { receipt: { state: string; operationId: string } };
+    payload: { receipt: { state: string; operationId: string; error?: { code: string } } };
 }
 
 interface MappedText {
@@ -403,6 +403,140 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.equal(existsSync(join(run.projectRoot, ".pi")), false);
     assert.equal(existsSync(join(run.agentDir, "AGENTS.md")), false);
     assert.deepEqual(readdirSync(run.projectRoot), ["hello.txt"]);
+});
+
+test("F09 stale mode binding blocks undispatched tools and the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    let currentRevision = 1;
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                // The binding becomes stale while the first model response is in flight.
+                currentRevision = 2;
+                toolCallResponse(response, "project.read", "call_stale", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "stale-mode");
+    t.after(() => run.session.dispose());
+    assert.equal(typeof run.session.setModeGuard, "function");
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision || binding.bindingRef.id !== bindingRef.id ||
+            binding.bindingRef.version !== bindingRef.version || binding.bindingRef.digest !== bindingRef.digest) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed during the turn");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    // The stale check runs before the first tool body and again before any follow-up model send.
+    assert.equal(requests.length, 1);
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_stale");
+    assert.equal(starts[0].payload.status, "blocked");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ModeBindingStale");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_stale");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u);
+
+    // The stale turn releases busyship: a prompt bound to the new current revision is admitted
+    // and the per-turn tool latch no longer blocks it.
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2);
+});
+
+test("F09 mode change after a tool result blocks the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_between", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "the follow-up request must not be sent");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-between");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed before the next model request");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => {
+        events.push(event);
+        // The tool has completed; invalidate the turn before Pi asks the model again.
+        if (event.kind === "tool-result") currentRevision = 2;
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(requests.length, 1, "the stale check must stop the model request after the tool result");
+
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "succeeded");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.match(JSON.stringify(toolMessage?.content), /hello world/u);
 });
 
 test("real Pi cancel stops the next model request and settles cancelled", { timeout: 120_000 }, async (t) => {

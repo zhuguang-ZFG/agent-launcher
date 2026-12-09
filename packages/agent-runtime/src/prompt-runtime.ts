@@ -44,6 +44,8 @@ export function createWorkbenchPromptRuntime(session: WorkbenchAgentSession): Pr
                     attemptId: turn.attemptId,
                     operationId: turn.operationId,
                     ...(input.admissionEpoch === undefined ? {} : { admissionEpoch: input.admissionEpoch }),
+                    ...(input.modeBindingRef === undefined ? {} : { modeBindingRef: input.modeBindingRef }),
+                    ...(input.modeRevision === undefined ? {} : { modeRevision: input.modeRevision }),
                 });
             } catch (error) {
                 if (turn.receipt !== undefined) return turn.receipt;

@@ -5,7 +5,7 @@ import { ContractError } from "../../contracts/src/index.ts";
 import type { ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "../../workspace-service/src/events.ts";
 import type { SessionAttributes } from "../../workspace-service/src/events.ts";
-import { SessionService } from "../../workspace-service/src/sessions.ts";
+import { SessionService, requireCurrentMode } from "../../workspace-service/src/sessions.ts";
 import type { PromptCancelInput, PromptRuntime, PromptStartInput, SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { RootAdmissionGate, ShutdownCoordinator, workspaceTerminalTails } from "../../workspace-service/src/lifecycle/shutdown.ts";
 import type {
@@ -75,6 +75,7 @@ export class WorkbenchWorkspace {
     readonly #ownsStore: boolean;
     readonly #router = new SessionRuntimeRouter();
     readonly #service: SessionService;
+    readonly #mode?: SessionModeResolver;
     readonly #sessions = new Map<Uuid, WorkbenchAgentSession>();
     readonly #coordinator: ShutdownCoordinator;
     #closed = false;
@@ -86,6 +87,7 @@ export class WorkbenchWorkspace {
         this.#store = options.store;
         this.#gate = options.gate ?? new RootAdmissionGate();
         this.#ownsStore = options.ownsStore ?? false;
+        this.#mode = options.mode;
         this.#service = new SessionService(this.#store, this.#router, this.#gate, options.mode);
         this.#coordinator = new ShutdownCoordinator({
             control: options.control,
@@ -115,8 +117,15 @@ export class WorkbenchWorkspace {
         try {
             const snapshot = this.#service.open(session.sessionId, attributes);
             this.#sessions.set(session.sessionId, session);
+            if (this.#mode !== undefined) {
+                const mode = this.#mode;
+                session.setModeGuard?.(binding => requireCurrentMode(
+                    mode, session.sessionId, binding.bindingRef, binding.revision,
+                ));
+            }
             return snapshot;
         } catch (error) {
+            this.#sessions.delete(session.sessionId);
             this.#router.remove(session.sessionId);
             throw error;
         }

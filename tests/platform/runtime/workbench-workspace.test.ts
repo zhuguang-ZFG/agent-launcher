@@ -12,7 +12,7 @@ import type {
     OperationReceipt, RootOwnerBinding, SubmissionAssociation, TerminalTarget, Uuid,
 } from "../../../packages/contracts/src/index.ts";
 import { WorkbenchWorkspace } from "../../../packages/agent-runtime/src/workbench-workspace.ts";
-import type { WorkbenchAgentSession, WorkbenchPromptIdentity } from "../../../packages/agent-runtime/src/pi-session.ts";
+import type { WorkbenchAgentSession, WorkbenchModeBinding, WorkbenchPromptIdentity } from "../../../packages/agent-runtime/src/pi-session.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { workspaceRootOperationLedger } from "../../../packages/workspace-service/src/lifecycle/operation-ledger.ts";
@@ -21,6 +21,7 @@ import type {
 } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import type { StopRootInput } from "../../../packages/workspace-service/src/lifecycle/shutdown.ts";
 import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
+import type { SessionModeResolver } from "../../../packages/workspace-service/src/sessions.ts";
 import { TerminalService } from "../../../packages/workspace-service/src/terminals/service.ts";
 
 const binding: RootOwnerBinding = {
@@ -49,6 +50,7 @@ class ControlledAgentSession implements WorkbenchAgentSession {
     prompts: string[] = [];
     cancelCalls = 0;
     disposeCalls = 0;
+    modeGuard?: (binding: WorkbenchModeBinding) => void;
     readonly #listeners = new Set<(event: SessionEventInput) => void>();
     #inflight: InflightPrompt | undefined;
 
@@ -88,6 +90,10 @@ class ControlledAgentSession implements WorkbenchAgentSession {
     subscribe(listener: (event: SessionEventInput) => void): () => void {
         this.#listeners.add(listener);
         return () => { this.#listeners.delete(listener); };
+    }
+
+    setModeGuard(guard: (binding: WorkbenchModeBinding) => void): void {
+        this.modeGuard = guard;
     }
 
     #settle(inflight: InflightPrompt, receipt: OperationReceipt): void {
@@ -203,7 +209,7 @@ interface Harness {
     close(): void;
 }
 
-function harness(options: ControlOptions = {}): Harness {
+function harness(options: ControlOptions & { mode?: SessionModeResolver } = {}): Harness {
     const directory = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-workbench-workspace-"));
     const store = SessionEventStore.create(join(directory, "events.sqlite"), storeBinding);
     const operations = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
@@ -221,6 +227,7 @@ function harness(options: ControlOptions = {}): Harness {
         control: control(workspaceClaimId, target, options),
         terminals,
         ledger: workspaceRootOperationLedger(operations),
+        ...(options.mode === undefined ? {} : { mode: options.mode }),
     });
     return {
         workspace, store, operations, terminals, target, workspaceClaimId,
@@ -233,6 +240,25 @@ function harness(options: ControlOptions = {}): Harness {
         },
     };
 }
+
+test("AP16.04 workspace installs the current-mode guard on every attached session", () => {
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let revision = 1;
+    const f = harness({ mode: () => ({ revision, bindingRef }) });
+    try {
+        const session = new ControlledAgentSession();
+        f.workspace.attach(session);
+        assert.equal(typeof session.modeGuard, "function");
+        session.modeGuard?.({ bindingRef, revision: 1 });
+        revision = 2;
+        assert.throws(
+            () => session.modeGuard?.({ bindingRef, revision: 1 }),
+            (error: unknown) => error instanceof ContractError && error.code === "ModeBindingStale",
+        );
+    } finally {
+        f.close();
+    }
+});
 
 test("AP12.04 workspace stop cancels every attached session and commits terminal tails before writer readiness", async () => {
     const calls: string[] = [];

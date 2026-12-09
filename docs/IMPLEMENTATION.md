@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F09 运行中模式绑定失效闸门
+
+- `SessionService` 现在把准入时冻结的 `modeBindingRef`/`modeRevision` 经 `PromptStartInput` 交给 runtime；`WorkbenchAgentSession` 新增可选 `setModeGuard`。`WorkbenchWorkspace.attach` 与 `WorkbenchSessionHost` 在装配时用共享 `requireCurrentMode` 安装当前模式投影，避免准入后到工具/下一模型请求之间的窗口。
+- `pi-session.ts` 在每次 `tool_execution_start` 和每个 `ModelRequestBridge` 发送前复核绑定。失效时先锁住 per-turn `ToolExecutionGate`，所有尚未执行的工具体在触碰磁盘前抛出 `ModeBindingStale`；Pi 仍为每个调用写入配对的错误 tool result，桥在下一模型请求分配前再次拒绝。旧 prompt 只落定一次 `failed/ModeBindingStale`，释放 busy；后续合法绑定可正常准入。
+- 同时修正 `ModelRequestBridge.begin`/`finish` 的 attempt 身份不一致：此前 bridge 保存的是新建字面量，`finish(ActiveAttempt)` 身份判断失败，请求范围直到 dispose 才关闭；现在传入同一个 attempt 对象，每轮结束都会取消父范围并关闭内容库。
+- 新增回归：工具前失效（1 次 HTTP 请求、工具体 0 执行、tool result 失败/配对、settled 一次 failed、之后合法 prompt 可准入）和工具结果后失效（工具成功、下一模型请求 0 发送）。`session.test.ts` 8/8、`workbench-workspace.test.ts` 6/6、`input-admission` 7/7、`modes` 组合 20/20（runtime 9 + sessions 11）、`tsc` 退出 0。
+- 限制：已覆盖单/双边界与合法后续准入；多工具部分派发、待批准、存储失败、重连和未知副作用核对仍未逐项验证，F09 7a 未整体勾选。
+
 ## 2026-12-10 F06/F07 bootstrap 绑定回归修复
 
 - 现象：`bindWorkspaceOwner` 把 `userSid` 传入 `WorkspaceStore` 绑定，但 `validateBinding` 只允许 `rootId`/`restoreGeneration`，任何 `bootstrap` 在初始 ACK 前以 `StateCorrupt` 退出；`tests/platform/host/root-drain.test.ts` 43 项中 26 项失败。

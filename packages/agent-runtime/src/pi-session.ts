@@ -59,6 +59,12 @@ export interface WorkbenchAgentSessionOptions {
     budget?: ModelBudgetGate;
 }
 
+export interface WorkbenchModeBinding {
+    /** Mode binding frozen at prompt admission; the mid-turn gate compares it with the current projection. */
+    bindingRef: ImmutableReference;
+    revision: number;
+}
+
 export interface WorkbenchPromptIdentity {
     /** SessionService 分配的尝试身份。 */
     attemptId: Uuid;
@@ -66,6 +72,9 @@ export interface WorkbenchPromptIdentity {
     operationId: Uuid;
     /** 当前输入准入代际；缺省按 0 记录，真实会话由 SessionService 提供。 */
     admissionEpoch?: number;
+    /** 准入时冻结的模式绑定；两者必须同时出现。 */
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
 }
 
 export interface WorkbenchAgentSession {
@@ -80,6 +89,11 @@ export interface WorkbenchAgentSession {
     getLastAssistantText(): string | undefined;
     /** 订阅经 mapRuntimeEvent 映射后的 F07 SessionEventInput。 */
     subscribe(listener: (event: SessionEventInput) => void): () => void;
+    /**
+     * Install the current-mode projection used before every tool execution and model request.
+     * The callback throws ModeBindingStale/ModeUnavailable; the session then blocks the old turn.
+     */
+    setModeGuard?(guard: (binding: WorkbenchModeBinding) => void): void;
 }
 
 interface ActiveAttempt {
@@ -92,7 +106,28 @@ interface ActiveAttempt {
     agentAborted: boolean;
     settled: boolean;
     failure?: unknown;
+    modeBinding?: WorkbenchModeBinding;
+    modeFailure?: ContractError;
+    /** Set when the prompt carries a mode binding; the bridge runs it before every model send. */
+    guard?: () => void;
     toolOperations: Map<string, { operationId: Uuid; sourceModelOperationId: Uuid }>;
+}
+
+/** A per-session tool latch: once the frozen mode binding goes stale, no tool body may run. */
+class ToolExecutionGate {
+    #blocked?: ContractError;
+
+    block(error: ContractError): void {
+        this.#blocked ??= error;
+    }
+
+    assert(): void {
+        if (this.#blocked !== undefined) throw this.#blocked;
+    }
+
+    reset(): void {
+        this.#blocked = undefined;
+    }
 }
 
 function invalid(message: string): never {
@@ -202,6 +237,10 @@ function failureMessage(error: unknown): string {
     return "the prompt failed";
 }
 
+function modeFailureCode(error: ContractError): OperationErrorCode {
+    return error.code === "ModeUnavailable" ? "ModeUnavailable" : "ModeBindingStale";
+}
+
 function uuidFromDigest(digest: Sha256): Uuid {
     return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-${digest.slice(12, 16)}-${digest.slice(16, 20)}-${digest.slice(20, 32)}`;
 }
@@ -249,6 +288,8 @@ interface ModelRequestAttempt {
     readonly attemptId: Uuid;
     readonly parentPromptOperationId: Uuid;
     readonly admissionEpoch: number;
+    /** Runs before every model send; a stale mode binding stops the request before allocation. */
+    readonly guard?: () => void;
 }
 
 type ModelEgressDecision = ReturnType<ModelEgressGate["authorize"]>;
@@ -393,6 +434,7 @@ class ModelRequestBridge {
             return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
         }
         if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
+        active.guard?.();
         const allocated = this.#allocate(ledger, active, model, context);
         let stream: unknown;
         try {
@@ -416,6 +458,7 @@ class ModelRequestBridge {
             return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
         }
         if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
+        active.guard?.();
         const allocated = this.#allocate(ledger, active, model, context);
         try {
             this.#recheck(allocated);
@@ -598,16 +641,19 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     readonly sessionId: Uuid = randomUUID();
     readonly #session: PiAgentSession;
     readonly #modelRequests: ModelRequestBridge;
+    readonly #toolGate: ToolExecutionGate;
     readonly #listeners = new Set<(event: SessionEventInput) => void>();
     readonly #unsubscribe: () => void;
+    #modeGuard?: (binding: WorkbenchModeBinding) => void;
     #active?: ActiveAttempt;
     #inflight?: Promise<string>;
     #busy = false;
     #disposed = false;
 
-    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge) {
+    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge, toolGate: ToolExecutionGate) {
         this.#session = session;
         this.#modelRequests = modelRequests;
+        this.#toolGate = toolGate;
         this.#unsubscribe = session.subscribe((event: PiSessionEvent) => this.#handle(event));
     }
 
@@ -622,6 +668,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         let attemptId: Uuid = randomUUID();
         let parentPromptOperationId: Uuid = randomUUID();
         let admissionEpoch = 0;
+        let modeBinding: WorkbenchModeBinding | undefined;
         if (identity !== undefined) {
             if (identity === null || typeof identity !== "object" || Array.isArray(identity)) {
                 invalid("prompt identity must be an object");
@@ -636,6 +683,20 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                 }
                 admissionEpoch = identity.admissionEpoch;
             }
+            if (identity.modeBindingRef !== undefined || identity.modeRevision !== undefined) {
+                if (identity.modeBindingRef === undefined || identity.modeRevision === undefined ||
+                    !Number.isSafeInteger(identity.modeRevision) || identity.modeRevision < 0) {
+                    invalid("mode binding requires both a reference and a non-negative revision");
+                }
+                if (this.#modeGuard === undefined) {
+                    throw new ContractError("ModeUnavailable",
+                        "a prompt with a mode binding requires a current mode projection");
+                }
+                modeBinding = {
+                    bindingRef: validateContract("ImmutableReference", structuredClone(identity.modeBindingRef)),
+                    revision: identity.modeRevision,
+                };
+            }
         }
         const attempt: ActiveAttempt = {
             attemptId,
@@ -646,14 +707,19 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             agentSettled: false,
             agentAborted: false,
             settled: false,
+            ...(modeBinding === undefined ? {} : { modeBinding }),
             toolOperations: new Map(),
         };
+        if (modeBinding !== undefined) {
+            attempt.guard = () => {
+                const failure = this.#modeFailure(attempt);
+                if (failure !== undefined) throw failure;
+            };
+        }
+        this.#toolGate.reset();
         // 先在发送前建立持久请求范围；失败即拒绝本次 prompt，不启动 SDK。
-        this.#modelRequests.begin(this.sessionId, {
-            attemptId,
-            parentPromptOperationId,
-            admissionEpoch,
-        });
+        // 必须传入同一个 attempt 对象：finish(attempt) 以身份判断是否关闭当前请求范围。
+        this.#modelRequests.begin(this.sessionId, attempt);
         this.#active = attempt;
         this.#busy = true;
         const run = this.#runPrompt(text, attempt);
@@ -661,6 +727,30 @@ class WorkbenchFacade implements WorkbenchAgentSession {
         // 调用方仍收到原 promise；这里只阻止未观察的 rejection 变成进程级未处理异常。
         void run.catch(() => {});
         return run;
+    }
+
+    setModeGuard(guard: (binding: WorkbenchModeBinding) => void): void {
+        if (this.#disposed) throw new ContractError("OperationConflict", "the session is disposed");
+        if (typeof guard !== "function") invalid("mode guard must be a function");
+        this.#modeGuard = guard;
+    }
+
+    /** Cache the first stale/unavailable projection for the active turn and block every tool body. */
+    #modeFailure(attempt: ActiveAttempt): ContractError | undefined {
+        if (attempt.modeFailure !== undefined) return attempt.modeFailure;
+        const binding = attempt.modeBinding;
+        if (binding === undefined || this.#modeGuard === undefined) return undefined;
+        try {
+            this.#modeGuard(binding);
+            return undefined;
+        } catch (error) {
+            const failure = error instanceof ContractError
+                ? error
+                : new ContractError("ModeBindingStale", failureMessage(error));
+            attempt.modeFailure = failure;
+            this.#toolGate.block(failure);
+            return failure;
+        }
     }
 
     async cancel(): Promise<void> {
@@ -721,6 +811,10 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             await this.#session.prompt(text, { expandPromptTemplates: false });
             const modelFailure = await this.#modelRequests.finish(attempt);
             if (modelFailure !== undefined && attempt.failure === undefined) attempt.failure = modelFailure;
+            if (attempt.modeFailure !== undefined) {
+                this.#settle(attempt, false);
+                throw attempt.modeFailure;
+            }
             if (attempt.agentSettled) this.#settle(attempt, attempt.agentAborted || attempt.cancelRequested);
             if (attempt.failure !== undefined) throw attempt.failure;
             return this.#session.getLastAssistantText() ?? "";
@@ -730,7 +824,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             const modelFailure = await this.#modelRequests.finish(attempt);
             if (modelFailure !== undefined && attempt.failure === undefined) attempt.failure = modelFailure;
             this.#settle(attempt, attempt.agentAborted || attempt.cancelRequested);
-            throw error;
+            throw attempt.modeFailure ?? error;
         } finally {
             await this.#modelRequests.finish(attempt);
             // 同一时刻只有一个在途轮次；取消/失败清理后新 prompt 才允许准入。
@@ -743,13 +837,18 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     #settle(attempt: ActiveAttempt, aborted: boolean): void {
         if (attempt.settled) return;
         attempt.settled = true;
-        const state = aborted || attempt.cancelRequested ? "cancelled" : attempt.failure === undefined ? "succeeded" : "failed";
+        let state: OperationReceipt["state"];
+        if (attempt.cancelRequested) state = "cancelled";
+        else if (attempt.modeFailure !== undefined || attempt.failure !== undefined) state = "failed";
+        else if (aborted) state = "cancelled";
+        else state = "succeeded";
         const receipt: OperationReceipt = { operationId: attempt.parentPromptOperationId, state };
         if (state === "failed") {
-            const code: OperationErrorCode = "ProviderInterrupted";
+            const code: OperationErrorCode = attempt.modeFailure === undefined
+                ? "ProviderInterrupted" : modeFailureCode(attempt.modeFailure);
             receipt.error = {
                 code,
-                message: failureMessage(attempt.failure),
+                message: failureMessage(attempt.modeFailure ?? attempt.failure),
                 retryable: false,
                 diagnosticId: randomUUID(),
             };
@@ -834,6 +933,12 @@ class WorkbenchFacade implements WorkbenchAgentSession {
             case "tool_execution_start": {
                 const toolCallId = this.#toolCallId(event);
                 const operation = this.#toolOperation(attempt, toolCallId);
+                const modeFailure = this.#modeFailure(attempt);
+                if (modeFailure !== undefined) {
+                    // The Pi loop emits every start before executing a parallel batch. Latch the
+                    // failure synchronously so each wrapped tool body refuses before touching disk.
+                    void this.#session.abort().catch(() => {});
+                }
                 this.#emit(attempt, {
                     type: "tool-start",
                     attemptId: attempt.attemptId,
@@ -844,7 +949,7 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                         parentPromptOperationId: attempt.parentPromptOperationId,
                     },
                     toolCallId,
-                    status: "running",
+                    status: modeFailure === undefined ? "running" : "blocked",
                 });
                 return;
             }
@@ -874,9 +979,10 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                     state: failed ? "failed" : "succeeded",
                 };
                 if (failed) {
+                    const modeFailure = attempt.modeFailure;
                     receipt.error = {
-                        code: "ToolFailed",
-                        message: `tool ${event.toolName ?? "unknown"} failed`.slice(0, maxDetailLength),
+                        code: modeFailure === undefined ? "ToolFailed" : modeFailureCode(modeFailure),
+                        message: (modeFailure?.message ?? `tool ${event.toolName ?? "unknown"} failed`).slice(0, maxDetailLength),
                         retryable: false,
                         diagnosticId: randomUUID(),
                     };
@@ -928,7 +1034,22 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     }
     validateModel(options.model);
     const resourceLoader = validateResourceLoader(options.resourceLoader);
-    const customTools = validateTools(options.customTools);
+    const toolGate = new ToolExecutionGate();
+    const customTools = validateTools(options.customTools).map(tool => ({
+        ...tool,
+        async execute(
+            toolCallId: string,
+            params: Record<string, unknown>,
+            signal: AbortSignal | undefined,
+            onUpdate: ((partial: unknown) => void) | undefined,
+            ctx: Record<string, unknown>,
+        ): Promise<unknown> {
+            // Applies to project tools and caller-supplied tools alike: a stale mode binding
+            // is rejected before the tool body, while Pi still records a paired error result.
+            toolGate.assert();
+            return tool.execute(toolCallId, params, signal, onUpdate, ctx);
+        },
+    }));
     const thinkingLevel = options.thinkingLevel ?? "off";
     if (!thinkingLevels.has(thinkingLevel)) invalid("thinkingLevel is invalid");
 
@@ -995,5 +1116,5 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         }
         throw new ContractError("RuntimeUnavailable", "the Pi session discovered extensions instead of launching empty");
     }
-    return new WorkbenchFacade(created.session, modelRequests);
+    return new WorkbenchFacade(created.session, modelRequests, toolGate);
 }

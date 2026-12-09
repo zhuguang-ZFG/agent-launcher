@@ -15,6 +15,9 @@ export interface PromptStartInput {
     prompt: string;
     /** 本次 prompt 冻结的输入准入代际；缺省 0，真实 SessionService 总会提供。 */
     admissionEpoch?: number;
+    /** 准入时冻结的模式绑定；运行中每个工具/模型请求重核，stale 立即停止旧轮。 */
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
     emit: (event: SessionEventInput) => void;
 }
 
@@ -46,6 +49,32 @@ export interface SessionModeBinding {
 }
 
 export type SessionModeResolver = (sessionId: Uuid) => SessionModeBinding;
+
+/**
+ * Compare one frozen mode binding with the current projection. The caller may be prompt
+ * admission or a mid-turn tool/model gate; both must reject a changed binding identically.
+ */
+export function requireCurrentMode(
+    mode: SessionModeResolver | undefined,
+    sessionId: Uuid,
+    reference: ImmutableReference,
+    revision: number,
+): void {
+    if (mode === undefined) {
+        throw new ContractError("ModeUnavailable", "no current mode projection is attached to this session service");
+    }
+    const frozen = validateContract("ImmutableReference", structuredClone(reference));
+    const current = mode(sessionId);
+    if (current === null || typeof current !== "object" ||
+        !Number.isSafeInteger(current.revision) || current.revision < 0) {
+        throw new ContractError("ModeUnavailable", "the current mode projection is malformed");
+    }
+    if (current.revision !== revision || current.bindingRef === null ||
+        current.bindingRef.id !== frozen.id || current.bindingRef.version !== frozen.version ||
+        current.bindingRef.digest !== frozen.digest) {
+        throw new ContractError("ModeBindingStale", "the submitted mode binding is not the current session mode");
+    }
+}
 
 /** 根准入 fence：关闭后不可撤销，shutdown 编排在第一个 await 前同步关闭它。 */
 export interface AdmissionFence {
@@ -108,20 +137,7 @@ export class SessionService {
             !Number.isSafeInteger(revision) || revision < 0) {
             throw new ContractError("InvalidContract", "mode admission requires both a binding reference and a non-negative revision");
         }
-        if (this.#mode === undefined) {
-            throw new ContractError("ModeUnavailable", "no current mode projection is attached to this session service");
-        }
-        const frozen = validateContract("ImmutableReference", structuredClone(reference));
-        const current = this.#mode(sessionId);
-        if (current === null || typeof current !== "object" ||
-            !Number.isSafeInteger(current.revision) || current.revision < 0) {
-            throw new ContractError("ModeUnavailable", "the current mode projection is malformed");
-        }
-        if (current.revision !== revision || current.bindingRef === null ||
-            current.bindingRef.id !== frozen.id || current.bindingRef.version !== frozen.version ||
-            current.bindingRef.digest !== frozen.digest) {
-            throw new ContractError("ModeBindingStale", "the submitted mode binding is not the current session mode");
-        }
+        requireCurrentMode(this.#mode, sessionId, reference, revision);
     }
 
     /** 关闭的根不再接受新操作；已提交的同 OperationId 仍只读重放原回执。 */
@@ -172,6 +188,8 @@ export class SessionService {
             receipt = await this.#runtime.start({
                 sessionId, attemptId, operationId, prompt: admission.prompt,
                 admissionEpoch: state.admissionEpoch + 1,
+                ...(admission.modeBindingRef === undefined ? {} : { modeBindingRef: structuredClone(admission.modeBindingRef) }),
+                ...(admission.modeRevision === undefined ? {} : { modeRevision: admission.modeRevision }),
                 emit: event => { this.#store.append(sessionId, [event]); },
             });
         } catch {

@@ -6,7 +6,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "../../workspace-service/src/events.ts";
 import type { SessionAttributes } from "../../workspace-service/src/events.ts";
-import { SessionService } from "../../workspace-service/src/sessions.ts";
+import { SessionService, requireCurrentMode } from "../../workspace-service/src/sessions.ts";
 import type { AdmissionFence, SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import type { WorkbenchAgentSession } from "./pi-session.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
@@ -44,6 +44,12 @@ export class WorkbenchSessionHost {
             options.fence,
             options.mode,
         );
+        if (options.mode !== undefined) {
+            const mode = options.mode;
+            options.session.setModeGuard?.(binding => requireCurrentMode(
+                mode, options.session.sessionId, binding.bindingRef, binding.revision,
+            ));
+        }
     }
 
     get sessionId(): Uuid {
