@@ -32,13 +32,14 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
     const store = create ? WorkspaceStore.create(ledger, storeBinding) : WorkspaceStore.open(ledger, storeBinding);
     let sessions: SessionEventStore | undefined;
     try {
-        if (!create) new OperationJournal(store).recover(new Date().toISOString());
         const sessionPath = join(rootPath, workspaceSessionFile);
         if (!create && !existsSync(sessionPath)) {
             // A root that already passed owner binding must never ACK with an empty history.
             // Without durable proof that no session ledger ever existed, create an empty one is data loss.
             throw new ContractError("StorageUnavailable", "the initialized root has no session ledger");
         }
+        // Do not mutate the workspace journal on a startup that is already doomed to fail closed.
+        if (!create) new OperationJournal(store).recover(new Date().toISOString());
         if (create) mkdirSync(join(rootPath, "events"), { recursive: true });
         sessions = create
             ? SessionEventStore.create(sessionPath, storeBinding)
