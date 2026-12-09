@@ -36,6 +36,9 @@ internal sealed record ProvisioningQueryRequest(int ProtocolVersion, string Name
 internal sealed record ProvisioningQueryResponse(int ProtocolVersion, string Nonce, string OperationId, string? Phase,
     long Revision, string? RecordDigest, bool Ready, string? Error);
 internal sealed record ProvisioningQueryStatus(string OperationId, string Phase, long Revision, string RecordDigest, bool Ready);
+internal sealed record RootAdmitRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
+    RootOwnerBinding Owner, string RootPath, string PhysicalIdentity, string LockIdentity, string OperationId);
+internal sealed record RootAdmitResponse(int ProtocolVersion, string Nonce, RootOwnerBinding? Owner, string? RecordDigest, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -45,6 +48,7 @@ internal sealed class AuthorityPipeServer : IDisposable
     private readonly bool allowSameUserReadOnly;
     private readonly Func<string, ProvisioningQueryStatus>? provisioningQuery;
     private readonly string? provisioningUserSid;
+    private readonly Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit;
     private readonly TerminalPipeBinding? terminal;
     private readonly RootPipeBinding? root;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
@@ -61,14 +65,17 @@ internal sealed class AuthorityPipeServer : IDisposable
         Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply = null,
         RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null,
         bool allowSameUserReadOnly = false, Func<string, ProvisioningQueryStatus>? provisioningQuery = null,
-        string? provisioningUserSid = null)
+        string? provisioningUserSid = null,
+        Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit = null)
     {
         this.authority = authority;
         if ((provisioningQuery is null) != (provisioningUserSid is null) ||
-            provisioningQuery is not null && (allowSameUserReadOnly || terminal is not null || root is not null || allowedClients.Count != 0))
+            provisioningQuery is not null && (allowSameUserReadOnly || terminal is not null || root is not null || allowedClients.Count != 0) ||
+            rootAdmit is not null && (terminal is not null || root is not null || provisioningQuery is null && !allowSameUserReadOnly))
             throw new ContractError("OwnerIdentityMismatch");
         this.provisioningQuery = provisioningQuery;
         this.provisioningUserSid = provisioningUserSid;
+        this.rootAdmit = rootAdmit;
         this.allowedClients = provisioningQuery is null ? allowedClients.ToArray() : [];
         if (allowSameUserReadOnly && (terminal is not null || root is not null))
             throw new ContractError("OwnerIdentityMismatch");
@@ -142,7 +149,8 @@ internal sealed class AuthorityPipeServer : IDisposable
                     expectedNonce = Convert.ToHexStringLower(challenge);
                 }
                 var frame = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token,
-                    terminal?.Workspace == peer ? WireJson.MaxFrameBytes : AuthorityJson.MaxBytes).ConfigureAwait(false);
+                    terminal is { } terminalBinding && terminalBinding.Workspace == peer
+                        ? WireJson.MaxFrameBytes : AuthorityJson.MaxBytes).ConfigureAwait(false);
                 var payload = WireJson.Parse(frame);
                 if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String)
                     throw new ContractError("InvalidContract");
@@ -173,6 +181,28 @@ internal sealed class AuthorityPipeServer : IDisposable
                     {
                         response = AuthorityJson.Bytes(new ProvisioningQueryResponse(1, request.Nonce, request.OperationId,
                             null, 0, null, false, error.Code));
+                    }
+                }
+                else if (name.GetString() == "root.admit" && rootAdmit is { } admit && frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<RootAdmitRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    try
+                    {
+                        // The DACL is not the authentication; the connected token is.
+                        var admissionPeer = NativeIdentity.PipePeer(pipe, serverSide: true) ??
+                            throw new ContractError("OwnerIdentityMismatch");
+                        if (provisioningUserSid is not null &&
+                            !StringComparer.OrdinalIgnoreCase.Equals(admissionPeer.UserSid, provisioningUserSid))
+                            throw new ContractError("OwnerIdentityMismatch");
+                        var admitted = admit(admissionPeer, new(request.Owner, request.RootPath, request.PhysicalIdentity,
+                            request.LockIdentity, request.OperationId));
+                        response = AuthorityJson.Bytes(new RootAdmitResponse(1, request.Nonce, admitted.Owner,
+                            admitted.RecordDigest, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new RootAdmitResponse(1, request.Nonce, null, null, error.Code));
                     }
                 }
                 else if (name.GetString() == "describe" && provisioningQuery is null && !allowSameUserReadOnly &&
@@ -393,6 +423,24 @@ internal static class AuthorityPipeClient
                 return new ProvisioningQueryStatus(response.OperationId, response.Phase, response.Revision,
                     response.RecordDigest, response.Ready);
             }, cancellationToken, crossUser: true);
+
+    internal static Task<RootAdmissionOutcome> AdmitRootAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
+        RootAdmissionRequest request, TimeSpan timeout, bool crossUser = false, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected, trustedServer, timeout, (pipe, nonce, token) =>
+            AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new RootAdmitRequest(1, "root.admit", nonce,
+                expected.AuthorityId, expected.AuthorityEpoch, request.Owner, request.RootPath, request.PhysicalIdentity,
+                request.LockIdentity, request.OperationId)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<RootAdmitResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce)
+                    throw new ContractError("OwnerIdentityMismatch");
+                if (response.Owner is { } owner && response.RecordDigest is { Length: 64 } digest && response.Error is null)
+                    return new RootAdmissionOutcome(owner, digest);
+                if (response.Owner is null && response.RecordDigest is null && response.Error is { Length: > 0 } code)
+                    throw new ContractError(code);
+                throw new ContractError("InvalidContract");
+            }, cancellationToken, crossUser: crossUser);
 
     private static TerminalWriteResult ReadTerminalResponse(ContractRegistry registry, PendingTerminalWrite reservation, byte[] bytes, string nonce)
     {

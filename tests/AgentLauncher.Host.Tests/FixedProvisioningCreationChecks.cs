@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -100,6 +102,20 @@ internal static class FixedProvisioningCreationChecks
             var digest = Hash(creation.FirstRecord);
             var queryDescriptor = authority.Descriptor with
             { Endpoint = AuthorityPipeServer.QueryEndpoint(authority.Descriptor.Endpoint) };
+            using (var raw = new NamedPipeClientStream(".", queryDescriptor.Endpoint, PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                raw.Connect(2000);
+                var header = new byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(header, AuthorityJson.MaxBytes + 1);
+                raw.Write(header, 0, header.Length);
+                raw.Flush();
+                var closed = false;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { closed = raw.ReadAsync(new byte[1], timeout.Token).AsTask().GetAwaiter().GetResult() == 0; }
+                catch (OperationCanceledException) { }
+                catch (IOException) { }
+                Require(closed, "The provisioning query server accepted an oversized frame instead of refusing its header.");
+            }
             var reply = AuthorityPipeClient.QueryProvisioningStatusAsync(queryDescriptor, authority.Process, operationId, digest,
                 TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
             Require(reply.OperationId == operationId && reply.Phase == "intent-recorded" && reply.Revision == 1 &&

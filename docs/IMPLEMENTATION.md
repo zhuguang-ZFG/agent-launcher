@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-09 F06 服务端认证根准入
+
+- 新增 `root.admit` 管道命令与 `RootAdmissionRequest/Outcome`：服务端从已连接管道的实际 token 取得 `ProcessEvidence`，再按记录冻结的唯一 client SID（provisioned 阶段）或当前进程 SID（隔离阶段）绑定 peer；请求同时绑定 authorityId/epoch、RootOwner binding、根路径、物理根身份和锁身份。客户端 `AuthorityPipeClient.AdmitRootAsync` 复用既有的 nonce/服务身份校验。
+- `HostAuthority.AdmitRoot` 只用只读 `DirectoryLease` 重新打开根并核对 `PhysicalIdentity`，不创建、写入或修改用户根；随后在同一 authority 记录内追加 `RootOwnerBinding` 与 `resourceKind=data-root` 的 held `resource-reservation` claim，claim 使用当前记录最大 fencing token + 1。原记录原子发布后再次验证；相同 binding + 物理身份的重放返回原 receipt，不重写字节；同物理根的不同 binding 或同 ID 的不同物理根返回 `OperationConflict`。
+- 服务路径仅在 `provisioned` phase 且实际固定 Coordinator 服务 proof 通过时开放；服务端 `EnsureFixedProvisioningQueryServer` 注入 `rootAdmit`。隔离测试用 `EnsureRootAdmissionQueryServerForTest` 验证相同命令，但不把隔离夹具当作真实服务部署。
+- 本机隔离证据：`--root-admission-checks` 4/4（持久化 data-root claim 与 fencing token、重复/冲突拒绝、错误 peer SID/epoch/路径/身份拒绝、认证管道 round-trip 与重放稳定）；`--provisioning-checks` 28/28。`--coordinator-service-checks` 41/42，唯一失败仍是既有的“固定服务/存储实际 absent”前置条件，因当前机器 live 服务在位而不适用；未停止或修改该服务。
+- 限制：客户端 `ClaimRoot` 尚未接入该命令（生产 Host 仍走本地 Prepare），服务重启/handoff 后的根准入恢复、真实跨 SID 和真实服务调用未验证；`authorityReady=false`、executionAvailable=false 不变。未修改 ProgramData、SCM 服务、用户根或生产配置。
+
 ## 2026-12-07 F06 Host命令异常出口
 
 - 用户要求继续改进并指出异常处理覆盖问题。本轮核对Program、AuthorityStatus、首次记录创建、SCM启动和服务dispatcher后，确认命令Main缺少最外层普通异常出口；apply/resume/repair尚未接通属于独立恢复缺口。本轮只补命令出口，不宣称已实现完整恢复。

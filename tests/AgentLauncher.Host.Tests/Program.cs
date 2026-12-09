@@ -112,6 +112,16 @@ internal static class Program
             return failures == 0 && payloadChecks.Count > 0 ? 0 : 1;
         }
         if (args.Length > 0 && args[0] == "--provisioning-child") return AuthorityProvisioningChecks.RunChild(args[1..]);
+        if (args is ["--root-admission-checks", "--scratch", var rootAdmissionScratch, "--schemas", var rootAdmissionSchemas])
+        {
+            var admissionChecks = RootAdmissionChecks.Run(ValidateScratch(rootAdmissionScratch), rootAdmissionSchemas);
+            var admissionFailures = admissionChecks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = admissionChecks.Count,
+                passed = admissionChecks.Count - admissionFailures, failed = admissionFailures, skipped = 0,
+                setupError = (string?)null, exitCode = admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1,
+                checks = admissionChecks }, Json));
+            return admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--provisioning-checks", "--scratch", var provisioningScratch, "--schemas", var provisioningSchemas])
         {
             var provisioningChecks = AuthorityProvisioningChecks.Run(ValidateScratch(provisioningScratch), provisioningSchemas)

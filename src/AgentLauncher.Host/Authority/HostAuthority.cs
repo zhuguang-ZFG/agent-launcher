@@ -28,6 +28,7 @@ internal sealed partial class HostAuthority : IDisposable
     private readonly ContractRegistry registry;
     private readonly string productVersion;
     private readonly Dictionary<string, RootOwner> owners = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RootOwnerBinding> admittedRoots = new(StringComparer.Ordinal);
     private readonly Dictionary<RootOwnerBinding, List<ConPtySession>> terminalsByRoot = [];
     private readonly Dictionary<string, RootProcess> liveProcesses = new(StringComparer.Ordinal);
     private RootProcessClaim[] processClaims = [];
@@ -281,6 +282,156 @@ internal sealed partial class HostAuthority : IDisposable
             if (readOnlyQueryServer is not null) return;
             readOnlyQueryServer = new AuthorityPipeServer(this, [Process], allowSameUserReadOnly: true);
         }
+    }
+
+    // The service records only the binding and its data-root fencing claim. It
+    // reopens the root read-only to verify the supplied physical identity, but
+    // never creates, writes or mutates anything under the user's root; the
+    // authenticated client prepared the root under its own token.
+    internal RootAdmissionOutcome AdmitRoot(RootAdmissionRequest request, ProcessEvidence client)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        lock (sync)
+        {
+            RequireRootAdmissionWriter(client);
+            ValidateRootAdmissionRequest(request, client);
+            VerifyPhysicalRoot(request);
+            if (admittedRoots.TryGetValue(request.Owner.RootId, out var existing))
+            {
+                var prior = resourceClaims.SingleOrDefault(claim => claim.ClaimId == existing.RootClaimId);
+                if (existing != request.Owner || prior is null || prior.ResourceIdentity != request.PhysicalIdentity ||
+                    prior.RootId != existing.RootId || prior.RestoreGeneration != existing.RestoreGeneration)
+                    throw new ContractError("OperationConflict");
+                return new(existing, ProvisioningRecordDigest());
+            }
+            if (admittedRoots.Values.Any(binding => binding.OwnerId == request.Owner.OwnerId ||
+                    binding.RootClaimId == request.Owner.RootClaimId) ||
+                resourceClaims.Any(claim => claim.ResourceKind == "data-root" &&
+                    StringComparer.Ordinal.Equals(claim.ResourceIdentity, request.PhysicalIdentity)))
+                throw new ContractError("OperationConflict");
+
+            var token = resourceClaims.Length == 0 ? 1 : resourceClaims.Max(claim => claim.FencingToken) + 1;
+            if (token > 9_007_199_254_740_991) throw Recovery();
+            var claim = new SharedResourceClaim(request.Owner.RootClaimId, request.Owner.HostAuthorityId,
+                request.Owner.AuthorityEpoch, "data-root", request.PhysicalIdentity, request.Owner.RootId,
+                request.Owner.RestoreGeneration, request.OperationId, request.Owner.UserSid, token,
+                "resource-reservation", "held");
+            AuthorityJson.Validate(registry, "SharedResourceClaim", claim);
+            var nextRoots = admittedRoots.Values.Append(request.Owner).ToArray();
+            var nextClaims = resourceClaims.Append(claim).ToArray();
+            rootAdmissionStarted = true;
+            try
+            {
+                var bytes = RecordBytes(nextRoots, nextClaims, volumeReservations);
+                _ = ValidatePrevious(bytes, directory, registry, productVersion);
+                directory.Publish(RecordFile, bytes);
+                publishedRecord = bytes;
+                admittedRoots.Add(request.Owner.RootId, request.Owner);
+                resourceClaims = nextClaims;
+                VerifyCurrent();
+                return new(request.Owner, ProvisioningRecordDigest());
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                faulted = true;
+                throw OwnershipError(error);
+            }
+            catch
+            {
+                faulted = true;
+                throw;
+            }
+        }
+    }
+
+    internal void EnsureRootAdmissionQueryServerForTest()
+    {
+        lock (sync)
+        {
+            RequireUsable();
+            if (readOnlyQueryServer is not null) return;
+            readOnlyQueryServer = new AuthorityPipeServer(this, [Process], allowSameUserReadOnly: true,
+                rootAdmit: (peer, request) => AdmitRoot(request, peer));
+        }
+    }
+
+    private void RequireRootAdmissionWriter(ProcessEvidence client)
+    {
+        if (disposed) throw new ContractError("OwnerEpochStale");
+        if (faulted) throw Recovery();
+        if (machineProvisioningIntent is { } intent)
+        {
+            if (intent.SchemaVersion != 2 || intent.Phase != "provisioned" || intent.ProvisionedReceipt is null ||
+                intent.FrozenPlan.Policy.ClientSids.Length != 1 ||
+                !StringComparer.OrdinalIgnoreCase.Equals(client.UserSid, intent.FrozenPlan.Policy.ClientSids[0]))
+                throw new ContractError("OwnerIdentityMismatch");
+            VerifyAuthorityOrFault();
+            _ = VerifyFixedCoordinatorServiceCore();
+        }
+        else
+        {
+            RequireUsable();
+            VerifyAuthorityOrFault();
+            if (!StringComparer.OrdinalIgnoreCase.Equals(client.UserSid, Process.UserSid))
+                throw new ContractError("OwnerIdentityMismatch");
+        }
+        NativeIdentity.Verify(client);
+    }
+
+    private void ValidateRootAdmissionRequest(RootAdmissionRequest request, ProcessEvidence client)
+    {
+        try { AuthorityJson.Validate(registry, "RootOwnerBinding", request.Owner); }
+        catch (ContractError) { throw new ContractError("InvalidInput"); }
+        if (!StringComparer.OrdinalIgnoreCase.Equals(request.Owner.UserSid, client.UserSid) ||
+            request.Owner.HostAuthorityId != Descriptor.AuthorityId ||
+            request.Owner.AuthorityEpoch != Descriptor.AuthorityEpoch)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (!GuidText(request.OperationId))
+            throw new ContractError("InvalidInput", "operation");
+        if (!ValidRootPath(request.RootPath))
+            throw new ContractError("InvalidInput", "path");
+        if (!ValidPhysicalIdentity(request.PhysicalIdentity))
+            throw new ContractError("InvalidInput", "physical");
+        if (!ValidPhysicalIdentity(request.LockIdentity))
+            throw new ContractError("InvalidInput", "lock");
+    }
+
+    private static void VerifyPhysicalRoot(RootAdmissionRequest request)
+    {
+        try
+        {
+            using var lease = DirectoryLease.Open(request.RootPath);
+            if (!StringComparer.OrdinalIgnoreCase.Equals(lease.IdentityKey, request.PhysicalIdentity))
+                throw new ContractError("InvalidInput", "physical");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            throw new ContractError("InvalidInput", "physical");
+        }
+    }
+
+    private bool ValidRootPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 1024 || path.Contains('\0') ||
+            !Path.IsPathFullyQualified(path) ||
+            !StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(path), path))
+            return false;
+        var coordination = directory.Path.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return !path.StartsWith(coordination, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ValidPhysicalIdentity(string value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 256) return false;
+        var separator = value.IndexOf('|');
+        if (separator < 3 || value.IndexOf('|', separator + 1) >= 0) return false;
+        var volume = value[..separator];
+        var identity = value[(separator + 1)..];
+        if (!volume.StartsWith(@"\\?\volume{", StringComparison.OrdinalIgnoreCase) || !volume.EndsWith('\\') ||
+            volume.Length < 14 || !Guid.TryParse(volume[11..^2], out var guid) || guid == Guid.Empty)
+            return false;
+        return identity.StartsWith("fileid128:", StringComparison.Ordinal) && identity.Length == 42 &&
+            identity[10..].All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
     }
 
     // Internal reservation only; this cannot make the Host executable or dispatch a process.
@@ -869,10 +1020,12 @@ internal sealed partial class HostAuthority : IDisposable
         RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
         RootDrainIntent[]? drains = null)
     {
-        foreach (var binding in roots) AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
-        ValidateLegacyAttempts(attempts ?? legacyAttempts, roots.ToDictionary(root => root.RootId, StringComparer.Ordinal),
+        var allRoots = roots.Concat(admittedRoots.Values.Where(binding =>
+            roots.All(root => root.RootId != binding.RootId))).ToArray();
+        foreach (var binding in allRoots) AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
+        ValidateLegacyAttempts(attempts ?? legacyAttempts, allRoots.ToDictionary(root => root.RootId, StringComparer.Ordinal),
             claims, processes ?? processClaims, reservations);
-        var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, roots, claims, reservations,
+        var record = new AuthorityRecord(RecordVersion, Descriptor, RecordedProcess, productVersion, allRoots, claims, reservations,
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
             machineProvisioningIntent is null ? "isolated" : "provisioning", drains ?? rootDrainIntents, rootRecoveryIntent, machineProvisioningIntent);
         ValidateRootDrainIntents(record, registry);
@@ -907,12 +1060,16 @@ internal sealed partial class HostAuthority : IDisposable
         var ownerIds = new HashSet<string>(StringComparer.Ordinal);
         var claimIds = new HashSet<string>(StringComparer.Ordinal);
         var rootClaimIds = new HashSet<string>(StringComparer.Ordinal);
+        var rootUserSid = previous.MachineProvisioningIntent is { } provisioning &&
+            provisioning.FrozenPlan.Policy.ClientSids.Length == 1 &&
+            provisioning.Phase is "service-owned" or "provisioned"
+            ? provisioning.FrozenPlan.Policy.ClientSids[0] : previous.Process.UserSid;
         foreach (var binding in previous.Roots)
         {
             AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
             if (binding.HostAuthorityId != previous.Descriptor.AuthorityId ||
                 binding.AuthorityEpoch != previous.Descriptor.AuthorityEpoch ||
-                binding.UserSid != previous.Process.UserSid || !rootIds.Add(binding.RootId) ||
+                !StringComparer.OrdinalIgnoreCase.Equals(binding.UserSid, rootUserSid) || !rootIds.Add(binding.RootId) ||
                 !ownerIds.Add(binding.OwnerId) || !rootClaimIds.Add(binding.RootClaimId)) throw Recovery();
         }
         var byRoot = previous.Roots.ToDictionary(binding => binding.RootId, StringComparer.Ordinal);

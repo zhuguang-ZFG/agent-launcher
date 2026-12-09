@@ -410,7 +410,8 @@ internal sealed partial class HostAuthority
             var intent = VerifyFixedCoordinatorServiceCore();
             if (intent.FrozenPlan.Policy.ClientSids.Length != 1) throw Recovery();
             readOnlyQueryServer = new AuthorityPipeServer(this, [],
-                provisioningUserSid: intent.FrozenPlan.Policy.ClientSids[0], provisioningQuery: QueryFixedProvisioningStatus);
+                provisioningUserSid: intent.FrozenPlan.Policy.ClientSids[0], provisioningQuery: QueryFixedProvisioningStatus,
+                rootAdmit: (peer, request) => AdmitRoot(request, peer));
         }
     }
 
@@ -625,7 +626,9 @@ internal sealed partial class HostAuthority
                 intent.PayloadStage is not null && IsSha256(intent.ServiceConfigurationDigest!) && intent.ProvisionedReceipt is null ||
              intent.Phase == "provisioned" && intent.Revision == 8 && IsSha256(intent.HandoffNonce!) &&
                 intent.PayloadStage is not null && IsSha256(intent.ServiceConfigurationDigest!) && intent.ProvisionedReceipt is not null);
-        if (record.CoordinationKind != "provisioning" || !EmptyForProvisioning(record) ||
+        var admitsRoots = intent.Phase == "provisioned";
+        if (record.CoordinationKind != "provisioning" || record.RootAdmissionStarted && !admitsRoots ||
+            !admitsRoots && !EmptyForProvisioning(record) ||
             !GuidText(intent.ProvisioningId) || !GuidText(intent.OperationId) || !IsSha256(intent.PlanDigest) ||
             !IsSha256(intent.RequestDigest) || intent.StoreIdentity != directory.IdentityKey ||
             intent.StoreIdentity != record.Descriptor.CoordinationStoreIdentity || intent.LockIdentity != record.LockIdentity ||
@@ -635,6 +638,18 @@ internal sealed partial class HostAuthority
             intent.FrozenPlan.Policy.ClientSids.Length != 1 ||
             !StringComparer.OrdinalIgnoreCase.Equals(intent.FrozenPlan.CoordinationStore.Path, directory.Path) ||
             !validV1Phase && !validV2Phase) throw Recovery();
+        if (record.RootAdmissionStarted)
+        {
+            foreach (var binding in record.Roots)
+            {
+                var claim = record.ResourceClaims.SingleOrDefault(candidate => candidate.ClaimId == binding.RootClaimId);
+                if (claim is null || claim.ResourceKind != "data-root" || claim.ClaimClass != "resource-reservation" ||
+                    claim.State is not ("held" or "unknown") || claim.RootId != binding.RootId ||
+                    claim.RestoreGeneration != binding.RestoreGeneration ||
+                    claim.OwnerSid != binding.UserSid || claim.FencingToken < 1)
+                    throw Recovery();
+            }
+        }
         if (intent.SchemaVersion == 1 && intent.PayloadStage is not null || intent.SchemaVersion == 2 &&
             intent.Phase is ("payload-staged" or "scm-create-intent" or "service-configured" or "handoff-pending" or "service-owned" or "provisioned"))
             ValidatePayloadStageReceipt(intent, intent.PayloadStage ?? throw Recovery());
