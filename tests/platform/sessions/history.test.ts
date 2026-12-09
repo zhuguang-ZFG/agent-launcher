@@ -12,7 +12,8 @@ import type { EventCursor, ProjectRootBinding, Uuid } from "../../../packages/co
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 
-const binding = { rootId: "172f6310-4569-435d-9a22-c88dd4cc6f17", restoreGeneration: "44444444-4444-4444-8444-444444444444" };
+const userSid = "S-1-5-21-1-2-3-1001";
+const binding = { rootId: "172f6310-4569-435d-9a22-c88dd4cc6f17", restoreGeneration: "44444444-4444-4444-8444-444444444444", userSid };
 const projectA = "aaaaaaaa-1111-4111-8111-111111111111";
 const projectB = "bbbbbbbb-2222-4222-8222-222222222222";
 const targetA = "cccccccc-3333-4333-8333-333333333333";
@@ -222,7 +223,7 @@ test("AP02.06 history binds the current root, project and readable sessions", (t
     const access = {
         rootId: binding.rootId,
         restoreGeneration: binding.restoreGeneration,
-        userSid: "S-1-5-21-1-2-3-1001",
+        userSid,
         project,
         readableSessionIds: [beta, alpha],
     };
@@ -243,8 +244,10 @@ test("AP02.06 history binds the current root, project and readable sessions", (t
     assert.throws(() => service.listSessions(access, { projectId: projectB }), { code: "OwnerIdentityMismatch" });
     assert.throws(() => service.listSessions({ ...access, rootId: "99999999-9999-4999-8999-999999999999" }),
         { code: "OwnerIdentityMismatch" });
-    assert.throws(() => service.listSessions({ ...access, userSid: "S-1-5-21-9-9-9-1002" },
-        { limit: 1, cursor: first.nextCursor }), { code: "CursorExpired" });
+    assert.throws(() => service.listSessions({ ...access, userSid: "S-1-5-21-9-9-9-1002" }),
+        { code: "OwnerIdentityMismatch" });
+    assert.throws(() => (service.listSessions as unknown as (access?: unknown) => unknown)(undefined),
+        { code: "OwnerIdentityMismatch" });
     assert.throws(() => service.listSessions({ ...access, readableSessionIds: [alpha] },
         { limit: 1, cursor: first.nextCursor }), { code: "CursorExpired" });
     assert.throws(() => service.listSessions({ ...access, userSid: "" }), { code: "InvalidContract" });

@@ -58,6 +58,7 @@ export class SessionService {
 
     /** 历史列表为只读投影：不恢复任务、不连接模型/设备，归档不清理工程与证据。 */
     listSessions(access: SessionHistoryAccess, query: SessionHistoryQuery = {}): SessionHistoryPage {
+        if (access === undefined || access === null) throw new ContractError("OwnerIdentityMismatch");
         return this.#store.listHistory(query, access);
     }
 

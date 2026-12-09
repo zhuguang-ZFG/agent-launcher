@@ -1,7 +1,7 @@
 import type { JsonValue, OperationReceipt, RootOwnerBinding, Sha256, UtcTimestamp, Uuid } from "../../../contracts/src/index.ts";
 import type { DefinitiveTerminalWrite } from "./terminal.ts";
 
-export type StoreBinding = Pick<RootOwnerBinding, "rootId" | "restoreGeneration">;
+export type StoreBinding = Pick<RootOwnerBinding, "rootId" | "restoreGeneration"> & { readonly userSid?: string };
 
 export interface CredentialBinding {
     id: string;

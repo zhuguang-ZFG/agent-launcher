@@ -540,6 +540,8 @@ export class SessionEventStore {
             throw new ContractError("OwnerIdentityMismatch");
         if (typeof access.userSid !== "string" || access.userSid.length < 1 || access.userSid.length > 256)
             throw new ContractError("InvalidContract");
+        if (this.#binding.userSid === undefined || access.userSid !== this.#binding.userSid)
+            throw new ContractError("OwnerIdentityMismatch");
         const project = validateContract("ProjectRootBinding", access.project);
         if (query.projectId !== undefined && query.projectId !== project.projectId)
             throw new ContractError("OwnerIdentityMismatch");
