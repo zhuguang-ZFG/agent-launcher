@@ -46,7 +46,7 @@ function respond(value: unknown): void {
 }
 
 try {
-    const { binding, nonce, claimId, store } = bindWorkspaceOwner(readFrame(65_536));
+    const { binding, nonce, claimId, store, sessions } = bindWorkspaceOwner(readFrame(65_536));
     const gate = new RootAdmissionGate();
     const reservedIds = new Set<string>();
     let terminal: BoundTerminal | undefined;
@@ -98,6 +98,7 @@ try {
     } finally {
         root?.dispose();
         terminal?.dispose();
+        sessions.close();
         store.close();
     }
 } catch (error) {

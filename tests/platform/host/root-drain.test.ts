@@ -3,17 +3,19 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
+import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { terminalResourceKey } from "../../../packages/workspace-service/src/operations/terminal.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
 
 const bootstrap = fileURLToPath(new URL("../../../packages/workspace-service/src/bootstrap.ts", import.meta.url));
@@ -82,7 +84,45 @@ test("AP12.04 a workspace accepts root control attachment without requiring a te
     const runtime = await workspace(t);
     assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
         launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    assert.equal(existsSync(join(runtime.directory, "events", "sessions.sqlite")), true);
     assert.equal(runtime.child.exitCode, null);
+});
+
+function seedRunningSession(directory: string): string {
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
+    workspace.close();
+    mkdirSync(join(directory, "events"));
+    const sessions = SessionEventStore.create(join(directory, "events", "sessions.sqlite"), storeBinding);
+    try {
+        const service = new SessionService(sessions, {
+            start: () => new Promise<never>(() => undefined),
+            cancel: async () => undefined,
+        });
+        const sessionId = randomUUID();
+        service.open(sessionId);
+        const operationId = randomUUID();
+        void service.submit({
+            sessionId, operationId, prompt: "recover unowned work",
+            submission: { sessionId, operationId, draftId: randomUUID(), draftRevision: 1,
+                submittedContentDigest: "a".repeat(64) },
+        });
+        assert.equal(sessions.inspect(sessionId).phase, "running");
+        return sessionId;
+    } finally { sessions.close(); }
+}
+
+test("F07 product owner freezes an unowned running session before the Host acknowledges startup", { timeout: 10_000 }, async t => {
+    let sessionId = "";
+    const runtime = await workspace(t, directory => { sessionId = seedRunningSession(directory); });
+    await runtime.stop();
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const sessions = SessionEventStore.open(join(runtime.directory, "events", "sessions.sqlite"), storeBinding);
+    try {
+        const state = sessions.inspect(sessionId);
+        assert.equal(state.phase, "interrupted");
+        assert.equal(state.inputAccepting, false);
+    } finally { sessions.close(); }
 });
 
 async function authority(t: TestContext, claimId: string, mode = "normal") {
