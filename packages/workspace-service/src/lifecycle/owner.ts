@@ -66,6 +66,8 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
         sessions = create
             ? SessionEventStore.create(sessionPath, storeBinding)
             : SessionEventStore.open(sessionPath, storeBinding);
+        // Recheck after open so a path swap cannot redirect the recovery append.
+        requirePhysicalSessionLedger(rootPath, eventsPath, sessionPath);
         // Recovery is the product owner's startup step: it freezes unowned activity before any
         // admission path exists and never replays a prior operation.
         recoverSessions(sessions);
