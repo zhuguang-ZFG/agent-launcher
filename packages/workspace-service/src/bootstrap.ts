@@ -71,9 +71,11 @@ try {
                     result = { result: null };
                 } else if (name === "root.beginDrain" || name === "root.queryDrain") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    // A confirmed query is the ACK-loss reconciliation path: the Host barrier is
+                    // durable, so latch the same local fence instead of re-beginning or admitting input.
                     const intent = await root.dispatch(request) as RootDrainIntent;
                     reservedIds.add(intent.operationId);
-                    if (name === "root.beginDrain") gate.close(intent.operationId);
+                    gate.close(intent.operationId);
                     result = { result: intent };
                 } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.stopWriter" || name === "root.queryWriter") {

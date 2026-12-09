@@ -52,6 +52,7 @@ async function workspace(t: TestContext, seed?: (directory: string) => void) {
     seed?.(directory);
     const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bootstrap], { windowsHide: true });
     const exit = once(child, "exit");
+    let closing: Promise<void> | undefined;
     let stderr = "";
     child.stderr.on("data", chunk => { stderr += String(chunk); });
     const read = frames(child.stdout);
@@ -60,14 +61,17 @@ async function workspace(t: TestContext, seed?: (directory: string) => void) {
         expectedPid: child.pid, rootPath: directory, create: seed === undefined }));
     const ack = JSON.parse((await read()).toString());
     assert.equal(ack.claimId, claimId);
-    t.after(async () => {
+    const stop = () => closing ??= (async () => {
         child.stdin.end();
         if (child.exitCode === null) child.kill();
         await exit;
+    })();
+    t.after(async () => {
+        await stop();
         rmSync(directory, { recursive: true, force: true });
     });
     return {
-        child, claimId, stderr: () => stderr,
+        child, claimId, directory, stop, stderr: () => stderr,
         exchange: async (request: unknown) => { child.stdin.write(frame(request)); return JSON.parse((await read()).toString()); },
     };
 }
@@ -215,7 +219,23 @@ async function authority(t: TestContext, claimId: string, mode = "normal") {
 }
 
 test("AP12.04 root controls prove the Host and query a dropped begin reply without resending", { timeout: 10_000 }, async t => {
-    const runtime = await workspace(t);
+    const target: TerminalTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() };
+    const runtime = await workspace(t, directory => {
+        const store = WorkspaceStore.create(join(directory, "workspace.sqlite"),
+            { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+        try {
+            store.transaction(state => state.policies.push({ scopeId: "native-test", epoch: 1, grantVersion: 1,
+                principals: ["fixture-operator"], allowedCapabilities: ["terminal.write"],
+                allowedResourceKeys: [terminalResourceKey(target)], revokedSources: [], revokedCapabilities: [],
+                canRead: true, canDispatch: true }));
+        } finally { store.close(); }
+    });
+    const terminal = { endpoint: "unused-terminal", launchKey: randomBytes(32).toString("hex"), target,
+        writer: { id: randomUUID(), epoch: 1, clientId: randomUUID() }, lastInputSequence: 0, resizeRevision: 0, inputFrozen: false,
+        scopeId: "native-test", actor: "fixture-operator", grantVersion: 1, approvedEpoch: 1,
+        definitionDigest: "a".repeat(64), configurationDigest: "b".repeat(64) };
+    assert.deepEqual(await runtime.exchange(terminal), { result: null });
     const host = await authority(t, runtime.claimId, "drop-begin");
     assert.deepEqual(await runtime.exchange(host.attach), { result: null });
     const operationId = randomUUID();
@@ -231,8 +251,17 @@ test("AP12.04 root controls prove the Host and query a dropped begin reply witho
     assert.equal(query.result.terminalTargets.length, 1);
     assert.ok(query.result.processClaimIds.includes(query.result.terminalTargets[0].processClaimId));
     assert.notEqual(query.result.terminalTargets[0].processClaimId, runtime.claimId);
+    // The confirmed barrier latches the local fence: a fresh write reserves no journal row.
+    assert.deepEqual(await runtime.exchange({ name: "terminal.write", operationId: randomUUID(), payload: {
+        target, writerLeaseId: terminal.writer.id, writerLeaseEpoch: terminal.writer.epoch, inputSequence: 1,
+        bytesDigest: createHash("sha256").update("after-drain").digest("hex"),
+        bytesBase64: Buffer.from("after-drain").toString("base64") } }), { error: "ResourceBusy" });
+    assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain", "root.queryDrain"]);
     assert.equal(runtime.child.exitCode, null);
-    assert.deepEqual(await runtime.exchange({ name: "root.queryDrain", operationId: randomUUID() }), { error: "OperationConflict" });
+    await runtime.stop();
+    const reopened = WorkspaceStore.open(join(runtime.directory, "workspace.sqlite"),
+        { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+    try { assert.equal(reopened.read().operations.length, 0); } finally { reopened.close(); }
 });
 
 for (const order of ["root-first", "terminal-first"]) {
