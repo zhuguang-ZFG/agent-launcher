@@ -1,5 +1,11 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F06/F07 bootstrap 绑定回归修复
+
+- 现象：`bindWorkspaceOwner` 把 `userSid` 传入 `WorkspaceStore` 绑定，但 `validateBinding` 只允许 `rootId`/`restoreGeneration`，任何 `bootstrap` 在初始 ACK 前以 `StateCorrupt` 退出；`tests/platform/host/root-drain.test.ts` 43 项中 26 项失败。
+- 修复：`StoreBinding` 的可选 `userSid` 现在参与校验（非空且 ≤256）；持久状态已有 SID 时必须与当前 owner 精确匹配，旧记录无 SID 仍可打开。`validateState` 不再要求整个绑定对象字节相等。
+- 验证：`node --test tests/platform/host/root-drain.test.ts` 43/43；`-Suite sessions` 11 项、`-Suite runtime` 12 项均 `state=passed`；`tsc` 退出 0。全量 `-Suite all` 已越过 host，停在缺少 `CHIPDECK_F03_TOOL_ARCHIVES` 等准备归档的兼容性检查，该段未验证。
+
 ## 2026-12-10 F08→F09 模型发送闸门
 
 - 新增 `packages/agent-runtime/src/model-egress.ts`：把每个实际模型请求的冻结上下文摘要交给 `EgressPolicyEngine`，放行决策同步持久化后才分配子请求；SDK 调用前再用 `requireCurrent` 复核摘要、目的地、来源范围和策略 epoch。拒绝在分配前失败，复核失败留下 `failed` 子记录且不发送。
