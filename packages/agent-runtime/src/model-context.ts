@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { canonicalize, ContractError } from "../../contracts/src/index.ts";
+import { canonicalize, ContractError, validateContract } from "../../contracts/src/index.ts";
 import type { ContextSnapshot, Sha256, Uuid } from "../../contracts/src/index.ts";
 import { ContextService } from "./context/prepare.ts";
 import { digestValue } from "./context/manifest.ts";
@@ -168,7 +168,11 @@ function capabilityOf(model: unknown): ModelCapability {
     };
 }
 
-function persistSnapshot(directory: string, snapshot: ContextSnapshot): void {
+export function persistContextSnapshot(directory: string, snapshot: ContextSnapshot): void {
+    if (typeof directory !== "string" || directory.length === 0) {
+        throw new ContractError("InvalidInput", "context snapshot directory is required");
+    }
+    validateContract("ContextSnapshot", snapshot);
     mkdirSync(directory, { recursive: true });
     const path = join(directory, `${snapshot.id}.context.json`);
     const body = canonicalize(snapshot);
@@ -205,6 +209,6 @@ export function freezeModelContext(options: FreezeModelContextOptions): FrozenMo
         reservedOutput: options.reservedOutput,
         safetyMargin: options.safetyMargin,
     }, options.authorize);
-    persistSnapshot(options.snapshotDirectory, snapshot);
+    persistContextSnapshot(options.snapshotDirectory, snapshot);
     return { snapshot, manifestDigest: snapshot.messageManifestDigest };
 }

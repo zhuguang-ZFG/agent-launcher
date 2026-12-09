@@ -4,9 +4,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { canonicalDigest, ContractError, validateContract } from "../../contracts/src/index.ts";
+import { canonicalDigest, canonicalize, ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
-    ContextSnapshot, ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
+    ContentRef, ContextSnapshot, ImmutableReference, ModelRequestLink, OperationErrorCode, OperationReceipt, Sha256, Uuid,
 } from "../../contracts/src/index.ts";
 import { deriveModelChildOperationId, mapRuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
 import type { RuntimeEvent } from "../../workspace-service/src/runtime-events.ts";
@@ -17,8 +17,10 @@ import type { ModelEgressGate } from "./model-egress.ts";
 import type { ModelBudgetGate } from "./model-budget.ts";
 import type { BudgetUsage } from "../../workspace-service/src/budgets/ledger.ts";
 import { ContentStore } from "../../workspace-service/src/content/store.ts";
+import type { ContentRecord } from "../../workspace-service/src/content/store.ts";
 import { ContextService } from "./context/prepare.ts";
-import { freezeModelContext } from "./model-context.ts";
+import { digestValue, sha256Hex } from "./context/manifest.ts";
+import { freezeModelContext, persistContextSnapshot } from "./model-context.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -116,6 +118,7 @@ interface ActiveAttempt {
 /** A per-session tool latch: once the frozen mode binding goes stale, no tool body may run. */
 class ToolExecutionGate {
     #blocked?: ContractError;
+    #recordResult?: (toolCallId: string, result: unknown) => void;
 
     block(error: ContractError): void {
         this.#blocked ??= error;
@@ -125,9 +128,30 @@ class ToolExecutionGate {
         if (this.#blocked !== undefined) throw this.#blocked;
     }
 
+    setResultRecorder(recorder: (toolCallId: string, result: unknown) => void): void {
+        this.#recordResult = recorder;
+    }
+
+    recordResult(toolCallId: string, result: unknown): void {
+        this.#recordResult?.(toolCallId, result);
+    }
+
     reset(): void {
         this.#blocked = undefined;
     }
+}
+
+function contentRefOf(record: ContentRecord): ContentRef {
+    return {
+        artifactId: record.artifactId,
+        digest: record.digest,
+        mimeType: record.mimeType,
+        byteLength: record.byteLength,
+        sourceId: record.sourceId,
+        sourceRevision: record.sourceRevision,
+        ...(record.range === undefined ? {} : { range: structuredClone(record.range) }),
+        ...(record.derivedFrom === undefined ? {} : { derivedFrom: structuredClone(record.derivedFrom) }),
+    };
 }
 
 function invalid(message: string): never {
@@ -371,6 +395,61 @@ class ModelRequestBridge {
         return this.end(attempt);
     }
 
+    /**
+     * Persist a successful tool result as a child ContextSnapshot. The next model request
+     * inherits it as parent. A recording failure latches the turn: no later request is sent,
+     * while the tool's own receipt remains authoritative.
+     */
+    recordToolResult(toolCallId: string, result: unknown): void {
+        try {
+            this.#recordToolResult(toolCallId, result);
+        } catch (error) {
+            if (this.#failure === undefined) this.#failure = error;
+        }
+    }
+
+    #recordToolResult(toolCallId: string, result: unknown): void {
+        if (this.#failure !== undefined || this.#lastSnapshot === undefined ||
+            this.#content === undefined || this.#contextService === undefined) return;
+        if (typeof toolCallId !== "string" || toolCallId.length === 0 || toolCallId.length > 128) {
+            throw new ContractError("InvalidInput", "tool call id is not a bounded identifier");
+        }
+        const parent = this.#lastSnapshot;
+        const bytes = new TextEncoder().encode(canonicalize(result));
+        const digest = sha256Hex(bytes);
+        const sourceRevision = String(parent.sessionRevision);
+        const existing = this.#content.records().find(record =>
+            record.state === "sealed" && record.digest === digest && record.byteLength === bytes.byteLength &&
+            record.mimeType === "application/json" && record.sourceId === parent.sessionId &&
+            record.sourceRevision === sourceRevision);
+        const resultRef = existing === undefined
+            ? this.#content.put(bytes, {
+                mimeType: "application/json",
+                sourceId: parent.sessionId,
+                sourceRevision,
+            })
+            : contentRefOf(existing);
+        const snapshot = this.#contextService.createChildSnapshot(parent, {
+            kind: "tool-result",
+            snapshotId: uuidFromDigest(digestValue({
+                kind: "context-tool-child",
+                parentContextId: parent.id,
+                toolCallId,
+                resultDigest: digest,
+            })),
+            piCheckpointRef: uuidFromDigest(digestValue({
+                kind: "pi-tool-checkpoint",
+                parentCheckpointRef: parent.piCheckpointRef,
+                toolCallId,
+                resultDigest: digest,
+            })),
+            toolCallId,
+            resultRef,
+        });
+        persistContextSnapshot(join(this.#directory, "context", parent.sessionId, "snapshots"), snapshot);
+        this.#lastSnapshot = snapshot;
+    }
+
     /** 关闭本次 prompt 的请求范围；返回结算/持久化失败，由 prompt 轮次转为 failed。 */
     end(attempt?: ModelRequestAttempt): unknown {
         if (attempt !== undefined && this.#attempt !== attempt) return undefined;
@@ -475,6 +554,7 @@ class ModelRequestBridge {
     }
 
     #allocate(ledger: ModelRequestLedger, attempt: ModelRequestAttempt, model: unknown, context: unknown): AllocatedModelRequest {
+        if (this.#failure !== undefined) throw this.#failure;
         if (model === null || typeof model !== "object") invalid("model is required for a model request");
         const provider = Reflect.get(model, "provider");
         const modelId = Reflect.get(model, "id");
@@ -1047,7 +1127,9 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
             // Applies to project tools and caller-supplied tools alike: a stale mode binding
             // is rejected before the tool body, while Pi still records a paired error result.
             toolGate.assert();
-            return tool.execute(toolCallId, params, signal, onUpdate, ctx);
+            const result = await tool.execute(toolCallId, params, signal, onUpdate, ctx);
+            toolGate.recordResult(toolCallId, result);
+            return result;
         },
     }));
     const thinkingLevel = options.thinkingLevel ?? "off";
@@ -1066,6 +1148,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     if (isWithin(projectRoot, sessionTarget.path)) invalid("session storage must be outside the project root");
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
     const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress, options.budget);
+    toolGate.setResultRecorder((toolCallId, result) => modelRequests.recordToolResult(toolCallId, result));
 
     const sdk = await loadPiSdk();
     const sessionManager = hasDirectory

@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F08 tool-result 增量 child 快照
+
+- `ModelRequestBridge` 现在把每个成功工具结果按 `toolCallId` 封存为 `application/json` 内容引用，并调用 `ContextService.createChildSnapshot` 生成增量 child；child 继承父来源与 egress 决策、追加结果来源、生成新的 `messageManifestDigest`/快照摘要，并原子持久化到同一 `context/<sessionId>/snapshots` 目录。
+- 下一次模型请求的 `parentContextId` 指向该工具结果 child，而不是直接指向上一模型请求。child 身份由父快照、`toolCallId` 和结果摘要确定；同内容结果重试复用已封存引用，避免重复 artifact。
+- 记录失败不伪装工具失败：工具回执仍按实际结果落定，但桥锁存上下文错误，下一模型请求在分配/网络前失败。成功结果才建 child；错误工具结果与 compaction 仍未接线。
+- 验证：`session.test.ts` 8/8（真实 Pi 断言 R1 无父、工具 child 持久化且 parent=R1、R2 parent=tool child）、`workbench-workspace.test.ts` 6/6、`context.test.ts` 5/5、`model-requests.test.ts` 7/7，组合 26/26；`tsc` 退出 0。
+- 限制：child 继承父 egress 决策用于本地血缘，不单独视为已授权发送；下一次发送仍由完整快照重新授权。压缩识别、失败工具结果 child、崩溃窗口重放和产品 Host 入口未完成。
+
 ## 2026-12-10 F13 CLI 发行打包闭包（本机隔离产物）
 
 - `scripts/build-cli.ps1` 完整通过：按 `runtime/dependencies.json` 校验并解出 Node v24.14.0，离线构建 vendored Pi 1.7.0（bundle 89 文件、9.7 MiB），生成 `artifacts/cli-preview/chipdeck` 产品树。未改动 `apps/cli/bin/chipdeck.mjs`，未写 ProgramData/UAC/生产配置。
@@ -40,8 +48,8 @@
 - `pi-session.ts` 在每次发送前把 Pi 消息映射为 F08 `ContextMessage`：文本按角色/工具调用配对，用户图片写入 per-session `ContentStore`，工具结果按 `toolCallId` 配对；`toolResult` 图片明确以 `CapabilityUnsupported` 拒绝，不静默丢弃。
 - `ContextService.prepare` 新增授权重载：先封存正文并算出 `messageManifestDigest`，再调用 egress 授权换取 `decisionId`，最后生成完整快照；`model-context.ts` 把快照原子写入 `context/<sessionId>/snapshots/<id>.context.json`，同 ID 不同字节报 `OperationConflict`。
 - `ModelRequestLink.contextSnapshotRef` 现在指向真实快照 ID/digest；egress 复核摘要取快照的 `messageManifestDigest`，预算预留取快照的 `tokenBudget`。真实 Pi 回归校验 R1/R2 快照与链接/决策一致、输入估算大于 0；session 6/6、组合回归 41/41、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-context-snapshot-20261210/`、`artifacts/f08-context-snapshot-runtime-20261210/`。
-- 发送成功后桥记住该次冻结快照，下一次发送把 `parentContextId` 指向上一次；session.test 断言 R2.parentContextId=R1.id、R1 无 parent。session 6/6、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-lineage-runtime-20261210/`。
-- 限制：每请求重建完整快照，血缘已接但尚未沿 tool-result/compaction 建增量 child 链（压缩识别未接线）；产品入口仍未接。
+- 发送成功后桥记住该次冻结快照，下一次发送把 `parentContextId` 指向上一次；session.test 当时断言 R2.parentContextId=R1.id、R1 无 parent。session 6/6、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-lineage-runtime-20261210/`。（2026-12-10 tool-result child 记录已把 R2 父改为工具结果 child，见上。）
+- 限制（当时）：每请求重建完整快照，血缘已接但尚未沿 tool-result/compaction 建增量 child 链（压缩识别未接线）；tool-result 增量 child 已由后续记录接通，compaction 仍未接线；产品入口仍未接。
 
 ## 2026-12-10 F09 模式准入闸门
 

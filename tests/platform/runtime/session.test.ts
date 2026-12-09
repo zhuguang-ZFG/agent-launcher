@@ -976,8 +976,19 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
     }
     assert.notEqual(snapshots[0].digest, snapshots[1].digest);
     assert.equal(snapshots[0].parentContextId, undefined);
-    assert.equal(snapshots[1].parentContextId, snapshots[0].id,
-        "each later model send is a child of the previously sent frozen context");
+    assert.notEqual(snapshots[1].parentContextId, snapshots[0].id,
+        "the next model send descends from the tool-result child, not directly from R1");
+    const toolChildId = snapshots[1].parentContextId;
+    if (toolChildId === undefined) assert.fail("R2 must descend from a persisted tool-result child");
+    const toolChild = storedSnapshot(snapshotDirectory, { id: toolChildId });
+    assert.equal(toolChild.parentContextId, snapshots[0].id);
+    assert.equal(toolChild.sessionId, snapshots[0].sessionId);
+    assert.equal(toolChild.egressDecisionId, snapshots[0].egressDecisionId,
+        "the local tool-result child inherits R1's egress decision");
+    assert.notEqual(toolChild.piCheckpointRef, snapshots[0].piCheckpointRef);
+    assert.notEqual(toolChild.messageManifestDigest, snapshots[0].messageManifestDigest);
+    assert.ok(toolChild.sourceRefs.length > snapshots[0].sourceRefs.length,
+        "the tool result is sealed as a new source reference");
     assert.equal(decisions.length, 2);
     assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
     assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);
