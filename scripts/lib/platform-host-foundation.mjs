@@ -229,6 +229,7 @@ const requiredOwnershipTests = [
     'F06 authority plan digest binds every frozen precondition and policy',
     'F06 decommission plan freezes the original record and blocks on live inventory',
     'F06 decommission plan refuses an unreadable original record without inventing inventory',
+    'F06 repair plan continues only a stopped original provisioning phase',
     'F06 service-upgrade plan binds old and target payload without claiming apply',
     'F06 lifecycle inventory reads the provisioned record without mutation',
     'F06 provisioning intent stays in original authority record and is idempotent',
@@ -490,6 +491,11 @@ try {
                 throw new Error('claim-root did not refuse unavailable discovery without touching the root');
             return value;
         }, 4);
+    run('authority-repair-missing-plan', hostSdk, [host, 'authority', 'repair', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--plan-digest', 'a'.repeat(64), '--accept-plan'], hostStage, () => null, 2);
+    run('authority-repair-missing-consent', hostSdk, [host, 'authority', 'repair', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--plan', join(stage, 'missing-repair-plan.json'),
+        '--plan-digest', 'a'.repeat(64)], hostStage, () => null, 2);
     run('root-drain-status-readonly-absent', hostSdk,
         [host, 'authority', 'root-drain', 'status', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
             const value = JSON.parse(text);

@@ -114,6 +114,34 @@ internal static class AuthorityPlanningChecks
                 "An unreadable original record produced a decommission inventory or readiness.");
             evidence["blockers"] = result.Plan.Blockers;
         });
+        Check("F06 repair plan continues only a stopped original provisioning phase", evidence =>
+        {
+            var machine = Machine();
+            var store = AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2",
+                SecurityDescriptorDigest = Digest("target") };
+            var lifecycle = Lifecycle(machine, store.TargetIdentity!, phase: "payload-staged");
+            var stopped = AuthorityPlanning.Create("repair", machine, CurrentSid(), store,
+                new ServiceObservation("stopped"), CompletePayload(), lifecycle);
+            Require(stopped.Plan.State == "reviewable" && stopped.Plan.Blockers.IsEmpty &&
+                stopped.Plan.Lifecycle == lifecycle &&
+                stopped.Plan.Precondition.ProvisioningId == lifecycle.ProvisioningId &&
+                stopped.Plan.Precondition.RecordDigest == lifecycle.RecordDigest &&
+                stopped.Plan.Changes.Any(change => change.Contains("不新建操作", StringComparison.Ordinal)),
+                "A stopped original provisioning phase did not produce a reviewable repair plan.");
+            var running = AuthorityPlanning.Create("repair", machine, CurrentSid(), store,
+                new ServiceObservation("running"), CompletePayload(), lifecycle);
+            Require(running.Plan.State == "blocked" && running.Plan.Blockers.Any(blocker =>
+                    blocker.Code == "RecoveryRequired" && blocker.Subject == "scm-writer"),
+                "Repair planning did not refuse a live service writer.");
+            var owned = Lifecycle(machine, store.TargetIdentity!, phase: "handoff-pending");
+            var postHandoff = AuthorityPlanning.Create("repair", machine, CurrentSid(), store,
+                new ServiceObservation("stopped"), CompletePayload(), owned);
+            Require(postHandoff.Plan.State == "blocked" && postHandoff.Plan.Blockers.Any(blocker =>
+                    blocker.Subject == "original-provisioning"),
+                "Repair planning crossed a post-handoff record.");
+            evidence["reviewable"] = stopped.PlanDigest;
+            evidence["refused"] = new[] { running.Plan.Blockers, postHandoff.Plan.Blockers };
+        });
         Check("F06 service-upgrade plan binds old and target payload without claiming apply", evidence =>
         {
             var machine = Machine();
@@ -201,9 +229,9 @@ internal static class AuthorityPlanningChecks
         "C:\\fixture\\coordinator-payload", "C:\\fixture\\coordinator-payload\\payload-manifest.json", "admin-reviewed-digest", 9, 1024,
         null, "synthetic static closure");
     private static AuthorityLifecycleInventory Lifecycle(MachinePlanIdentity machine, string storeIdentity,
-        LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null) =>
+        LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null, string phase = "provisioned") =>
         new(1, machine.MachineName, machine.MachineGuid, Guid.NewGuid().ToString("D"),
-            Guid.NewGuid().ToString("D"), Digest("plan"), Digest("request"), 8, "provisioned", storeIdentity,
+            Guid.NewGuid().ToString("D"), Digest("plan"), Digest("request"), 8, phase, storeIdentity,
             Digest("lock"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Digest("payload"),
             Digest("configuration"), AuthorityPlanning.ServiceName, AuthorityPlanning.AccountName,
             AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), "C:\\fixture\\bin\\AgentLauncher.Host.exe",

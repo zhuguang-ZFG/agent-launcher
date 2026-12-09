@@ -93,6 +93,26 @@ internal static class AuthorityApply
         }
     }
 
+    // Repair is a separately approved recovery plan over the original
+    // provisioning transaction. The repair plan digest is only the approval
+    // envelope; the original frozen plan digest and OperationId remain the
+    // durable transaction identity and are revalidated by Resume.
+    internal static AuthorityApplyResult Repair(AuthorityPlanResult repairPlan, string operationId, string planDigest,
+        ContractRegistry registry, string productVersion)
+    {
+        ArgumentNullException.ThrowIfNull(repairPlan);
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
+        if (!IsCanonicalOperationId(operationId) || !IsSha256(planDigest))
+            return Invalid(operationId ?? "", planDigest ?? "", "操作 ID 或计划摘要无效。");
+        if (repairPlan.Plan.Action != "repair" || repairPlan.Plan.State != "reviewable" ||
+            repairPlan.PlanDigest != planDigest || repairPlan.Plan.Lifecycle is not { } lifecycle ||
+            lifecycle.OperationId != operationId || !IsSha256(lifecycle.PlanDigest))
+            return Invalid(operationId, planDigest,
+                "repair 计划本身、原 OperationId 或原计划摘要不一致，或计划未通过只读前置检查。");
+        return Resume(operationId, lifecycle.PlanDigest, registry, productVersion);
+    }
+
     // rev1: start staging under the same request. rev2: a crash during staging
     // may have left partial bin/target objects; the stager refuses to adopt them
     // because no receipt was ever committed, so this path only succeeds when the

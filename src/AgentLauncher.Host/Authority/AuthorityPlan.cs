@@ -126,6 +126,9 @@ internal static class AuthorityPlanning
             {
                 "provision" => ["在固定位置排他新建受保护目录", "在原 HostAuthority 和同一锁内登记预置操作", "部署精确自包含 payload",
                     "配置固定虚拟账户、受限 service SID 和自动启动", "沿原记录交接并核验服务就绪"],
+                "repair" => ["核对原 OperationId、原计划摘要、原 revision 与持久阶段",
+                    "在管理员 token 下沿原记录继续已知安全的 staging/SCM/handoff 阶段",
+                    "不新建操作、不重置 claim、不改计划、不清理原 record/roots/claims"],
                 "service-upgrade" => ["冻结原 provisioningId、authority/epoch、SCM 配置与旧 payload 清单摘要",
                     "冻结目标 payload、协议/资源记录兼容范围与全部受影响根/claims",
                     "在原记录写入升级 OperationId/requestDigest/阶段并关闭新机器准入",
@@ -159,9 +162,21 @@ internal static class AuthorityPlanning
         if (lifecycle.ServiceName != ServiceName || lifecycle.AccountName != AccountName ||
             lifecycle.ServiceSid != AuthorityPlanning.ServiceSid(ServiceName))
             blockers.Add(new("OwnerIdentityMismatch", "service-policy", "原预置记录绑定了另一份固定服务策略。"));
-        if (lifecycle.Phase != "provisioned" || !IsDigest(lifecycle.PayloadDigest) ||
-            !IsDigest(lifecycle.ServiceConfigurationDigest))
+        var provisioned = lifecycle.Phase == "provisioned" && IsDigest(lifecycle.PayloadDigest) &&
+            IsDigest(lifecycle.ServiceConfigurationDigest);
+        if (action is "service-upgrade" or "decommission" && !provisioned)
             blockers.Add(new("RecoveryRequired", "original-provisioning", "原预置记录尚未到达 provisioned 回执阶段。"));
+        if (action == "repair")
+        {
+            if (lifecycle.Phase is not ("intent-recorded" or "payload-staging-intent" or "payload-staged" or
+                "scm-create-intent" or "service-configured"))
+                blockers.Add(new("RecoveryRequired", "original-provisioning",
+                    "原记录阶段不在已知安全恢复集合内；repair 不能越过 handoff 后的服务所有权。"));
+            if (service.State == "running")
+                blockers.Add(new("RecoveryRequired", "scm-writer",
+                    "固定服务仍在运行；管理员 repair 不得与活服务竞争原记录写者。"));
+            return;
+        }
         if (action == "service-upgrade")
         {
             if (payload.State != "Observed" || !IsDigest(payload.PayloadDigest) || !IsDigest(payload.ManifestDigest))
