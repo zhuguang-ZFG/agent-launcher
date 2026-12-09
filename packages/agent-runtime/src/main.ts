@@ -2,7 +2,7 @@
 // 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
 
 import { ContractError } from "../../contracts/src/index.ts";
-import type { SessionSnapshot } from "../../contracts/src/index.ts";
+import type { ModeSelection, SessionSnapshot } from "../../contracts/src/index.ts";
 import type { SessionEventStore, SessionAttributes } from "../../workspace-service/src/events.ts";
 import type { RootOperationLedger, RootAdmissionGate } from "../../workspace-service/src/lifecycle/shutdown.ts";
 import type { BoundRootControl } from "../../workspace-service/src/lifecycle/root-drain.ts";
@@ -10,6 +10,7 @@ import type { TerminalService } from "../../workspace-service/src/terminals/serv
 import type { SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
+import { evaluateToolCeiling, modeDefinition, validateSelectionForDefinition } from "./modes.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
 import type { ModelBudgetGate } from "./model-budget.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
@@ -19,9 +20,18 @@ import { readTool } from "./tools/read.ts";
 import { WorkbenchWorkspace } from "./workbench-workspace.ts";
 import type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
 
+export interface WorkbenchToolPolicy {
+    /** Mode selection frozen for this session. */
+    selection: ModeSelection;
+    /** Current grants; the registered set is allowlist ∩ grants ∩ adapter. */
+    grants: { toolIds: string[] };
+}
+
 export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessionOptions, "customTools"> {
     /** 可选显式工具集；只允许 project.inspect/project.read，缺省由本模块构建。 */
     customTools?: PiToolDefinition[];
+    /** Optional F09 effective-tool policy; absent keeps the full read-only adapter set. */
+    toolPolicy?: WorkbenchToolPolicy;
 }
 
 const allowedToolNames = new Set(["project.inspect", "project.read"]);
@@ -135,6 +145,27 @@ function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
     return value;
 }
 
+/** Register only the intersection of the read-only adapter, the mode ceiling and current grants. */
+function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy): PiToolDefinition[] {
+    if (policy === null || typeof policy !== "object" || Array.isArray(policy)) invalid("toolPolicy is required");
+    const ceiling = evaluateToolCeiling({
+        selection: policy.selection,
+        grants: policy.grants,
+        adapterTools: tools.map(tool => tool.name),
+    });
+    const definition = modeDefinition(policy.selection.workMode);
+    if (definition === undefined) {
+        throw new ContractError("ModeUnavailable", `work mode ${policy.selection.workMode} has no implemented definition`);
+    }
+    validateSelectionForDefinition(policy.selection, definition);
+    const allowed = new Set(ceiling.allowed);
+    const effective = tools.filter(tool => allowed.has(tool.name));
+    if (effective.length === 0) {
+        throw new ContractError("PermissionDenied", "the mode and grants admit none of the explicit read-only tools");
+    }
+    return effective;
+}
+
 /** F09 PromptRuntime 适配；父 settled 回执由 SessionService 持久化。 */
 export { createWorkbenchPromptRuntime };
 
@@ -143,10 +174,12 @@ export async function createWorkbenchSession(options: CreateWorkbenchSessionOpti
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench session options are required");
     }
-    const customTools = options.customTools === undefined
+    const { customTools: requestedTools, toolPolicy, ...sessionOptions } = options;
+    const customTools = requestedTools === undefined
         ? createProjectTools(options.projectRoot)
-        : validateExplicitTools(options.customTools);
-    return createWorkbenchAgentSession({ ...options, customTools });
+        : validateExplicitTools(requestedTools);
+    const effectiveTools = toolPolicy === undefined ? customTools : applyToolPolicy(customTools, toolPolicy);
+    return createWorkbenchAgentSession({ ...sessionOptions, customTools: effectiveTools });
 }
 
 export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionOptions {

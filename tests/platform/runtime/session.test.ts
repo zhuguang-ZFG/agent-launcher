@@ -14,6 +14,8 @@ import type { EgressDecision } from "../../../packages/workspace-service/src/pol
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import type { PiToolDefinition } from "../../../packages/agent-runtime/src/sdk.ts";
+import type { WorkbenchToolPolicy } from "../../../packages/agent-runtime/src/main.ts";
+import { modeDefinition } from "../../../packages/agent-runtime/src/modes.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
@@ -201,6 +203,7 @@ async function startRun(
     port: number,
     name: string,
     transformModelRuntime?: (runtime: ModelRuntimeLike) => ModelRuntimeLike,
+    toolPolicy?: WorkbenchToolPolicy,
 ): Promise<CapturedRun> {
     const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
     const projectRoot = join(caseRoot, "project");
@@ -216,6 +219,7 @@ async function startRun(
         model,
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
+        ...(toolPolicy === undefined ? {} : { toolPolicy }),
     });
     return { requests: [], urls: [], session, loader, projectRoot, agentDir };
 }
@@ -556,6 +560,35 @@ test("F09 tool bodies require the admitted final model response", { timeout: 120
     assert.equal(toolMessage?.toolCallId, "call_unadmitted");
     assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u,
         "a tool call missing from the admitted final response must not read project content");
+});
+
+test("F09 tool policy registers only the granted mode tools", { timeout: 120_000 }, async (t) => {
+    const server = createServer((_request, response) => {
+        response.statusCode = 500;
+        response.end("no model request is expected");
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const definition = modeDefinition("ask");
+    assert.ok(definition);
+    const policy: WorkbenchToolPolicy = {
+        selection: {
+            workMode: "ask",
+            executionPolicy: "suggest",
+            environment: { kind: "single", target: { kind: "local" } },
+            definitionRef: definition.definitionRef,
+        },
+        grants: { toolIds: ["project.inspect"] },
+    };
+    const run = await startRun(port, "tool-policy", undefined, policy);
+    t.after(() => run.session.dispose());
+    assert.deepEqual(run.session.getActiveToolNames(), ["project.inspect"],
+        "the granted intersection must exclude project.read before Pi starts");
+
+    await assert.rejects(
+        startRun(port, "tool-policy-empty", undefined, { ...policy, grants: { toolIds: ["shell"] } }),
+        (error: unknown) => error instanceof ContractError && error.code === "PermissionDenied",
+    );
 });
 
 test("F09 stale mode binding blocks undispatched tools and the next model request", { timeout: 120_000 }, async (t) => {

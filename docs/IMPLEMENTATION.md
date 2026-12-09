@@ -87,6 +87,13 @@
 - 验证：新增 `F09 workspace refuses a root control from another owner before admitting a session`，覆盖异 root 与异 SID；临时移除构造检查时用例失败（未抛异常），恢复后通过。`workbench-workspace.test.ts` 8/8、`session.test.ts` 11/11；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-workspace-owner-runtime-20261210/gate-report.json`、`artifacts/f09-workspace-owner-sessions-20261210/gate-report.json`。
 - 限制：该检查保证账本与根控制同根，不代表 bootstrap/桌面/CLI 已装配工作区；产品入口仍未接。
 
+## 2026-12-10 F09 有效工具上限接线
+
+- `CreateWorkbenchSessionOptions.toolPolicy` 接受已冻结的 `ModeSelection` 与当前 `grants.toolIds`；`applyToolPolicy` 先调用 `evaluateToolCeiling`，再用 `validateSelectionForDefinition` 核对 definitionRef，只把“模式上限 ∩ grants ∩ 真实适配器”的交集注册给 Pi。
+- 没有 policy 时保持完整只读适配器（`project.inspect`/`project.read`）；交集为空时在创建 Pi 会话前抛 `PermissionDenied`，不静默放宽或注册未授权工具。
+- 验证：新增 `F09 tool policy registers only the granted mode tools`，ask + 仅授予 `project.inspect` 时 Pi 的活动工具恰为 `project.inspect`；全被模式上限拒绝时 `PermissionDenied`。临时绕过 policy 过滤时用例失败（实际注册了 `project.read`），恢复后通过。`session.test.ts` 12/12；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-policy-runtime-20261210/gate-report.json`、`artifacts/f09-tool-policy-sessions-20261210/gate-report.json`。
+- 限制：policy 在会话创建时冻结；后续 grants 撤销尚未逐次复核，产品 Host 也尚未提供该 policy。F09 3 仍未整体完成。
+
 ## 2026-12-10 F06 用户根认领 CLI
 
 - 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。
