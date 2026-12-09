@@ -874,9 +874,11 @@ internal static class RootDrainControlChecks
             if(c.mode==='extra')request.extra=true;
             if(c.mode==='oversize')request.extra='x'.repeat(65536);
             await send(s,Buffer.from(JSON.stringify(request)));const reply=JSON.parse((await frame()).toString());
-            return {accepted:reply.result!==null&&reply.error===null,state:reply.result?.state??null};
-          } catch { return {accepted:false}; } finally {clearTimeout(timer);s.destroy();}
+            const result={accepted:reply.result!==null&&reply.error===null,state:reply.result?.state??null};
+            write(Buffer.from(JSON.stringify(result)));
+            return result;
+          } catch { write(Buffer.from(JSON.stringify({accepted:false}))); } finally {clearTimeout(timer);s.destroy();}
         }
-        (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}write(Buffer.from(JSON.stringify(await exchange(c))));}})().catch(()=>process.exitCode=4);
+        (async()=>{for(;;){let c;try{const n=exact(4).readUInt32LE();c=JSON.parse(exact(n));}catch{return;}await exchange(c);}})().catch(()=>process.exitCode=4);
         """;
 }
