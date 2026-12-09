@@ -8,8 +8,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test, { type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
-import type { EventCursor, Uuid } from "../../../packages/contracts/src/index.ts";
+import type { EventCursor, ProjectRootBinding, Uuid } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 
 const binding = { rootId: "172f6310-4569-435d-9a22-c88dd4cc6f17", restoreGeneration: "44444444-4444-4444-8444-444444444444" };
 const projectA = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -202,6 +203,53 @@ test("AP12.06 history filters by project, target, title, message text and update
     store.setSessionArchived(alpha, { operationId: randomUUID(), expectedRevision: 2, archived: true });
     assert.equal(store.listHistory({ text: "MCU 供电" }).sessions.length, 0);
     assert.equal(store.listHistory({ text: "MCU 供电", includeArchived: true }).sessions.length, 1);
+});
+
+test("AP02.06 history binds the current root, project and readable sessions", (t) => {
+    const { start } = setup(t);
+    const store = start();
+    const alpha = openSession(store, { projectId: projectA, targetId: targetA, title: "alpha" });
+    const beta = openSession(store, { projectId: projectA, targetId: targetB, title: "beta" });
+    const gamma = openSession(store, { projectId: projectB, targetId: targetA, title: "gamma" });
+    const project: ProjectRootBinding = {
+        projectId: projectA,
+        worktreeId: "eeeeeeee-5555-4555-8555-555555555555",
+        root: "D:\\work\\project-a",
+        realPathIdentity: "volume|fileid128:10",
+        rootRevision: 3,
+        state: "available",
+    };
+    const access = {
+        rootId: binding.rootId,
+        restoreGeneration: binding.restoreGeneration,
+        userSid: "S-1-5-21-1-2-3-1001",
+        project,
+        readableSessionIds: [beta, alpha],
+    };
+    const service = new SessionService(store, {
+        start: async () => { throw new Error("history must not start a runtime"); },
+        cancel: async () => undefined,
+    });
+
+    assert.deepEqual(service.listSessions(access).sessions.map(session => session.sessionId).sort(),
+        [alpha, beta].sort());
+    assert.deepEqual(service.listSessions({ ...access, readableSessionIds: [alpha, beta, gamma] })
+        .sessions.map(session => session.sessionId).sort(), [alpha, beta].sort());
+    assert.equal(service.listSessions({ ...access, readableSessionIds: [alpha] }).sessions.length, 1);
+    assert.equal(service.listSessions({ ...access, readableSessionIds: [] }).sessions.length, 0);
+
+    const first = service.listSessions(access, { limit: 1 });
+    assert.ok(first.nextCursor);
+    assert.throws(() => service.listSessions(access, { projectId: projectB }), { code: "OwnerIdentityMismatch" });
+    assert.throws(() => service.listSessions({ ...access, rootId: "99999999-9999-4999-8999-999999999999" }),
+        { code: "OwnerIdentityMismatch" });
+    assert.throws(() => service.listSessions({ ...access, userSid: "S-1-5-21-9-9-9-1002" },
+        { limit: 1, cursor: first.nextCursor }), { code: "CursorExpired" });
+    assert.throws(() => service.listSessions({ ...access, readableSessionIds: [alpha] },
+        { limit: 1, cursor: first.nextCursor }), { code: "CursorExpired" });
+    assert.throws(() => service.listSessions({ ...access, userSid: "" }), { code: "InvalidContract" });
+    assert.throws(() => service.listSessions({ ...access, readableSessionIds: ["not-a-uuid"] }),
+        { code: "InvalidContract" });
 });
 
 test("AP16.02 the history index rebuilds from the journal after on-disk corruption", (t) => {

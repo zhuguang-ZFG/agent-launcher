@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../contracts/src/index.ts";
 import { reduceSession } from "../../contracts/src/session.ts";
 import type {
-    EventCursor, JsonValue, OperationReceipt, SessionEvent, SessionSnapshot, SnapshotPageReference,
+    EventCursor, JsonValue, OperationReceipt, ProjectRootBinding, SessionEvent, SessionSnapshot, SnapshotPageReference,
     TerminalSnapshot, TerminalTarget, Uuid,
 } from "../../contracts/src/index.ts";
 import type { StoreBinding } from "./operations/types.ts";
@@ -127,6 +127,16 @@ export interface SessionHistoryQuery {
     includeArchived?: boolean;
     cursor?: string;
     limit?: number;
+}
+
+/** 当前调用者的历史读取上下文；由 F12/F05 在认证 SID 与根绑定后提供。 */
+export interface SessionHistoryAccess {
+    rootId: Uuid;
+    restoreGeneration: Uuid;
+    userSid: string;
+    project: ProjectRootBinding;
+    /** 当前 principal 可读的会话集合；空集合表示无读取权。 */
+    readableSessionIds: readonly Uuid[];
 }
 
 export interface SessionIndexEntry {
@@ -525,9 +535,24 @@ export class SessionEventStore {
         return Number(row!.revision);
     }
 
+    #checkedHistoryAccess(access: SessionHistoryAccess, query: SessionHistoryQuery): SessionHistoryAccess {
+        if (access.rootId !== this.#binding.rootId || access.restoreGeneration !== this.#binding.restoreGeneration)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (typeof access.userSid !== "string" || access.userSid.length < 1 || access.userSid.length > 256)
+            throw new ContractError("InvalidContract");
+        const project = validateContract("ProjectRootBinding", access.project);
+        if (query.projectId !== undefined && query.projectId !== project.projectId)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (!Array.isArray(access.readableSessionIds) || access.readableSessionIds.length > 4096)
+            throw new ContractError("InvalidContract");
+        for (const sessionId of access.readableSessionIds) validateContract("Uuid", sessionId);
+        return { ...access, project, readableSessionIds: [...new Set(access.readableSessionIds)].sort() };
+    }
+
     /** 历史索引只读分页：过滤器与排序水位绑定不透明游标，索引变化即 CursorExpired。 */
-    listHistory(query: SessionHistoryQuery = {}): SessionHistoryPage {
+    listHistory(query: SessionHistoryQuery = {}, access?: SessionHistoryAccess): SessionHistoryPage {
         this.#requireOpen();
+        const scope = access === undefined ? undefined : this.#checkedHistoryAccess(access, query);
         const limit = query.limit ?? 32;
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw new RangeError("Invalid history limit");
         if (query.projectId !== undefined) validateContract("Uuid", query.projectId);
@@ -538,10 +563,15 @@ export class SessionEventStore {
         if (query.updatedAfter !== undefined) validateContract("UtcTimestamp", query.updatedAfter);
         if (query.updatedBefore !== undefined) validateContract("UtcTimestamp", query.updatedBefore);
         if (query.includeArchived !== undefined && typeof query.includeArchived !== "boolean") throw new ContractError("InvalidContract");
+        const projectId = scope?.project.projectId ?? query.projectId;
         const filterDigest = sha256(canonicalize({
-            projectId: query.projectId ?? null, targetId: query.targetId ?? null,
+            projectId: projectId ?? null, targetId: query.targetId ?? null,
             text: query.text ?? null, updatedAfter: query.updatedAfter ?? null, updatedBefore: query.updatedBefore ?? null,
             includeArchived: query.includeArchived === true,
+            access: scope === undefined ? null : {
+                rootId: scope.rootId, restoreGeneration: scope.restoreGeneration, userSid: scope.userSid,
+                projectId: scope.project.projectId, readableSessionIds: scope.readableSessionIds,
+            },
         }));
         const historyIndexRevision = this.historyIndexRevision();
         let cursor: HistoryCursor | undefined;
@@ -554,8 +584,15 @@ export class SessionEventStore {
         }
         const conditions: string[] = [];
         const parameters: Array<string | number> = [];
-        if (query.projectId !== undefined) { conditions.push("i.project_id = ?"); parameters.push(query.projectId); }
+        if (projectId !== undefined) { conditions.push("i.project_id = ?"); parameters.push(projectId); }
         if (query.targetId !== undefined) { conditions.push("i.target_id = ?"); parameters.push(query.targetId); }
+        if (scope !== undefined) {
+            if (scope.readableSessionIds.length === 0) conditions.push("0");
+            else {
+                conditions.push(`i.session_id IN (${scope.readableSessionIds.map(() => "?").join(", ")})`);
+                parameters.push(...scope.readableSessionIds);
+            }
+        }
         if (query.updatedAfter !== undefined) { conditions.push("i.updated_at >= ?"); parameters.push(query.updatedAfter); }
         if (query.updatedBefore !== undefined) { conditions.push("i.updated_at <= ?"); parameters.push(query.updatedBefore); }
         if (query.includeArchived !== true) conditions.push("i.archived_at IS NULL");

@@ -5,7 +5,7 @@ import type {
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "./events.ts";
 import type {
-    SessionAttributes, SessionEventInput, SessionHistoryPage, SessionHistoryQuery,
+    SessionAttributes, SessionEventInput, SessionHistoryAccess, SessionHistoryPage, SessionHistoryQuery,
 } from "./events.ts";
 
 export interface PromptRuntime {
@@ -57,8 +57,8 @@ export class SessionService {
     }
 
     /** 历史列表为只读投影：不恢复任务、不连接模型/设备，归档不清理工程与证据。 */
-    listSessions(query?: SessionHistoryQuery): SessionHistoryPage {
-        return this.#store.listHistory(query);
+    listSessions(access: SessionHistoryAccess, query: SessionHistoryQuery = {}): SessionHistoryPage {
+        return this.#store.listHistory(query, access);
     }
 
     renameSession(sessionId: Uuid, operationId: Uuid, expectedRevision: number, title: string): OperationReceipt {
