@@ -285,6 +285,7 @@ const requiredOwnershipTests = [
     'F07 writer stop refuses foreign tuples without mutation',
     'F07 writer stop recovery refuses an invalid persisted writer stop unchanged',
     'F07 writer stop authenticated transport rejects altered tuples without mutation',
+    'F07 stopped bootstrap writer leaves the durable receipt to surviving Host inspection',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');

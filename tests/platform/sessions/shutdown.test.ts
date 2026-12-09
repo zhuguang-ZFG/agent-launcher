@@ -66,6 +66,7 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
     let childStop: RootChildStop | undefined;
     let writerStop: RootWriterStop | undefined;
     let writerReady = false;
+    let writerExited = false;
     let childEffects = 0;
     let writerEffects = 0;
     const stopWriter = () => {
@@ -94,6 +95,9 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
             assert.ok(["root.beginDrain", "root.queryDrain", "root.stopChildren", "root.queryChildren",
                 "root.readyWriter", "root.stopWriter", "root.queryWriter"].includes(name), `unexpected ${name}`);
             requests.push(name);
+            // Once the Host has confirmed the writer stop, the writer process is gone; the root
+            // pipe's `RequireRootControlWorkspace` rejects every further command.
+            if (writerExited) throw new ContractError("OperationConflict");
             if (name === "root.beginDrain") {
                 if (!intent) {
                     intent = {
@@ -143,6 +147,8 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
                 assert.equal(childStop?.state, "children-stopped", "writer readiness requires a complete child receipt");
                 writerReady = true;
                 if (options.dropWriter) throw new ContractError("HostAuthorityUnavailable");
+                // The Host stops the writer after this ACK is consumed and the peer closes.
+                writerExited = true;
                 return { schemaVersion: 1, state: "writer-ready", writerClaimId: claimId } satisfies RootWriterReady;
             }
             if (name === "root.stopWriter") {
@@ -369,15 +375,20 @@ test("AP12.04 cross-ledger operation ids are rejected before any Host exchange",
         { code: "OperationConflict" });
     assert.deepEqual(host.requests, exchanged);
     // The same tuple replays read-only: no second begin, child stop or writer readiness.
-    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, false);
+    // The ready writer is already gone, so its root pipe rejects the query; only the surviving
+    // Host record can answer, not this writer process.
+    const replay = await control.stop(stopInput(claimId, frozenId));
+    assert.equal(replay.complete, false);
+    assert.ok(replay.errors.includes("OperationConflict"));
     assert.deepEqual(host.requests.slice(exchanged.length), ["root.queryDrain"]);
-    // The Host stops the writer after the ready peer closes; the replay can now read that receipt.
-    host.stopWriterAfterReady();
-    assert.equal((await control.stop(stopInput(claimId, frozenId))).complete, true);
-    assert.deepEqual(host.requests.slice(exchanged.length), ["root.queryDrain", "root.queryDrain"]);
     assert.equal(host.requests.filter(name => name === "root.beginDrain").length, 1);
     assert.equal(host.requests.filter(name => name === "root.readyWriter").length, 1);
     assert.equal(host.childEffects(), 1);
+    assert.equal(host.writerEffects(), 0);
+
+    // The Host still publishes the durable receipt after the writer exited; the native
+    // `InspectRootDrainWriter` harness reads it from the surviving Host.
+    assert.equal(host.stopWriterAfterReady().state, "writer-stopped");
     assert.equal(host.writerEffects(), 1);
 });
 
@@ -523,13 +534,13 @@ test("AP12.04 an unresolved writer receipt never reports completion", { timeout:
     assert.deepEqual(outcome.unresolved, ["writer"]);
     assert.equal(host.writerEffects(), 0);
 
-    // The surviving Host records the unresolved receipt after the writer is gone; a later
-    // read-only inspection observes it and never upgrades it to completion.
+    // The surviving Host records the unresolved receipt after the writer is gone. The dead
+    // writer's pipe cannot read it; the native `InspectRootDrainWriter` harness does.
     assert.equal(host.stopWriterAfterReady().state, "writer-unresolved");
     const observation = await control.inspect(stopInput(claimId, operationId));
     assert.equal(observation.found, true);
-    assert.equal(observation.writerStop?.state, "writer-unresolved");
-    assert.ok(observation.errors.includes("OwnerRecoveryRequired"));
+    assert.equal(observation.writerStop, null);
+    assert.ok(observation.errors.includes("OperationConflict"));
     assert.equal(host.writerEffects(), 1);
 });
 
@@ -593,14 +604,8 @@ test("AP12.04 the writer stops last, after settlements and the terminal tail wat
     assert.equal((await running).receipt.state, "cancelled");
 
     // The Host records the final receipt only after this writer is gone; the write-side outcome
-    // cannot contain it, but a later read-only inspection can.
+    // cannot contain it. The native `InspectRootDrainWriter` harness proves the surviving read.
     assert.equal(host.stopWriterAfterReady().state, "writer-stopped");
-    const observation = await control.inspect(stopInput(claimId, stopId));
-    assert.equal(observation.writerReady, true);
-    assert.deepEqual(observation.writerStop, {
-        schemaVersion: 1, state: "writer-stopped", writerClaimId: claimId, parentExited: true,
-        exitCode: 0, jobEmpty: true, fenceError: null, processRecordError: null,
-    });
     assert.equal(host.writerEffects(), 1);
 });
 
@@ -617,9 +622,12 @@ test("AP12.04 reopen keeps the drain fence and inspection stays read-only", { ti
     const exchanged = host.requests.length;
     host.stopWriterAfterReady();
 
+    // The writer process is gone after ready, so its pipe refuses the query; this inspection
+    // must not invent a receipt. The surviving Host read is covered by the native harness.
     const observation = await control.inspect(stopInput(claimId, operationId));
     assert.equal(observation.found, true);
-    assert.equal(observation.writerStop?.state, "writer-stopped");
+    assert.equal(observation.writerStop, null);
+    assert.ok(observation.errors.includes("OperationConflict"));
     assert.deepEqual(host.requests.slice(exchanged), ["root.queryDrain"]);
     assert.equal(f.gate.closed, true);
 

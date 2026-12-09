@@ -754,6 +754,9 @@ internal static class RootDrainControlChecks
             }
             // Dispose joined the serving loop, so the stop's publication is complete and no authority
             // record handle is open while this inspection opens the same directory.
+            // The stopped writer's own root-control query must fail even though its claim object is
+            // still in hand; only the surviving Host record remains authoritative.
+            Expect(() => authority.QueryRootDrainOperation(claim, operation), "OperationConflict");
             var receipt = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", root.Binding, claim.ClaimId, operation);
             Require(receipt.State == "writer-stopped" && receipt.WriterClaimId == claim.ClaimId &&
                 AuthorityJson.Bytes(authority.QueryRootDrainWriter(claim, operation)).SequenceEqual(AuthorityJson.Bytes(receipt)),
@@ -769,6 +772,33 @@ internal static class RootDrainControlChecks
                 AuthorityPipeFrame.WriteAsync(channel.ToChild, AuthorityJson.Bytes(request), deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult();
                 return WireJson.Parse(AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token).WaitAsync(deadline.Token).GetAwaiter().GetResult());
             }
+        });
+
+        Check("F07 stopped bootstrap writer leaves the durable receipt to surviving Host inspection", evidence =>
+        {
+            var scope = NewDirectory(run, "writer-bootstrap-receipt");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+            var operation = Id();
+            authority.BeginRootDrainOperation(workspace.Claim, operation);
+            Require(authority.StopRootDrainChildren(workspace.Claim, operation).State == "children-stopped",
+                "The bootstrap writer's empty child partition was not stopped.");
+            var receipt = authority.StopRootDrainWriter(workspace.Claim, operation);
+            Require(receipt.State == "writer-stopped" && writerProcess.WaitForExit(5000),
+                "The bootstrap writer did not stop with a complete receipt.");
+            Expect(() => authority.QueryRootDrainOperation(workspace.Claim, operation), "OperationConflict");
+            var inspected = HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner,
+                workspace.Claim.ClaimId, operation);
+            Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "The surviving Host inspection did not return the durable bootstrap writer receipt.");
+            evidence["receipt"] = receipt;
+            evidence["writerExitObserved"] = true;
         });
 
         return checks;
