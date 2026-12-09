@@ -9,6 +9,7 @@ import type { BoundRootControl } from "../../workspace-service/src/lifecycle/roo
 import type { TerminalService } from "../../workspace-service/src/terminals/service.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
+import type { ModelEgressGate } from "./model-egress.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
@@ -151,6 +152,8 @@ export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionO
     store: SessionEventStore;
     /** Authenticated F06 root control for the same root as the ledger binding. */
     control: BoundRootControl;
+    /** F08 send gate; the product assembly requires an explicit policy decision per model request. */
+    egress: ModelEgressGate;
     terminals?: TerminalService;
     ledger?: RootOperationLedger;
     gate?: RootAdmissionGate;
@@ -201,6 +204,10 @@ export async function createWorkbenchWorkspace(
         throw error;
     }
 }
+
+/** F08 模型发送闸门：产品装配必须传入显式策略。 */
+export { createModelEgressGate } from "./model-egress.ts";
+export type { ModelEgressGate, ModelEgressGateOptions } from "./model-egress.ts";
 
 /** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
 export { WorkbenchWorkspace };

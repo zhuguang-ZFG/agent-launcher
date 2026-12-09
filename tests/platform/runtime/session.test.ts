@@ -9,7 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
-import type { ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { EgressPolicy, ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
+import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
@@ -46,8 +48,9 @@ after(() => {
 });
 
 // Pi resolves its agent paths at module load; isolate HOME/PI_CODING_AGENT_DIR before importing it.
-const { createWorkbenchPromptRuntime, createWorkbenchSession, createWorkbenchWorkspace } =
-    await import("../../../packages/agent-runtime/src/main.ts");
+const {
+    createModelEgressGate, createWorkbenchPromptRuntime, createWorkbenchSession, createWorkbenchWorkspace,
+} = await import("../../../packages/agent-runtime/src/main.ts");
 const { createWorkbenchResourceLoader } = await import("../../../packages/agent-runtime/src/resources.ts");
 const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts");
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>;
@@ -672,7 +675,7 @@ test("F09 same-tick cancel prevents the first model request", { timeout: 120_000
     assert.deepEqual(store.receipt(operationId), cancelled);
 });
 
-test("F09 app-layer workspace owns the real Pi agent and its parent receipt", { timeout: 120_000 }, async (t) => {
+test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
     const server = createServer((request, response) => {
         void readBody(request).then(raw => {
@@ -687,6 +690,23 @@ test("F09 app-layer workspace owns the real Pi agent and its parent receipt", { 
     });
     const port = await listen(server);
     t.after(() => closeServer(server));
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const decisions: EgressDecision[] = [];
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => decisions.push(decision),
+    });
 
     const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-assembly-"));
     const projectRoot = join(caseRoot, "project");
@@ -726,6 +746,7 @@ test("F09 app-layer workspace owns the real Pi agent and its parent receipt", { 
         model,
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
+        egress,
         store,
         control,
     });
@@ -764,4 +785,65 @@ test("F09 app-layer workspace owns the real Pi agent and its parent receipt", { 
     assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
     assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
     assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+    assert.equal(decisions.length, 2);
+    assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
+    assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);
+
+    // A policy that has not verified the local endpoint must deny before allocation or network.
+    workspace.close();
+    const deniedPolicy: EgressPolicy = { ...policy, mode: "local-only", destinations: [] };
+    const deniedDecisions: EgressDecision[] = [];
+    const deniedGate = createModelEgressGate({
+        engine: new EgressPolicyEngine(deniedPolicy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => deniedDecisions.push(decision),
+    });
+    const denied = await createWorkbenchSession({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "denied-sessions"),
+        egress: deniedGate,
+    });
+    t.after(() => denied.dispose());
+    await assert.rejects(
+        denied.prompt("this request must be denied before the network"),
+        (error: unknown) => error instanceof Error &&
+            error.message === "local-only policy admits only verified local inference endpoints",
+    );
+    assert.equal(requests.length, 2, "a denied model request must not reach the receiver");
+    assert.equal(storedModelRequests(join(agentDir, "denied-sessions")).length, 0,
+        "a denied request must not allocate a model-request record");
+    assert.equal(deniedDecisions.length, 0, "a denied request must not persist an allowed decision");
+
+    // Revoke between decision and dispatch: the record is allocated, then settled failed, with no bytes sent.
+    const racingEngine = new EgressPolicyEngine(policy, [], [destination]);
+    const racingGate = createModelEgressGate({
+        engine: racingEngine,
+        destination,
+        sourceScopes: ["project:test"],
+        persist: () => racingEngine.invalidate({ ...policy, revision: 2, permissionEpoch: 2 }),
+    });
+    const racing = await createWorkbenchSession({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "recheck-sessions"),
+        egress: racingGate,
+    });
+    t.after(() => racing.dispose());
+    await assert.rejects(
+        racing.prompt("this request must be rechecked before the network"),
+        (error: unknown) => error instanceof Error &&
+            error.message === "decision revision or permission epoch is stale",
+    );
+    assert.equal(requests.length, 2, "a revoked decision must not reach the receiver");
+    const racingRecords = storedModelRequests(join(agentDir, "recheck-sessions"));
+    assert.equal(racingRecords.length, 1);
+    assert.equal(racingRecords[0].settlement?.state, "failed");
 });

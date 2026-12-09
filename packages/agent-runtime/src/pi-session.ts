@@ -13,6 +13,7 @@ import type { RuntimeEvent } from "../../workspace-service/src/runtime-events.ts
 import type { SessionEventInput } from "../../workspace-service/src/events.ts";
 import { ModelRequestLedger, requestDigestOf } from "./model-requests.ts";
 import type { ModelRequestOutcome } from "./model-requests.ts";
+import type { ModelEgressGate } from "./model-egress.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -45,6 +46,8 @@ export interface WorkbenchAgentSessionOptions {
     /** 与 sessionDirectory 二选一；缺省文件由 SDK 在显式路径惰性创建。 */
     sessionFile?: string;
     thinkingLevel?: string;
+    /** F08 model-send gate; product assembly must provide one, low-level tests may omit it. */
+    egress?: ModelEgressGate;
 }
 
 export interface WorkbenchPromptIdentity {
@@ -226,12 +229,21 @@ interface ModelRequestAttempt {
     readonly admissionEpoch: number;
 }
 
+type ModelEgressDecision = ReturnType<ModelEgressGate["authorize"]>;
+
+interface AllocatedModelRequest {
+    link: ModelRequestLink;
+    manifestDigest: Sha256;
+    decision?: ModelEgressDecision;
+}
+
 /**
  * F09 模型请求子操作桥：在每次模型发送前按当前 prompt 身份持久分配序号/ID/冻结摘要，
  * 发送结果（含取消）再按权威终态结清；未进入 prompt 的调用直接透传。
  */
 class ModelRequestBridge {
     readonly #directory: string;
+    readonly #egress?: ModelEgressGate;
     readonly #bindings = new Map<string, ImmutableReference>();
     readonly #settled = new Set<Uuid>();
     readonly #pending = new Set<Promise<void>>();
@@ -240,8 +252,9 @@ class ModelRequestBridge {
     #failure?: unknown;
     #closing = false;
 
-    constructor(directory: string) {
+    constructor(directory: string, egress?: ModelEgressGate) {
         this.#directory = directory;
+        this.#egress = egress;
     }
 
     begin(sessionId: Uuid, attempt: ModelRequestAttempt): void {
@@ -319,15 +332,16 @@ class ModelRequestBridge {
             return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
         }
         if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
-        const link = this.#allocate(ledger, active, model, context);
+        const allocated = this.#allocate(ledger, active, model, context);
         let stream: unknown;
         try {
+            this.#recheck(allocated);
             stream = (original as (...args: unknown[]) => unknown).call(target, model, context, options);
         } catch (error) {
-            this.#settle(ledger, link.operationId, "failed");
+            this.#settle(ledger, allocated.link.operationId, "failed");
             throw error;
         }
-        this.#watchResult(stream, ledger, link.operationId);
+        this.#watchResult(stream, ledger, allocated.link.operationId);
         return stream;
     }
 
@@ -340,19 +354,20 @@ class ModelRequestBridge {
             return (original as (...args: unknown[]) => unknown).call(target, model, context, options);
         }
         if (this.#closing) throw new ContractError("OperationConflict", "the prompt is closing; no new model request can start");
-        const link = this.#allocate(ledger, active, model, context);
+        const allocated = this.#allocate(ledger, active, model, context);
         try {
+            this.#recheck(allocated);
             const result = await (original as (...args: unknown[]) => unknown).call(target, model, context, options);
             const reason = stopReasonOf(result);
-            this.#settle(ledger, link.operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
+            this.#settle(ledger, allocated.link.operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
             return result;
         } catch (error) {
-            this.#settle(ledger, link.operationId, "failed");
+            this.#settle(ledger, allocated.link.operationId, "failed");
             throw error;
         }
     }
 
-    #allocate(ledger: ModelRequestLedger, attempt: ModelRequestAttempt, model: unknown, context: unknown): ModelRequestLink {
+    #allocate(ledger: ModelRequestLedger, attempt: ModelRequestAttempt, model: unknown, context: unknown): AllocatedModelRequest {
         if (model === null || typeof model !== "object") invalid("model is required for a model request");
         const provider = Reflect.get(model, "provider");
         const modelId = Reflect.get(model, "id");
@@ -374,6 +389,7 @@ class ModelRequestBridge {
             this.#bindings.set(bindingKey, modelBindingRef);
         }
         const contextDigest = digestOf(messagesOf(context));
+        const decision = this.#egress?.authorize(contextDigest);
         const contextSnapshotRef = { id: uuidFromDigest(contextDigest), digest: contextDigest };
         const latest = ledger.findLatest(attempt.parentPromptOperationId);
         const frozenInput = {
@@ -381,17 +397,28 @@ class ModelRequestBridge {
             requestOrdinal: (latest?.requestOrdinal ?? 0) + 1,
             contextSnapshotRef,
             modelBindingRef,
+            ...(decision === undefined ? {} : { egressDecisionId: decision.decisionId }),
             requestManifest: {
                 messageManifestDigest: contextDigest,
                 toolSchemaDigest: digestOf(systemMessagesOf(context)),
             },
         };
-        return ledger.allocate({
+        const link = ledger.allocate({
             contextSnapshotRef,
             modelBindingRef,
             admissionEpoch: attempt.admissionEpoch,
             requestDigest: requestDigestOf(frozenInput),
         });
+        return {
+            link,
+            manifestDigest: contextDigest,
+            ...(decision === undefined ? {} : { decision }),
+        };
+    }
+
+    #recheck(request: AllocatedModelRequest): void {
+        if (request.decision === undefined) return;
+        this.#egress?.recheck(request.decision, request.manifestDigest);
     }
 
     /** 通过流自身的 result() 观察权威终态，不替换流对象、不消费迭代器。 */
@@ -792,7 +819,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         : physicalPath(options.sessionFile, "sessionFile", "file");
     if (isWithin(projectRoot, sessionTarget.path)) invalid("session storage must be outside the project root");
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
-    const modelRequests = new ModelRequestBridge(modelRequestDirectory);
+    const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress);
 
     const sdk = await loadPiSdk();
     const sessionManager = hasDirectory
