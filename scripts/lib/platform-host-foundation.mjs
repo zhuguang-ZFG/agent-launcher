@@ -230,6 +230,7 @@ const requiredOwnershipTests = [
     'F06 decommission plan freezes the original record and blocks on live inventory',
     'F06 decommission plan refuses an unreadable original record without inventing inventory',
     'F06 repair plan continues only a stopped original provisioning phase',
+    'F06 repair apply refuses a plan that does not bind the original operation',
     'F06 service-upgrade plan binds old and target payload without claiming apply',
     'F06 lifecycle inventory reads the provisioned record without mutation',
     'F06 provisioning intent stays in original authority record and is idempotent',

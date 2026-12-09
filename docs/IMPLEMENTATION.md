@@ -11,7 +11,7 @@
 - 计划不会把已有目录当作空环境：目录/服务/机器/策略/阶段或摘要不一致均阻塞。仍登记 RootOwner、held/unknown/running claim、历史尝试、RootAdmissionStarted 或 RootRecoveryIntent 逐项阻塞；`ProductInstallRegistration` 与 `RetentionPin` 账本尚未实现，因此明确报告 `EvidenceIncomplete/install-registration`、`retention-pins`，不伪造“无安装/无保留”证据。
 - 本切片只交付计划读取，不写退役 intent、不关闭准入、不移除 SCM、不清理 payload、不删除用户数据。隔离验证：`--provisioning-checks` 31/31（新增记录盘点不变式）、纯计划检查 10/10；非管理员执行 `authority plan --action decommission` 返回 blocked/退出 4，未对 live 服务或 ProgramData 写入。
 - `authority plan --action service-upgrade` 现在同样只读绑定原 provisioningId、authority/epoch、旧 payload/记录摘要，并要求目标 payload 摘要不同、Manifest 有效；活动进程/资源 claim 逐项阻塞，协议兼容范围与升级 apply（准入关闭、排空、handoff、旧 payload 回退）明确报告 `EvidenceIncomplete`，不把只读计划冒充可执行升级。
-- `authority plan --action repair` 仅在原记录处于 `intent-recorded`/`payload-staging-intent`/`payload-staged`/`scm-create-intent`/`service-configured` 且固定服务已停止时产生 reviewable 计划；`provisioned`/handoff 后或活服务写者均阻塞。`authority repair --plan ... --plan-digest ... --operation-id ... --accept-plan` 校验 repair 计划 action/摘要/原 OperationId，再以原 frozen plan 摘要调用原 resume 路径；不新建操作、不重置 claim、不改原计划。隔离纯计划 10/10；被阻塞计划在执行前返回 `invalid-plan`，CLI 缺计划/缺同意均退出 2。
+- `authority plan --action repair` 仅在原记录处于 `intent-recorded`/`payload-staging-intent`/`payload-staged`/`scm-create-intent`/`service-configured` 且固定服务已停止时产生 reviewable 计划；`provisioned`/handoff 后或活服务写者均阻塞。`authority repair --plan ... --plan-digest ... --operation-id ... --accept-plan` 校验 repair 计划 action/摘要/原 OperationId，再以原 frozen plan 摘要调用原 resume 路径；不新建操作、不重置 claim、不改原计划。隔离纯计划 11/11；被阻塞计划在执行前返回 `invalid-plan`，CLI 缺计划/缺同意均退出 2。
 
 ## 2026-12-10 F06 认证服务发现
 

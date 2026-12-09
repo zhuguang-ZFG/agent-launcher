@@ -142,6 +142,26 @@ internal static class AuthorityPlanningChecks
             evidence["reviewable"] = stopped.PlanDigest;
             evidence["refused"] = new[] { running.Plan.Blockers, postHandoff.Plan.Blockers };
         });
+        Check("F06 repair apply refuses a plan that does not bind the original operation", evidence =>
+        {
+            var machine = Machine();
+            var store = AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2",
+                SecurityDescriptorDigest = Digest("target") };
+            var lifecycle = Lifecycle(machine, store.TargetIdentity!, phase: "payload-staged");
+            var plan = AuthorityPlanning.Create("repair", machine, CurrentSid(), store,
+                new ServiceObservation("stopped"), CompletePayload(), lifecycle);
+            var registry = ContractRegistry.LoadEmbedded();
+            var wrongAction = AuthorityApply.Repair(plan with { Plan = plan.Plan with { Action = "provision" } },
+                lifecycle.OperationId, plan.PlanDigest, registry, "0.1.0-alpha.1");
+            var wrongDigest = AuthorityApply.Repair(plan, lifecycle.OperationId, Digest("another-plan"), registry, "0.1.0-alpha.1");
+            var wrongOperation = AuthorityApply.Repair(plan, Guid.NewGuid().ToString("D"), plan.PlanDigest, registry, "0.1.0-alpha.1");
+            var blocked = AuthorityApply.Repair(plan with { Plan = plan.Plan with { State = "blocked" } },
+                lifecycle.OperationId, plan.PlanDigest, registry, "0.1.0-alpha.1");
+            Require(new[] { wrongAction, wrongDigest, wrongOperation, blocked }.All(result =>
+                    result.State == "invalid-plan" && result.Error == "InvalidRequest"),
+                "Repair apply accepted a plan that did not bind the original operation or was not reviewable.");
+            evidence["refusals"] = 4;
+        });
         Check("F06 service-upgrade plan binds old and target payload without claiming apply", evidence =>
         {
             var machine = Machine();
