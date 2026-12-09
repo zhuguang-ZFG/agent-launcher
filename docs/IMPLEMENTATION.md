@@ -3299,3 +3299,11 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 - 退役：`decommission` 在 `scm-retired` 阶段先清理被升级替换的旧 payload，再清理目标 payload，提交 tombstone 时同时清除 provisioning/upgrade intent；升级后的 SCM 删除与双 payload 删除均在同一操作下幂等。
 - 修复：`CoordinatorServiceRuntime.Activate` 在无升级意图时调用 `CompleteFixedUpgrade()` 会误抛恢复错误；现为显式 no-op，保证正常首次预置服务重启不受升级代码影响。新增回归 `F06 service activation commit is a no-op without an upgrade intent`。
 - 验证：固定 .NET 10 构建 0 警告/0 错误；`--provisioning-checks` **41/41**（成功提交、已完成 staging 的恢复不重放、staging 中断后重暂存、目标健康失败回退、退役双 payload 清理、无升级 no-op）；`--authority-plan-checks` **34/34**（含不兼容协议阻塞）。限制：本批全部为隔离夹具/fake effects，未执行真实管理员 token、SCM 重配、服务启动、ProgramData 写入或 live 升级；`executionAvailable` 保持 false。
+
+## 2026-12-10 F07/F09 多会话产品组装与根停止组合根
+
+新增 `packages/agent-runtime/src/workbench-workspace.ts`，把已交付的真实 `SessionService`、`RootAdmissionGate`、`TerminalService` 尾部持久化和 F05 `workspaceRootOperationLedger` 装成一个多会话语义所有者。每个附加的 Pi 代理通过同一路由获得自己的 `PromptRuntime`；`stopRoot()` 在第一个 `await` 前关闭共享栅栏，由 `ShutdownCoordinator` 逐会话取消、核对账本、提交通道尾部，最后才允许 Host 停止 writer。`SessionService` 的取消端口类型改为命名的 `SessionSettlementPort`，`PromptRuntime` 的输入改为具名 `PromptStartInput`/`PromptCancelInput`，不复制会话状态或另建账本。
+
+验证：新增 `tests/platform/runtime/workbench-workspace.test.ts` 5/5（双会话同时取消且各自恰好一次、终端尾部先持久化再 writer-ready、已持久 writer 回执无需 live ACK、缺失尾部保持 writer unresolved、stop 重放只读且不同 operation 不能复用栅栏、关闭幂等）；`node --test` 组合回归 38/38；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；运行平台 `-Suite runtime` 报告 `state=passed`、12 项检查零失败；`-Suite sessions` 报告 `state=passed`、11 项检查零失败。证据：`artifacts/f07-workspace-assembly-20261210/gate-report.json`、`artifacts/f07-workspace-assembly-20261210-sessions/gate-report.json`。
+
+限制：组合根尚未由 `bootstrap` 或桌面/CLI 入口实例化；`bootstrap` 仍没有 F09 `SessionService`/`PromptRuntime` 的会话附加协议和 `root.stop` 协议入口，因此本次不宣称产品 `stopRootAndExit` 已完成。没有运行真实模型、live SCM、UAC 或 ProgramData 写入；`executionAvailable` 保持 false。

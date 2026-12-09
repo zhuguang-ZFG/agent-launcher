@@ -4,7 +4,7 @@ import type {
     EventCursor, OperationErrorCode, OperationReceipt, RootOwnerBinding, Sha256, TerminalSnapshot, TerminalTarget, Uuid,
 } from "../../../contracts/src/index.ts";
 import type { SessionEventStore } from "../events.ts";
-import type { AdmissionFence, SessionService } from "../sessions.ts";
+import type { AdmissionFence } from "../sessions.ts";
 import type { TerminalService } from "../terminals/service.ts";
 import type { ScreenState } from "../terminals/screen.ts";
 import { checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterReady, checkedRootWriterStop } from "./root-drain.ts";
@@ -110,12 +110,17 @@ export interface RootOperationLedger {
     cancel(operationId: Uuid): Promise<OperationReceipt> | OperationReceipt;
 }
 
+/** The coordinator only drives authoritative cancellation; it never starts a prompt or writes a receipt. */
+export interface SessionSettlementPort {
+    cancel(sessionId: Uuid, operationId: Uuid): Promise<OperationReceipt | undefined>;
+}
+
 export interface ShutdownCoordinatorOptions {
     control: BoundRootControl;
     gate: RootAdmissionGate;
     sessions: SessionEventStore;
     /** Must be constructed with the same gate; the coordinator cannot verify it. */
-    service: SessionService;
+    service: SessionSettlementPort;
     /** Required whenever a stop must prove terminal tail output for frozen terminal targets. */
     tail?: TerminalTail;
     ledger?: RootOperationLedger;
@@ -191,7 +196,7 @@ export class ShutdownCoordinator {
     readonly #control: BoundRootControl;
     readonly #gate: RootAdmissionGate;
     readonly #sessions: SessionEventStore;
-    readonly #service: SessionService;
+    readonly #service: SessionSettlementPort;
     readonly #tail?: TerminalTail;
     readonly #ledger?: RootOperationLedger;
     readonly #operations = new Map<Uuid, ShutdownOperation>();

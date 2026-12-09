@@ -138,3 +138,7 @@ export async function createWorkbenchSession(options: CreateWorkbenchSessionOpti
         : validateExplicitTools(options.customTools);
     return createWorkbenchAgentSession({ ...options, customTools });
 }
+
+/** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
+export { WorkbenchWorkspace } from "./workbench-workspace.ts";
+export type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";

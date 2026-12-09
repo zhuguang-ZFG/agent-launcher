@@ -8,12 +8,23 @@ import type {
     SessionAttributes, SessionEventInput, SessionHistoryAccess, SessionHistoryPage, SessionHistoryQuery,
 } from "./events.ts";
 
+export interface PromptStartInput {
+    sessionId: Uuid;
+    attemptId: Uuid;
+    operationId: Uuid;
+    prompt: string;
+    emit: (event: SessionEventInput) => void;
+}
+
+export interface PromptCancelInput {
+    sessionId: Uuid;
+    attemptId: Uuid;
+    operationId: Uuid;
+}
+
 export interface PromptRuntime {
-    start(input: {
-        sessionId: Uuid; attemptId: Uuid; operationId: Uuid; prompt: string;
-        emit: (event: SessionEventInput) => void;
-    }): Promise<OperationReceipt>;
-    cancel(input: { sessionId: Uuid; attemptId: Uuid; operationId: Uuid }): Promise<OperationReceipt | undefined>;
+    start(input: PromptStartInput): Promise<OperationReceipt>;
+    cancel(input: PromptCancelInput): Promise<OperationReceipt | undefined>;
 }
 
 export interface PromptAdmission {
