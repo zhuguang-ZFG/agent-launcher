@@ -444,6 +444,17 @@ try {
             return value;
         });
     run('authority-status-invalid-operation', hostSdk, [host, 'authority', 'status', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('root-drain-status-readonly-absent', hostSdk,
+        [host, 'authority', 'root-drain', 'status', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
+            const value = JSON.parse(text);
+            if (!['unavailable', 'absent'].includes(value.state) || value.writerStop !== null || value.childStop !== null)
+                throw new Error('root-drain status returned a receipt for an operation it did not durable own');
+            return value;
+        }, 4);
+    run('root-drain-status-invalid-operation', hostSdk,
+        [host, 'authority', 'root-drain', 'status', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('root-drain-status-reject-path', hostSdk, [host, 'authority', 'root-drain', 'status', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);
     run('authority-service-reject-path', hostSdk, [host, 'authority', 'serve', '--path', scratch], hostStage, () => null, 2);
     run('authority-status-reject-path', hostSdk, [host, 'authority', 'status', '--operation-id',
         '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);

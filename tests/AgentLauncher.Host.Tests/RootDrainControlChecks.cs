@@ -570,6 +570,19 @@ internal static class RootDrainControlChecks
             Require(AuthorityJson.Bytes(inspected).SequenceEqual(AuthorityJson.Bytes(receipt)), "Recovery inspection changed the writer receipt.");
             Expect(() => HostAuthority.InspectRootDrainWriter(coordinator, registry, "0.1.0-alpha.1", owner, writer.ClaimId, Id()),
                 "OperationConflict");
+            // The writer's pipe is gone; a surviving app can read the same record by operation id
+            // and must receive the durable receipt without a stop or a replayed writer command.
+            var survived = RootDrainStatus.ObserveAt(coordinator, operationId, registry, "0.1.0-alpha.1");
+            var survivedReceipt = survived.WriterStop ?? throw new InvalidOperationException("The surviving observer returned no writer receipt.");
+            Require(survived.State == "found" && survived.DrainState == "draining" && survived.OperationId == operationId &&
+                survived.WorkspaceClaimId == writer.ClaimId &&
+                AuthorityJson.Bytes(survivedReceipt).SequenceEqual(AuthorityJson.Bytes(receipt)),
+                "A surviving observer did not read the durable writer receipt by operation id.");
+            var absent = RootDrainStatus.ObserveAt(coordinator, Id(), registry, "0.1.0-alpha.1");
+            Require(absent.State == "absent" && absent.Error == "OperationConflict" &&
+                absent.WriterStop is null && absent.ChildStop is null,
+                "An unknown operation id returned a receipt or a non-absent state.");
+            evidence["survivingObserverReceipt"] = survivedReceipt;
             // The untouched root still admits and runs a new process after this root's stops.
             var admitted = authority.PrepareRootProcess(otherRoot, Id(), Idle(), otherPath, [], nodeDigest);
             authority.ResumeRootProcess(otherRoot, admitted.ClaimId);

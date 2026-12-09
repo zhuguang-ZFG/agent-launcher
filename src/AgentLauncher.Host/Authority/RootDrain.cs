@@ -404,6 +404,26 @@ internal sealed partial class HostAuthority
         }
     }
 
+    // Read-only recovery inspection by operation id. A surviving app may know only the operation,
+    // not the original owner tuple; the record still proves which root and claim owned it.
+    internal static RootDrainIntent InspectRootDrainOperation(string coordinationDirectory, ContractRegistry registry,
+        string productVersion, string operationId)
+    {
+        AuthorityJson.Validate(registry, "Uuid", operationId);
+        using var directory = DirectoryLease.Open(coordinationDirectory);
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        var matches = record.RootDrainIntents.Where(value => value.OperationId == operationId).ToArray();
+        if (matches.Length == 0) throw new ContractError("OperationConflict");
+        if (matches.Length != 1) throw Recovery();
+        var intent = matches[0];
+        if (NativeIdentity.Current().UserSid != intent.Owner.UserSid || record.Process.UserSid != intent.Owner.UserSid)
+            throw new ContractError("OwnerIdentityMismatch");
+        var again = directory.Read(RecordFile);
+        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
+        return CopyDrain(intent);
+    }
+
     // Read-only recovery inspection of the writer-stop receipt; it neither stops nor records anything.
     internal static RootWriterStop InspectRootDrainWriter(string coordinationDirectory, ContractRegistry registry, string productVersion,
         RootOwnerBinding owner, string workspaceClaimId, string operationId)

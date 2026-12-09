@@ -22,6 +22,7 @@ internal static class Program
         {
             Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
+            Console.WriteLine("authority root-drain status --operation-id <UUID>：writer 或管道退出后，由存活进程只读读取原根停止记录中的子/写者回执；不停止、不重发、不写入。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
             Console.WriteLine("apply/resume 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划。repair 尚未交付。");
             Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
@@ -42,6 +43,17 @@ internal static class Program
                 return 2;
             }
             var result = AuthorityStatus.Observe(operationId, Protocol.ContractRegistry.LoadEmbedded(), version);
+            Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+            return result.ExitCode;
+        }
+        if (args is ["authority", "root-drain", "status", "--operation-id", var drainOperationId])
+        {
+            if (!AuthorityApply.IsCanonicalOperationId(drainOperationId))
+            {
+                Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+                return 2;
+            }
+            var result = RootDrainStatus.Observe(drainOperationId, Protocol.ContractRegistry.LoadEmbedded(), version);
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.ExitCode;
         }
