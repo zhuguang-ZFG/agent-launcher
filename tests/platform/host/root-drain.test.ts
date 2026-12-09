@@ -3,17 +3,19 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
+import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { terminalResourceKey } from "../../../packages/workspace-service/src/operations/terminal.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
 
 const bootstrap = fileURLToPath(new URL("../../../packages/workspace-service/src/bootstrap.ts", import.meta.url));
@@ -49,9 +51,19 @@ function frames(stream: NodeJS.ReadableStream) {
     };
 }
 
+function seedEmptySessionLedger(directory: string): void {
+    const path = join(directory, "events", "sessions.sqlite");
+    if (existsSync(path)) return;
+    mkdirSync(join(directory, "events"), { recursive: true });
+    const sessions = SessionEventStore.create(path,
+        { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+    sessions.close();
+}
+
 async function workspace(t: TestContext, seed?: (directory: string) => void) {
     const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-root-control-"));
     seed?.(directory);
+    if (seed) seedEmptySessionLedger(directory);
     const child: ChildProcessWithoutNullStreams = spawn(process.execPath, [bootstrap], { windowsHide: true });
     const exit = once(child, "exit");
     let closing: Promise<void> | undefined;
@@ -82,7 +94,187 @@ test("AP12.04 a workspace accepts root control attachment without requiring a te
     const runtime = await workspace(t);
     assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
         launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    assert.equal(existsSync(join(runtime.directory, "events", "sessions.sqlite")), true);
     assert.equal(runtime.child.exitCode, null);
+});
+
+function seedRunningSession(directory: string): { sessionId: string; operationId: string } {
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
+    workspace.close();
+    mkdirSync(join(directory, "events"));
+    const sessions = SessionEventStore.create(join(directory, "events", "sessions.sqlite"), storeBinding);
+    try {
+        const service = new SessionService(sessions, {
+            start: () => new Promise<never>(() => undefined),
+            cancel: async () => undefined,
+        });
+        const sessionId = randomUUID();
+        service.open(sessionId);
+        const operationId = randomUUID();
+        void service.submit({
+            sessionId, operationId, prompt: "recover unowned work",
+            submission: { sessionId, operationId, draftId: randomUUID(), draftRevision: 1,
+                submittedContentDigest: "a".repeat(64) },
+        });
+        assert.equal(sessions.inspect(sessionId).phase, "running");
+        return { sessionId, operationId };
+    } finally { sessions.close(); }
+}
+
+test("F07 product owner freezes an unowned running session before the Host acknowledges startup", { timeout: 10_000 }, async t => {
+    let sessionId = "";
+    const runtime = await workspace(t, directory => { sessionId = seedRunningSession(directory).sessionId; });
+    await runtime.stop();
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const sessions = SessionEventStore.open(join(runtime.directory, "events", "sessions.sqlite"), storeBinding);
+    try {
+        const state = sessions.inspect(sessionId);
+        assert.equal(state.phase, "interrupted");
+        assert.equal(state.inputAccepting, false);
+    } finally { sessions.close(); }
+});
+
+test("F07 product startup refuses an initialized root whose session ledger is missing without recreating it", { timeout: 10_000 }, async t => {
+    const first = await workspace(t);
+    await first.stop();
+    const ledger = join(first.directory, "events", "sessions.sqlite");
+    rmSync(ledger);
+
+    const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+    const exit = once(child, "exit");
+    let stderr = "";
+    const stdout: Buffer[] = [];
+    child.stderr.on("data", chunk => { stderr += String(chunk); });
+    child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+    t.after(() => { if (child.exitCode === null) child.kill(); });
+    child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "b".repeat(64),
+        expectedPid: child.pid, rootPath: first.directory, create: false }));
+
+    const [code] = await exit;
+    assert.equal(code, 4);
+    assert.match(stderr, /StorageUnavailable/u);
+    assert.equal(stdout.length, 0);
+    assert.equal(existsSync(ledger), false);
+});
+
+test("F07 product startup rejects a junctioned session ledger before recovery writes", { timeout: 10_000 }, async t => {
+    const first = await workspace(t);
+    await first.stop();
+    const events = join(first.directory, "events");
+    const external = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-escape-"));
+    const outsideEvents = join(external, "events");
+    renameSync(events, outsideEvents);
+    symlinkSync(outsideEvents, events, "junction");
+    const ledger = join(outsideEvents, "sessions.sqlite");
+    const before = readFileSync(ledger);
+
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "c".repeat(64),
+            expectedPid: child.pid, rootPath: first.directory, create: false }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /OwnerIdentityMismatch/u);
+        assert.equal(stdout.length, 0);
+        assert.deepEqual(readFileSync(ledger), before);
+    } finally {
+        unlinkSync(events);
+        rmSync(external, { recursive: true, force: true });
+    }
+});
+
+test("F07 product startup refuses a dangling session ledger symlink without creating its target", { timeout: 10_000 }, async t => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-dangling-"));
+    const external = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-target-"));
+    const link = join(directory, "events", "sessions.sqlite");
+    const target = join(external, "sessions.sqlite");
+    mkdirSync(join(directory, "events"));
+    symlinkSync(target, link, "file");
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "d".repeat(64),
+            expectedPid: child.pid, rootPath: directory, create: true }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /OwnerIdentityMismatch/u);
+        assert.equal(stdout.length, 0);
+        assert.equal(existsSync(target), false);
+    } finally {
+        unlinkSync(link);
+        rmSync(external, { recursive: true, force: true });
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("F07 product startup keeps dispatching workspace operations intact when the session binding is wrong", { timeout: 10_000 }, async t => {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-session-binding-"));
+    const operationId = randomUUID();
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const at = "2026-12-09T12:00:00.000Z";
+    const target: TerminalTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() };
+    const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);
+    try {
+        const request = freezeOperationRequest({ operationId,
+            intent: { name: "terminal.write", parameters: { writerLeaseId: randomUUID(), byteLength: 5 },
+                resourceKeys: [terminalResourceKey(target)], contentDigest: "c".repeat(64), definitionDigest: "a".repeat(64),
+                configurationDigest: "b".repeat(64), preconditions: { writerLeaseEpoch: 1, inputSequence: 1 } },
+            authorizationBinding: { kind: "scope-grant", scopeId: "native-test", grantVersion: 1, approvedEpoch: 1 } });
+        workspace.transaction(state => {
+            state.policies.push({ scopeId: "native-test", epoch: 1, grantVersion: 1,
+                principals: ["fixture-operator"], allowedCapabilities: ["terminal.write"],
+                allowedResourceKeys: [terminalResourceKey(target)], revokedSources: [], revokedCapabilities: [],
+                canRead: true, canDispatch: true });
+            OperationJournal.prepare(state, request, "native-test", "fixture-operator", at);
+        });
+        workspace.transaction(state => OperationJournal.authorize(state.operations[0], at));
+        workspace.transaction(state => OperationJournal.admit(state, state.operations[0], {
+            operationId, requestDigest: request.requestDigest,
+            currentPolicyEpochs: { "native-test": 1 }, allow: true, reason: "allowed", checkedAt: at }));
+    } finally { workspace.close(); }
+
+    mkdirSync(join(directory, "events"));
+    const wrong = SessionEventStore.create(join(directory, "events", "sessions.sqlite"),
+        { rootId: randomUUID(), restoreGeneration: randomUUID() });
+    wrong.close();
+    try {
+        const child = spawn(process.execPath, [bootstrap], { windowsHide: true });
+        const exit = once(child, "exit");
+        let stderr = "";
+        const stdout: Buffer[] = [];
+        child.stderr.on("data", chunk => { stderr += String(chunk); });
+        child.stdout.on("data", chunk => { stdout.push(Buffer.from(chunk)); });
+        t.after(() => { if (child.exitCode === null) child.kill(); });
+        child.stdin.write(frame({ protocolVersion: 1, owner: binding, claimId: randomUUID(), nonce: "e".repeat(64),
+            expectedPid: child.pid, rootPath: directory, create: false }));
+
+        const [code] = await exit;
+        assert.equal(code, 4);
+        assert.match(stderr, /StateCorrupt/u);
+        assert.equal(stdout.length, 0);
+
+        const reopened = WorkspaceStore.open(join(directory, "workspace.sqlite"), storeBinding);
+        try {
+            assert.equal(OperationJournal.find(reopened.read(), operationId)?.phase, "dispatching");
+        } finally { reopened.close(); }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
 });
 
 async function authority(t: TestContext, claimId: string, mode = "normal") {
@@ -334,6 +526,18 @@ test("AP12.04 a drain id already in the workspace journal conflicts before the H
     const host = await authority(t, runtime.claimId);
     assert.deepEqual(await runtime.exchange(host.attach), { result: null });
     assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: receiptId }), { error: "OperationConflict" });
+    assert.equal(host.requests.length, 0);
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
+    assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain"]);
+    assert.equal(runtime.child.exitCode, null);
+});
+
+test("AP12.04 a drain id already in a session ledger conflicts before the Host", { timeout: 10_000 }, async t => {
+    let operationId = "";
+    const runtime = await workspace(t, directory => { operationId = seedRunningSession(directory).operationId; });
+    const host = await authority(t, runtime.claimId);
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId }), { error: "OperationConflict" });
     assert.equal(host.requests.length, 0);
     assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
     assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain"]);
