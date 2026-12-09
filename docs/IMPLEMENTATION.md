@@ -1,5 +1,12 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F13 CLI 发行打包闭包（本机隔离产物）
+
+- `scripts/build-cli.ps1` 完整通过：按 `runtime/dependencies.json` 校验并解出 Node v24.14.0，离线构建 vendored Pi 1.7.0（bundle 89 文件、9.7 MiB），生成 `artifacts/cli-preview/chipdeck` 产品树。未改动 `apps/cli/bin/chipdeck.mjs`，未写 ProgramData/UAC/生产配置。
+- 构建内 smoke 全部通过：包内 `runtime/node.exe --version`、`chipdeck.cmd --version`、直接 `app/bin/chipdeck.mjs --version`、品牌化 Pi `--version`、`doctor --json`、`command command.help --json` 32 条命令、`extension.mcp --action list`；状态/agent/session 目录均为临时隔离目录。
+- 独立复核：`product-files.json` 记录 5 个文件，SHA-256 全部匹配；产品树 1176 文件 / 111,607,009 字节；包内 `node.exe` Authenticode `Valid`。`-Suite distribution` 再次 `state=passed`。
+- 限制：`chipdeck.cmd`/应用 JS 未签名，没有安装器、升级/卸载或干净 Windows 机器证据；本机产物不能替代 F13 发布签名与干净环境验收。
+
 ## 2026-12-10 F09 运行中模式绑定失效闸门
 
 - `SessionService` 现在把准入时冻结的 `modeBindingRef`/`modeRevision` 经 `PromptStartInput` 交给 runtime；`WorkbenchAgentSession` 新增可选 `setModeGuard`。`WorkbenchWorkspace.attach` 与 `WorkbenchSessionHost` 在装配时用共享 `requireCurrentMode` 安装当前模式投影，避免准入后到工具/下一模型请求之间的窗口。
