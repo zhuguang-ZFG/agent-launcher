@@ -303,6 +303,61 @@ internal static class AuthorityProvisioningChecks
             evidence["tamperedFinalReceiptBindingsRefused"] = variants.Select(variant => variant.Name).ToArray();
         });
 
+        Check("F06 provisioned service restart preserves authority and admitted root fences", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var original = WriteSyntheticProvisionedRecord(fixture);
+            var originalNode = JsonNode.Parse(original)!;
+            var authorityId = originalNode["descriptor"]!["authorityId"]!.GetValue<string>();
+            var authorityEpoch = originalNode["descriptor"]!["authorityEpoch"]!.GetValue<string>();
+            var recordedProcess = originalNode["process"]!.ToJsonString();
+            fixture.Authority.Dispose();
+
+            var firstRootPath = NewDirectory(run, "restart-root");
+            using var firstRoot = DirectoryLease.Open(firstRootPath);
+            RootAdmissionRequest request;
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                Require(restarted.Descriptor.AuthorityId == authorityId && restarted.Descriptor.AuthorityEpoch == authorityEpoch,
+                    "Restart replaced the original authority identity.");
+                Require(Record(fixture.Directory).SequenceEqual(original), "Restart rewrote the provisioned record before admitting a root.");
+                request = RootRequest(restarted, firstRoot);
+                var admitted = restarted.AdmitRoot(request, NativeIdentity.Current());
+                Require(admitted.Owner == request.Owner && admitted.RecordDigest.Length == 64,
+                    "Restarted service did not admit a root through the original authority.");
+                var record = JsonNode.Parse(Record(fixture.Directory))!;
+                Require(record["process"]!.ToJsonString() == recordedProcess,
+                    "Root admission rewrote the historical service process evidence.");
+                var claims = record["resourceClaims"]!.AsArray().Where(node => node!["resourceKind"]!.GetValue<string>() == "data-root").ToArray();
+                Require(claims.Length == 1 && claims[0]!["fencingToken"]!.GetValue<long>() == 1,
+                    "Root admission did not persist the first data-root fencing token.");
+            }
+
+            var admittedRecord = Record(fixture.Directory);
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                Require(Record(fixture.Directory).SequenceEqual(admittedRecord),
+                    "Restart with an admitted root rewrote the stored record.");
+                var replay = restarted.AdmitRoot(request, NativeIdentity.Current());
+                Require(replay.Owner == request.Owner && Record(fixture.Directory).SequenceEqual(admittedRecord),
+                    "Restart lost the admitted root or rewrote its idempotent receipt.");
+                var secondRootPath = NewDirectory(run, "restart-root-second");
+                using var secondRoot = DirectoryLease.Open(secondRootPath);
+                var second = restarted.AdmitRoot(RootRequest(restarted, secondRoot), NativeIdentity.Current());
+                var record = JsonNode.Parse(Record(fixture.Directory))!;
+                var claims = record["resourceClaims"]!.AsArray().Where(node => node!["resourceKind"]!.GetValue<string>() == "data-root")!
+                    .Select(node => node!["fencingToken"]!.GetValue<long>()).OrderBy(value => value).ToArray();
+                Require(claims.SequenceEqual([1L, 2L]) && second.Owner.RootClaimId.Length > 0,
+                    "Restart lost the monotonic data-root fence or reused a token.");
+                Require(record["process"]!.ToJsonString() == recordedProcess && record["roots"]!.AsArray().Count == 2,
+                    "Restart admission changed the historical process or root inventory.");
+            }
+            evidence["restarts"] = 1;
+            evidence["rootAdmissions"] = 2;
+            evidence["fencingTokens"] = new[] { 1L, 2L };
+            evidence["authorityIdentityStable"] = true;
+        });
+
         Check("F06 provisioning inspection rejects deleted or replaced coordination lock identities", evidence =>
         {
             foreach (var replace in new[] { false, true })
@@ -663,6 +718,15 @@ internal static class AuthorityProvisioningChecks
             return 1;
         }
     }
+
+    private static RootAdmissionRequest RootRequest(HostAuthority authority, DirectoryLease root) =>
+        new(new RootOwnerBinding(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"), NativeIdentity.Current().UserSid, authority.Descriptor.AuthorityId,
+            authority.Descriptor.AuthorityEpoch, Guid.NewGuid().ToString("D")),
+            root.Path, root.IdentityKey, SyntheticLockIdentity(), Guid.NewGuid().ToString("D"));
+
+    private static string SyntheticLockIdentity() =>
+        @"\\?\volume{" + Guid.NewGuid().ToString("D").ToLowerInvariant() + @"}\|fileid128:" + Hash("synthetic root lock")[..32];
 
     private static Fixture CreateFixture(string parent, ContractRegistry registry)
     {

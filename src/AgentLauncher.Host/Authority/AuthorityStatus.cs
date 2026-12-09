@@ -76,7 +76,7 @@ internal static class AuthorityStatus
         try { target = HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId); }
         catch (Exception error) when (error is not OutOfMemoryException) { return null; }
         if (target.Intent.Phase != "provisioned" || target.Intent.ProvisionedReceipt is null ||
-            target.Process.Identity.Pid != service.ProcessId) return null;
+            target.Process.UserSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)) return null;
         var result = Create(operationId, store, service, target.Intent);
         return ObserveVerifiedProvisioning(result, target, store, service,
             () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
@@ -93,7 +93,10 @@ internal static class AuthorityStatus
             using var proof = CoordinatorServiceProcessProof.Observe();
             proof.VerifyStillValid();
             if (original.ProvisionedReceipt is not { } receipt ||
-                proof.ProcessEvidence != receipt.ServiceProcess ||
+                proof.ServiceSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
+                proof.ProcessEvidence.Identity.Pid != service.ProcessId ||
+                proof.ProcessEvidence.UserSid != receipt.ServiceProcess.UserSid ||
+                proof.ProcessEvidence.Identity.ExecutableDigest != receipt.ServiceProcess.Identity.ExecutableDigest ||
                 proof.ServiceObservation?.ImagePath != original.FrozenPlan.Policy.ImagePath ||
                 Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest)
                 throw HostAuthority.Recovery();
@@ -106,7 +109,12 @@ internal static class AuthorityStatus
             // The receipt only records a past publication. Ask the live writer,
             // whose reply is guarded by VerifyFixedCoordinatorService, so a fault
             // after a post-rename rev 8 publication cannot be certified as ready.
-            var query = target.Descriptor with { Endpoint = AuthorityPipeServer.QueryEndpoint(target.Descriptor.Endpoint) };
+            var query = target.Descriptor with
+            {
+                Endpoint = AuthorityPipeServer.QueryEndpoint(target.Descriptor.Endpoint),
+                CoordinatorProcessIdentity = proof.ProcessEvidence.Identity,
+                BootIdentity = proof.ProcessEvidence.BootIdentity
+            };
             var reply = AuthorityPipeClient.QueryProvisioningStatusAsync(query, proof.ProcessEvidence, original.OperationId,
                 target.RecordDigest, TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
             if (!reply.Ready || reply.OperationId != original.OperationId || reply.Phase != original.Phase ||

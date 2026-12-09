@@ -450,12 +450,14 @@ internal sealed partial class HostAuthority
     {
         var record = ValidatePrevious(publishedRecord, directory, registry, productVersion);
         var intent = record.MachineProvisioningIntent ?? throw Recovery();
-        var proof = coordinatorProcessProof ?? throw Recovery();
-        if (intent.OperationId != operationId || intent.PlanDigest != planDigest || record.Process != Process ||
-            proof.ProcessEvidence != Process || NativeIdentity.Current() != Process ||
-            proof.ServiceSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
-            Process.UserSid != proof.ServiceSid || intent.Phase is not ("service-owned" or "provisioned")) throw Recovery();
-        proof.VerifyStillValid();
+        var proof = coordinatorProcessProof;
+        if (intent.OperationId != operationId || intent.PlanDigest != planDigest || record.Process != RecordedProcess ||
+            (!serviceRestart && record.Process != Process) ||
+            (!serviceRestartTest && (proof is null || proof.ProcessEvidence != Process || NativeIdentity.Current() != Process ||
+                proof.ServiceSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
+                Process.UserSid != proof.ServiceSid)) ||
+            intent.Phase is not ("service-owned" or "provisioned")) throw Recovery();
+        proof?.VerifyStillValid();
         return intent;
     }
 
@@ -538,19 +540,22 @@ internal sealed partial class HostAuthority
     // the one pending operation from the fixed record, then the dedicated
     // handoff reopens the same store/lock and validates every frozen binding.
     internal static HostAuthority AcquireFixedCoordinatorServiceHandoff(ContractRegistry registry,
-        string productVersion, CoordinatorServiceProcessProof proof)
+        string productVersion, CoordinatorServiceProcessProof proof, out bool needsCompletion)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(proof);
         string operationId;
         string planDigest;
         string handoffNonce;
+        bool provisioned;
         using (var directory = FixedCoordinationStore.OpenVerifiedForService())
         {
             var bytes = directory.Read(RecordFile) ?? throw Recovery();
             var record = ValidatePrevious(bytes, directory, registry, productVersion);
             var intent = record.MachineProvisioningIntent ?? throw Recovery();
-            if (intent.SchemaVersion != 2 || intent.Phase != "handoff-pending" || intent.Revision != 6 ||
+            provisioned = intent.Phase == "provisioned";
+            if (intent.SchemaVersion != 2 || intent.Phase is not ("handoff-pending" or "provisioned") ||
+                provisioned && intent.ProvisionedReceipt is null || !provisioned && intent.ProvisionedReceipt is not null ||
                 intent.HandoffNonce is null) throw Recovery();
             using var ownership = directory.RetainReadOnlyFile(LockFile);
             if (ownership.Length != 0 || directory.GetOwnershipLockIdentity(ownership, LockFile).Key != intent.LockIdentity ||
@@ -563,7 +568,126 @@ internal sealed partial class HostAuthority
             planDigest = intent.PlanDigest;
             handoffNonce = intent.HandoffNonce;
         }
+        if (provisioned)
+        {
+            needsCompletion = false;
+            return AcquireFixedProvisionedService(registry, productVersion, proof);
+        }
+        needsCompletion = true;
         return AcquireProvisioningHandoff(registry, productVersion, operationId, planDigest, handoffNonce, proof);
+    }
+
+    private static HostAuthority AcquireFixedProvisionedService(ContractRegistry registry, string productVersion,
+        CoordinatorServiceProcessProof proof)
+    {
+        DirectoryLease? directory = null;
+        FileStream? ownershipLock = null;
+        HostAuthority? authority = null;
+        try
+        {
+            directory = FixedCoordinationStore.OpenVerifiedForService();
+            ownershipLock = directory.OpenExclusive(LockFile, out _, existingOnly: true);
+            if (ownershipLock.Length != 0) throw Recovery();
+            var lockIdentity = directory.GetOwnershipLockIdentity(ownershipLock, LockFile);
+            authority = OpenProvisionedService(directory, ownershipLock, lockIdentity, registry, productVersion, proof, false);
+            directory = null;
+            ownershipLock = null;
+            return authority;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (authority is not null)
+            {
+                authority.faulted = true;
+                authority.Dispose();
+            }
+            else
+            {
+                ownershipLock?.Dispose();
+                directory?.Dispose();
+            }
+            throw OwnershipError(error);
+        }
+    }
+
+    // Isolated parser/writer fixture: the same record transition as a real
+    // service restart, but without SCM or native service proof. It is rejected
+    // for the fixed production store and still requires the original lock,
+    // provisioned revision 8 record, receipt and service SID bindings.
+    internal static HostAuthority AcquireProvisionedServiceForTest(string coordinationDirectory, ContractRegistry registry,
+        string productVersion)
+    {
+        if (StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(coordinationDirectory),
+            FixedCoordinationStore.ResolvePath())) throw Recovery();
+        DirectoryLease? directory = null;
+        FileStream? ownershipLock = null;
+        HostAuthority? authority = null;
+        try
+        {
+            directory = DirectoryLease.Open(coordinationDirectory);
+            ownershipLock = directory.OpenExclusive(LockFile, out _, existingOnly: true);
+            if (ownershipLock.Length != 0) throw Recovery();
+            var lockIdentity = directory.GetOwnershipLockIdentity(ownershipLock, LockFile);
+            authority = OpenProvisionedService(directory, ownershipLock, lockIdentity, registry, productVersion, null, true);
+            directory = null;
+            ownershipLock = null;
+            return authority;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (authority is not null)
+            {
+                authority.faulted = true;
+                authority.Dispose();
+            }
+            else
+            {
+                ownershipLock?.Dispose();
+                directory?.Dispose();
+            }
+            throw OwnershipError(error);
+        }
+    }
+
+    private static HostAuthority OpenProvisionedService(DirectoryLease directory, FileStream ownershipLock,
+        DirectoryLease.FileIdentity lockIdentity, ContractRegistry registry, string productVersion,
+        CoordinatorServiceProcessProof? proof, bool test)
+    {
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        var intent = record.MachineProvisioningIntent ?? throw Recovery();
+        var serviceSid = AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName);
+        if (record.CoordinationKind != "provisioning" || intent.SchemaVersion != 2 ||
+            intent.Phase != "provisioned" || intent.Revision != 8 || intent.ProvisionedReceipt is not { } receipt ||
+            receipt.ServiceProcess != record.Process || record.Process.UserSid != serviceSid ||
+            record.Process != intent.ProvisionedReceipt.ServiceProcess ||
+            intent.LockIdentity != lockIdentity.Key || record.LockIdentity != lockIdentity.Key ||
+            intent.StoreIdentity != directory.IdentityKey || intent.AuthorityId != record.Descriptor.AuthorityId ||
+            intent.AuthorityEpoch != record.Descriptor.AuthorityEpoch) throw Recovery();
+        var serviceProcess = test ? record.Process : proof?.ProcessEvidence ?? throw Recovery();
+        if (!test)
+        {
+            if (proof is null || proof.ServiceSid != serviceSid ||
+                NativeIdentity.Current() != serviceProcess || serviceProcess.UserSid != serviceSid ||
+                Path.GetFileName(Path.GetDirectoryName(proof.ImagePath)) != receipt.PayloadDigest) throw Recovery();
+            proof.VerifyStillValid();
+        }
+        var authority = new HostAuthority(directory, ownershipLock, lockIdentity, registry, productVersion,
+            record.Descriptor, serviceProcess, intent, record.Process, proof, test);
+        authority.admittedRoots.Clear();
+        foreach (var binding in record.Roots) authority.admittedRoots.Add(binding.RootId, binding);
+        authority.resourceClaims = record.ResourceClaims;
+        authority.volumeReservations = record.VolumeReservations;
+        authority.processClaims = record.ProcessClaims;
+        authority.deviceTopology = record.DeviceTopology;
+        authority.legacyAttempts = record.LegacyAttempts;
+        authority.rootDrainIntents = record.RootDrainIntents;
+        authority.rootRecoveryIntent = record.RootRecoveryIntent;
+        authority.rootAdmissionStarted = record.RootAdmissionStarted;
+        authority.publishedRecord = bytes;
+        authority.VerifyCurrent();
+        proof?.VerifyStillValid();
+        return authority;
     }
 
     private void RequireProvisioningWriter()

@@ -38,6 +38,8 @@ internal sealed partial class HostAuthority : IDisposable
     private readonly VolumeAdmissionPolicy? volumePolicy;
     private CoordinatorServiceProcessProof? coordinatorProcessProof;
     private ProcessEvidence? recordedProcessOverride;
+    private bool serviceRestart;
+    private bool serviceRestartTest;
     private ProvisioningAdministratorProof? resumeAdministrator;
     private Action? verifyResumeCustody;
     private byte[] publishedRecord;
@@ -89,6 +91,29 @@ internal sealed partial class HostAuthority : IDisposable
         machineProvisioningIntent = intent;
         resumeAdministrator = administrator;
         verifyResumeCustody = verifyCustody;
+        publishedRecord = RecordBytes([], resourceClaims, volumeReservations);
+    }
+
+    // A service restart keeps the original authority identity, descriptor and
+    // historical process evidence while the live service process holds the same
+    // fixed store lock. Root/claim state is hydrated by the caller before any
+    // verification or client admission.
+    private HostAuthority(DirectoryLease directory, FileStream ownershipLock, DirectoryLease.FileIdentity lockIdentity,
+        ContractRegistry registry, string productVersion, HostAuthorityDescriptor descriptor, ProcessEvidence process,
+        MachineProvisioningIntent intent, ProcessEvidence recordedProcess, CoordinatorServiceProcessProof? proof, bool test)
+    {
+        this.directory = directory;
+        this.ownershipLock = ownershipLock;
+        this.lockIdentity = lockIdentity;
+        this.registry = registry;
+        this.productVersion = productVersion;
+        Descriptor = descriptor;
+        Process = process;
+        recordedProcessOverride = recordedProcess;
+        machineProvisioningIntent = intent;
+        coordinatorProcessProof = proof;
+        serviceRestart = true;
+        serviceRestartTest = test;
         publishedRecord = RecordBytes([], resourceClaims, volumeReservations);
     }
 
@@ -1002,11 +1027,14 @@ internal sealed partial class HostAuthority : IDisposable
     private void VerifyCurrent()
     {
         if (directory.GetOwnershipLockIdentity(ownershipLock, LockFile) != lockIdentity) throw Recovery();
-        NativeIdentity.Verify(Process);
-        verifyResumeCustody?.Invoke();
-        coordinatorProcessProof?.VerifyStillValid();
-        provisioningRegistrationProof?.VerifyStillValid();
-        provisioningPayloadStageProof?.VerifyStillValid();
+        if (!serviceRestartTest)
+        {
+            NativeIdentity.Verify(Process);
+            verifyResumeCustody?.Invoke();
+            coordinatorProcessProof?.VerifyStillValid();
+            provisioningRegistrationProof?.VerifyStillValid();
+            provisioningPayloadStageProof?.VerifyStillValid();
+        }
         var actual = directory.Read(RecordFile);
         if (actual is null || !actual.AsSpan().SequenceEqual(publishedRecord)) throw Recovery();
     }

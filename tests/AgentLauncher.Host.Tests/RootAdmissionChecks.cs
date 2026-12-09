@@ -179,6 +179,27 @@ internal static class RootAdmissionChecks
             evidence["fencingToken"] = 1;
         });
 
+        Check("F06 client ClaimRoot publishes nothing before service admission", evidence =>
+        {
+            var run = NewDirectory(parent, "root-client-failure");
+            var coordination = NewDirectory(run, "coordination");
+            var rootPath = NewDirectory(run, "data-root");
+            using var authority = HostAuthority.Open(coordination, registry, ProductVersion);
+            var recordPath = Path.Combine(coordination, RecordFile);
+            var before = File.ReadAllBytes(recordPath);
+            var client = new CoordinatorClient(authority.Descriptor, authority.Process, registry, ProductVersion,
+                TimeSpan.FromMilliseconds(300));
+            ExpectRefusal(() => client.ClaimRootAsync(rootPath).GetAwaiter().GetResult(), "HostAuthorityUnavailable");
+            var entries = Directory.EnumerateFileSystemEntries(rootPath).Select(Path.GetFileName).ToArray();
+            Require(entries.SequenceEqual([".chipdeck-root.lock"]) &&
+                new FileInfo(Path.Combine(rootPath, ".chipdeck-root.lock")).Length > 0,
+                "A failed service admission published owner metadata or lost the prepared intent.");
+            Require(before.SequenceEqual(File.ReadAllBytes(recordPath)),
+                "A failed client admission mutated the coordination record.");
+            evidence["failedAdmission"] = "HostAuthorityUnavailable";
+            evidence["rootFilesCreated"] = 1;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
