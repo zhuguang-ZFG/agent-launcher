@@ -224,3 +224,24 @@ test("S01 image request to text-only binding sends zero requests", async t => {
     assert.equal(requests, 0);
     assert.equal(server.captured.length, 0);
 });
+
+test("S01 a UTF-8 tool argument split inside a code point survives the SSE decoder", async t => {
+    let splitAt = -1;
+    const server = await fixture(t, (_request, response) => {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        const payload = Buffer.from(sse([
+            { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_cn", function: { name: "weather", arguments: "{\"city\":\"北京\"}" } }] }, finish_reason: "tool_calls" }] },
+        ]) + "data: [DONE]\n\n");
+        const marker = Buffer.from("北");
+        splitAt = payload.indexOf(marker) + 1;
+        response.write(payload.subarray(0, splitAt));
+        setTimeout(() => response.end(payload.subarray(splitAt)), 10);
+    });
+    const provider = new OpenAiChatProvider({ endpoint: server.url, apiKey: "secret", capabilities });
+    const events = await collect(provider.stream(request));
+    assert.ok(splitAt > 0);
+    assert.deepEqual(events, [
+        { type: "tool-call", toolCall: { id: "call_cn", name: "weather", arguments: { city: "北京" } } },
+        { type: "terminal", reason: "tool-calls", rawReason: "tool_calls" },
+    ]);
+});
