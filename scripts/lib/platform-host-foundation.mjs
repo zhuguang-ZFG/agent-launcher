@@ -66,6 +66,10 @@ const requiredTests = [
     'F06 authority status rejects noncanonical operation IDs before native observation',
     'F06 authority status refuses interleaved fixed resource changes before reporting absence',
     'F06 authority status observes native absent fixed resources without writes',
+    'F06 service discovery exposes only verified descriptor and process evidence',
+    'F06 service discovery withholds every descriptor until status is verified',
+    'F06 service discovery rejects mismatched descriptor and process evidence',
+    'F06 service discovery rejects a noncanonical operation ID',
     'F06 first provisioning publish contains intent and never an isolated empty authority',
     'F06 first provisioning writer rejects root and resource admission without publication',
     'F06 first provisioning invalid frozen input leaves no lock or authority record',
@@ -444,6 +448,17 @@ try {
             return value;
         });
     run('authority-status-invalid-operation', hostSdk, [host, 'authority', 'status', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('authority-discover-readonly-absent', hostSdk,
+        [host, 'authority', 'discover', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
+            const value = JSON.parse(text);
+            if (value.state !== 'not-provisioned' || value.authority !== null || value.server !== null ||
+                value.authorityReady !== false || value.executionAvailable !== false)
+                throw new Error('authority discover published service evidence without a verified live service');
+            return value;
+        }, 4);
+    run('authority-discover-invalid-operation', hostSdk, [host, 'authority', 'discover', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('authority-discover-reject-path', hostSdk, [host, 'authority', 'discover', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);
     run('root-drain-status-readonly-absent', hostSdk,
         [host, 'authority', 'root-drain', 'status', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
             const value = JSON.parse(text);

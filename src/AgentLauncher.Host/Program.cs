@@ -21,6 +21,7 @@ internal static class Program
         if (args is ["--help"] or ["authority", "--help"] or ["bootstrap", "--help"])
         {
             Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
+            Console.WriteLine("authority discover --operation-id <UUID>：只读返回已认证固定服务 descriptor 与进程证据；不启动服务、不写记录。");
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
             Console.WriteLine("authority root-drain status --operation-id <UUID> [--coordination-store <目录>]：仅从用户隔离存储定位存活 Host，经同用户认证管道读取原根停止记录中的子/写者回执；不停止、不重发、不写入固定存储。缺省存储时返回 unavailable/4。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
@@ -28,6 +29,17 @@ internal static class Program
             Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
             Console.WriteLine("authority serve 仅供固定 Windows SCM 服务调用；服务生命周期就绪不表示根或资源准入已开放。");
             return 0;
+        }
+        if (args is ["authority", "discover", "--operation-id", var discoveryId])
+        {
+            if (!Guid.TryParseExact(discoveryId, "D", out var id) || id == Guid.Empty || id.ToString("D") != discoveryId)
+            {
+                Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+                return 2;
+            }
+            var result = AuthorityDiscovery.Observe(discoveryId, Protocol.ContractRegistry.LoadEmbedded(), version);
+            Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+            return result.ExitCode;
         }
         if (args is ["authority", "plan"] || args is ["authority", "plan", "--action", "provision" or "service-upgrade" or "repair" or "decommission"])
         {

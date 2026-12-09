@@ -81,6 +81,7 @@ internal static class Program
             var checks = CoordinatorServiceRuntimeChecks.Run(serviceSchemas)
                 .Concat(CoordinatorServiceDispatcherChecks.Run(scratch))
                 .Concat(AuthorityStatusChecks.Run(scratch, serviceSchemas))
+                .Concat(AuthorityDiscoveryChecks.Run(serviceSchemas))
                 .Concat(FixedProvisioningCreationChecks.Run(scratch, serviceSchemas)).ToArray();
             var failures = checks.Count(check => !check.Passed);
             Console.WriteLine(JsonSerializer.Serialize(new { total = checks.Length, failed = failures, checks }, Json));

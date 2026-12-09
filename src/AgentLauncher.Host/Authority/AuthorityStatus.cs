@@ -19,7 +19,8 @@ internal sealed record AuthorityStatusResult(int SchemaVersion, string Operation
 
 internal static class AuthorityStatus
 {
-    internal static AuthorityStatusResult Observe(string operationId, ContractRegistry registry, string productVersion)
+    internal static AuthorityStatusResult Observe(string operationId, ContractRegistry registry, string productVersion,
+        Action<HostAuthorityDescriptor, ProcessEvidence, string>? verified = null)
     {
         ValidateOperationId(operationId);
         ArgumentNullException.ThrowIfNull(registry);
@@ -40,7 +41,7 @@ internal static class AuthorityStatus
             try { original = HostAuthority.InspectFixedProvisioning(registry, productVersion, operationId); }
             catch (ContractError error) when (error.Code == "OwnerWriterActive")
             {
-                return ObserveLiveProvisioning(operationId, registry, productVersion, store, service) ??
+                return ObserveLiveProvisioning(operationId, registry, productVersion, store, service, verified) ??
                     Create(operationId, store, service, observationError: error.Code);
             }
             catch (ContractError error) { return Create(operationId, store, service, observationError: error.Code); }
@@ -59,7 +60,7 @@ internal static class AuthorityStatus
         // verified. The live writer holds LockFile exclusively, so status never
         // retains or weakens the lock to get this answer.
         return ObserveVerifiedProvisioning(result, target, store, service,
-            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
+            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent, verified);
     }
 
     // The fixed service holds LockFile with share mode 0 for its lifetime. A
@@ -69,7 +70,8 @@ internal static class AuthorityStatus
     // observed service process, then authenticate that live process. Failure
     // returns null so the caller preserves the original inspection error.
     private static AuthorityStatusResult? ObserveLiveProvisioning(string operationId, ContractRegistry registry,
-        string productVersion, FixedCoordinationStore.PlanObservation store, ServiceObservation service)
+        string productVersion, FixedCoordinationStore.PlanObservation store, ServiceObservation service,
+        Action<HostAuthorityDescriptor, ProcessEvidence, string>? verified)
     {
         if (service.State != "running" || service.CurrentState != 4 || service.ProcessId is not > 0) return null;
         HostAuthority.ProvisioningStatusTarget target;
@@ -79,12 +81,12 @@ internal static class AuthorityStatus
             target.Process.UserSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)) return null;
         var result = Create(operationId, store, service, target.Intent);
         return ObserveVerifiedProvisioning(result, target, store, service,
-            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent);
+            () => HostAuthority.ReadFixedProvisioningTarget(registry, productVersion, operationId).Intent, verified);
     }
 
     private static AuthorityStatusResult ObserveVerifiedProvisioning(AuthorityStatusResult result,
         HostAuthority.ProvisioningStatusTarget target, FixedCoordinationStore.PlanObservation store, ServiceObservation service,
-        Func<MachineProvisioningIntent> stableReread)
+        Func<MachineProvisioningIntent> stableReread, Action<HostAuthorityDescriptor, ProcessEvidence, string>? verified)
     {
         var original = target.Intent;
         if (original.ProvisionedReceipt is null || result.CurrentHealth != "identity-unverified") return result;
@@ -121,6 +123,7 @@ internal static class AuthorityStatus
                 reply.Revision != original.Revision || reply.RecordDigest != target.RecordDigest)
                 throw HostAuthority.Recovery();
             proof.VerifyStillValid();
+            verified?.Invoke(target.Descriptor, proof.ProcessEvidence, target.RecordDigest);
             return VerifiedProvisioned(result);
         }
         catch (ContractError error)

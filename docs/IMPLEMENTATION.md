@@ -1,5 +1,11 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F06 认证服务发现
+
+- 新增只读 `authority discover --operation-id <UUID>`：仅当 `AuthorityStatus` 已完成固定服务进程 proof、原预置回执、稳定记录复读和活写者认证查询后，才返回 `HostAuthorityDescriptor`、实际服务 `ProcessEvidence`、记录摘要及回执绑定的 payload/配置/发布时间；`authorityReady=true`、`executionAvailable=false`，不启动服务、不写记录、不提权。
+- `AuthorityStatus.Observe` 新增内部验证回调，只在两项 `proof.VerifyStillValid()` 与实时查询均成功后触发；纯投影拒绝 descriptor 与进程 PID/boot/服务 SID 任一错配，未验证状态不泄露可连接证据。新增 4 项隔离投影回归并登记 foundation 门禁。
+- 本机非管理员执行对 live rev 8 服务只读 `discover` 返回 `HostAuthorityUnavailable/coordination-store`、退出 4，未改写固定存储或服务；`--coordinator-service-checks` 45/46，唯一失败仍是既有“固定服务实际 absent”前置检查，因 live 服务在位不适用。未运行 `claim-root`、未修改 ProgramData/SCM/用户根，PR 仍为 draft。
+
 ## 2026-12-09 F06 服务端认证根准入
 
 - 新增 `root.admit` 管道命令与 `RootAdmissionRequest/Outcome`：服务端从已连接管道的实际 token 取得 `ProcessEvidence`，再按记录冻结的唯一 client SID（provisioned 阶段）或当前进程 SID（隔离阶段）绑定 peer；请求同时绑定 authorityId/epoch、RootOwner binding、根路径、物理根身份和锁身份。客户端 `AuthorityPipeClient.AdmitRootAsync` 复用既有的 nonce/服务身份校验。
