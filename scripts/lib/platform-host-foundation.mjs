@@ -73,6 +73,7 @@ const requiredTests = [
     'F06 root claim rejects malformed options before discovery or root mutation',
     'F06 root claim refuses unavailable discovery without touching the root',
     'F06 root claim does not treat a provisioned state as ready discovery',
+    'F06 root claim publishes only after isolated service admission',
     'F06 root claim rejects discovery for another operation before touching the root',
     'F06 first provisioning publish contains intent and never an isolated empty authority',
     'F06 first provisioning writer rejects root and resource admission without publication',

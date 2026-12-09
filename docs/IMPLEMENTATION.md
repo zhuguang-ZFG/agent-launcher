@@ -3,7 +3,7 @@
 ## 2026-12-10 F06 用户根认领 CLI
 
 - 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。
-- 隔离验证：`--root-claim-checks` 4/4（12 组畸形参数均被拒且根未创建/未写入、不可用发现原样返回且根保持为空、`provisioned` 但未就绪的发现仍被拒绝、异 operationId 发现在服务准入前被拒）；该套件与纯发现投影一并纳入完整 ownership 套件和 requiredTests；Host 测试构建 0 警告 0 错误。未对 live rev 8 服务或 ProgramData 运行该命令，未取得设备/生产证据。
+- 隔离验证：`--root-claim-checks` 5/5（12 组畸形参数均被拒且根未创建/未写入、不可用发现原样返回且根保持为空、`provisioned` 但未就绪的发现仍被拒绝、异 operationId 发现在服务准入前被拒、隔离认证管道成功准入后只发布 3 个用户根文件且服务记录已推进）；该套件与纯发现投影一并纳入完整 ownership 套件和 requiredTests；Host 测试构建 0 警告 0 错误。未对 live rev 8 服务或 ProgramData 运行该命令，未取得设备/生产证据。
 
 ## 2026-12-10 F06 生命周期只读计划与盘点
 

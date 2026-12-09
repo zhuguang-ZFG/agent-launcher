@@ -86,6 +86,35 @@ internal static class AuthorityRootClaimChecks
             evidence["rootFilesCreated"] = 0;
         });
 
+        Check("F06 root claim publishes only after isolated service admission", evidence =>
+        {
+            var run = NewDirectory(parent, "root-claim-success");
+            var coordination = NewDirectory(run, "coordination");
+            var root = NewDirectory(run, "data-root");
+            using var authority = HostAuthority.Open(coordination, registry, ProductVersion);
+            authority.EnsureRootAdmissionQueryServerForTest();
+            var recordPath = Path.Combine(coordination, ".chipdeck-authority.json");
+            var before = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(recordPath)));
+            var discovery = new AuthorityDiscoveryResult(1, OperationId, "provisioned", null, [],
+                authority.Descriptor, authority.Process, before, Hash("payload"), Hash("configuration"),
+                "2026-12-07T00:00:00.000Z", true, false);
+            var outcome = AuthorityRootClaim.Claim(Parse(root), discovery, registry, ProductVersion);
+            var payload = JsonNode.Parse(outcome.Json)!;
+            Require(outcome.ExitCode == 0 && payload["state"]!.GetValue<string>() == "claimed" &&
+                payload["authorityReady"]!.GetValue<bool>() && !payload["executionAvailable"]!.GetValue<bool>() &&
+                payload["discoveryRecordDigest"]!.GetValue<string>() == before,
+                "The isolated claim did not publish the pre-claim discovery snapshot.");
+            Require(File.Exists(Path.Combine(root, ".chipdeck-root.json")) &&
+                File.Exists(Path.Combine(root, ".chipdeck-owner.json")) &&
+                File.Exists(Path.Combine(root, ".chipdeck-root.lock")) &&
+                !File.Exists(Path.Combine(root, ".chipdeck-authority.json")),
+                "The isolated claim did not publish exactly the user root files.");
+            var after = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(recordPath)));
+            Require(after != before, "The isolated claim did not advance the service record.");
+            evidence["claimed"] = true;
+            evidence["recordAdvanced"] = true;
+            evidence["rootFilesCreated"] = 3;
+        });
         Check("F06 root claim rejects discovery for another operation before touching the root", evidence =>
         {
             var root = NewDirectory(parent, "root-claim-operation-mismatch");
@@ -147,6 +176,9 @@ internal static class AuthorityRootClaimChecks
 
     private static string NewDirectory(string parent, string prefix) => Directory.CreateDirectory(Path.Combine(parent,
         prefix + "-" + Guid.NewGuid().ToString("N"))).FullName;
+
+    private static string Hash(string value) => Convert.ToHexStringLower(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
 
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 }
