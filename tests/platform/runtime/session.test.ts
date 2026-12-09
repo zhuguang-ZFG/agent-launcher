@@ -17,6 +17,7 @@ import { SessionEventStore } from "../../../packages/workspace-service/src/event
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
 import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
+import { BudgetLedger } from "../../../packages/workspace-service/src/budgets/ledger.ts";
 
 const workspaceRoot = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-session-"));
 const isolated = {
@@ -49,7 +50,8 @@ after(() => {
 
 // Pi resolves its agent paths at module load; isolate HOME/PI_CODING_AGENT_DIR before importing it.
 const {
-    createModelEgressGate, createWorkbenchPromptRuntime, createWorkbenchSession, createWorkbenchWorkspace,
+    createModelBudgetGate, createModelEgressGate, createWorkbenchPromptRuntime, createWorkbenchSession,
+    createWorkbenchWorkspace,
 } = await import("../../../packages/agent-runtime/src/main.ts");
 const { createWorkbenchResourceLoader } = await import("../../../packages/agent-runtime/src/resources.ts");
 const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts");
@@ -121,7 +123,27 @@ function sse(res: ServerResponse, payload: unknown): void {
 
 const chunkBase = { id: "chatcmpl-chipdeck", object: "chat.completion.chunk", created: 1, model: "test-model" };
 
-function toolCallResponse(res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string): void {
+interface ReportedUsage {
+    input: number;
+    output: number;
+}
+
+function reportUsage(res: ServerResponse, usage: ReportedUsage): void {
+    sse(res, {
+        ...chunkBase,
+        choices: [],
+        usage: {
+            prompt_tokens: usage.input,
+            completion_tokens: usage.output,
+            total_tokens: usage.input + usage.output,
+        },
+    });
+}
+
+function toolCallResponse(
+    res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string,
+    usage: ReportedUsage = { input: 7, output: 2 },
+): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, {
         ...chunkBase,
@@ -138,14 +160,16 @@ function toolCallResponse(res: ServerResponse, toolName: string, toolCallId: str
         ...chunkBase,
         choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "" } }] }, finish_reason: "tool_calls" }],
     });
+    reportUsage(res, usage);
     res.write("data: [DONE]\n\n");
     res.end();
 }
 
-function textResponse(res: ServerResponse, text: string): void {
+function textResponse(res: ServerResponse, text: string, usage: ReportedUsage = { input: 11, output: 3 }): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, { ...chunkBase, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] });
     sse(res, { ...chunkBase, choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }] });
+    reportUsage(res, usage);
     res.write("data: [DONE]\n\n");
     res.end();
 }
@@ -739,6 +763,13 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
         dispose: () => {},
     };
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => budgetLedger.close());
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
     const { workspace, session, snapshot } = await createWorkbenchWorkspace({
         projectRoot,
         agentDir,
@@ -747,6 +778,7 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
         egress,
+        budget,
         store,
         control,
     });
@@ -785,6 +817,12 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
     assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
     assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
     assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+    const budgetSummary = budgetLedger.byParent(operationId);
+    assert.deepEqual(budgetSummary.children.map(child => child.requestOrdinal), [1, 2]);
+    assert.deepEqual(budgetSummary.children.map(child => child.state), ["settled", "settled"]);
+    assert.deepEqual(budgetSummary.children.map(child => child.cost), [9, 14],
+        "each model request settles its own reported usage");
+    assert.equal(budgetSummary.totalCost, 23);
     assert.equal(decisions.length, 2);
     assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
     assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);
@@ -799,6 +837,13 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         sourceScopes: ["project:test"],
         persist: decision => deniedDecisions.push(decision),
     });
+    const deniedLedger = new BudgetLedger({
+        directory: join(agentDir, "denied-budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => deniedLedger.close());
+    const deniedBudget = createModelBudgetGate({ ledger: deniedLedger, reservedOutput: 100, safetyMargin: 10 });
     const denied = await createWorkbenchSession({
         projectRoot,
         agentDir,
@@ -807,16 +852,24 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "denied-sessions"),
         egress: deniedGate,
+        budget: deniedBudget,
     });
     t.after(() => denied.dispose());
+    const deniedOperationId = randomUUID();
     await assert.rejects(
-        denied.prompt("this request must be denied before the network"),
+        denied.prompt("this request must be denied before the network", {
+            attemptId: randomUUID(),
+            operationId: deniedOperationId,
+            admissionEpoch: 1,
+        }),
         (error: unknown) => error instanceof Error &&
             error.message === "local-only policy admits only verified local inference endpoints",
     );
     assert.equal(requests.length, 2, "a denied model request must not reach the receiver");
     assert.equal(storedModelRequests(join(agentDir, "denied-sessions")).length, 0,
         "a denied request must not allocate a model-request record");
+    assert.equal(deniedLedger.byParent(deniedOperationId).children.length, 0,
+        "a denied request must not reserve budget");
     assert.equal(deniedDecisions.length, 0, "a denied request must not persist an allowed decision");
 
     // Revoke between decision and dispatch: the record is allocated, then settled failed, with no bytes sent.
@@ -827,6 +880,13 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         sourceScopes: ["project:test"],
         persist: () => racingEngine.invalidate({ ...policy, revision: 2, permissionEpoch: 2 }),
     });
+    const racingLedger = new BudgetLedger({
+        directory: join(agentDir, "racing-budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => racingLedger.close());
+    const racingBudget = createModelBudgetGate({ ledger: racingLedger, reservedOutput: 100, safetyMargin: 10 });
     const racing = await createWorkbenchSession({
         projectRoot,
         agentDir,
@@ -835,10 +895,16 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "recheck-sessions"),
         egress: racingGate,
+        budget: racingBudget,
     });
     t.after(() => racing.dispose());
+    const racingOperationId = randomUUID();
     await assert.rejects(
-        racing.prompt("this request must be rechecked before the network"),
+        racing.prompt("this request must be rechecked before the network", {
+            attemptId: randomUUID(),
+            operationId: racingOperationId,
+            admissionEpoch: 1,
+        }),
         (error: unknown) => error instanceof Error &&
             error.message === "decision revision or permission epoch is stale",
     );
@@ -846,4 +912,9 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
     const racingRecords = storedModelRequests(join(agentDir, "recheck-sessions"));
     assert.equal(racingRecords.length, 1);
     assert.equal(racingRecords[0].settlement?.state, "failed");
+    const racingSummary = racingLedger.byParent(racingOperationId);
+    assert.equal(racingSummary.children.length, 1);
+    assert.equal(racingSummary.children[0].state, "usage-unknown",
+        "an unsent request keeps its reservation instead of releasing it");
+    assert.equal(racingSummary.children[0].cost > 0, true);
 });

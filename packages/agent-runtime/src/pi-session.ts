@@ -14,6 +14,8 @@ import type { SessionEventInput } from "../../workspace-service/src/events.ts";
 import { ModelRequestLedger, requestDigestOf } from "./model-requests.ts";
 import type { ModelRequestOutcome } from "./model-requests.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
+import type { ModelBudgetGate } from "./model-budget.ts";
+import type { BudgetUsage } from "../../workspace-service/src/budgets/ledger.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -48,6 +50,8 @@ export interface WorkbenchAgentSessionOptions {
     thinkingLevel?: string;
     /** F08 model-send gate; product assembly must provide one, low-level tests may omit it. */
     egress?: ModelEgressGate;
+    /** F08 budget gate; when present every allocated model request reserves before sending. */
+    budget?: ModelBudgetGate;
 }
 
 export interface WorkbenchPromptIdentity {
@@ -223,6 +227,19 @@ function stopReasonOf(value: unknown): string | undefined {
     return typeof reason === "string" ? reason : undefined;
 }
 
+/** 只接受 SDK 报告的精确 token 用量；缺失或非法时保留为 unknown，不伪造结算。 */
+function usageOf(value: unknown): BudgetUsage {
+    if (value === null || typeof value !== "object") return { outcome: "unknown" };
+    const usage = Reflect.get(value, "usage");
+    if (usage === null || typeof usage !== "object") return { outcome: "unknown" };
+    const input = Reflect.get(usage, "input");
+    const output = Reflect.get(usage, "output");
+    if (!Number.isSafeInteger(input) || input < 0 || !Number.isSafeInteger(output) || output < 0) {
+        return { outcome: "unknown" };
+    }
+    return { outcome: "exact", inputTokens: input, outputTokens: output, billingUnit: "token" };
+}
+
 interface ModelRequestAttempt {
     readonly attemptId: Uuid;
     readonly parentPromptOperationId: Uuid;
@@ -244,17 +261,20 @@ interface AllocatedModelRequest {
 class ModelRequestBridge {
     readonly #directory: string;
     readonly #egress?: ModelEgressGate;
+    readonly #budget?: ModelBudgetGate;
     readonly #bindings = new Map<string, ImmutableReference>();
     readonly #settled = new Set<Uuid>();
+    readonly #reserved = new Set<Uuid>();
     readonly #pending = new Set<Promise<void>>();
     #ledger?: ModelRequestLedger;
     #attempt?: ModelRequestAttempt;
     #failure?: unknown;
     #closing = false;
 
-    constructor(directory: string, egress?: ModelEgressGate) {
+    constructor(directory: string, egress?: ModelEgressGate, budget?: ModelBudgetGate) {
         this.#directory = directory;
         this.#egress = egress;
+        this.#budget = budget;
     }
 
     begin(sessionId: Uuid, attempt: ModelRequestAttempt): void {
@@ -272,6 +292,7 @@ class ModelRequestBridge {
         this.#failure = undefined;
         this.#closing = false;
         this.#settled.clear();
+        this.#reserved.clear();
     }
 
     /** 等待本轮所有模型流给出权威终态并结清，再关闭父范围。 */
@@ -300,6 +321,7 @@ class ModelRequestBridge {
         this.#failure = undefined;
         this.#closing = false;
         this.#settled.clear();
+        this.#reserved.clear();
         this.#pending.clear();
         return failure;
     }
@@ -359,7 +381,8 @@ class ModelRequestBridge {
             this.#recheck(allocated);
             const result = await (original as (...args: unknown[]) => unknown).call(target, model, context, options);
             const reason = stopReasonOf(result);
-            this.#settle(ledger, allocated.link.operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
+            this.#settle(ledger, allocated.link.operationId,
+                reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled", usageOf(result));
             return result;
         } catch (error) {
             this.#settle(ledger, allocated.link.operationId, "failed");
@@ -409,6 +432,16 @@ class ModelRequestBridge {
             admissionEpoch: attempt.admissionEpoch,
             requestDigest: requestDigestOf(frozenInput),
         });
+        if (this.#budget !== undefined) {
+            try {
+                // 预算拒绝发生在任何网络发送之前；已分配的请求记录仍以 failed 收尾。
+                this.#budget.reserve(link, context);
+            } catch (error) {
+                this.#settle(ledger, link.operationId, "failed");
+                throw error;
+            }
+            this.#reserved.add(link.operationId);
+        }
         return {
             link,
             manifestDigest: contextDigest,
@@ -441,7 +474,8 @@ class ModelRequestBridge {
                     pending,
                     (message: unknown) => {
                         const reason = stopReasonOf(message);
-                        this.#settle(ledger, operationId, reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled");
+                        this.#settle(ledger, operationId,
+                            reason === "aborted" ? "cancelled" : reason === "error" ? "failed" : "settled", usageOf(message));
                         resolve();
                     },
                     () => {
@@ -458,11 +492,19 @@ class ModelRequestBridge {
         void completion.then(() => this.#pending.delete(completion));
     }
 
-    #settle(ledger: ModelRequestLedger, operationId: Uuid, state: ModelRequestOutcome): void {
+    #settle(ledger: ModelRequestLedger, operationId: Uuid, state: ModelRequestOutcome, usage?: BudgetUsage): void {
         if (this.#settled.has(operationId)) return;
         this.#settled.add(operationId);
         try {
             ledger.settle(operationId, { state });
+        } catch (error) {
+            if (this.#failure === undefined) this.#failure = error;
+        }
+        if (!this.#reserved.delete(operationId) || this.#budget === undefined) return;
+        try {
+            // 取消与失败都不释放预留；只有精确 usage 才把 held 换成 charged。
+            if (state === "cancelled") this.#budget.cancel(operationId);
+            else this.#budget.settle(operationId, state === "settled" && usage !== undefined ? usage : { outcome: "unknown" });
         } catch (error) {
             if (this.#failure === undefined) this.#failure = error;
         }
@@ -819,7 +861,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         : physicalPath(options.sessionFile, "sessionFile", "file");
     if (isWithin(projectRoot, sessionTarget.path)) invalid("session storage must be outside the project root");
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
-    const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress);
+    const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress, options.budget);
 
     const sdk = await loadPiSdk();
     const sessionManager = hasDirectory

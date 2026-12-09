@@ -5,12 +5,19 @@
 - 新增 `packages/agent-runtime/src/model-egress.ts`：把每个实际模型请求的冻结上下文摘要交给 `EgressPolicyEngine`，放行决策同步持久化后才分配子请求；SDK 调用前再用 `requireCurrent` 复核摘要、目的地、来源范围和策略 epoch。拒绝在分配前失败，复核失败留下 `failed` 子记录且不发送。
 - `ModelRequestBridge` 覆盖 `stream/streamSimple/complete/completeSimple`；`createWorkbenchWorkspace` 要求显式 `egress`，低层 `createWorkbenchSession` 保留可选测试 seam。
 - 真实 Pi 回归覆盖允许路径（2 决策/2 请求/2 `settled` 记录）、本地策略拒绝（0 新请求/0 记录/0 决策）和决策后撤权（1 条 `failed` 记录/0 新请求）；session 6/6、组合 70/70、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-f09-egress-20261210-final/`、`artifacts/f08-f09-egress-runtime-20261210-final/`。
-- 限制：闸门绑定的是 SDK 上下文摘要，不是已持久化的 F08 `ContextSnapshot`；预算预留/结算和产品入口仍未接。
+- 限制：闸门绑定的是 SDK 上下文摘要，不是已持久化的 F08 `ContextSnapshot`；产品入口仍未接。
+
+## 2026-12-10 F08→F09 模型预算准入
+
+- 新增 `packages/agent-runtime/src/model-budget.ts`：把共享 `BudgetLedger` 包装成发送边界只需要的预留/结算/取消三个动作。`ModelRequestBridge` 在分配子请求后、任何网络发送前，用实际发送上下文估算输入 token，连同输出预留与安全边际做原子预留；预留失败保留 `failed` 子记录且零发送。
+- 流和 `complete` 的权威终态按 SDK 报告 usage 逐子请求结算；取消记 `cancelled`，缺失 usage 记 `usage-unknown`，两者都保留 held 成本，不把不确定性当成免费。`createWorkbenchWorkspace` 要求显式 `budget`，低层 `createWorkbenchSession` 保留可选测试 seam。
+- 真实 Pi 回归：R1/R2 各自结算 9/14 tokens、父总额 23；本地策略拒绝发生在预留前（0 子记录、0 预留）；决策后撤权保留 1 条 `usage-unknown` 且成本大于 0。session 6/6、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-budget-20261210/`、`artifacts/f08-budget-runtime-20261210/`。
+- 限制：输入估算基于序列化 SDK 上下文，尚未绑定持久化 `ContextSnapshot.tokenBudget`；产品入口仍未接。
 
 ## 2026-12-10 F09 应用层工作台装配
 
 - `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
-- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；`root.stop` 产品协议和 F08 外发策略/预算仍未接。
+- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；`root.stop` 产品协议仍未接，F08 外发和预算闸门见前两条。
 
 ## 2026-12-10 F06 用户根认领 CLI
 
@@ -3326,4 +3333,4 @@ F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一�
 
 验证：`node --test tests/platform/runtime/session.test.ts` 5/5；真实 Pi 文本→工具→最终回复产生 R1/R2 两条同父、序号 1/2、摘要不同且均 `settled` 的请求记录；取消场景第二条记录为 `cancelled`；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-model-requests-20261210-final/`、`artifacts/f09-model-requests-sessions-20261210-final/`。
 
-限制：本批只覆盖当前 Pi 模型发送入口与 F09 会话桥；模型流终止前仍由 SDK 决定 `result()`，若 SDK 不返回终态则记录保持未结清。产品入口、`bootstrap` 会话附加和 F08 预算预留/结算仍未接；外发闸门见 2026-12-10 F08→F09 记录，未调用真实外部模型，`executionAvailable` 保持 false。
+限制：本批只覆盖当前 Pi 模型发送入口与 F09 会话桥；模型流终止前仍由 SDK 决定 `result()`，若 SDK 不返回终态则记录保持未结清。产品入口和 `bootstrap` 会话附加仍未接；F08 外发/预算闸门见 2026-12-10 F08→F09 记录，未调用真实外部模型，`executionAvailable` 保持 false。

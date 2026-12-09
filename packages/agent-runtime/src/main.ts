@@ -10,6 +10,7 @@ import type { TerminalService } from "../../workspace-service/src/terminals/serv
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
+import type { ModelBudgetGate } from "./model-budget.ts";
 import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
@@ -154,6 +155,8 @@ export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionO
     control: BoundRootControl;
     /** F08 send gate; the product assembly requires an explicit policy decision per model request. */
     egress: ModelEgressGate;
+    /** F08 shared budget gate; required so one token pool admits every attached session. */
+    budget: ModelBudgetGate;
     terminals?: TerminalService;
     ledger?: RootOperationLedger;
     gate?: RootAdmissionGate;
@@ -208,6 +211,10 @@ export async function createWorkbenchWorkspace(
 /** F08 模型发送闸门：产品装配必须传入显式策略。 */
 export { createModelEgressGate } from "./model-egress.ts";
 export type { ModelEgressGate, ModelEgressGateOptions } from "./model-egress.ts";
+
+/** F08 模型预算闸门：每个子请求先预留、再按权威终态结算。 */
+export { createModelBudgetGate } from "./model-budget.ts";
+export type { ModelBudgetGate, ModelBudgetGateOptions, ModelBudgetLedger } from "./model-budget.ts";
 
 /** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
 export { WorkbenchWorkspace };
