@@ -1,5 +1,5 @@
 import { readSync, writeSync } from "node:fs";
-import { ContractError, canonicalize } from "../../contracts/src/index.ts";
+import { ContractError, canonicalize, validateContract } from "../../contracts/src/index.ts";
 import type { JsonValue } from "../../contracts/src/index.ts";
 import { parseFrame } from "../../contracts/src/json.ts";
 import { bindWorkspaceOwner } from "./lifecycle/owner.ts";
@@ -7,6 +7,7 @@ import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
 import { bindRootControl, type BoundRootControl, type RootDrainIntent } from "./lifecycle/root-drain.ts";
 import { RootAdmissionGate } from "./lifecycle/shutdown.ts";
+import { OperationJournal } from "./operations/journal.ts";
 
 const header = Buffer.alloc(4);
 
@@ -71,6 +72,12 @@ try {
                     result = { result: null };
                 } else if (name === "root.beginDrain" || name === "root.queryDrain") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    // The Host cannot see the workspace journal; refuse a reused operation id before
+                    // any Host exchange and without fencing a drain that never began.
+                    if (name === "root.beginDrain") {
+                        const operationId = validateContract("Uuid", (request as Record<string, unknown>).operationId);
+                        if (OperationJournal.find(store.read(), operationId)) throw new ContractError("OperationConflict");
+                    }
                     // A confirmed query is the ACK-loss reconciliation path: the Host barrier is
                     // durable, so latch the same local fence instead of re-beginning or admitting input.
                     const intent = await root.dispatch(request) as RootDrainIntent;

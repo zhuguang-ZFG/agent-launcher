@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
 import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
+import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { terminalResourceKey } from "../../../packages/workspace-service/src/operations/terminal.ts";
 import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
 
@@ -299,6 +301,44 @@ for (const order of ["root-first", "terminal-first"]) {
         assert.deepEqual(await runtime.exchange(host.attach), { error: "OperationConflict" });
     });
 }
+
+test("AP12.04 a drain id already in the workspace journal conflicts before the Host", { timeout: 10_000 }, async t => {
+    const receiptId = randomUUID();
+    const at = "2026-12-09T12:00:00.000Z";
+    const target: TerminalTarget = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration,
+        terminalId: randomUUID(), terminalGeneration: 1, processClaimId: randomUUID() };
+    const runtime = await workspace(t, directory => {
+        const store = WorkspaceStore.create(join(directory, "workspace.sqlite"),
+            { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration });
+        try {
+            const request = freezeOperationRequest({ operationId: receiptId,
+                intent: { name: "terminal.write", parameters: { writerLeaseId: randomUUID(), byteLength: 5 },
+                    resourceKeys: [terminalResourceKey(target)], contentDigest: "c".repeat(64), definitionDigest: "a".repeat(64),
+                    configurationDigest: "b".repeat(64), preconditions: { writerLeaseEpoch: 1, inputSequence: 1 } },
+                authorizationBinding: { kind: "scope-grant", scopeId: "native-test", grantVersion: 1, approvedEpoch: 1 } });
+            store.transaction(state => {
+                state.policies.push({ scopeId: "native-test", epoch: 1, grantVersion: 1,
+                    principals: ["fixture-operator"], allowedCapabilities: ["terminal.write"],
+                    allowedResourceKeys: [terminalResourceKey(target)], revokedSources: [], revokedCapabilities: [],
+                    canRead: true, canDispatch: true });
+                OperationJournal.prepare(state, request, "native-test", "fixture-operator", at);
+            });
+            store.transaction(state => OperationJournal.authorize(state.operations[0], at));
+            store.transaction(state => OperationJournal.admit(state, state.operations[0], {
+                operationId: receiptId, requestDigest: request.requestDigest,
+                currentPolicyEpochs: { "native-test": 1 }, allow: true, reason: "allowed", checkedAt: at }));
+            store.transaction(state => OperationJournal.result(state, state.operations[0],
+                { operationId: receiptId, state: "succeeded", result: { writeResult: "written", writtenBytes: 5 } }, at));
+        } finally { store.close(); }
+    });
+    const host = await authority(t, runtime.claimId);
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: receiptId }), { error: "OperationConflict" });
+    assert.equal(host.requests.length, 0);
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
+    assert.deepEqual(host.requests.map(request => request.name), ["root.beginDrain"]);
+    assert.equal(runtime.child.exitCode, null);
+});
 
 test("AP12.04 malformed attachment and requests cannot send any root command", async t => {
     const claim = randomUUID();
