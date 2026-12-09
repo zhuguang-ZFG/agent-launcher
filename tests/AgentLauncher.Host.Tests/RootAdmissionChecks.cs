@@ -144,6 +144,41 @@ internal static class RootAdmissionChecks
             evidence["replayStable"] = true;
         });
 
+        Check("F06 client ClaimRoot publishes only the root after service admission", evidence =>
+        {
+            var run = NewDirectory(parent, "root-client");
+            var coordination = NewDirectory(run, "coordination");
+            var rootPath = NewDirectory(run, "data-root");
+            using var authority = HostAuthority.Open(coordination, registry, ProductVersion);
+            authority.EnsureRootAdmissionQueryServerForTest();
+            using var lease = DirectoryLease.Open(rootPath);
+            var client = new CoordinatorClient(authority.Descriptor, authority.Process, registry, ProductVersion,
+                TimeSpan.FromSeconds(3));
+            using var owner = client.ClaimRootAsync(rootPath).GetAwaiter().GetResult();
+            Require(owner.Binding.RootId == owner.Descriptor.DataRoot.RootId &&
+                owner.Binding.RootClaimId == owner.Descriptor.HostClaimId &&
+                owner.Descriptor.Endpoint == authority.Descriptor.Endpoint, "The client published an owner with another identity.");
+            Require(owner.LockIdentity.StartsWith(lease.VolumeIdentity + "|fileid128:", StringComparison.Ordinal),
+                "The client did not capture the actual root lock identity.");
+            var record = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllBytes(Path.Combine(coordination, RecordFile)))!;
+            var roots = record["roots"]!.AsArray();
+            Require(roots.Count == 1 && roots[0]!["rootId"]!.GetValue<string>() == owner.Binding.RootId,
+                "The service did not persist the client root binding.");
+            var claim = record["resourceClaims"]!.AsArray().Single(node => node!["resourceKind"]!.GetValue<string>() == "data-root")!;
+            Require(claim["rootId"]!.GetValue<string>() == owner.Binding.RootId &&
+                claim["resourceIdentity"]!.GetValue<string>() == lease.IdentityKey &&
+                claim["fencingToken"]!.GetValue<long>() == 1,
+                "The service admission did not persist the client's canonical data-root claim.");
+            Require(File.Exists(Path.Combine(rootPath, ".chipdeck-root.json")) &&
+                File.Exists(Path.Combine(rootPath, ".chipdeck-owner.json")) &&
+                File.Exists(Path.Combine(rootPath, ".chipdeck-root.lock")) &&
+                !File.Exists(Path.Combine(rootPath, RecordFile)),
+                "The client root files were not published exactly once.");
+            evidence["clientClaim"] = true;
+            evidence["rootFilesCreated"] = 3;
+            evidence["fencingToken"] = 1;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
