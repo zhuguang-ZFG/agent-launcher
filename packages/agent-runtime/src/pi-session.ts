@@ -133,6 +133,15 @@ export interface WorkbenchAgentSessionOptions {
     egress?: ModelEgressGate;
     /** F08 budget gate; when present every allocated model request reserves before sending. */
     budget?: ModelBudgetGate;
+    /** F08 Pi compaction thresholds; defaults to Pi's in-memory settings with compaction enabled. */
+    compaction?: WorkbenchCompactionOptions;
+}
+
+export interface WorkbenchCompactionOptions {
+    /** Tokens reserved for the next reply before compaction triggers. */
+    reserveTokens?: number;
+    /** Recent conversation tokens kept verbatim after compaction. */
+    keepRecentTokens?: number;
 }
 
 export interface WorkbenchModeBinding {
@@ -445,6 +454,9 @@ class ModelRequestBridge {
     #content?: ContentStore;
     #contextService?: ContextService;
     #lastSnapshot?: ContextSnapshot;
+    /** Last persisted snapshot survives prompt scopes so the next turn keeps its lineage. */
+    #contextHead?: ContextSnapshot;
+    #compactionParent?: ContextSnapshot;
     #admittedToolCalls?: ReadonlySet<string>;
     #failure?: unknown;
     #closing = false;
@@ -472,7 +484,8 @@ class ModelRequestBridge {
         this.#closing = false;
         this.#settled.clear();
         this.#reserved.clear();
-        this.#lastSnapshot = undefined;
+        this.#lastSnapshot = this.#contextHead;
+        this.#compactionParent = undefined;
         this.#admittedToolCalls = undefined;
         if (this.#egress !== undefined) {
             const contentDirectory = join(this.#directory, "context", sessionId);
@@ -513,6 +526,58 @@ class ModelRequestBridge {
         this.#recordToolOutcome(toolCallId, {
             error: { message: failureMessage(error, "tool execution failed") },
         });
+    }
+
+    /**
+     * Freeze the pre-compaction snapshot before Pi sends its summarization request.
+     * The summary request itself is a model request and must not become the child parent.
+     */
+    beginCompaction(): void {
+        this.#compactionParent = this.#lastSnapshot;
+    }
+
+    /** A successful compaction creates a child snapshot; a failed one leaves the old context current. */
+    recordCompaction(summary: unknown): void {
+        const parent = this.#compactionParent;
+        this.#compactionParent = undefined;
+        if (typeof summary !== "string" || summary.length === 0) return;
+        try {
+            this.#recordCompactionUnsafe(parent, summary);
+        } catch (error) {
+            if (this.#failure === undefined) this.#failure = error;
+        }
+    }
+
+    abortCompaction(): void {
+        // A failed summary request must not become the next turn's parent; the old context stays current.
+        if (this.#compactionParent !== undefined) this.#lastSnapshot = this.#compactionParent;
+        this.#compactionParent = undefined;
+    }
+
+    #recordCompactionUnsafe(parent: ContextSnapshot | undefined, summary: string): void {
+        if (this.#failure !== undefined || parent === undefined ||
+            this.#content === undefined || this.#contextService === undefined) return;
+        const methodVersion = "pi-compaction-v1";
+        const summaryDigest = sha256Hex(new TextEncoder().encode(summary));
+        const snapshot = this.#contextService.createChildSnapshot(parent, {
+            kind: "compaction",
+            snapshotId: uuidFromDigest(digestValue({
+                kind: "context-compaction-child",
+                parentContextId: parent.id,
+                summaryDigest,
+                methodVersion,
+            })),
+            piCheckpointRef: uuidFromDigest(digestValue({
+                kind: "pi-compaction-checkpoint",
+                parentCheckpointRef: parent.piCheckpointRef,
+                summaryDigest,
+                methodVersion,
+            })),
+            summaryText: summary,
+            methodVersion,
+        });
+        persistContextSnapshot(join(this.#directory, "context", parent.sessionId, "snapshots"), snapshot);
+        this.#lastSnapshot = snapshot;
     }
 
     #recordToolOutcome(toolCallId: string, payload: unknown): void {
@@ -628,11 +693,13 @@ class ModelRequestBridge {
                 if (this.#failure === undefined) this.#failure = error;
             }
         }
+        if (this.#lastSnapshot !== undefined) this.#contextHead = this.#lastSnapshot;
         const content = this.#content;
         this.#content = undefined;
         this.#contextService = undefined;
         this.#sessionId = undefined;
         this.#lastSnapshot = undefined;
+        this.#compactionParent = undefined;
         this.#admittedToolCalls = undefined;
         if (content !== undefined) {
             try {
@@ -1251,6 +1318,22 @@ class WorkbenchFacade implements WorkbenchAgentSession {
                 });
                 return;
             }
+            case "compaction_start": {
+                // 摘要请求本身也会经过模型桥；先冻结压缩前的会话快照作为 child 父。
+                this.#modelRequests.beginCompaction();
+                return;
+            }
+            case "compaction_end": {
+                const result = event.result;
+                const summary = result !== null && typeof result === "object"
+                    ? Reflect.get(result, "summary") : undefined;
+                if (event.aborted === true || typeof summary !== "string" || summary.length === 0) {
+                    this.#modelRequests.abortCompaction();
+                } else {
+                    this.#modelRequests.recordCompaction(summary);
+                }
+                return;
+            }
             case "agent_settled": {
                 // 父回执必须等模型请求子操作全部结清后再发；这里只记 SDK 的终态。
                 attempt.agentSettled = true;
@@ -1310,6 +1393,19 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     }));
     const thinkingLevel = options.thinkingLevel ?? "off";
     if (!thinkingLevels.has(thinkingLevel)) invalid("thinkingLevel is invalid");
+    let compactionSettings: WorkbenchCompactionOptions = {};
+    if (options.compaction !== undefined) {
+        if (options.compaction === null || typeof options.compaction !== "object" || Array.isArray(options.compaction)) {
+            invalid("compaction settings must be an object");
+        }
+        for (const [key, value] of Object.entries(options.compaction)) {
+            if (key !== "reserveTokens" && key !== "keepRecentTokens") invalid(`unknown compaction setting ${key}`);
+            if (!Number.isSafeInteger(value) || (value as number) < 0) {
+                invalid(`compaction ${key} must be a non-negative safe integer`);
+            }
+        }
+        compactionSettings = { ...options.compaction };
+    }
 
     const agent = physicalPath(options.agentDir, "agentDir", "directory");
     if (!agent.exists) invalid("agentDir must already exist");
@@ -1333,7 +1429,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         ? sdk.SessionManager.create(projectRoot, sessionTarget.path)
         : sdk.SessionManager.open(sessionTarget.path, dirname(sessionTarget.path), projectRoot);
     const settingsManager = sdk.SettingsManager.inMemory({
-        compaction: { enabled: false },
+        compaction: { enabled: true, ...compactionSettings },
         retry: { enabled: false },
     });
 

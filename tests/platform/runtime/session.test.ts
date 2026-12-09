@@ -14,6 +14,7 @@ import type { EgressDecision } from "../../../packages/workspace-service/src/pol
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import type { PiToolDefinition } from "../../../packages/agent-runtime/src/sdk.ts";
+import type { WorkbenchCompactionOptions } from "../../../packages/agent-runtime/src/pi-session.ts";
 import type { WorkbenchToolPolicy } from "../../../packages/agent-runtime/src/main.ts";
 import { modeDefinition } from "../../../packages/agent-runtime/src/modes.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
@@ -204,6 +205,7 @@ async function startRun(
     name: string,
     transformModelRuntime?: (runtime: ModelRuntimeLike) => ModelRuntimeLike,
     toolPolicy?: WorkbenchToolPolicy,
+    compaction?: WorkbenchCompactionOptions,
 ): Promise<CapturedRun> {
     const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
     const projectRoot = join(caseRoot, "project");
@@ -220,11 +222,14 @@ async function startRun(
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
         ...(toolPolicy === undefined ? {} : { toolPolicy }),
+        ...(compaction === undefined ? {} : { compaction }),
     });
     return { requests: [], urls: [], session, loader, projectRoot, agentDir };
 }
 
-async function startWorkspaceRun(port: number, name: string, customTools?: PiToolDefinition[]) {
+async function startWorkspaceRun(
+    port: number, name: string, customTools?: PiToolDefinition[], compaction?: WorkbenchCompactionOptions,
+) {
     const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
     const projectRoot = join(caseRoot, "project");
     const agentDir = join(caseRoot, "agent");
@@ -289,6 +294,7 @@ async function startWorkspaceRun(port: number, name: string, customTools?: PiToo
         store,
         control,
         ...(customTools === undefined ? {} : { customTools }),
+        ...(compaction === undefined ? {} : { compaction }),
     });
     return { caseRoot, projectRoot, agentDir, created, store, budgetLedger, decisions };
 }
@@ -1457,4 +1463,143 @@ test("truncated OpenAI SSE without [DONE] never admits a tool call", { timeout: 
     const records = storedModelRequests(join(run.agentDir, "sessions"));
     assert.equal(records.length, 1);
     assert.equal(records[0].settlement?.state, "failed", "the truncated model request must settle as failed");
+});
+
+test("F08 real Pi compaction creates a child snapshot and carries lineage forward", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                textResponse(response, "first answer", { input: 9000, output: 2 });
+            } else if (requests.length === 2) {
+                textResponse(response, "the first turn was summarized", { input: 500, output: 6 });
+            } else {
+                textResponse(response, "second answer", { input: 20, output: 3 });
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startWorkspaceRun(port, "compaction", undefined, { reserveTokens: 0, keepRecentTokens: 0 });
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+    const sessionId = run.created.session.sessionId;
+
+    const prompt = async (text: string) => {
+        const operationId = randomUUID();
+        const result = await run.created.workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "b".repeat(64),
+            },
+        });
+        assert.equal(result.receipt.state, "succeeded");
+        return { result, operationId };
+    };
+    const firstTurn = await prompt("first prompt");
+    assert.equal(run.created.session.getLastAssistantText(), "first answer");
+    assert.equal(requests.length, 2, "overflowing usage must trigger one Pi summarization request");
+
+    const secondTurn = await prompt("second prompt");
+    assert.equal(run.created.session.getLastAssistantText(), "second answer");
+    assert.equal(requests.length, 3);
+
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    const firstRecords = records
+        .filter(record => record.link.parentPromptOperationId === firstTurn.operationId)
+        .sort((left, right) => left.link.requestOrdinal - right.link.requestOrdinal);
+    const secondRecords = records.filter(record => record.link.parentPromptOperationId === secondTurn.operationId);
+    assert.equal(firstRecords.length, 2);
+    assert.equal(secondRecords.length, 1);
+    assert.equal(records.length, 3);
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", sessionId, "snapshots");
+    const firstSnapshot = storedSnapshot(snapshotDirectory, firstRecords[0].link.contextSnapshotRef);
+    const secondTurnSnapshot = storedSnapshot(snapshotDirectory, secondRecords[0].link.contextSnapshotRef);
+    assert.notEqual(secondTurnSnapshot.parentContextId, firstSnapshot.id,
+        "the second turn must descend from the compaction child, not directly from the overflowing request");
+    const compactionId = secondTurnSnapshot.parentContextId;
+    if (compactionId === undefined) assert.fail("the second turn must have a compaction parent");
+    const compaction = storedSnapshot(snapshotDirectory, { id: compactionId });
+    assert.equal(compaction.compaction?.parentContextId, firstSnapshot.id);
+    assert.equal(compaction.compaction?.methodVersion, "pi-compaction-v1");
+    assert.ok(compaction.sourceRefs.some(ref => ref.digest === compaction.compaction?.summaryDigest),
+        "the compacted summary must be sealed as a source reference");
+    const summary = readFileSync(join(
+        run.agentDir, "sessions", "context", sessionId, "blobs", compaction.compaction?.summaryDigest ?? "",
+    ), "utf8");
+    assert.match(summary, /the first turn was summarized/u);
+});
+
+test("F08 failed Pi compaction keeps the last successful context as parent", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                textResponse(response, "first answer", { input: 9000, output: 2 });
+            } else if (requests.length === 2) {
+                response.writeHead(500, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: { message: "summary unavailable" } }));
+            } else {
+                textResponse(response, "second answer", { input: 20, output: 3 });
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startWorkspaceRun(port, "compaction-failure", undefined, { reserveTokens: 0, keepRecentTokens: 0 });
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+    const sessionId = run.created.session.sessionId;
+
+    const prompt = async (text: string) => {
+        const operationId = randomUUID();
+        return run.created.workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "c".repeat(64),
+            },
+        });
+    };
+    await prompt("first prompt");
+    assert.equal(requests.length, 2, "the overflow must attempt one summarization request");
+
+    const afterFirst = storedModelRequests(join(run.agentDir, "sessions"));
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", sessionId, "snapshots");
+    const firstSnapshot = storedSnapshot(snapshotDirectory, afterFirst.find(record => record.link.requestOrdinal === 1)!.link.contextSnapshotRef);
+    const failedSummary = afterFirst.find(record => record.link.requestOrdinal === 2);
+    assert.ok(failedSummary, "the failed summary request must still have a model record");
+    assert.equal(failedSummary.settlement?.state, "failed");
+
+    await prompt("second prompt");
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    const secondTurn = records.find(record => record.link.parentPromptOperationId !== afterFirst[0].link.parentPromptOperationId);
+    assert.ok(secondTurn, "the second prompt must send at least one model request");
+    const secondTurnSnapshot = storedSnapshot(snapshotDirectory, secondTurn.link.contextSnapshotRef);
+    let ancestorId = secondTurnSnapshot.parentContextId;
+    if (ancestorId === undefined) assert.fail("the second turn must keep a context parent");
+    if (ancestorId !== firstSnapshot.id) {
+        const compaction = storedSnapshot(snapshotDirectory, { id: ancestorId });
+        assert.equal(compaction.compaction?.parentContextId, firstSnapshot.id,
+            "a retried compaction must descend from the last successful context, not the failed summary");
+        ancestorId = compaction.compaction?.parentContextId;
+    }
+    assert.equal(ancestorId, firstSnapshot.id);
+    const failedSummarySnapshot = storedSnapshot(snapshotDirectory, failedSummary.link.contextSnapshotRef);
+    assert.notEqual(failedSummarySnapshot.id, firstSnapshot.id);
 });
