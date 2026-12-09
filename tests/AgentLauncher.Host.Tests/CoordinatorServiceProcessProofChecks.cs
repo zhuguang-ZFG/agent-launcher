@@ -140,9 +140,11 @@ internal static class CoordinatorServiceProcessProofChecks
         });
 
         // Regression for the F06 activation failure: an SCM-issued restricted
-        // token can open the protected store but not C:\ or C:\ProgramData.
-        // OpenVerified() retains those stock ancestors and must fail here;
-        // OpenVerifiedForService() must open the same store without them.
+        // token can open the protected store but not C:\ or the stock ProgramData
+        // ancestors. The synthetic token cannot complete the Known Folder
+        // default-path lookup that the real SCM token performs, so the elevated
+        // caller resolves the fixed path and the access boundary is proved
+        // against it; ProgramDataPath itself is exercised by the live service.
         Check("F06 service store proof opens the protected store without stock ancestor access", evidence =>
         {
             Require(OperatingSystem.IsWindows(), "The fixed store proof requires Windows.");
@@ -164,6 +166,13 @@ internal static class CoordinatorServiceProcessProofChecks
                 return;
             }
 
+            string expectedIdentity;
+            using (var adminStore = FixedCoordinationStore.OpenVerified())
+            {
+                adminStore.Verify();
+                expectedIdentity = adminStore.IdentityKey;
+            }
+
             var serviceSid = AuthorityPlanning.ServiceSid(CoordinatorServiceInspection.ServiceName);
             using var restricted = RestrictedToken(processToken, serviceSid);
             var ancestorRefusal = default(string);
@@ -174,9 +183,12 @@ internal static class CoordinatorServiceProcessProofChecks
             {
                 try { using var root = DirectoryLease.OpenFixed("C:\\"); }
                 catch (ContractError error) { ancestorRefusal = error.Code; }
-                try { using var ancestors = FixedCoordinationStore.OpenVerified(); }
+                // Without the fixed service SID this token may physically open the
+                // directory, but the protected descriptor cannot verify as an
+                // ordinary coordination anchor.
+                try { using var legacy = DirectoryLease.OpenFixed(storePath); }
                 catch (ContractError error) { legacyRefusal = error.Code; }
-                using var store = FixedCoordinationStore.OpenVerifiedForService();
+                using var store = DirectoryLease.OpenFixed(storePath, new SecurityIdentifier(serviceSid));
                 store.Verify();
                 seenPath = store.Path;
                 identityKey = store.IdentityKey;
@@ -184,9 +196,9 @@ internal static class CoordinatorServiceProcessProofChecks
             Require(ancestorRefusal is not null,
                 "The restricting SID list unexpectedly retained stock ProgramData ancestor access.");
             Require(legacyRefusal is not null,
-                "The ancestor-retaining store open unexpectedly succeeded under the restricted SID list.");
+                "The ancestor-free store open unexpectedly accepted the restricted user without the service SID.");
             Require(seenPath is not null && string.Equals(seenPath, storePath, StringComparison.OrdinalIgnoreCase) &&
-                identityKey is not null, "The service-scoped store proof did not retain the fixed store identity.");
+                identityKey == expectedIdentity, "The service-scoped store proof did not retain the fixed store identity.");
             evidence["result"] = "restricted-token-store-proved";
             evidence["ancestorRefusalCode"] = ancestorRefusal;
             evidence["legacyOpenRefusalCode"] = legacyRefusal;

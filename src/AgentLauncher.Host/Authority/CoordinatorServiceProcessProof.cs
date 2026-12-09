@@ -15,9 +15,7 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
 {
     private const uint ProcessAccess = 0x00101000; // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
     private const uint TokenQuery = 0x0008;
-    private const uint SeGroupEnabled = 0x00000004;
     private const int TokenUser = 1;
-    private const int TokenGroups = 2;
     private const int TokenStatistics = 10;
     private const int TokenRestrictedSids = 11;
     private const uint WaitObject0 = 0;
@@ -97,7 +95,6 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
             var imagePath = ExpectedImagePath("\"" + ProcessImage(current) + "\" authority serve");
             return ObserveCore(null, imagePath, pid, retainProgramDataAnchors: false);
         }
-        catch (ContractError) { throw; }
         catch (Exception error) when (ObservedFailure(error))
         {
             throw Unavailable("The operating system could not prove the fixed coordinator process identity.");
@@ -134,7 +131,6 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
             payload = null;
             return result;
         }
-        catch (ContractError) { throw; }
         catch (Exception error) when (ObservedFailure(error))
         {
             throw Unavailable("The operating system could not prove the fixed coordinator process identity.");
@@ -243,12 +239,14 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
         using (token)
         {
             var userSid = TokenUserSid(token);
-            var enabled = TokenHasSid(token, TokenGroups, serviceSid, requireEnabled: true);
-            // Restricting SID attributes may be zero; membership is effective
-            // for restricted-token access checks. TokenGroups still requires ENABLED.
-            var restricted = TokenHasSid(token, TokenRestrictedSids, serviceSid, requireEnabled: false);
-            if (userSid != serviceSid || !enabled || !restricted)
-                throw Recovery("The process token does not contain the fixed enabled and restricted service SID.");
+            var restricted = TokenHasSid(token, TokenRestrictedSids, serviceSid);
+            // SCM marks the service SID as the token user and a restricting SID.
+            // It is not an enabled TokenGroups member, so group membership is not
+            // the identity proof; the user SID plus the restricted SID list is.
+            if (userSid != serviceSid || !restricted)
+            {
+                throw Recovery("The process token does not carry the fixed service SID as its restricted user.");
+            }
             var logon = AuthenticationId(token);
             Check(GetProcessTimes(handle, out var verified, out _, out _, out _));
             if (created.Low != verified.Low || created.High != verified.High ||
@@ -294,7 +292,7 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    private static bool TokenHasSid(SafeAccessTokenHandle token, int informationClass, string expectedSid, bool requireEnabled)
+    private static bool TokenHasSid(SafeAccessTokenHandle token, int informationClass, string expectedSid)
     {
         var (buffer, size) = TokenInformation(token, informationClass);
         try
@@ -308,9 +306,8 @@ internal sealed class CoordinatorServiceProcessProof : IDisposable
             {
                 var item = IntPtr.Add(buffer, checked(offset + (int)index * itemSize));
                 var sid = Marshal.ReadIntPtr(item);
-                var attributes = unchecked((uint)Marshal.ReadInt32(item, IntPtr.Size));
                 if (sid == IntPtr.Zero || !IsValidSid(sid)) throw Unavailable("A process token contains an invalid SID.");
-                if (new SecurityIdentifier(sid).Value == expectedSid && (!requireEnabled || (attributes & SeGroupEnabled) != 0)) return true;
+                if (new SecurityIdentifier(sid).Value == expectedSid) return true;
             }
             return false;
         }
