@@ -104,10 +104,10 @@ internal static class AuthorityPlanning
         }
         else
         {
-            ValidateLifecycleInventory(action, machine, store, service, lifecycle, blockers);
+            ValidateLifecycleInventory(action, machine, store, service, payload, lifecycle, blockers);
         }
 
-        var imagePath = provision
+        var imagePath = provision || action == "service-upgrade"
             ? store.Path is not null && IsDigest(payload.PayloadDigest)
                 ? "\"" + Path.Combine(store.Path, "bin", payload.PayloadDigest!, "AgentLauncher.Host.exe") + "\" authority serve"
                 : null
@@ -126,6 +126,11 @@ internal static class AuthorityPlanning
             {
                 "provision" => ["在固定位置排他新建受保护目录", "在原 HostAuthority 和同一锁内登记预置操作", "部署精确自包含 payload",
                     "配置固定虚拟账户、受限 service SID 和自动启动", "沿原记录交接并核验服务就绪"],
+                "service-upgrade" => ["冻结原 provisioningId、authority/epoch、SCM 配置与旧 payload 清单摘要",
+                    "冻结目标 payload、协议/资源记录兼容范围与全部受影响根/claims",
+                    "在原记录写入升级 OperationId/requestDigest/阶段并关闭新机器准入",
+                    "按原操作排空受影响活动操作，held/unknown 保持受阻",
+                    "沿同一锁 handoff；健康失败时恢复旧 payload 与原记录"],
                 "decommission" => ["冻结原 authority/epoch、SCM、payload、存储摘要与根登记代次",
                     "只读盘点全部根、执行/资源 claim、备份 pin、安装实例和恢复意图",
                     "逐项确认保留根与未来显式 rebind，禁止删除用户正文或外部工程",
@@ -137,8 +142,8 @@ internal static class AuthorityPlanning
     }
 
     private static void ValidateLifecycleInventory(string action, MachinePlanIdentity machine,
-        FixedCoordinationStore.PlanObservation store, ServiceObservation service, AuthorityLifecycleInventory lifecycle,
-        ImmutableArray<PlanBlocker>.Builder blockers)
+        FixedCoordinationStore.PlanObservation store, ServiceObservation service, PayloadObservation payload,
+        AuthorityLifecycleInventory lifecycle, ImmutableArray<PlanBlocker>.Builder blockers)
     {
         if (lifecycle.SchemaVersion != 1 || !Guid.TryParse(lifecycle.MachineGuid, out _) ||
             !Guid.TryParse(lifecycle.ProvisioningId, out _) || !Guid.TryParse(lifecycle.OperationId, out _) ||
@@ -157,9 +162,31 @@ internal static class AuthorityPlanning
         if (lifecycle.Phase != "provisioned" || !IsDigest(lifecycle.PayloadDigest) ||
             !IsDigest(lifecycle.ServiceConfigurationDigest))
             blockers.Add(new("RecoveryRequired", "original-provisioning", "原预置记录尚未到达 provisioned 回执阶段。"));
+        if (action == "service-upgrade")
+        {
+            if (payload.State != "Observed" || !IsDigest(payload.PayloadDigest) || !IsDigest(payload.ManifestDigest))
+                blockers.Add(new("EvidenceIncomplete", "target-payload", payload.Detail));
+            else if (payload.PayloadDigest == lifecycle.PayloadDigest)
+                blockers.Add(new("EvidenceIncomplete", "target-payload", "目标 payload 与原 payload 摘要相同，不构成升级计划。"));
+            foreach (var claim in lifecycle.Claims)
+            {
+                if (claim.State is "released" or "exited" or "stopped" or "expired" or "completed" or "cancelled") continue;
+                blockers.Add(new(claim.State is "held" or "running" ? "ClaimHeld" : "ClaimUnknown",
+                    claim.Kind + ":" + claim.Id, "升级 handoff 前必须排空或取得该 claim 的原操作终态。"));
+            }
+            if (lifecycle.RootAdmissionStarted)
+                blockers.Add(new("RecoveryRequired", "root-admission", "根准入已开始；升级前必须按原阶段完成准入关闭或恢复。"));
+            if (lifecycle.RootRecoveryOperationId is not null)
+                blockers.Add(new("RecoveryRequired", "root-recovery", "仍有 RootRecoveryIntent；升级不能越过原恢复操作。"));
+            blockers.Add(new("EvidenceIncomplete", "protocol-compatibility",
+                "目标 payload 的 Host/协议兼容范围尚未作为可核验输入提供。"));
+            blockers.Add(new("EvidenceIncomplete", "upgrade-apply",
+                "升级 apply 的准入关闭、排空、handoff 与旧 payload 回退事务尚未交付；本计划只读。"));
+            return;
+        }
         if (action != "decommission")
         {
-            blockers.Add(new("EvidenceIncomplete", "original-provisioning", "该动作需要独立的升级/修复事务实现；不得复用退役或预置路径。"));
+            blockers.Add(new("EvidenceIncomplete", "original-provisioning", "该动作需要独立的修复事务实现；不得复用退役或预置路径。"));
             return;
         }
         if (lifecycle.Roots.Length > 0)

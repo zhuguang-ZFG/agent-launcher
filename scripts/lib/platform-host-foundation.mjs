@@ -228,6 +228,7 @@ const requiredOwnershipTests = [
     'F06 authority plan digest binds every frozen precondition and policy',
     'F06 decommission plan freezes the original record and blocks on live inventory',
     'F06 decommission plan refuses an unreadable original record without inventing inventory',
+    'F06 service-upgrade plan binds old and target payload without claiming apply',
     'F06 lifecycle inventory reads the provisioned record without mutation',
     'F06 provisioning intent stays in original authority record and is idempotent',
     'F06 provisioning rejects changed requests and blocks root and resource admission',

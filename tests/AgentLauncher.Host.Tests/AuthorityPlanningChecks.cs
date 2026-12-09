@@ -114,6 +114,35 @@ internal static class AuthorityPlanningChecks
                 "An unreadable original record produced a decommission inventory or readiness.");
             evidence["blockers"] = result.Plan.Blockers;
         });
+        Check("F06 service-upgrade plan binds old and target payload without claiming apply", evidence =>
+        {
+            var machine = Machine();
+            var store = AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2",
+                SecurityDescriptorDigest = Digest("target") };
+            var service = new ServiceObservation("stopped");
+            var lifecycle = Lifecycle(machine, store.TargetIdentity!, claims:
+                [new("process", "claim-running", "running", "root-1", Guid.NewGuid().ToString("D"), CurrentSid())]);
+            var target = CompletePayload() with { PayloadDigest = Digest("upgrade-payload"),
+                ManifestDigest = Digest("upgrade-manifest") };
+            var result = AuthorityPlanning.Create("service-upgrade", machine, CurrentSid(), store, service, target, lifecycle);
+            Require(result.Plan.Lifecycle == lifecycle && result.Plan.State == "blocked" &&
+                result.Plan.Precondition.ProvisioningId == lifecycle.ProvisioningId &&
+                result.Plan.Precondition.CurrentPayloadDigest == lifecycle.PayloadDigest &&
+                result.Plan.Policy.ImagePath!.Contains(target.PayloadDigest!, StringComparison.Ordinal),
+                "Service-upgrade did not bind the original record and target payload.");
+            Require(result.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" &&
+                    blocker.Subject == "process:claim-running") &&
+                result.Plan.Blockers.Any(blocker => blocker.Subject == "protocol-compatibility") &&
+                result.Plan.Blockers.Any(blocker => blocker.Subject == "upgrade-apply"),
+                "Service-upgrade did not block on live work or unimplemented apply steps.");
+            var same = AuthorityPlanning.Create("service-upgrade", machine, CurrentSid(), store, service,
+                CompletePayload(), lifecycle);
+            Require(same.Plan.Blockers.Any(blocker => blocker.Subject == "target-payload" &&
+                    blocker.Detail.Contains("相同", StringComparison.Ordinal)),
+                "A same-payload upgrade was accepted as a target change.");
+            evidence["blockers"] = result.Plan.Blockers;
+            evidence["samePayloadBlocker"] = same.Plan.Blockers;
+        });
         Check("F06 authority plan rejects arbitrary actions and unverified caller identities", evidence =>
         {
             ExpectArgument(() => AuthorityPlanning.Create("run-command", Machine(), CurrentSid(), AbsentStore(), AbsentService(), CompletePayload()));
