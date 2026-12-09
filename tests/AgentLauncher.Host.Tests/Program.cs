@@ -61,6 +61,16 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(new { total = checks.Count, failed = failures, checks }, Json));
             return failures == 0 && checks.Count > 0 ? 0 : 1;
         }
+        if (args is ["--planning-checks"])
+        {
+            var planningChecks = AuthorityPlanningChecks.Run();
+            var planningFailures = planningChecks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = planningChecks.Count,
+                passed = planningChecks.Count - planningFailures, failed = planningFailures, skipped = 0,
+                setupError = (string?)null, exitCode = planningFailures == 0 && planningChecks.Count > 0 ? 0 : 1,
+                checks = planningChecks }, Json));
+            return planningFailures == 0 && planningChecks.Count > 0 ? 0 : 1;
+        }
         if (args is ["--command-boundary-checks"])
         {
             var checks = HostCommandBoundaryChecks.Run();
@@ -122,6 +132,16 @@ internal static class Program
                 setupError = (string?)null, exitCode = admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1,
                 checks = admissionChecks }, Json));
             return admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1;
+        }
+        if (args is ["--root-claim-checks", "--scratch", var claimScratch, "--schemas", var claimSchemas])
+        {
+            var claimChecks = AuthorityRootClaimChecks.Run(ValidateScratch(claimScratch), claimSchemas);
+            var claimFailures = claimChecks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = claimChecks.Count,
+                passed = claimChecks.Count - claimFailures, failed = claimFailures, skipped = 0,
+                setupError = (string?)null, exitCode = claimFailures == 0 && claimChecks.Count > 0 ? 0 : 1,
+                checks = claimChecks }, Json));
+            return claimFailures == 0 && claimChecks.Count > 0 ? 0 : 1;
         }
         if (args is ["--provisioning-checks", "--scratch", var provisioningScratch, "--schemas", var provisioningSchemas])
         {
@@ -1285,6 +1305,8 @@ internal static class Program
                 additionalChecks.AddRange(CoordinatorServiceInspectionChecks.Run(scratch));
                 additionalChecks.AddRange(CoordinatorPayloadInspectionChecks.Run(scratch));
                 additionalChecks.AddRange(AuthorityPlanningChecks.Run());
+                additionalChecks.AddRange(AuthorityDiscoveryChecks.Run(args[5]));
+                additionalChecks.AddRange(AuthorityRootClaimChecks.Run(scratch, args[5]));
                 additionalChecks.AddRange(AuthorityProvisioningChecks.Run(scratch, args[5]));
                 additionalChecks.AddRange(BootstrapProvisioningChecks.Run(scratch));
                 additionalChecks.AddRange(ProvisioningStoreCreatorChecks.Run(scratch));

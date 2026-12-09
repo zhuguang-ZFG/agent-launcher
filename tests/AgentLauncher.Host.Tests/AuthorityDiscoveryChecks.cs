@@ -62,6 +62,10 @@ internal static class AuthorityDiscoveryChecks
                 AuthorityDiscovery.Create(OperationId, registry, status, authority with { AuthorityEpoch = Guid.NewGuid().ToString("D") }, server, Digest("record")),
                 AuthorityDiscovery.Create(OperationId, registry, status, authority with { CoordinatorProcessIdentity = server.Identity with { Pid = server.Identity.Pid + 1 } }, server, Digest("record")),
                 AuthorityDiscovery.Create(OperationId, registry, status, authority, server with { UserSid = "S-1-5-18" }, Digest("record")),
+                AuthorityDiscovery.Create(OperationId, registry, status, authority with { ProtocolVersion = 2 }, server, Digest("record")),
+                AuthorityDiscovery.Create(OperationId, registry,
+                    status with { ProvisionedReceipt = status.ProvisionedReceipt! with { OperationId = Guid.NewGuid().ToString("D") } },
+                    authority, server, Digest("record")),
                 AuthorityDiscovery.Create(OperationId, registry, status, authority, server, "not-a-digest"),
             };
             foreach (var discovered in projections)

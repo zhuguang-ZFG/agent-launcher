@@ -331,6 +331,49 @@ internal sealed partial class HostAuthority
         return ReadProvisioningTarget(directory, registry, productVersion, operationId);
     }
 
+    // Read-only lifecycle view for decommission planning. It validates the same
+    // fixed record and lock identity but does not infer authority or service
+    // readiness and performs no mutation.
+    internal static AuthorityLifecycleInventory ReadFixedLifecycleInventory(ContractRegistry registry,
+        string productVersion) => ReadLifecycleInventory(FixedCoordinationStore.ResolvePath(), registry, productVersion);
+
+    internal static AuthorityLifecycleInventory ReadLifecycleInventory(string coordinationDirectory,
+        ContractRegistry registry, string productVersion)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
+        using var directory = DirectoryLease.Open(coordinationDirectory);
+        var bytes = directory.Read(RecordFile) ?? throw Recovery();
+        var record = ValidatePrevious(bytes, directory, registry, productVersion);
+        var intent = record.MachineProvisioningIntent ?? throw Recovery();
+        var again = directory.Read(RecordFile);
+        if (again is null || !again.AsSpan().SequenceEqual(bytes)) throw Recovery();
+        var frozen = intent.FrozenPlan;
+        var claims = record.ResourceClaims.Select(claim => new LifecycleClaimInventory("resource", claim.ClaimId,
+                claim.State, claim.RootId, claim.OperationId, claim.OwnerSid))
+            .Concat(record.ProcessClaims.Select(claim => new LifecycleClaimInventory("process", claim.ClaimId,
+                claim.State, claim.Owner.RootId, claim.OperationId, claim.Owner.UserSid)))
+            .Concat(record.VolumeReservations.Select(claim => new LifecycleClaimInventory("volume", claim.Id,
+                claim.State, claim.RootId, claim.OperationId, null)))
+            .Concat(record.DeviceTopology.Select(claim => new LifecycleClaimInventory("device",
+                claim.RootId + ":" + claim.OperationId, "held", claim.RootId, claim.OperationId, null)))
+            .ToArray();
+        var recovery = record.RootRecoveryIntent;
+        return new(1, frozen.Machine.MachineName, frozen.Machine.MachineGuid, intent.ProvisioningId,
+            intent.OperationId, intent.PlanDigest, intent.RequestDigest, intent.Revision, intent.Phase,
+            intent.StoreIdentity, intent.LockIdentity, intent.AuthorityId, intent.AuthorityEpoch,
+            intent.ProvisionedReceipt?.PayloadDigest ?? intent.PayloadStage?.PayloadDigest,
+            intent.ProvisionedReceipt?.ServiceConfigurationDigest ?? intent.ServiceConfigurationDigest,
+            frozen.Policy.ServiceName, frozen.Policy.AccountName, frozen.Policy.ServiceSid,
+            frozen.Policy.ImagePath, frozen.Policy.ClientSids.ToArray(),
+            record.Roots.Select(root => new LifecycleRootInventory(root.RootId, root.RestoreGeneration, root.OwnerId,
+                root.OwnerEpoch, root.UserSid, root.RootClaimId)).ToArray(),
+            claims, record.DeviceTopology.Select(claim => claim.RootId).ToArray(),
+            record.LegacyAttempts.Select(attempt => attempt.AttemptId.ToString("D")).ToArray(),
+            record.RootAdmissionStarted, recovery?.OperationId, recovery?.Phase,
+            Convert.ToHexStringLower(SHA256.HashData(bytes)));
+    }
+
     private static ProvisioningStatusTarget ReadProvisioningTarget(DirectoryLease directory, ContractRegistry registry,
         string productVersion, string operationId)
     {

@@ -1,5 +1,16 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F06 用户根认领 CLI
+
+- 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。
+- 隔离验证：`--root-claim-checks` 4/4（12 组畸形参数均被拒且根未创建/未写入、不可用发现原样返回且根保持为空、`provisioned` 但未就绪的发现仍被拒绝、异 operationId 发现在服务准入前被拒）；该套件与纯发现投影一并纳入完整 ownership 套件和 requiredTests；Host 测试构建 0 警告 0 错误。未对 live rev 8 服务或 ProgramData 运行该命令，未取得设备/生产证据。
+
+## 2026-12-10 F06 退役只读计划与生命周期盘点
+
+- `authority plan --action decommission` 现在只读打开固定原记录，经同一 `ValidatePrevious` 校验记录/锁身份与稳定复读，输出机器、provisioningId、authority/epoch、阶段、SCM/客户端策略、payload/配置摘要、全部根、资源/进程/volume/device claim、历史尝试、根准入与 RootRecoveryIntent；同时冻结原 revision、记录摘要和 payload 摘要，`authorityReady=false`、`executionAvailable=false`。
+- 计划不会把已有目录当作空环境：目录/服务/机器/策略/阶段或摘要不一致均阻塞。仍登记 RootOwner、held/unknown/running claim、历史尝试、RootAdmissionStarted 或 RootRecoveryIntent 逐项阻塞；`ProductInstallRegistration` 与 `RetentionPin` 账本尚未实现，因此明确报告 `EvidenceIncomplete/install-registration`、`retention-pins`，不伪造“无安装/无保留”证据。
+- 本切片只交付计划读取，不写退役 intent、不关闭准入、不移除 SCM、不清理 payload、不删除用户数据。隔离验证：`--provisioning-checks` 31/31（新增记录盘点不变式）、纯计划检查 8/8；非管理员执行 `authority plan --action decommission` 返回 blocked/退出 4，未对 live 服务或 ProgramData 写入。
+
 ## 2026-12-10 F06 认证服务发现
 
 - 新增只读 `authority discover --operation-id <UUID>`：仅当 `AuthorityStatus` 已完成固定服务进程 proof、原预置回执、稳定记录复读和活写者认证查询后，才返回 `HostAuthorityDescriptor`、实际服务 `ProcessEvidence`、记录摘要及回执绑定的 payload/配置/发布时间；`authorityReady=true`、`executionAvailable=false`，不启动服务、不写记录、不提权。

@@ -56,7 +56,34 @@ internal static class AuthorityProvisioningChecks
             evidence["recordDigest"] = Hash(bytes);
         });
 
+        Check("F06 lifecycle inventory reads the provisioned record without mutation", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var bytes = WriteSyntheticProvisionedRecord(fixture);
+            var before = Directory.EnumerateFileSystemEntries(fixture.Directory).Order(StringComparer.Ordinal).ToArray();
+            var inventory = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var after = Directory.EnumerateFileSystemEntries(fixture.Directory).Order(StringComparer.Ordinal).ToArray();
+            Require(inventory.Phase == "provisioned" && inventory.Revision == 8 &&
+                inventory.ProvisioningId.Length > 0 && inventory.OperationId == fixture.OperationId &&
+                inventory.PlanDigest == fixture.Plan.PlanDigest &&
+                inventory.PayloadDigest is { } payloadDigest && IsDigest(payloadDigest) &&
+                inventory.ServiceConfigurationDigest is { } configurationDigest && IsDigest(configurationDigest) &&
+                inventory.RecordDigest == Hash(bytes),
+                "The lifecycle inventory did not reproduce the provisioned record bindings.");
+            Require(inventory.MachineName == fixture.Plan.Plan.Machine.MachineName &&
+                inventory.MachineGuid == fixture.Plan.Plan.Machine.MachineGuid &&
+                inventory.ServiceSid == AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) &&
+                inventory.ClientSids.SequenceEqual(fixture.Plan.Plan.Policy.ClientSids),
+                "The lifecycle inventory lost the frozen machine, service or client policy.");
+            Require(before.SequenceEqual(after, StringComparer.Ordinal) &&
+                File.ReadAllBytes(Path.Combine(fixture.Directory, RecordFile)).SequenceEqual(bytes),
+                "Reading lifecycle inventory changed the record or created another file.");
+            evidence["inventory"] = inventory;
+            evidence["recordDigest"] = inventory.RecordDigest;
+        });
+
         Check("F06 provisioning rejects changed requests and blocks root and resource admission", evidence =>
+
         {
             using var fixture = CreateFixture(run, registry);
             var intent = fixture.Authority.PrepareProvisioning(fixture.Plan, fixture.OperationId);

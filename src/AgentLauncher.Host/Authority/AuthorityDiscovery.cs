@@ -64,9 +64,7 @@ internal static class AuthorityDiscovery
                 authority.BootIdentity != server.BootIdentity ||
                 server.UserSid != AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) ||
                 authority.ProtocolVersion != 1 ||
-                receipt.OperationId != operationId ||
-                receipt.PayloadDigest != status.ProvisionedReceipt.PayloadDigest ||
-                receipt.ServiceConfigurationDigest != status.ProvisionedReceipt.ServiceConfigurationDigest)
+                receipt.OperationId != operationId)
                 throw new ContractError("OwnerIdentityMismatch");
             return new(1, operationId, "provisioned", null, ImmutableArray<PlanBlocker>.Empty, authority, server,
                 recordDigest, receipt.PayloadDigest, receipt.ServiceConfigurationDigest, receipt.PublishedAt, true, false);

@@ -70,6 +70,50 @@ internal static class AuthorityPlanningChecks
             evidence["missingPayload"] = noPayload.Plan.Blockers;
             evidence["upgrade"] = upgrade.Plan.Blockers;
         });
+        Check("F06 decommission plan freezes the original record and blocks on live inventory", evidence =>
+        {
+            var machine = Machine();
+            var store = AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2",
+                SecurityDescriptorDigest = Digest("target") };
+            var service = new ServiceObservation("stopped");
+            var lifecycle = Lifecycle(machine, store.TargetIdentity!, roots:
+                [new("root-1", "generation-1", "owner-1", "epoch-1", CurrentSid()!, "root-claim-1")],
+                claims:
+                [
+                    new("resource", "claim-held", "held", "root-1", Guid.NewGuid().ToString("D"), CurrentSid()),
+                    new("process", "claim-exited", "exited", "root-1", Guid.NewGuid().ToString("D"), CurrentSid()),
+                ]);
+            var result = AuthorityPlanning.Create("decommission", machine, CurrentSid(), store, service,
+                CompletePayload(), lifecycle);
+            Require(result.Plan.Lifecycle == lifecycle && result.Plan.State == "blocked" &&
+                !result.AuthorityReady && !result.ExecutionAvailable &&
+                result.Plan.Precondition.ProvisioningId == lifecycle.ProvisioningId &&
+                result.Plan.Precondition.Revision == lifecycle.Revision &&
+                result.Plan.Precondition.RecordDigest == lifecycle.RecordDigest &&
+                result.Plan.Precondition.CurrentPayloadDigest == lifecycle.PayloadDigest,
+                "Decommission did not freeze the original record or became executable.");
+            Require(result.Plan.Blockers.Any(blocker => blocker.Code == "OwnerBusy" && blocker.Subject == "roots") &&
+                result.Plan.Blockers.Any(blocker => blocker.Code == "ClaimHeld" && blocker.Subject == "resource:claim-held") &&
+                !result.Plan.Blockers.Any(blocker => blocker.Subject == "process:claim-exited") &&
+                result.Plan.Blockers.Any(blocker => blocker.Subject == "install-registration") &&
+                result.Plan.Blockers.Any(blocker => blocker.Subject == "retention-pins"),
+                "Decommission did not enumerate live owners/claims or fake missing registration evidence.");
+            Require(result.Plan.Changes.Any(change => change.Contains("tombstone", StringComparison.Ordinal)),
+                "Decommission plan omitted the final tombstone step.");
+            evidence["blockers"] = result.Plan.Blockers;
+            evidence["lifecycle"] = result.Plan.Lifecycle;
+        });
+        Check("F06 decommission plan refuses an unreadable original record without inventing inventory", evidence =>
+        {
+            var result = AuthorityPlanning.Create("decommission", Machine(), CurrentSid(),
+                AbsentStore() with { State = "present", TargetIdentity = "volume|fileid128:2" },
+                new ServiceObservation("stopped"), CompletePayload(), null, "HostAuthorityUnavailable");
+            Require(result.Plan.Lifecycle is null && result.Plan.State == "blocked" &&
+                result.Plan.Blockers.Any(blocker => blocker.Code == "HostAuthorityUnavailable" &&
+                    blocker.Subject == "original-provisioning") && !result.AuthorityReady,
+                "An unreadable original record produced a decommission inventory or readiness.");
+            evidence["blockers"] = result.Plan.Blockers;
+        });
         Check("F06 authority plan rejects arbitrary actions and unverified caller identities", evidence =>
         {
             ExpectArgument(() => AuthorityPlanning.Create("run-command", Machine(), CurrentSid(), AbsentStore(), AbsentService(), CompletePayload()));
@@ -127,6 +171,16 @@ internal static class AuthorityPlanningChecks
     private static PayloadObservation CompletePayload() => new("Observed", Digest("payload"), Digest("manifest"),
         "C:\\fixture\\coordinator-payload", "C:\\fixture\\coordinator-payload\\payload-manifest.json", "admin-reviewed-digest", 9, 1024,
         null, "synthetic static closure");
+    private static AuthorityLifecycleInventory Lifecycle(MachinePlanIdentity machine, string storeIdentity,
+        LifecycleRootInventory[]? roots = null, LifecycleClaimInventory[]? claims = null) =>
+        new(1, machine.MachineName, machine.MachineGuid, Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"), Digest("plan"), Digest("request"), 8, "provisioned", storeIdentity,
+            Digest("lock"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Digest("payload"),
+            Digest("configuration"), AuthorityPlanning.ServiceName, AuthorityPlanning.AccountName,
+            AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName), "C:\\fixture\\bin\\AgentLauncher.Host.exe",
+            CurrentSid() is { } sid ? [sid] : [], roots ?? [], claims ?? [], [], [], false, null, null,
+            Digest("record"));
+
     private static string? CurrentSid()
     {
         try { using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query); return identity.User?.Value; }

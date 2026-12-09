@@ -22,6 +22,7 @@ internal static class Program
         {
             Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
             Console.WriteLine("authority discover --operation-id <UUID>：只读返回已认证固定服务 descriptor 与进程证据；不启动服务、不写记录。");
+            Console.WriteLine("authority claim-root --operation-id <UUID> --root <已存在的绝对目录> --accept-root：经认证服务准入后，仅以当前用户在该根目录发布本地 owner 文件；不创建根目录、不写协调记录，也不声明就绪或可执行。");
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
             Console.WriteLine("authority root-drain status --operation-id <UUID> [--coordination-store <目录>]：仅从用户隔离存储定位存活 Host，经同用户认证管道读取原根停止记录中的子/写者回执；不停止、不重发、不写入固定存储。缺省存储时返回 unavailable/4。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
@@ -43,7 +44,8 @@ internal static class Program
         }
         if (args is ["authority", "plan"] || args is ["authority", "plan", "--action", "provision" or "service-upgrade" or "repair" or "decommission"])
         {
-            var result = AuthorityPlanning.Observe(args.Length == 2 ? "provision" : args[3]);
+            var result = AuthorityPlanning.Observe(args.Length == 2 ? "provision" : args[3],
+                Protocol.ContractRegistry.LoadEmbedded(), version);
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.Plan.Blockers.Length == 0 ? 0 : 4;
         }
@@ -58,6 +60,7 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.ExitCode;
         }
+        if (args is ["authority", "claim-root", ..]) return RunClaimRoot(args, version);
         if (args is ["authority", "root-drain", "status", ..]) return RunRootDrainStatus(args, version);
         if (args is ["authority", "apply" or "resume", ..]) return RunApplyOrResume(args, version);
         if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
@@ -92,6 +95,20 @@ internal static class Program
         }
         Console.Error.WriteLine("Host execution is unavailable. Use --version, --diagnostics or authority --help.");
         return 2;
+    }
+
+    private static int RunClaimRoot(string[] args, string version)
+    {
+        if (!AuthorityRootClaim.TryParse(args[2..], out var parsed, out var error))
+        {
+            Console.Error.WriteLine(error);
+            return 2;
+        }
+        var registry = Protocol.ContractRegistry.LoadEmbedded();
+        var discovery = AuthorityDiscovery.Observe(parsed!.OperationId, registry, version);
+        var outcome = AuthorityRootClaim.Claim(parsed, discovery, registry, version);
+        Console.WriteLine(outcome.Json);
+        return outcome.ExitCode;
     }
 
     private static int RunRootDrainStatus(string[] args, string version)
