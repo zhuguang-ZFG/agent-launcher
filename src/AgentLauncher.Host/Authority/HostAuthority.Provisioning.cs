@@ -182,6 +182,7 @@ internal sealed partial class HostAuthority
                 prior.ServiceProcess == Process && proof.ProcessEvidence == Process)
             {
                 proof.VerifyStillValid();
+                PublishProvisioningManifest(original);
                 return CopyProvisioning(original);
             }
             if (original.SchemaVersion != 2 || original.Phase != "service-owned" || original.Revision != 7 ||
@@ -200,6 +201,7 @@ internal sealed partial class HostAuthority
                 DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
                 "fixed-service-running-identity-verified");
             var next = original with { Revision = 8, Phase = "provisioned", ProvisionedReceipt = receipt };
+            PublishProvisioningManifest(next);
             PublishProvisioning(next);
             try { proof.VerifyStillValid(); }
             catch { faulted = true; throw; }
@@ -746,6 +748,14 @@ internal sealed partial class HostAuthority
         if (disposed) throw new ContractError("OwnerEpochStale");
         if (faulted) throw Recovery();
         VerifyAuthorityOrFault();
+    }
+
+    private void PublishProvisioningManifest(MachineProvisioningIntent intent)
+    {
+        var installRoot = intent.FrozenPlan.TargetPayload.PayloadDirectory;
+        if (string.IsNullOrWhiteSpace(installRoot) || !Path.IsPathFullyQualified(installRoot)) throw Recovery();
+        var body = ProvisioningManifestContract.Create(intent, Descriptor.Endpoint, installRoot);
+        directory.PublishManifest(ProvisioningManifestContract.Bytes(body));
     }
 
     private void PublishProvisioning(MachineProvisioningIntent intent)

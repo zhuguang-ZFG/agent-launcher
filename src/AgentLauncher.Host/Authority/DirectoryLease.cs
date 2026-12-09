@@ -20,6 +20,7 @@ internal sealed class DirectoryLease : IDisposable
     private const uint WriteThrough = 0x00000002;
     private const uint OpenExisting = 1;
     private const uint CreateNew = 2;
+    internal const string ManifestFile = "provisioning-manifest.json";
     private readonly object gate = new();
     private readonly SafeFileHandle directory;
     private readonly string requestedPath;
@@ -668,6 +669,133 @@ internal sealed class DirectoryLease : IDisposable
                 finally { temporary?.Dispose(); }
             }
         }
+    }
+
+    // The provisioning manifest is the only client-readable object in the
+    // coordination store. It is a static locator; readiness still requires the
+    // authenticated record and live service proof.
+    internal byte[]? ReadManifest(SecurityIdentifier? owner = null)
+    {
+        lock (gate)
+        {
+            try
+            {
+                return ReadManifestCore(owner);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException and not ContractError)
+            {
+                throw Recovery("The provisioning manifest could not be read safely.");
+            }
+        }
+    }
+
+    internal void PublishManifest(byte[] bytes, SecurityIdentifier? owner = null)
+    {
+        lock (gate)
+        {
+            if (planObservation) throw Recovery("A plan observation lease cannot publish the manifest.");
+            if (bytes is null || bytes.Length > AuthorityJson.MaxBytes)
+                throw Recovery("The provisioning manifest exceeds its publication bound.");
+            try
+            {
+                var existing = ReadManifestCore(owner);
+                if (existing is not null)
+                {
+                    if (existing.AsSpan().SequenceEqual(bytes)) return;
+                    throw Recovery("The published provisioning manifest differs from the frozen operation.");
+                }
+                VerifyCore();
+                owner ??= ProvisioningStoreCreator.ReadDescriptor(directory).Owner ??
+                    throw Recovery("The coordination store owner is unavailable.");
+                var serviceSid = new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName));
+                var descriptor = ProvisioningStoreCreator.BuildManifestDescriptor(owner, serviceSid);
+                var temporaryName = ".chipdeck-manifest-" + Guid.NewGuid().ToString("N") + ".tmp";
+                SafeFileHandle? temporary = null;
+                FileStream? stream = null;
+                var renamed = false;
+                try
+                {
+                    temporary = ProvisioningStoreCreator.CreatePayloadFileRelative(directory, temporaryName, descriptor,
+                        deleteAccess: true);
+                    var identity = ValidateManifestFile(temporary, temporaryName, owner);
+                    stream = new FileStream(temporary, FileAccess.ReadWrite, 4096, false);
+                    stream.Write(bytes);
+                    stream.Flush(true);
+                    VerifyCore();
+                    if (ValidateManifestFile(temporary, temporaryName, owner) != identity)
+                        throw Recovery("The temporary provisioning manifest identity changed.");
+                    RenameRelative(temporary, ManifestFile, false);
+                    renamed = true;
+                    stream.Flush(true);
+                    if (ValidateManifestFile(temporary, ManifestFile, owner) != identity)
+                        throw Recovery("The published provisioning manifest identity changed.");
+                    VerifyCore();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    if (!renamed && temporary is { IsClosed: false, IsInvalid: false })
+                    {
+                        var disposition = Marshal.AllocHGlobal(sizeof(int));
+                        try
+                        {
+                            Marshal.WriteInt32(disposition, 1);
+                            _ = SetFileInformationByHandle(temporary, 4, disposition, sizeof(int));
+                        }
+                        finally { Marshal.FreeHGlobal(disposition); }
+                    }
+                    throw;
+                }
+                finally
+                {
+                    try { stream?.Dispose(); }
+                    finally { temporary?.Dispose(); }
+                }
+            }
+            catch (ContractError) { throw; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw Recovery("Provisioning manifest publication failed (" + error.GetType().Name + ").");
+            }
+        }
+    }
+
+    private byte[]? ReadManifestCore(SecurityIdentifier? owner)
+    {
+        VerifyCore();
+        using var handle = OpenRelative(ManifestFile, GenericRead, 5, OpenExisting, 0, true);
+        if (handle is null) { VerifyCore(); return null; }
+        var original = ValidateManifestFile(handle, ManifestFile, owner);
+        using var stream = new FileStream(handle, FileAccess.Read, 4096, false);
+        if (stream.Length > AuthorityJson.MaxBytes) throw Recovery("The provisioning manifest exceeds its read bound.");
+        var bytes = new byte[checked((int)stream.Length)];
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            var count = stream.Read(bytes, offset, bytes.Length - offset);
+            if (count == 0) throw Recovery("The provisioning manifest ended during its read.");
+            offset += count;
+        }
+        if (ValidateManifestFile(handle, ManifestFile, owner) != original || stream.ReadByte() != -1)
+            throw Recovery("The provisioning manifest changed during its read.");
+        VerifyCore();
+        return bytes;
+    }
+
+    private FileIdentity ValidateManifestFile(SafeFileHandle handle, string name, SecurityIdentifier? expectedOwner)
+    {
+        Check(GetFileInformationByHandle(handle, out var info));
+        if ((info.Attributes & (0x10u | 0x400u)) != 0 || info.Links != 1 || GetFileType(handle) != 1)
+            throw Recovery("The provisioning manifest must be a regular, non-reparse, single-link file.");
+        var actual = FinalPath(handle, 1);
+        if (!actual.Equals(volumePath.TrimEnd('\\') + "\\" + name, StringComparison.OrdinalIgnoreCase))
+            throw Recovery("The provisioning manifest is outside the retained directory or has another name.");
+        var id = Identity(handle);
+        if (id.Volume != identity.Volume) throw Recovery("The provisioning manifest is on another volume.");
+        expectedOwner ??= ProvisioningStoreCreator.ReadDescriptor(directory).Owner ??
+            throw Recovery("The coordination store owner is unavailable.");
+        ProvisioningStoreCreator.VerifyManifestDescriptor(ProvisioningStoreCreator.ReadDescriptor(handle), expectedOwner,
+            new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)));
+        return id;
     }
 
     private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null)

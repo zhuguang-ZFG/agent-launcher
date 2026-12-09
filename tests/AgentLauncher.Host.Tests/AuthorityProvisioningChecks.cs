@@ -121,6 +121,38 @@ internal static class AuthorityProvisioningChecks
             evidence["invalidStateRefused"] = true;
         });
 
+        Check("F06 provisioning manifest is client-readable, stable and tamper-evident", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var recordBytes = WriteSyntheticProvisionedRecord(fixture);
+            var recordNode = JsonNode.Parse(recordBytes)!;
+            var intent = AuthorityJson.Read<MachineProvisioningIntent>(Encoding.UTF8.GetBytes(
+                recordNode["machineProvisioningIntent"]?.ToJsonString() ??
+                throw new InvalidOperationException("The synthetic intent is absent.")));
+            var endpoint = "ChipDeck-Authority-" + Hash("synthetic endpoint");
+            var installRoot = @"C:\fixture\coordinator\bin\payload";
+            var body = ProvisioningManifestContract.Create(intent, endpoint, installRoot);
+            var manifestBytes = ProvisioningManifestContract.Bytes(body);
+            using var lease = DirectoryLease.Open(fixture.Directory);
+            var manifestOwner = new SecurityIdentifier(NativeIdentity.Current().UserSid);
+            lease.PublishManifest(manifestBytes, manifestOwner);
+            lease.PublishManifest(manifestBytes, manifestOwner);
+            var published = lease.ReadManifest(manifestOwner) ?? throw new InvalidOperationException("The manifest is absent.");
+            var manifest = ProvisioningManifestContract.Read(published);
+            var clientRead = ProvisioningManifestContract.ReadForClient(
+                Path.Combine(fixture.Directory, DirectoryLease.ManifestFile), manifestOwner);
+            Require(AuthorityJson.Bytes(manifest.Body).SequenceEqual(AuthorityJson.Bytes(body)) &&
+                AuthorityJson.Bytes(clientRead.Body).SequenceEqual(AuthorityJson.Bytes(body)) &&
+                published.SequenceEqual(manifestBytes),
+                "The published manifest did not reproduce the frozen operation or was not client-readable.");
+            var tampered = published.ToArray();
+            tampered[^2] ^= 1;
+            File.WriteAllBytes(Path.Combine(fixture.Directory, DirectoryLease.ManifestFile), tampered);
+            ExpectCode(() => ProvisioningManifestContract.Read(lease.ReadManifest(manifestOwner)!), "RecoveryRequired");
+            evidence["manifest"] = manifest.Body;
+            evidence["tamperRefused"] = true;
+        });
+
         Check("F06 provisioning rejects changed requests and blocks root and resource admission", evidence =>
 
         {
