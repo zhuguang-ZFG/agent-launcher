@@ -295,11 +295,11 @@ internal sealed partial class HostAuthority : IDisposable
         {
             RequireRootAdmissionWriter(client);
             ValidateRootAdmissionRequest(request, client);
-            VerifyPhysicalRoot(request);
+            var physicalIdentity = VerifyPhysicalRoot(request);
             if (admittedRoots.TryGetValue(request.Owner.RootId, out var existing))
             {
                 var prior = resourceClaims.SingleOrDefault(claim => claim.ClaimId == existing.RootClaimId);
-                if (existing != request.Owner || prior is null || prior.ResourceIdentity != request.PhysicalIdentity ||
+                if (existing != request.Owner || prior is null || prior.ResourceIdentity != physicalIdentity ||
                     prior.RootId != existing.RootId || prior.RestoreGeneration != existing.RestoreGeneration)
                     throw new ContractError("OperationConflict");
                 return new(existing, ProvisioningRecordDigest());
@@ -307,13 +307,13 @@ internal sealed partial class HostAuthority : IDisposable
             if (admittedRoots.Values.Any(binding => binding.OwnerId == request.Owner.OwnerId ||
                     binding.RootClaimId == request.Owner.RootClaimId) ||
                 resourceClaims.Any(claim => claim.ResourceKind == "data-root" &&
-                    StringComparer.Ordinal.Equals(claim.ResourceIdentity, request.PhysicalIdentity)))
+                    StringComparer.Ordinal.Equals(claim.ResourceIdentity, physicalIdentity)))
                 throw new ContractError("OperationConflict");
 
             var token = resourceClaims.Length == 0 ? 1 : resourceClaims.Max(claim => claim.FencingToken) + 1;
             if (token > 9_007_199_254_740_991) throw Recovery();
             var claim = new SharedResourceClaim(request.Owner.RootClaimId, request.Owner.HostAuthorityId,
-                request.Owner.AuthorityEpoch, "data-root", request.PhysicalIdentity, request.Owner.RootId,
+                request.Owner.AuthorityEpoch, "data-root", physicalIdentity, request.Owner.RootId,
                 request.Owner.RestoreGeneration, request.OperationId, request.Owner.UserSid, token,
                 "resource-reservation", "held");
             AuthorityJson.Validate(registry, "SharedResourceClaim", claim);
@@ -396,13 +396,14 @@ internal sealed partial class HostAuthority : IDisposable
             throw new ContractError("InvalidInput", "lock");
     }
 
-    private static void VerifyPhysicalRoot(RootAdmissionRequest request)
+    private static string VerifyPhysicalRoot(RootAdmissionRequest request)
     {
         try
         {
             using var lease = DirectoryLease.Open(request.RootPath);
             if (!StringComparer.OrdinalIgnoreCase.Equals(lease.IdentityKey, request.PhysicalIdentity))
                 throw new ContractError("InvalidInput", "physical");
+            return lease.IdentityKey;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

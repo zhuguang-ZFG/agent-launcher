@@ -72,9 +72,19 @@ internal static class RootAdmissionChecks
                     RootClaimId = Guid.NewGuid().ToString("D") }
             };
             ExpectRefusal(() => authority.AdmitRoot(samePhysical, NativeIdentity.Current()), "OperationConflict");
+            var brace = request.PhysicalIdentity.IndexOf('}');
+            var caseOnlyIdentity = request.PhysicalIdentity[..11] +
+                request.PhysicalIdentity[11..brace].ToUpperInvariant() + request.PhysicalIdentity[brace..];
+            var caseOnly = request with
+            {
+                Owner = request.Owner with { RootId = Guid.NewGuid().ToString("D"), OwnerId = Guid.NewGuid().ToString("D"),
+                    RootClaimId = Guid.NewGuid().ToString("D") },
+                PhysicalIdentity = caseOnlyIdentity
+            };
+            ExpectRefusal(() => authority.AdmitRoot(caseOnly, NativeIdentity.Current()), "OperationConflict");
             Require(File.ReadAllBytes(Path.Combine(coordination, RecordFile)).SequenceEqual(bytes),
                 "A refused duplicate admission rewrote the authority record.");
-            evidence["duplicateRefusals"] = 2;
+            evidence["duplicateRefusals"] = 3;
             evidence["recordStable"] = true;
         });
 
