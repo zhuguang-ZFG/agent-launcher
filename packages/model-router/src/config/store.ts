@@ -11,6 +11,7 @@ import { canonicalize, ContractError } from "../../../contracts/src/json.ts";
 import type { ImmutableReference, Uuid } from "../../../contracts/src/operations.ts";
 import type {
     ModelCapabilityCandidate, ModelCapabilityFeatureRecord, ModelCapabilityFeatureSummary, ModelCapabilityRecord,
+    CapabilityState, ModelCapabilities,
     ModelConfigurationDraftRequest, ModelConfigurationPage, ModelConfigurationRevision, ModelConfigurationValidation,
     ModelParameterProfile, ModelParameterProfileDraft, ModelProviderConfiguration,
     ModelProviderDraft,
@@ -370,5 +371,25 @@ export class ModelConfigurationStore {
                 ...(entry.expiresAt === undefined ? {} : { expiresAt: entry.expiresAt }),
             }))
             .sort((left, right) => left.feature.localeCompare(right.feature));
+    }
+
+    /**
+     * 派发准入使用的五项能力。只有“实测且未过期”的支持才映射为 supported；
+     * 仅声明/上报或旧 subject 的证据保持 unverified，不能凭声明发出请求。
+     */
+    requestCapabilities(configurationId: Uuid, revision?: number): ModelCapabilities {
+        const summary = this.capabilitySummary(configurationId, revision);
+        const verdict = (feature: string): CapabilityState => {
+            const entry = summary.find(candidate => candidate.feature === feature);
+            if (entry?.support === "unsupported") return "unsupported";
+            return entry?.support === "supported" && entry.measured && !entry.stale ? "supported" : "unverified";
+        };
+        return {
+            text: verdict("text"),
+            imageInput: verdict("image-input"),
+            tools: verdict("tools"),
+            parallelToolCalls: verdict("parallel-tool-calls"),
+            streaming: verdict("streaming"),
+        };
     }
 }

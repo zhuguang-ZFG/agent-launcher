@@ -287,6 +287,55 @@ test("S01 capability summary marks expired evidence and never leaks across subje
     assert.deepEqual(model.capabilitySummary(created.id), []);
 });
 
+test("S01 request capabilities only accept measured current evidence", t => {
+    const { store } = fixture(t);
+    const model = store();
+    const created = model.saveDraft(draft());
+    assert.deepEqual(model.requestCapabilities(created.id), {
+        text: "unverified", imageInput: "unverified", tools: "unverified",
+        parallelToolCalls: "unverified", streaming: "unverified",
+    });
+
+    model.recordCapability(capability(created.id, created.executionSubject));
+    assert.equal(model.requestCapabilities(created.id).text, "unverified", "仅声明支持不能准入");
+
+    model.recordCapability(capability(created.id, created.executionSubject, {
+        features: {
+            text: {
+                support: "supported",
+                declaredEvidenceRefs: [],
+                measuredEvidenceRefs: [ref(14, "f".repeat(64))],
+                reportedEvidenceRefs: [],
+                testedAt: "2026-12-10T00:00:00.000Z",
+                expiresAt: "2026-12-11T00:00:00.000Z",
+            },
+        },
+    }));
+    assert.equal(model.requestCapabilities(created.id).text, "supported");
+
+    model.recordCapability(capability(created.id, created.executionSubject, {
+        features: {
+            text: {
+                support: "supported",
+                declaredEvidenceRefs: [],
+                measuredEvidenceRefs: [ref(15, "f".repeat(64))],
+                reportedEvidenceRefs: [],
+                testedAt: "2026-12-09T00:00:00.000Z",
+                expiresAt: "2026-12-10T00:00:00.000Z",
+            },
+            tools: {
+                support: "unsupported",
+                declaredEvidenceRefs: [],
+                measuredEvidenceRefs: [],
+                reportedEvidenceRefs: [],
+            },
+        },
+    }));
+    const after = model.requestCapabilities(created.id);
+    assert.equal(after.text, "unverified", "过期实测不得继续准入");
+    assert.equal(after.tools, "unsupported");
+});
+
 test("S01 capability candidates reject unevidenced support and inconsistent evidence", () => {
     const configurationId = "00000000-0000-4000-8000-000000000101";
     const subject = "a".repeat(64);

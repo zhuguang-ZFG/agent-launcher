@@ -3638,9 +3638,9 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 
 ## 2026-12-10 S01 能力证据记录
 
-在配置核心之上补齐 `ModelCapabilityCandidate`/`ModelCapabilityRecord`：能力项按 adapter schema 的小写短横线 id 记录，声明/实测/报告证据分开保存；`supported` 至少需要一条证据引用，实测证据必须带 `testedAt`，`expiresAt` 必须晚于测试时间；只有存在实测证据的记录才生成 `testedExecutionSubjectRef`，声明不会被冒充成探测。记录绑定 revision 的 `configurationRef` 与 `executionSubject`，候选自带 subject 与 revision 不一致时返回 `ModelSourceBindingMismatch`。摘要排除 id/createdAt，重复录入相同证据幂等。`capabilitySummary` 按能力取最新证据并返回 `measured` 与 `stale`：声明支持不再显示为实测，过期实测保留但标记失效；参数变化产生新 executionSubject 后旧证据不会自动沿用。`config-validate` 仍属 S04 探测阶段，本次只提供零网络结构/证据校验，不声称模型可用。
+在配置核心之上补齐 `ModelCapabilityCandidate`/`ModelCapabilityRecord`：能力项按 adapter schema 的小写短横线 id 记录，声明/实测/报告证据分开保存；`supported` 至少需要一条证据引用，实测证据必须带 `testedAt`，`expiresAt` 必须晚于测试时间；只有存在实测证据的记录才生成 `testedExecutionSubjectRef`，声明不会被冒充成探测。记录绑定 revision 的 `configurationRef` 与 `executionSubject`，候选自带 subject 与 revision 不一致时返回 `ModelSourceBindingMismatch`。摘要排除 id/createdAt，重复录入相同证据幂等。`capabilitySummary` 按能力取最新证据并返回 `measured` 与 `stale`：声明支持不再显示为实测，过期实测保留但标记失效；参数变化产生新 executionSubject 后旧证据不会自动沿用。`requestCapabilities` 把证据映射为派发用的五项能力，只有“实测且未过期”的支持才是 `supported`，仅声明/上报、过期或缺失均为 `unverified`，明确不支持为 `unsupported`。`config-validate` 仍属 S04 探测阶段，本次只提供零网络结构/证据校验，不声称模型可用。
 
-验证：`configuration.test.ts` 8/8（新增 3 项覆盖幂等与跨实例持久化、subject 不匹配拒绝、声明/实测区分、过期标记、主体隔离及非法证据拒绝）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+验证：`configuration.test.ts` 9/9（新增 4 项覆盖幂等与跨实例持久化、subject 不匹配拒绝、声明/实测区分、过期标记、主体隔离、非法证据拒绝及准入映射）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
 
 ## 2026-12-10 CLI doctor 随包技能校验
 
