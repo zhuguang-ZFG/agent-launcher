@@ -139,6 +139,11 @@ async function dispatch(argv, ctx) {
         }
         return runProjectList(session.root, tail.slice(1), ctx);
     }
+    // 已注册命令的裸别名不能落进 Pi 透传：那会把 "list" 当提示词发一次真实模型请求。
+    const registered = findCommand(verb);
+    if (registered) {
+        throw new ChipdeckError("InvalidInput", `「${verb}」是 embit 命令别名，不会当作 Pi 提示词执行；用 embit command ${registered.id} --action <动作> [--参数 值]`);
+    }
     return await passthrough(rest, ctx);
 }
 

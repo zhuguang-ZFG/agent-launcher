@@ -24,7 +24,20 @@ async function withModelServer(t: TestContext, onRequest: (response: ServerRespo
         request.setEncoding("utf8");
         request.on("data", (chunk: string) => { body += chunk; });
         request.on("end", () => {
-            requests.push(JSON.parse(body) as Record<string, unknown>);
+            const parsed = JSON.parse(body) as Record<string, unknown>;
+            requests.push(parsed);
+            // 与真实 OpenAI 兼容 provider 一致：函数名只接受 [A-Za-z0-9_-]，点号会被 400 拒绝。
+            const tools = Array.isArray(parsed.tools) ? parsed.tools as Array<{ function?: { name?: string } }> : [];
+            const invalidIndex = tools.findIndex(tool => !/^[A-Za-z0-9_-]+$/u.test(tool.function?.name ?? ""));
+            if (invalidIndex >= 0) {
+                const name = tools[invalidIndex]?.function?.name ?? "";
+                response.writeHead(400, { "content-type": "application/json" });
+                response.end(JSON.stringify({
+                    message: `Validation: Function at index ${invalidIndex} has an invalid name: "${name}". Only a-z, A-Z, 0-9, underscores, and dashes are allowed.`,
+                    type: "Bad Request", code: 400,
+                }));
+                return;
+            }
             response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
             onRequest(response, requests.length - 1);
         });
@@ -52,7 +65,7 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
     const model = await withModelServer(t, (response, index) => {
         if (index === 0) {
             chunk(response, { role: "assistant", content: null, tool_calls: [{ index: 0, id: "call_1", type: "function",
-                function: { name: "project.read", arguments: JSON.stringify({ path: "README.md" }) } }] }, null);
+                function: { name: "project_read", arguments: JSON.stringify({ path: "README.md" }) } }] }, null);
             chunk(response, {}, "tool_calls");
         } else {
             chunk(response, { role: "assistant", content: "产品路径完成" }, null);
@@ -87,7 +100,7 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
     assert.match(system, /构建失败定位/u, "the explicitly selected skill must be composed into the prompt");
     assert.ok(!system.includes("You are an expert coding assistant"), "the upstream Pi prompt must not appear");
     const tools = (first.tools as Array<{ function?: { name: string }; name?: string }>).map(tool => tool.function?.name ?? tool.name);
-    assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
+    assert.deepEqual([...tools].sort(), ["project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
 
     const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
     const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
@@ -156,7 +169,7 @@ test("the extension narrows the tool surface even when Pi builtin tools are enab
     assert.equal(model.requests.length, 1);
     const tools = (model.requests[0].tools as Array<{ function?: { name: string }; name?: string }>)
         .map(tool => tool.function?.name ?? tool.name);
-    assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
+    assert.deepEqual([...tools].sort(), ["project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
 });
 
 test("interactive entries inherit or select the product runtime profile", async (t) => {
