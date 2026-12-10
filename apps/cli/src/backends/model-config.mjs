@@ -90,14 +90,23 @@ export async function runModelManage(root, values, ctx, json, action) {
         if (action === "inspect") {
             const id = values.get("id");
             if (!id) throw new ChipdeckError("InvalidInput", "model.manage inspect 需要 --id");
-            const revision = store.inspect(id, parseRevision(values));
+            const revision = parseRevision(values);
+            const shown = store.inspect(id, revision);
+            const capabilities = store.capabilitySummary(id, revision);
+            const requestCapabilities = store.requestCapabilities(id, revision);
             emit(ctx, json,
-                queryResult({ commandId: "model.manage", action, data: { revision } }),
-                [`模型配置 ${revision.id}@${revision.revision}`,
-                    `别名：${revision.model.alias}`,
-                    `状态：${revision.status}`,
-                    `摘要：${revision.digest}`,
-                    `执行主体：${revision.executionSubject}`]);
+                queryResult({ commandId: "model.manage", action, data: { revision: shown, capabilities, requestCapabilities } }),
+                [`模型配置 ${shown.id}@${shown.revision}`,
+                    `别名：${shown.model.alias}`,
+                    `状态：${shown.status}`,
+                    `摘要：${shown.digest}`,
+                    `执行主体：${shown.executionSubject}`,
+                    capabilities.length === 0 ? "能力证据：无（派发准入全部 unverified）" : "能力证据：",
+                    ...capabilities.map((entry) =>
+                        `  ${entry.feature}: ${entry.support}${entry.measured ? " [实测]" : " [仅声明/未验证]"}${entry.stale ? " [已过期]" : ""}`),
+                    `派发准入：text=${requestCapabilities.text} image-input=${requestCapabilities.imageInput} ` +
+                        `tools=${requestCapabilities.tools} parallel-tool-calls=${requestCapabilities.parallelToolCalls} ` +
+                        `streaming=${requestCapabilities.streaming}`]);
             return EXIT.OK;
         }
         if (action === "validate") {

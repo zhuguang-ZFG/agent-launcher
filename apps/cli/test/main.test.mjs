@@ -438,13 +438,34 @@ test("CLI model.manage exposes local list/inspect/validate and keeps writes unav
     assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "校验不得创建状态目录");
 
     const { ModelConfigurationStore } = await import("../../../packages/model-router/src/config/store.ts");
-    const seeded = new ModelConfigurationStore({ directory: join(root, "state", "ModelConfiguration") }).saveDraft(modelDraftRequest());
+    const store = new ModelConfigurationStore({ directory: join(root, "state", "ModelConfiguration") });
+    const seeded = store.saveDraft(modelDraftRequest());
+    store.recordCapability({
+        configurationId: seeded.id,
+        executionSubject: seeded.executionSubject,
+        features: {
+            text: {
+                support: "supported",
+                declaredEvidenceRefs: [],
+                measuredEvidenceRefs: [modelRef(8)],
+                reportedEvidenceRefs: [],
+                testedAt: "2024-01-01T00:00:00.000Z",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+            },
+        },
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+    });
     const populated = await run(["command", "model.manage", "--action", "list", "--json"]);
     assert.equal(populated.exitCode, 0, populated.stderr);
     assert.equal(json(populated.stdout).data.items[0].id, seeded.id);
     const inspected = await run(["command", "model.manage", "--action", "inspect", "--id", seeded.id, "--json"]);
     assert.equal(inspected.exitCode, 0, inspected.stderr);
-    assert.equal(json(inspected.stdout).data.revision.digest, seeded.digest);
+    const inspectedData = json(inspected.stdout).data;
+    assert.equal(inspectedData.revision.digest, seeded.digest);
+    assert.equal(inspectedData.capabilities[0].feature, "text");
+    assert.equal(inspectedData.capabilities[0].measured, true);
+    assert.equal(inspectedData.requestCapabilities.text, "supported");
 
     const changeFile = join(root, "change.json");
     writeFileSync(changeFile, JSON.stringify({
