@@ -162,6 +162,10 @@ export function createWorkbenchCheckpointRegistry(sources: WorkbenchCheckpointSo
     if (sources === null || typeof sources !== "object" || Array.isArray(sources)) {
         throw new ContractError("InvalidContract", "workbench checkpoint sources are required");
     }
+    const binding = sources.workspace.read().binding;
+    if (!sources.events.belongsTo(binding)) {
+        throw new ContractError("OwnerIdentityMismatch", "the workspace and session event stores belong to different roots");
+    }
     const registry = new CheckpointRegistry();
     registry.register(new WorkspaceStoreCheckpointWriter(sources.workspace));
     registry.register(new OperationJournalCheckpointWriter(sources.workspace));

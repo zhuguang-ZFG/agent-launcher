@@ -779,6 +779,26 @@ test("F10 restore refuses a different Host authority epoch and does not seize th
     }
 });
 
+test("F10 canonical backup assembly rejects stores from different roots", () => {
+    const f = fixture({ after() {} });
+    let other: SessionEventStore | undefined;
+    try {
+        other = SessionEventStore.create(join(f.directory, "other-events.sqlite"), {
+            rootId: uuid(901), restoreGeneration: uuid(902),
+        });
+        assert.throws(() => createWorkbenchCheckpointRegistry({
+            workspace: f.sourceStore, content: f.contentStore, events: other!,
+            piSessionDirectory: join(f.sourceRoot, "sessions"),
+        }), { code: "OwnerIdentityMismatch" });
+    } finally {
+        other?.close();
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
 test("F10 restore refuses an unknown writer instead of dropping its data", () => {
     const f = fixture({ after() {} });
     try {
