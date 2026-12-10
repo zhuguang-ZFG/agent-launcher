@@ -222,3 +222,66 @@ export interface ModelConfigurationPage {
     readonly items: readonly ModelConfigurationRevision[];
     readonly nextCursor?: string;
 }
+
+/**
+ * Capability ids come from the adapter capability schema; the request-time
+ * vocabulary is text/image-input/tools/parallel-tool-calls/streaming.
+ */
+export type ModelCapabilityFeature = string;
+
+export type ModelCapabilitySupport = "supported" | "unsupported" | "unverified";
+
+/** Evidence kinds stay separate so a declaration never masquerades as a measurement. */
+export interface ModelCapabilityFeatureRecord {
+    readonly support: ModelCapabilitySupport;
+    readonly declaredEvidenceRefs: readonly ImmutableReference[];
+    readonly measuredEvidenceRefs: readonly ImmutableReference[];
+    readonly reportedEvidenceRefs: readonly ImmutableReference[];
+    readonly sourceEvidenceRef?: ImmutableReference;
+    readonly testedAt?: UtcTimestamp;
+    readonly expiresAt?: UtcTimestamp;
+    readonly testedLimitsRef?: ImmutableReference;
+}
+
+/** A candidate record is bound to an existing configuration revision by the service. */
+export interface ModelCapabilityCandidate {
+    readonly configurationId: Uuid;
+    readonly revision?: number;
+    /** Frozen by a probe plan; the service refuses a value that diverges from the revision subject. */
+    readonly executionSubject?: Sha256;
+    readonly features: Readonly<Record<ModelCapabilityFeature, ModelCapabilityFeatureRecord>>;
+    readonly contextWindow?: number;
+    readonly maxOutputTokens?: number;
+    readonly inputModalities: readonly string[];
+    readonly outputModalities: readonly string[];
+}
+
+export interface ModelCapabilityFeatureSummary {
+    readonly feature: ModelCapabilityFeature;
+    readonly support: ModelCapabilitySupport;
+    /** True only when measured evidence exists; declared support stays distinguishable. */
+    readonly measured: boolean;
+    readonly stale: boolean;
+    readonly testedAt?: UtcTimestamp;
+    readonly expiresAt?: UtcTimestamp;
+}
+
+export interface ModelCapabilityRecord {
+    readonly id: Uuid;
+    readonly digest: Sha256;
+    readonly configurationRef: ImmutableReference;
+    readonly executionSubject: Sha256;
+    readonly providerRef: ImmutableReference;
+    readonly parametersRef: ImmutableReference;
+    /** Present only when measured evidence exists; declarations never fake a probe subject. */
+    readonly testedExecutionSubjectRef?: ImmutableReference;
+    readonly modelIdentity: Pick<ModelIdentityDraft, "requestModelId" | "resolvedModelId" | "version" | "catalogSnapshotRef">;
+    readonly adapterRef: ImmutableReference;
+    readonly parameterSchemaRef: ImmutableReference;
+    readonly features: Readonly<Record<ModelCapabilityFeature, ModelCapabilityFeatureRecord>>;
+    readonly contextWindow?: number;
+    readonly maxOutputTokens?: number;
+    readonly inputModalities: readonly string[];
+    readonly outputModalities: readonly string[];
+    readonly createdAt: UtcTimestamp;
+}

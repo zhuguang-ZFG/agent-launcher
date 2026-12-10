@@ -3636,6 +3636,12 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 
 验证：新增 `tests/platform/model-router/configuration.test.ts` 5/5（显示名重命名保持 executionSubject、参数改动改变主体、未知字段/秘密/端点/范围拒绝、引用复用、`PreviewStale` 冲突、`StateCorrupt`、分页）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
 
+## 2026-12-10 S01 能力证据记录
+
+在配置核心之上补齐 `ModelCapabilityCandidate`/`ModelCapabilityRecord`：能力项按 adapter schema 的小写短横线 id 记录，声明/实测/报告证据分开保存；`supported` 至少需要一条证据引用，实测证据必须带 `testedAt`，`expiresAt` 必须晚于测试时间；只有存在实测证据的记录才生成 `testedExecutionSubjectRef`，声明不会被冒充成探测。记录绑定 revision 的 `configurationRef` 与 `executionSubject`，候选自带 subject 与 revision 不一致时返回 `ModelSourceBindingMismatch`。摘要排除 id/createdAt，重复录入相同证据幂等。`capabilitySummary` 按能力取最新证据并返回 `measured` 与 `stale`：声明支持不再显示为实测，过期实测保留但标记失效；参数变化产生新 executionSubject 后旧证据不会自动沿用。`config-validate` 仍属 S04 探测阶段，本次只提供零网络结构/证据校验，不声称模型可用。
+
+验证：`configuration.test.ts` 8/8（新增 3 项覆盖幂等与跨实例持久化、subject 不匹配拒绝、声明/实测区分、过期标记、主体隔离及非法证据拒绝）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
 ## 2026-12-10 CLI doctor 随包技能校验
 
 `embit doctor` 此前只检查 Node、品牌、Pi 运行时、状态目录与代理目录，随包技能清单即使缺失或被篡改也不会暴露。现新增第 6 项 `bundled-skills`：清单存在时逐项核对 `bytes`/`sha256`，异常项按 `id[manifest-mismatch]` 等列出并判为未通过；源码树没有 `runtime/product.json` 时如实说明“未组装随包运行时”并通过；随包产品（存在 `runtime/product.json`）缺清单则未通过。
