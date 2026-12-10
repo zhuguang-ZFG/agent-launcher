@@ -22,6 +22,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
     private sealed record Startup(int ProtocolVersion, RootOwnerBinding Owner, string ClaimId, string Nonce,
         int ExpectedPid, string RootPath, bool Create);
     private sealed record Acknowledgement(int ProtocolVersion, string Nonce, RootOwnerBinding Owner, string ClaimId, int Pid);
+    private sealed record StopRootAndExitRequest(string RootId, string RestoreGeneration);
 
     private WorkspaceBootstrap(RootProcessClaim claim, WorkspaceBootstrapChannel channel, WorkspaceRuntimeLease runtime)
     {
@@ -149,6 +150,26 @@ internal sealed class WorkspaceBootstrap : IDisposable
             CryptographicOperations.ZeroMemory(key);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Sends the single public root.stop command over the authenticated bootstrap channel. The
+    /// owner tuple comes from the bound claim, never the caller, so a foreign root cannot be
+    /// requested. A lost reply after writer readiness is expected once the Host stops this
+    /// writer; callers must reconcile that case against the Host's durable writer-stop receipt.
+    /// </summary>
+    internal async Task<RootStopOutcome> StopRootAndExitAsync(HostAuthority authority, string operationId)
+    {
+        authority.ValidateOperationId(operationId);
+        if (rootPipe is null) throw new ContractError("HostAuthorityUnavailable");
+        var owner = Claim.Owner;
+        var result = await ExchangeControlAsync(new
+        {
+            name = "root.stop",
+            operationId,
+            request = new StopRootAndExitRequest(owner.RootId, owner.RestoreGeneration),
+        }).ConfigureAwait(false);
+        return AuthorityJson.Read<RootStopOutcome>(result);
     }
 
     public void Dispose()
