@@ -48,6 +48,7 @@ const suites = new Map([
         'tests/platform/cli/onboarding.test.ts',
         'tests/platform/cli/terminal.test.ts',
         'tests/platform/cli/output.test.ts',
+        'tests/platform/cli/product-runtime.test.ts',
     ]],
     ['sessions', [
         'tests/platform/sessions/input-admission.test.ts',
@@ -83,6 +84,7 @@ const suites = new Map([
         'tests/platform/prompts/system.test.ts',
         'tests/platform/prompts/composition.test.ts',
         'tests/platform/prompts/runtime-context-versions.test.ts',
+        'tests/platform/prompts/profile.test.ts',
     ]],
     ['data-lifecycle', [
         'tests/platform/storage/capacity.test.ts',
@@ -319,6 +321,7 @@ try {
             ['tests/platform/cli/onboarding.test.ts', 'commands-cli-onboarding.tap'],
             ['tests/platform/cli/terminal.test.ts', 'commands-cli-terminal.tap'],
             ['tests/platform/cli/output.test.ts', 'commands-cli-output.tap'],
+            ['tests/platform/cli/product-runtime.test.ts', 'commands-cli-product-runtime.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Shared command registry, parser, preview and CLI probes', timeout: 120_000 });
             report.checks.push(check);
@@ -393,6 +396,7 @@ try {
             ['tests/platform/prompts/system.test.ts', 'prompts-system.tap'],
             ['tests/platform/prompts/composition.test.ts', 'prompts-composition.tap'],
             ['tests/platform/prompts/runtime-context-versions.test.ts', 'prompts-runtime-context-versions.tap'],
+            ['tests/platform/prompts/profile.test.ts', 'prompts-profile.tap'],
             ['tests/platform/sessions/modes.test.ts', 'sessions-modes.tap'],
             ['tests/platform/runtime/prompt.test.ts', 'runtime-prompt.tap'],
             ['tests/platform/runtime/session.test.ts', 'runtime-session.tap'],

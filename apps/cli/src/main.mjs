@@ -22,6 +22,7 @@ import { findSession, listSessions } from "./backends/sessions.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
+import { resolveRuntimeProfile } from "./runtime-profile.mjs";
 
 export function defaultContext() {
     return {
@@ -636,6 +637,9 @@ async function runAgentRun(flagArgs, ctx, session) {
     let operationId;
     let json = false;
     let detach = false;
+    let mode;
+    let domain;
+    const skills = [];
     for (let index = 0; index < flagArgs.length; index++) {
         const token = flagArgs[index];
         if (token === "--json") json = true;
@@ -644,8 +648,16 @@ async function runAgentRun(flagArgs, ctx, session) {
         else if (token.startsWith("--input-file=")) inputFile = token.slice("--input-file=".length);
         else if (token === "--operation-id") operationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
         else if (token.startsWith("--operation-id=")) operationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
-        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --input-file、--operation-id、--detach、--json（提示走 stdin）`);
+        else if (token === "--mode") mode = requireValue(flagArgs[++index], "--mode");
+        else if (token.startsWith("--mode=")) mode = token.slice("--mode=".length);
+        else if (token === "--domain") domain = requireValue(flagArgs[++index], "--domain");
+        else if (token.startsWith("--domain=")) domain = token.slice("--domain=".length);
+        else if (token === "--skill") skills.push(requireValue(flagArgs[++index], "--skill"));
+        else if (token.startsWith("--skill=")) skills.push(token.slice("--skill=".length));
+        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --mode、--domain、--skill、--input-file、--operation-id、--detach、--json（提示走 stdin）`);
     }
+    if (mode !== undefined && mode.length === 0) throw new ChipdeckError("InvalidInput", "--mode 不能为空");
+    if (domain !== undefined && domain.length === 0) throw new ChipdeckError("InvalidInput", "--domain 不能为空");
     const mergedValues = new Map(session.values);
     const mergedFlags = new Set(session.flags);
     if (inputFile !== undefined) mergedValues.set("input-file", inputFile);
@@ -682,6 +694,8 @@ async function runAgentRun(flagArgs, ctx, session) {
     if (!piAvailable(ctx.env)) {
         throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath(ctx.env)}；先运行 scripts/build-cli.ps1 组装发行目录`);
     }
+    // 只接受随包模式/领域/显式技能；资源缺失或选择无效时零冻结、零执行。
+    const runtimeProfile = resolveRuntimeProfile({ mode, domain, skills }, ctx.env);
     const prompt = inputFile !== undefined ? readPromptFile(inputFile) : await readPromptStdin(ctx);
     const id = operationId ?? newOperationId();
     const promptDigest = `sha256:${sha256Hex(prompt)}`;
@@ -708,6 +722,11 @@ async function runAgentRun(flagArgs, ctx, session) {
             promptDigest,
             cwd: ctx.cwd,
             output: taskOutputPaths(session.root, id),
+            runtime: {
+                workMode: runtimeProfile.workMode,
+                domain: runtimeProfile.domain,
+                skills: runtimeProfile.skills,
+            },
         },
     });
     if (!started.spawned) return settleTask(session.root, started.record, ctx, json, true);

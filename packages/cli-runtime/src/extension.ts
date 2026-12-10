@@ -51,7 +51,8 @@ interface PiToolDefinition {
 interface PiExtensionApi {
     registerTool(definition: PiToolDefinition): void;
     getActiveTools(): string[];
-    on(event: "before_agent_start", handler: (event: unknown, ctx: unknown) => unknown): void;
+    setActiveTools(names: string[]): void;
+    on(event: "session_start" | "before_agent_start", handler: (event: unknown, ctx: unknown) => unknown): void;
 }
 
 const domainTemplates: Record<string, string> = {
@@ -243,20 +244,26 @@ function createTools(projectRoot: string): PiToolDefinition[] {
     return [inspect, read];
 }
 
+/** 工具集是权限边界：显式收窄到两个只读工具，再核对运行时确认生效。 */
+function enforceToolBoundary(pi: PiExtensionApi): void {
+    const expected = [...toolNames];
+    pi.setActiveTools(expected);
+    const sorted = [...pi.getActiveTools()].sort();
+    const wanted = [...expected].sort();
+    if (sorted.length !== wanted.length || sorted.some((name, index) => name !== wanted[index])) {
+        denied(`the CLI runtime expected only ${wanted.join(", ")}, found ${sorted.join(", ") || "none"}`);
+    }
+}
+
 export default function embitExtension(pi: PiExtensionApi): void {
     const root = runtimeRoot();
     const config = readConfig();
     const projectRoot = realProjectRoot(config.projectRoot ?? process.cwd());
     const profile = buildProfile(config, root, projectRoot);
     for (const tool of createTools(projectRoot)) pi.registerTool(tool);
+    pi.on("session_start", () => enforceToolBoundary(pi));
     pi.on("before_agent_start", () => {
-        const active = pi.getActiveTools();
-        const sorted = [...active].sort();
-        const expected = [...toolNames].sort();
-        if (sorted.length !== expected.length || sorted.some((name, index) => name !== expected[index])) {
-            // 工具集是权限边界：任何额外工具都说明启动参数或扩展加载被改写，直接失败而不是继续。
-            denied(`the CLI runtime expected only ${expected.join(", ")}, found ${sorted.join(", ") || "none"}`);
-        }
+        enforceToolBoundary(pi);
         return { systemPrompt: profile.systemPrompt };
     });
 }

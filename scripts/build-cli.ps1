@@ -91,6 +91,47 @@ $productFiles=[ordered]@{schemaVersion=1;name='embit';version=$productVersion;fi
 foreach($rel in @('embit.cmd','chipdeck.cmd','runtime/node.exe','runtime/product.json','runtime/pi-runtime-patches.json','app/bin/embit.mjs','app/bin/chipdeck.mjs','dist/bundle/cli.js')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+
+
+# Runtime payload: copy the source/runtime assets the Pi extension imports, preserving
+# the relative layout expected by runtime/packages/cli-runtime/src/extension.ts.
+$runtime=Join-Path $product 'runtime'
+$jitiSource=Join-Path $root 'vendor/pi/node_modules/jiti'
+if(-not (Test-Path -LiteralPath $jitiSource)){throw 'Missing vendor/pi/node_modules/jiti: the Pi bundle needs jiti to load TS extensions'}
+$runtimeSources=@(
+    @{Source='packages/prompt-system/resources/modes-v2'; Destination='prompts/modes-v2'; Label='prompt bundle modes-v2'},
+    @{Source='docs/assets/chipdeck/skills'; Destination='skills'; Label='bundled skills'},
+    @{Source='packages/contracts/src'; Destination='packages/contracts/src'; Label='contracts sources'},
+    @{Source='packages/contracts/schemas'; Destination='packages/contracts/schemas'; Label='contracts schemas'},
+    @{Source='packages/prompt-system/src'; Destination='packages/prompt-system/src'; Label='prompt-system sources'},
+    @{Source='packages/agent-runtime/src/tools'; Destination='packages/agent-runtime/src/tools'; Label='agent-runtime tools'},
+    @{Source='packages/cli-runtime/src'; Destination='packages/cli-runtime/src'; Label='cli-runtime sources'}
+)
+foreach($entry in $runtimeSources){
+    $sourcePath=Join-Path $root $entry.Source
+    if(-not (Test-Path -LiteralPath $sourcePath)){throw "Runtime payload source missing: $($entry.Source)"}
+}
+if(-not (Test-Path -LiteralPath $runtime)){New-Item -ItemType Directory -Path $runtime -Force | Out-Null}
+foreach($name in @('packages','prompts','skills')){$target=Join-Path $runtime $name;if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}}
+New-Item -ItemType Directory -Path (Join-Path $runtime 'packages') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtime 'packages/contracts') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtime 'packages/prompt-system') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtime 'packages/agent-runtime/src') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtime 'packages/cli-runtime') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $runtime 'prompts') -Force | Out-Null
+foreach($entry in $runtimeSources){
+    $sourcePath=Join-Path $root $entry.Source
+    $destinationPath=Join-Path $runtime $entry.Destination
+    Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Recurse
+}
+$nodeModules=Join-Path $product 'node_modules'
+if(Test-Path -LiteralPath $nodeModules){Remove-Item -LiteralPath $nodeModules -Recurse -Force}
+New-Item -ItemType Directory -Path $nodeModules -Force | Out-Null
+Copy-Item -LiteralPath $jitiSource -Destination (Join-Path $nodeModules 'jiti') -Recurse
+
+foreach($rel in @('runtime/packages/cli-runtime/src/extension.ts','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json','node_modules/jiti/package.json')){
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 [IO.File]::WriteAllText((Join-Path $product 'product-files.json'),($productFiles | ConvertTo-Json -Depth 5),$utf8)
 
 # Smoke: package-local Node only, isolated state/agent dirs; never touches the user's production configuration.
@@ -135,6 +176,12 @@ try{
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
     if($mcpExit -ne 0 -or $mcp.state -ne 'completed'){throw 'Smoke failed: extension.mcp list did not run through the Pi runtime'}
+    foreach($runtimeRel in @('packages/cli-runtime/src/extension.ts','prompts/modes-v2/manifest.json','skills/manifest.json')){
+        $runtimePath=Join-Path $runtime $runtimeRel
+        if(-not (Test-Path -LiteralPath $runtimePath)){throw "Smoke failed: runtime payload missing $runtimePath"}
+    }
+    $jitiPackagePath=Join-Path $product 'node_modules/jiti/package.json'
+    if(-not (Test-Path -LiteralPath $jitiPackagePath)){throw "Smoke failed: runtime payload missing $jitiPackagePath"}
     Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=32 mcp=ok product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding

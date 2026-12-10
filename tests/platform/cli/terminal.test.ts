@@ -9,8 +9,12 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { fixture, repository } from "./harness.ts";
+import { sharedExtensionPath } from "./runtime-assets.ts";
 import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
 import { waitForExit } from "../../../apps/cli/src/task-store.mjs";
+
+const piArgs = ["--print", "--stdin-raw", "--no-builtin-tools", "--no-extensions", "--no-skills",
+    "--no-prompt-templates", "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
 
 function receiptOf(stdout: string) {
     return JSON.parse(stdout) as { error?: { code: string; message: string }; state?: string; operationId?: string; data?: Record<string, unknown> };
@@ -91,7 +95,7 @@ test("AP25.02 agent run treats input files as text while command input files sta
     assert.equal(text.status, 0);
     const effects = sideEffects();
     assert.equal(effects.length, 1);
-    assert.deepEqual(effects[0].argv, ["--print", "--stdin-raw"]);
+    assert.deepEqual(effects[0].argv, piArgs);
     assert.equal(effects[0].stdin, JSON.stringify({ schemaVersion: 1, requestType: "SystemBuildRequest", request: {} }));
 
     const plain = join(root, "plain.txt");
@@ -111,7 +115,7 @@ test("AP25.02 prompts larger than the Windows argv limit travel through stdin", 
     assert.equal(receiptOf(result.stdout).state, "completed");
     const effects = sideEffects();
     assert.equal(effects.length, 1);
-    assert.deepEqual(effects[0].argv, ["--print", "--stdin-raw"], "the prompt must not travel through argv");
+    assert.deepEqual(effects[0].argv, piArgs, "the prompt must not travel through argv");
     assert.equal(effects[0].stdin, prompt);
 });
 
@@ -122,7 +126,7 @@ test("AP25.02 leading whitespace and the final newline reach Pi without trimming
     const result = run(["agent", "run", "--json"], { input: prompt, env: { EMBIT_PI_BUNDLE: fakeBundle() } });
     assert.equal(result.status, 0, result.stdout);
     assert.equal(sideEffects().length, 1);
-    assert.deepEqual(sideEffects()[0].argv, ["--print", "--stdin-raw"]);
+    assert.deepEqual(sideEffects()[0].argv, piArgs);
     assert.equal(sideEffects()[0].stdin, prompt);
 });
 
@@ -230,7 +234,7 @@ test("AP25.02 stdin prompts are read once, detach persists accepted, and invalid
 
     const stdinRun = run(["agent", "run", "--json"], { input: "来自标准输入的提示", env: { EMBIT_PI_BUNDLE: fakeBundle() } });
     assert.equal(stdinRun.status, 0);
-    assert.deepEqual(sideEffects()[0].argv, ["--print", "--stdin-raw"]);
+    assert.deepEqual(sideEffects()[0].argv, piArgs);
     assert.equal(sideEffects()[0].stdin, "来自标准输入的提示");
 
     const detachId = "3f2a7c58-6b1d-4e90-8a7c-5d4b3e2f1a09";
