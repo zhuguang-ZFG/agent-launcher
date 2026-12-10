@@ -253,14 +253,24 @@ export const COMMANDS = [
     },
     {
         id: "model.manage", aliases: ["models"],
-        summary: "管理直连模型配置、分阶段探测、发布、回滚与角色绑定；/model 选择会话绑定",
+        summary: "本地查阅/校验模型配置；写入、探测、发布、回滚与角色绑定待 S04 接通；/model 选择会话绑定",
         params: [S("action", REQ, "动作：list/inspect/validate/effective/draft/test/publish/rollback/bind-role"),
             S("id", OPT, "配置 ID"), S("revision", OPT, "版本"), S("cursor", OPT, "分页游标"),
             S("limit", OPT, "条数，list 默认 50，范围 1..200"), S("input-file", OPT, "结构化输入文件"),
             S("plan", OPT, "现成计划引用"), S("digest", OPT, "计划摘要"), S("preview", FLAG, "预览"),
             S("preview-id", OPT, "预览 ID"), S("preview-digest", OPT, "预览摘要"), S("operation-id", OPT, "幂等操作 ID")],
         actions: ["list", "inspect", "validate", "effective", "draft", "test", "publish", "rollback", "bind-role"],
-        availability: unavailable(service.modelConfig),
+        // 当前仅 validate 接受 input-file；draft/publish 等写入动作由 actionAvailability 拒绝，接通时须改回 preview: "write"。
+        preview: "read",
+        availability: LOCAL,
+        actionAvailability: {
+            effective: unavailable(service.modelConfig),
+            draft: unavailable("模型配置写入需要 S04 预览/Journal 与单写者，本 CLI 尚未接通"),
+            test: unavailable("模型探测需要 S04 ProbePlan 与授权，本 CLI 尚未接通"),
+            publish: unavailable("发布需要 S04 能力证据门禁与 OperationJournal 回执，本 CLI 尚未接通"),
+            rollback: unavailable("回滚需要 S04 预览/Journal 与单写者，本 CLI 尚未接通"),
+            "bind-role": unavailable("角色绑定需要 S04 发布/角色服务，本 CLI 尚未接通"),
+        },
     },
     {
         id: "project.integrate", aliases: ["integrate"],

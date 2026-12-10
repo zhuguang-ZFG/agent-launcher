@@ -33,7 +33,10 @@ test("AP25.02 bare TTY home renders setup facts and never fakes first-run readin
     assert.deepEqual(receipt.data.discovery, ["embit project list", "embit agent sessions"]);
     assert.equal(setupStep(receipt, "runtime").state, "missing");
     assert.equal(setupStep(receipt, "state").state, "missing");
-    assert.equal(setupStep(receipt, "model-config").state, "missing");
+    const modelConfig = setupStep(receipt, "model-config");
+    assert.equal(modelConfig.state, "ready");
+    assert.match(modelConfig.detail, /本地只读/);
+    assert.match(modelConfig.detail, /待 S04 接通/);
     const credentials = setupStep(receipt, "credentials");
     assert.equal(credentials.state, "missing");
     assert.match(credentials.detail, /S02\/S04/);

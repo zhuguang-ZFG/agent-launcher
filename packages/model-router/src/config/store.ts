@@ -6,7 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
     closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { canonicalize, ContractError } from "../../../contracts/src/json.ts";
 import type { ImmutableReference, Uuid } from "../../../contracts/src/operations.ts";
 import type {
@@ -82,7 +82,6 @@ export class ModelConfigurationStore {
         this.#statePath = join(options.directory, "model-configuration.json");
         this.#now = options.now ?? (() => new Date().toISOString());
         this.#idFactory = options.idFactory ?? randomUUID;
-        mkdirSync(options.directory, { recursive: true, mode: 0o700 });
         this.#state = this.#load();
     }
 
@@ -120,6 +119,7 @@ export class ModelConfigurationStore {
                 left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id)),
         };
         const content = canonicalize({ checksum: digest(payload), payload });
+        mkdirSync(dirname(this.#statePath), { recursive: true, mode: 0o700 });
         const temporary = `${this.#statePath}.tmp-${randomUUID()}`;
         let fd: number | undefined;
         try {

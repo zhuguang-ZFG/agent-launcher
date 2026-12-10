@@ -2,7 +2,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -368,4 +368,116 @@ test("CLI Embit and legacy package bin aliases run the same offline entry", () =
     }
     assert.equal(outputs[0], outputs[1]);
     assert.equal(manifest.piConfig.configDir, ".embit");
+});
+
+const modelRef = (suffix) => ({
+    id: `00000000-0000-4000-8000-${String(suffix).padStart(12, "0")}`,
+    version: "1",
+    digest: "a".repeat(64),
+});
+
+function modelDraftRequest() {
+    return {
+        expectedRevision: 0,
+        provider: {
+            displayName: "本地协议夹具",
+            protocol: "openai-chat",
+            endpointBase: "http://127.0.0.1:9/v1",
+            adapterRef: modelRef(1),
+            accountIdentityRef: modelRef(2),
+            networkProfileRef: modelRef(3),
+        },
+        model: {
+            alias: "主模型",
+            requestModelId: "fixture-model",
+            version: { kind: "moving-alias" },
+            catalogSnapshotRef: modelRef(4),
+            capabilityRef: modelRef(5),
+            tokenizerRef: modelRef(6),
+        },
+        parameters: {
+            schemaRef: modelRef(7),
+            clientContextLimit: { mode: "inherit" },
+            maxOutputTokens: { mode: "explicit", value: 2048 },
+            reasoning: { mode: "omit" },
+            temperature: { mode: "explicit", value: 0.2 },
+            topP: { mode: "inherit" },
+            stream: { mode: "explicit", value: true },
+            toolChoice: { mode: "omit" },
+            parallelToolCalls: { mode: "inherit" },
+            inputModalities: { mode: "explicit", value: ["text"] },
+            seed: { mode: "omit" },
+            adapterOptions: { responseFormat: { mode: "explicit", value: "text" } },
+        },
+    };
+}
+
+test("CLI model.manage exposes local list/inspect/validate and keeps writes unavailable", async (t) => {
+    const { root, run } = fixture(t);
+    const empty = await run(["command", "model.manage", "--action", "list", "--json"]);
+    assert.equal(empty.exitCode, 0, empty.stderr);
+    const listed = json(empty.stdout);
+    assert.equal(listed.commandId, "model.manage");
+    assert.deepEqual(listed.data.items, []);
+    assert.match(listed.data.directory, /ModelConfiguration$/);
+    assert.equal(existsSync(join(root, "state", "ModelConfiguration", "model-configuration.json")), false);
+    assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "只读查询不得创建状态目录");
+
+    const inputFile = join(root, "draft.json");
+    writeFileSync(inputFile, JSON.stringify({
+        schemaVersion: 1,
+        requestType: "ModelConfigurationDraftRequest",
+        request: modelDraftRequest(),
+    }), "utf8");
+    const validated = await run(["command", "model.manage", "--action", "validate", "--input-file", inputFile, "--json"]);
+    assert.equal(validated.exitCode, 0, validated.stderr);
+    const result = json(validated.stdout);
+    assert.equal(result.data.validation.ok, true);
+    assert.match(result.data.validation.executionSubject, /^[0-9a-f]{64}$/u);
+    assert.match(result.data.note, /不代表模型可用/);
+    assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "校验不得创建状态目录");
+
+    const { ModelConfigurationStore } = await import("../../../packages/model-router/src/config/store.ts");
+    const store = new ModelConfigurationStore({ directory: join(root, "state", "ModelConfiguration") });
+    const seeded = store.saveDraft(modelDraftRequest());
+    store.recordCapability({
+        configurationId: seeded.id,
+        executionSubject: seeded.executionSubject,
+        features: {
+            text: {
+                support: "supported",
+                declaredEvidenceRefs: [],
+                measuredEvidenceRefs: [modelRef(8)],
+                reportedEvidenceRefs: [],
+                testedAt: "2024-01-01T00:00:00.000Z",
+                expiresAt: "2099-01-01T00:00:00.000Z",
+            },
+        },
+        inputModalities: ["text"],
+        outputModalities: ["text"],
+    });
+    const populated = await run(["command", "model.manage", "--action", "list", "--json"]);
+    assert.equal(populated.exitCode, 0, populated.stderr);
+    assert.equal(json(populated.stdout).data.items[0].id, seeded.id);
+    const inspected = await run(["command", "model.manage", "--action", "inspect", "--id", seeded.id, "--json"]);
+    assert.equal(inspected.exitCode, 0, inspected.stderr);
+    const inspectedData = json(inspected.stdout).data;
+    assert.equal(inspectedData.revision.digest, seeded.digest);
+    assert.equal(inspectedData.capabilities[0].feature, "text");
+    assert.equal(inspectedData.capabilities[0].measured, true);
+    assert.equal(inspectedData.requestCapabilities.text, "supported");
+
+    const changeFile = join(root, "change.json");
+    writeFileSync(changeFile, JSON.stringify({
+        schemaVersion: 1,
+        requestType: "ModelConfigurationChangeRequest",
+        request: { action: "save-draft" },
+    }), "utf8");
+    const write = await run(["command", "model.manage", "--action", "draft", "--input-file", changeFile, "--json"]);
+    assert.equal(write.exitCode, 4);
+    assert.match(write.stderr, /CapabilityUnavailable/);
+
+    const missing = await run(["command", "model.manage", "--action", "inspect", "--id", "00000000-0000-4000-8000-000000000999", "--json"]);
+    assert.equal(missing.exitCode, 2);
+    assert.match(missing.stderr, /Unknown model configuration/);
 });

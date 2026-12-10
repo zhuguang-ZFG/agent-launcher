@@ -19,6 +19,7 @@ import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerpri
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
 import { listPlugins, inspectPlugin } from "./backends/plugins.mjs";
 import { findSession, listSessions } from "./backends/sessions.mjs";
+import { runModelManage } from "./backends/model-config.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
@@ -228,6 +229,7 @@ async function runCommand(rest, ctx, session) {
         case "extension.mcp": return await runMcp(values, flags, ctx, json, action);
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
+        case "model.manage": return await runModelManage(session.root, values, ctx, json, action);
         case "session.resume": return await runResume(root, values, flags, ctx, json, rootIdentity, resumeSelection?.selection);
         case "task.status":
             return emitTaskStatus(root, { operation: values.get("operation"), task: values.get("task") }, ctx, json, "task.status");

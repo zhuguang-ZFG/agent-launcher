@@ -3647,3 +3647,11 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 `embit doctor` 此前只检查 Node、品牌、Pi 运行时、状态目录与代理目录，随包技能清单即使缺失或被篡改也不会暴露。现新增第 6 项 `bundled-skills`：清单存在时逐项核对 `bytes`/`sha256`，异常项按 `id[manifest-mismatch]` 等列出并判为未通过；源码树没有 `runtime/product.json` 时如实说明“未组装随包运行时”并通过；随包产品（存在 `runtime/product.json`）缺清单则未通过。
 
 验证：应用 CLI 测试 15/15（新增 1 项覆盖篡改清单与缺清单两种失败）；`scripts/build-cli.ps1` 重建冒烟通过；打包产物 `doctor --json` 实测 6 项全通过，`bundled-skills` 指向 `runtime/skills/manifest.json`。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
+## 2026-12-10 CLI model.manage 本地只读
+
+`embit command model.manage` 此前整体不可用。现按 CLI-first 顺序先接通本地只读面：`list`/`inspect`/`validate` 复用 `packages/model-router` 的同一个 `ModelConfigurationStore`，不复制第二套校验逻辑；状态落在 `<data-root>/ModelConfiguration/model-configuration.json`，store 只在首次持久化时创建目录，只读动作不创建目录或改写文件。`validate` 接受受控 `ModelConfigurationDraftRequest` 输入，做零网络结构/引用校验并明确“通过不代表模型可用”；`inspect` 同时返回能力证据摘要与派发准入映射，区分声明/实测/过期，不把声明支持显示为可用。`effective`/`draft`/`test`/`publish`/`rollback`/`bind-role` 仍按动作返回不可用，不伪造预览、发布或探测回执。
+
+打包路径：`scripts/build-cli-runtime.mjs` 把 `packages/model-router/src` 一并预编译到 `runtime/packages`，CLI 在源码树加载 TS、在打包产品加载编译副本，均指向同一实现。
+
+验证：`apps/cli` 45/45（新增 1 项覆盖空列表、只读不落盘、零网络校验、写入动作 exit 4 与未知配置 exit 2）；`scripts/build-cli-runtime.mjs` 冒烟产出 `runtime/packages/model-router/src/config/store.js` 并成功导入 `ModelConfigurationStore`。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
