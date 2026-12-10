@@ -381,6 +381,7 @@ export class RestoreService {
             this.#options.fault?.("after-store-write");
             this.#materializeContent(plan, record, manifest);
             record.replayedSessions = this.#materializeEvents(plan, record, manifest);
+            this.#materializePiSessions(plan, record, manifest);
             this.#advance(record, "verify");
             this.#options.fault?.("after-event-replay");
         }
@@ -830,6 +831,29 @@ export class RestoreService {
         }, verify);
         this.#persistRecord(record);
         return replayed.length;
+    }
+
+    #materializePiSessions(plan: RestorePlan, record: RestoreOperationRecord, manifest: BackupManifest): void {
+        const checkpoint = manifest.checkpointSet.find(candidate => candidate.writerId === "pi-session");
+        if (!checkpoint) return;
+        for (const ref of checkpoint.immutableFileRefs) {
+            // The Pi writer owns only its `pi/` namespace. On restore the namespace is a backup
+            // container, not a directory under the data root: strip it so a future session store
+            // rooted at `<dataRoot>/sessions` finds the exact bytes it checkpointed.
+            if (!ref.relativePath.startsWith("pi/") || ref.relativePath.length === 3) {
+                throw new ContractError("BackupIntegrityFailed", "Pi session checkpoint contains an unknown path");
+            }
+            const relativePath = ref.relativePath.slice("pi/".length);
+            if (!safeRelativePath(relativePath)) {
+                throw new ContractError("BackupIntegrityFailed", "Pi session checkpoint path is unsafe");
+            }
+            const bytes = manifestBytes(this.#manifestPath(plan), `writers/pi-session/${ref.relativePath}`);
+            if (sha256(bytes) !== ref.hash || bytes.byteLength !== ref.size) {
+                throw new ContractError("SourceChanged", "Pi session checkpoint changed");
+            }
+            this.#writeArtifact(plan, record, `sessions/${relativePath}`, bytes);
+        }
+        this.#persistRecord(record);
     }
 
     #materializeMapping(plan: RestorePlan, record: RestoreOperationRecord, manifest: BackupManifest): void {

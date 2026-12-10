@@ -18,6 +18,7 @@ import { SessionEventStore } from "../../../packages/workspace-service/src/event
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { CheckpointRegistry } from "../../../packages/workspace-service/src/backup/checkpoint.ts";
+import { PiSessionCheckpointWriter } from "../../../packages/agent-runtime/src/checkpoint.ts";
 import {
     ContentLibraryCheckpointWriter, OperationJournalCheckpointWriter, SessionEventsCheckpointWriter,
     WorkspaceStoreCheckpointWriter,
@@ -63,6 +64,7 @@ interface Fixture {
     credentialId: string;
     scopeRootId: string;
     sourceRootId: string;
+    piSessionFiles: Array<{ relativePath: string; bytes: Buffer }>;
 }
 
 const sourceRootId = uuid(20);
@@ -145,6 +147,14 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
     registry.register(new OperationJournalCheckpointWriter(sourceStore));
     registry.register(new ContentLibraryCheckpointWriter(contentStore));
     registry.register(new SessionEventsCheckpointWriter(eventStore));
+    const piSessions = join(sourceRoot, "sessions");
+    mkdirSync(join(piSessions, "context", sessionId), { recursive: true });
+    const piSessionFiles = [
+        { relativePath: "abc.jsonl", bytes: Buffer.from('{"type":"session"}\n{"type":"message"}\n', "utf8") },
+        { relativePath: `context/${sessionId}/s.context.json`, bytes: Buffer.from('{"schemaVersion":1}\n', "utf8") },
+    ];
+    for (const file of piSessionFiles) writeFileSync(join(piSessions, ...file.relativePath.split("/")), file.bytes);
+    registry.register(new PiSessionCheckpointWriter({ sessionDirectory: piSessions }));
     const backupTarget = join(directory, "backups");
     const service = new BackupService({
         sourceRootIdentity, registry, stateDirectory: host,
@@ -179,7 +189,7 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
         contentRef, contentBytes, sessionId, sourceEpoch, operationId,
         backupTarget, backupReceipt, backupId: backupReceipt.backupId,
         externalRefs: [{ id: externalRefOne, path: externalOne }, { id: externalRefTwo, path: externalTwo }],
-        credentialId, scopeRootId: sourceRootId, sourceRootId,
+        credentialId, scopeRootId: sourceRootId, sourceRootId, piSessionFiles,
     };
 }
 
@@ -305,6 +315,11 @@ test("F10 empty target becomes a new root with settled journal, new epochs and r
         const rootRegistry = new FileRootRegistry(f.host);
         assert.deepEqual(rootRegistry.find(plan.newRootId), receipt.newRootIdentity);
         assert.equal(rootRegistry.find(f.sourceRootId), undefined);
+
+        for (const file of f.piSessionFiles) {
+            assert.deepEqual(readFileSync(join(target, "sessions", ...file.relativePath.split("/"))), file.bytes,
+                `restored Pi session ${file.relativePath} must round-trip the checkpoint bytes`);
+        }
 
         assert.deepEqual(receipt.externalRefs.map(ref => ref.state), ["relocated", "unresolved"]);
         assert.equal(receipt.externalRefs[0].targetPath, f.externalRefs[0].path);
@@ -765,7 +780,7 @@ test("F10 restore plans remember the source locator and target identity for diag
         assert.equal(plan.sourceSnapshot.backupId, f.backupId);
         assert.equal(plan.sourceSnapshot.manifestPathIdentity.canonicalPath,
             realpathSync.native(join(f.backupTarget, "manifest.json")));
-        assert.equal(plan.sourceSnapshot.files.length, 5);
+        assert.equal(plan.sourceSnapshot.files.length, 5 + f.piSessionFiles.length);
         assert.equal(plan.sourceSnapshot.scope.rootId, f.scopeRootId);
         assert.ok(plan.sourceSnapshot.fileManifestDigest.length === 64);
         assert.equal(plan.targetIdentity.kind, "empty-directory");
