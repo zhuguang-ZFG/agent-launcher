@@ -18,7 +18,7 @@ import { SessionEventStore } from "../../../packages/workspace-service/src/event
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { CheckpointRegistry } from "../../../packages/workspace-service/src/backup/checkpoint.ts";
-import { PiSessionCheckpointWriter } from "../../../packages/agent-runtime/src/checkpoint.ts";
+import { createWorkbenchCheckpointRegistry } from "../../../packages/agent-runtime/src/checkpoint.ts";
 import {
     ContentLibraryCheckpointWriter, OperationJournalCheckpointWriter, SessionEventsCheckpointWriter,
     WorkspaceStoreCheckpointWriter,
@@ -158,11 +158,6 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
     writeFileSync(externalOne, "external reference one");
     writeFileSync(externalTwo, "external reference two");
 
-    const registry = new CheckpointRegistry();
-    registry.register(new WorkspaceStoreCheckpointWriter(sourceStore));
-    registry.register(new OperationJournalCheckpointWriter(sourceStore));
-    registry.register(new ContentLibraryCheckpointWriter(contentStore));
-    registry.register(new SessionEventsCheckpointWriter(eventStore));
     const piSessions = join(sourceRoot, "sessions");
     mkdirSync(join(piSessions, "context", sessionId), { recursive: true });
     const piSessionFiles = [
@@ -170,7 +165,9 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
         { relativePath: `context/${sessionId}/s.context.json`, bytes: Buffer.from('{"schemaVersion":1}\n', "utf8") },
     ];
     for (const file of piSessionFiles) writeFileSync(join(piSessions, ...file.relativePath.split("/")), file.bytes);
-    registry.register(new PiSessionCheckpointWriter({ sessionDirectory: piSessions }));
+    const registry = createWorkbenchCheckpointRegistry({
+        workspace: sourceStore, content: contentStore, events: eventStore, piSessionDirectory: piSessions,
+    });
     const backupTarget = join(directory, "backups");
     const service = new BackupService({
         sourceRootIdentity, registry, stateDirectory: host,

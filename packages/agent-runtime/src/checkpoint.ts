@@ -6,9 +6,16 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { canonicalize, ContractError } from "../../contracts/src/index.ts";
 import type { Sha256 } from "../../contracts/src/index.ts";
+import {
+    CheckpointRegistry, ContentLibraryCheckpointWriter, OperationJournalCheckpointWriter,
+    SessionEventsCheckpointWriter, WorkspaceStoreCheckpointWriter,
+} from "../../workspace-service/src/backup/checkpoint.ts";
 import type {
     CheckpointCapture, CheckpointFile, CheckpointFileRef, CheckpointWriter, WriterCheckpoint,
 } from "../../workspace-service/src/backup/checkpoint.ts";
+import type { ContentStore } from "../../workspace-service/src/content/store.ts";
+import type { SessionEventStore } from "../../workspace-service/src/events.ts";
+import type { WorkspaceStore } from "../../workspace-service/src/store.ts";
 
 const maximumFiles = 100_000;
 const maximumDepth = 32;
@@ -135,4 +142,31 @@ export function piSessionRelativePath(sessionDirectory: string, file: string): s
         throw new ContractError("InvalidInput", "the session file is outside the session directory");
     }
     return `pi/${path.split(sep).join("/")}`;
+}
+
+export interface WorkbenchCheckpointSources {
+    /** The root's authoritative workspace store; also supplies the operation-journal projection. */
+    workspace: WorkspaceStore;
+    content: ContentStore;
+    events: SessionEventStore;
+    /** The same directory passed to createWorkbenchSession; Pi remains the transcript authority. */
+    piSessionDirectory: string;
+}
+
+/**
+ * F10 product assembly for the P1 writers. Every backup taken through this registry freezes
+ * the workspace ledger, content library, session events, and the real Pi session directory at
+ * one synchronous barrier, so a restorable manifest cannot silently omit Pi transcripts.
+ */
+export function createWorkbenchCheckpointRegistry(sources: WorkbenchCheckpointSources): CheckpointRegistry {
+    if (sources === null || typeof sources !== "object" || Array.isArray(sources)) {
+        throw new ContractError("InvalidContract", "workbench checkpoint sources are required");
+    }
+    const registry = new CheckpointRegistry();
+    registry.register(new WorkspaceStoreCheckpointWriter(sources.workspace));
+    registry.register(new OperationJournalCheckpointWriter(sources.workspace));
+    registry.register(new ContentLibraryCheckpointWriter(sources.content));
+    registry.register(new SessionEventsCheckpointWriter(sources.events));
+    registry.register(new PiSessionCheckpointWriter({ sessionDirectory: sources.piSessionDirectory }));
+    return registry;
 }
