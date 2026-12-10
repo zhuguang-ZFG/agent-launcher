@@ -19,6 +19,12 @@ internal sealed record RootWriterStop(int SchemaVersion, string State, string Wr
 // An authenticated live-writer readiness acknowledgement. It is never persisted and proves no process has stopped.
 internal sealed record RootWriterReady(int SchemaVersion, string State, string WriterClaimId);
 
+// The workspace F07 coordinator's reply to the single public root.stop command. A live outcome
+// can still report the writer unresolved: the Host stops its own writer only after the drain
+// pipe closes, so completion must come from the Host's durable writer-stop receipt.
+internal sealed record RootStopOutcome(string OperationId, bool Complete, RootChildStop? ChildStop,
+    RootWriterStop? WriterStop, bool WriterReady, string[] Reconciled, string[] Unresolved, string[] Errors);
+
 // An admission barrier and frozen ownership set, never a claim that execution or output has finished.
 internal sealed record RootDrainIntent(int SchemaVersion, RootOwnerBinding Owner, string OperationId, string WorkspaceClaimId,
     string State, string[] ProcessClaimIds, TerminalTarget[] TerminalTargets, string[] ResourceClaimIds,
@@ -36,6 +42,8 @@ internal sealed partial class HostAuthority
     {
         lock (sync) RequireRootControlWorkspace(workspace);
     }
+
+    internal void ValidateOperationId(string operationId) => AuthorityJson.Validate(registry, "Uuid", operationId);
 
     internal RootDrainIntent BeginRootDrainOperation(RootProcessClaim workspace, string operationId)
     {

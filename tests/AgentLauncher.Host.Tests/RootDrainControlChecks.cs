@@ -78,6 +78,42 @@ internal static class RootDrainControlChecks
             evidence["writerAliveAfterStops"] = true;
         });
 
+        Check("F07 Host root.stop sender binds the owner tuple and returns the workspace outcome", evidence =>
+        {
+            var scope = NewDirectory(run, "root-stop");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var rootPath = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(rootPath).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writerProcess = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writerProcess.Handle;
+
+            // Without an attached root control the workspace cannot drain; the sender refuses
+            // locally and must not disturb the running writer.
+            Expect(() => workspace.StopRootAndExitAsync(authority, Id()).GetAwaiter().GetResult(), "HostAuthorityUnavailable");
+            Require(!writerProcess.HasExited, "An unattached root.stop sender terminated the workspace writer.");
+
+            workspace.AttachRootControlAsync(authority).GetAwaiter().GetResult();
+            Expect(() => workspace.StopRootAndExitAsync(authority, "invalid").GetAwaiter().GetResult(), "InvalidContract");
+            Require(!writerProcess.HasExited, "An invalid operation id reached the workspace or stopped its writer.");
+
+            // A foreign durable drain makes the workspace's beginDrain fail with a real contract
+            // error; its outcome must come back intact, without the Host stopping the writer.
+            var foreign = Id();
+            authority.BeginRootDrainOperation(workspace.Claim, foreign);
+            var requestId = Id();
+            var outcome = workspace.StopRootAndExitAsync(authority, requestId).GetAwaiter().GetResult();
+            Require(outcome.OperationId == requestId && !outcome.Complete && outcome.ChildStop is null &&
+                outcome.WriterStop is null && !outcome.WriterReady && outcome.Reconciled.Length == 0 &&
+                outcome.Unresolved.Length == 0 && outcome.Errors.SequenceEqual(["OperationConflict"]),
+                "The sender did not return the workspace's exact root.stop outcome.");
+            Require(!writerProcess.HasExited, "A refused drain stop terminated the writer without its receipt.");
+            evidence["outcome"] = outcome;
+            evidence["writerAliveAfterRefusal"] = true;
+        });
+
         Check("F06 root drain rejects identity and operation collisions while other roots remain available", evidence =>
         {
             var scope = NewDirectory(run, "identity");

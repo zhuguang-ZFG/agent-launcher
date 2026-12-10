@@ -3655,3 +3655,11 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 打包路径：`scripts/build-cli-runtime.mjs` 把 `packages/model-router/src` 一并预编译到 `runtime/packages`，CLI 在源码树加载 TS、在打包产品加载编译副本，均指向同一实现。
 
 验证：`apps/cli` 45/45（新增 1 项覆盖空列表、只读不落盘、零网络校验、写入动作 exit 4 与未知配置 exit 2）；`scripts/build-cli-runtime.mjs` 冒烟产出 `runtime/packages/model-router/src/config/store.js` 并成功导入 `ModelConfigurationStore`。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
+## 2026-12-11 Host root.stop 发送方
+
+按“扩展 Host 运行时闭包”的既定选择，`WorkspaceBootstrap.StopRootAndExitAsync` 通过既有 bootstrap 控制通道发送唯一公共 `root.stop` 命令：`{name:"root.stop",operationId,request:{rootId,restoreGeneration}}`。owner 元组取自绑定 claim，调用方不能指定外来根；操作号先用嵌入 `Uuid` 契约校验，未附加 root 控制时本地拒绝且不发帧。回复解析为 `RootStopOutcome`（workspace `ShutdownOutcome`）；`root.readyWriter` 之后 Host 停止 writer 可能使回复丢失，完成仍以 Host 持久 writer-stop receipt 对账，不伪造成功。
+
+验证：`AgentLauncher.Host.Tests.dll --root-drain-checks` 23/23 通过，新增 F07 发送方检查覆盖未附加/非法操作号本地拒绝、真实 `root.beginDrain` 冲突回执与 writer 存活；`node --test tests/platform/host/root-drain.test.ts` 44/44；pinned SDK 10.0.404 构建 0 警告 0 错误。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
+限制：F12 关窗调用方尚未接线；本发送方只建立 Host 协议边界，不宣称产品关窗闭环或停写完成。
