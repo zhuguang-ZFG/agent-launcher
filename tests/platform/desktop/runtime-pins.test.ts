@@ -46,7 +46,7 @@ test('F12 node sidecar pin stays single-sourced across the build inputs', () => 
     const tauri = readJson('apps/desktop/src-tauri/tauri.conf.json');
     assert.equal(tauri.identifier, product.applicationId);
     assert.equal(tauri.version, product.version);
-    const nodeExe = join(repository, 'artifacts/cli-preview/chipdeck/runtime/node.exe');
+    const nodeExe = join(repository, 'artifacts/cli-preview/embit/runtime/node.exe');
     if (lstatSync(nodeExe, { throwIfNoEntry: false })?.isFile()) {
         assert.equal(createHash('sha256').update(readFileSync(nodeExe)).digest('hex'), dependencies.node.executableSha256);
     }

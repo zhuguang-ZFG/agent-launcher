@@ -39,7 +39,7 @@ test('F12 desktop npm dependencies are pinned exactly and resolved by the worksp
     assert.ok(lock.packages?.['apps/desktop'], 'workspace entry for apps/desktop');
     const manifest = readJson('apps/desktop/package.json');
     const declared: Record<string, string> = { ...manifest.dependencies, ...manifest.devDependencies };
-    delete declared['@chipdeck/contracts'];
+    delete declared['@embit/contracts'];
     assert.ok(Object.keys(declared).length >= 9, 'every desktop dependency is checked');
     for (const [name, spec] of Object.entries(declared)) {
         assert.match(spec, /^\d+\.\d+\.\d+$/, `${name} must be an exact version`);

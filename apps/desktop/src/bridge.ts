@@ -7,7 +7,7 @@ export type { PlatformIdentity } from "./bridge/schemas.ts";
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 const browserIdentity: PlatformIdentity = {
-    product: "ChipDeck",
+    product: "Embit",
     version: "0.1.0-alpha.1",
     shell: "browser-preview",
     host: "not-connected",

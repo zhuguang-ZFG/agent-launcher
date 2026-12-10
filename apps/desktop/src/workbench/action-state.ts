@@ -1,5 +1,5 @@
-import { matchesCommandAvailability } from "@chipdeck/contracts";
-import type { CommandAvailability, CommandAvailabilityRequest } from "@chipdeck/contracts";
+import { matchesCommandAvailability } from "@embit/contracts";
+import type { CommandAvailability, CommandAvailabilityRequest } from "@embit/contracts";
 
 export type ActionPhase = "idle" | "pending" | "needs-input" | "unavailable" | "available";
 

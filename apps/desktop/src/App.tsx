@@ -93,9 +93,9 @@ export default function App() {
         <>
             <a id="skip-workspace" className="skip-link" href="#workspace">跳到工程内容</a>
             <header className="appbar">
-                <button className="brand" aria-label="关于芯舟 ChipDeck" onClick={() => announce("芯舟 ChipDeck · 桌面壳脚手架 0.1.0-alpha.1")}>
+                <button className="brand" aria-label="关于 Embit" onClick={() => announce("Embit · 桌面壳脚手架 0.1.0-alpha.1")}>
                     <img id="brand-icon" src={theme === "dark" ? iconDark : iconLight} alt="" width="32" height="32" />
-                    <span>芯舟 <b>ChipDeck</b></span>
+                    <span><b>Embit</b></span>
                 </button>
                 <span className="prototype-label">壳层脚手架</span>
                 <button className="command-trigger" aria-keyshortcuts="Control+K" onClick={() => setCommandsOpen(true)}>

@@ -1,19 +1,19 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ChipDeck",
+  "productName": "Embit",
   "version": "0.1.0-alpha.1",
-  "identifier": "io.chipdeck.desktop",
+  "identifier": "io.embit.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",
-    "beforeDevCommand": "npm run -w @chipdeck/desktop dev",
-    "beforeBuildCommand": "npm run -w @chipdeck/desktop build"
+    "beforeDevCommand": "npm run -w @embit/desktop dev",
+    "beforeBuildCommand": "npm run -w @embit/desktop build"
   },
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "芯舟 · ChipDeck — 工程工作台",
+        "title": "Embit — 工程工作台",
         "width": 1280,
         "height": 800,
         "minWidth": 1180,
@@ -35,10 +35,10 @@
       }
     },
     "icon": [
-      "../resources/brand/chipdeck-32.png",
-      "../resources/brand/chipdeck-128.png",
-      "../resources/brand/chipdeck-256.png",
-      "../resources/brand/chipdeck.ico"
+      "../resources/brand/embit-32.png",
+      "../resources/brand/embit-128.png",
+      "../resources/brand/embit-256.png",
+      "../resources/brand/embit.ico"
     ]
   }
 }
