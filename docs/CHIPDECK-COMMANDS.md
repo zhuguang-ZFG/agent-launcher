@@ -34,7 +34,7 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 | `project.select-target` / `/target` | `--target`已有TargetId | 后续操作目标revision；正在执行的目标保持冻结 |
 | `session.select-model` / `/model` | `--binding`模型绑定ID；`--session?`默认当前会话 | 模型配置预览/新revision；在途请求不切路由、不重放 |
 | `session.mode` / `/mode` | `--action query\|apply`；显式`--session`上下文；apply的typed输入见下表 | 查询或预览/应用后续工作模式；不直接运行模型/工具，不改变在途操作 |
-| `session.resume` / `/resume` | `--session`会话ID | 兼容性/权限检查及恢复回执；不重放未知工具 |
+| `session.resume` / `/resume` | `--session`会话ID；可选`--mode`、`--domain`、可重复`--skill`（与`agent run`同义，默认ask） | 兼容性/权限检查及恢复回执；非法选择在冻结前exit 2；不重放未知工具 |
 | `environment.inspect` / `/env` | `--profile`环境配置ID | 已有工具版本/缺项快照；不自动安装或执行探测 |
 | `embedded.configure` / `/configure` | `--profile`环境配置；`--config`已保存配置ID | BuildPlan与配置产物；可运行工程配置脚本，需process范围 |
 | `embedded.build` / `/build` | 单构建：`--profile --configuration --intent`（incremental或rebuild）；多组件：`--input-file <SystemBuildRequest输入> --preview`；两分支互斥 | BuildResult或SystemBuildSet逐组件回执、诊断与manifest；执行编译进程，不隐式烧录 |
@@ -261,7 +261,7 @@ Ctrl+C和`/cancel`提交取消请求；requested不等于cancelled。停止父�
 | 选择工程 | `.\embit.cmd project list --workspace <上步返回ID>`或`project inspect --path "D:\工程\演示项目"` | 当前可见工程及ID，或工程画像/缺项；未登记时向导指向project.open的预览及确认，注册回执公开实际projectId |
 | 发起任务 | `.\embit.cmd agent run --workspace <实际ID> --project <实际ID>` | 在交互终端创建/选择会话，展示sessionId；输入“只读检查工程结构并解释构建方式”，明确发送后显示流式回答、工具范围及证据 |
 | 查看/停止 | `.\embit.cmd agent status --operation <实际操作ID> --json`；需要停止时用`agent cancel --operation <同一ID>` | 取得原权威回执；取消requested与cancelled分开，不能输出假成功 |
-| 再次使用 | `.\embit.cmd agent sessions --workspace <实际ID> --project <实际ID>`，选择后用`agent resume --session <实际会话ID>` | 读取/恢复原会话与证据；未知工具不重放，继续发送是新的显式请求 |
+| 再次使用 | `.\embit.cmd agent sessions --workspace <实际ID> --project <实际ID>`，选择后用`agent resume --session <实际会话ID> [--mode <模式> --domain <领域> --skill <技能>]` | 读取/恢复原会话与证据；未知工具不重放，继续发送是新的显式请求 |
 
 首配和工程注册的每个写动作均展示原服务预览并复用当前有效授权；上述交互向导收集输入、展示实际回执、代填后续ID，不让新用户手抄内部DTO/digest。通用命令仍提供完整自动化能力。纯CLI密钥只在隐藏TTY输入，或首配显式`--credential-stdin`的独占stdin；首配JSON只含非秘密设置/凭据引用。不要在argv、普通文件、截图或故障报告里填真实密钥。离线不能生成模型回答，但帮助、首配草稿、工程画像/本地已有证据查询可用。
 

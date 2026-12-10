@@ -159,7 +159,7 @@ test("the extension narrows the tool surface even when Pi builtin tools are enab
     assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
 });
 
-test("session resume and unknown arguments inherit the product runtime profile", async (t) => {
+test("interactive entries inherit or select the product runtime profile", async (t) => {
     const { root, env, write } = fixture(t);
     const record = join(root, "fake-pi-calls.jsonl");
     const fake = write("fake-pi.mjs", [
@@ -171,26 +171,53 @@ test("session resume and unknown arguments inherit the product runtime profile",
     const sessionFile = write(`sessions/2026-12-10_${sessionId}.jsonl`,
         `${JSON.stringify({ type: "session", id: sessionId, cwd: root })}\n`);
     const childEnv = { ...env, EMBIT_PI_BUNDLE: fake, FAKE_PI_ARGS: record };
+    const run = async (argv: string[]) => {
+        const result = await runInProcess(childEnv, root, argv, { stdinIsTTY: true });
+        assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    };
 
-    const resumed = await runInProcess(childEnv, root, ["command", "session.resume", "--session", sessionId], { stdinIsTTY: true });
-    assert.equal(resumed.status, 0, `${resumed.stdout}\n${resumed.stderr}`);
-    const aliased = await runInProcess(childEnv, root, ["agent", "resume", "--session", sessionId], { stdinIsTTY: true });
-    assert.equal(aliased.status, 0, `${aliased.stdout}\n${aliased.stderr}`);
-    const passed = await runInProcess(childEnv, root, ["--print", "hi"], { stdinIsTTY: true });
-    assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+    await run(["command", "session.resume", "--session", sessionId,
+        "--mode", "build", "--domain", "mcu", "--skill", "build-diagnose", "--skill", "project-inspect"]);
+    await run(["agent", "resume", "--session", sessionId]);
+    await run(["--print", "hi"]);
+    await run(["--print", "hi", "--runtime-mode", "review", "--runtime-domain", "plc", "--runtime-skill", "project-inspect"]);
+    // Pi 自己的 --mode/--skill 必须原样透传，不能被产品选择参数劫持。
+    await run(["--mode", "json", "--print", "hi"]);
 
     const calls = readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
         argv: string[]; profile: string | null;
     });
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 5);
     const prefix = ["--no-builtin-tools", "--no-extensions", "--no-skills", "--no-prompt-templates",
         "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
+    const profileOf = (index: number) => JSON.parse(calls[index].profile ?? "null") as {
+        workMode: string; projectRoot: string; domain: string | null; skills: string[];
+    };
     assert.deepEqual(calls[0].argv, [...prefix, "--session", sessionFile]);
     assert.deepEqual(calls[1].argv, [...prefix, "--session", sessionFile]);
     assert.deepEqual(calls[2].argv, [...prefix, "--print", "hi"]);
-    const profile = JSON.parse(calls[0].profile ?? "null") as { workMode: string; projectRoot: string; domain: unknown; skills: unknown[] };
-    assert.equal(profile.workMode, "ask");
-    assert.equal(profile.projectRoot, root);
-    assert.equal(profile.domain, null);
-    assert.deepEqual(profile.skills, []);
+    assert.deepEqual(calls[3].argv, [...prefix, "--print", "hi"]);
+    assert.deepEqual(calls[4].argv, [...prefix, "--mode", "json", "--print", "hi"]);
+
+    const selected = profileOf(0);
+    assert.equal(selected.workMode, "build");
+    assert.equal(selected.domain, "mcu");
+    assert.deepEqual(selected.skills, ["build-diagnose", "project-inspect"]);
+    assert.equal(selected.projectRoot, root);
+    const fallback = profileOf(1);
+    assert.equal(fallback.workMode, "ask");
+    assert.equal(fallback.domain, null);
+    assert.deepEqual(fallback.skills, []);
+    assert.equal(profileOf(2).workMode, "ask");
+    const passedSelection = profileOf(3);
+    assert.equal(passedSelection.workMode, "review");
+    assert.equal(passedSelection.domain, "plc");
+    assert.deepEqual(passedSelection.skills, ["project-inspect"]);
+    assert.equal(profileOf(4).workMode, "ask");
+
+    const rejected = await runInProcess(childEnv, root,
+        ["agent", "resume", "--session", sessionId, "--mode", "bogus"], { stdinIsTTY: true });
+    assert.equal(rejected.status, 2, `${rejected.stdout}\n${rejected.stderr}`);
+    assert.match(rejected.stderr, /--mode/u);
+    assert.equal(readFileSync(record, "utf8").trim().split("\n").length, 5, "invalid selection must not launch Pi");
 });
