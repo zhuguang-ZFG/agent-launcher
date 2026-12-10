@@ -409,10 +409,12 @@ async function runMcp(values, flags, ctx, json, action) {
 
 function runSkill(values, ctx, json, action) {
     if (action === "list") {
-        const { root, skills } = listSkills(ctx.env);
+        const { root, bundledRoot, skills } = listSkills(ctx.env);
         emit(ctx, json,
-            queryResult({ commandId: "extension.skill", action, data: { root, skills } }),
-            skills.length === 0 ? [`没有已安装技能（${root}）`] : [`技能 ${skills.length} 个（${root}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}`)]);
+            queryResult({ commandId: "extension.skill", action, data: { root, bundledRoot, skills } }),
+            skills.length === 0
+                ? [`没有可用技能（代理目录 ${root}；随包目录 ${bundledRoot}）`]
+                : [`技能 ${skills.length} 个（代理目录 ${root}；随包目录 ${bundledRoot}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}${skill.error ? `  [${skill.error}]` : ""}`)]);
         return EXIT.OK;
     }
     const skill = loadSkill(ctx.env, values.get("id"), values.get("version"));
