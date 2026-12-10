@@ -3622,3 +3622,9 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 运行时闭包同步扩展：`WorkspaceRuntimeLease.IsRuntimePath` 允许 `packages/agent-runtime/package.json` 与 `packages/agent-runtime/src/**.ts`；`platform-host-foundation.mjs` 的冻结输入加入 `packages/agent-runtime`，workspace 清单过滤纳入 `packages/agent-runtime/(package.json|src/**.ts)`。
 
 验证：`node --test tests/platform/host/root-drain.test.ts` 44/44（含新增 1 项）；`npm run platform:typecheck` 退出 0；pinned SDK `10.0.404` 构建 `AgentLauncher.Host` 0 警告/0 错误。`-Suite host` 在本机停在既有 `authority-status-readonly-absent` 前置（固定协调服务在位时不适用该 absent 断言，exit 4），ownership 门禁与 manifest/lease 的端到端验证未完成。新增回归属测试改动，待用户审阅。限制：Host 侧尚无 `root.stop` 发送方（F12 关窗入口），`bootstrap` 无终端 tail 服务，存在终端目标时如实保留 `terminal:*` unresolved 且不停止 writer。
+
+## 2026-12-10 AP25 CLI 任务身份与 `--task` 查询
+
+`agent run` 现在为每条任务记录同时授予稳定 `taskId`（UUID）与提交幂等 `operationId`；`taskId` 经 worker 的读改写保留，回执 `data.taskId` 返回，跟随前在 stderr 打印 `任务ID：…`。`agent status --task <uuid>` 与 `command task.status --task <uuid>` 与 `--operation` 读取同一条权威记录；两者互斥（`InvalidInput`，exit 2），未知任务返回 `ResultUnknown`（exit 5），非 UUID 参数返回 `InvalidInput`。没有 `taskId` 的旧记录仍可按操作查询；带非法 `taskId` 的记录以 `OperationFailed` 隔离，不猜测。至此 CLI 注册表中所有 `available` 路径均有执行器；记忆/系统/构建/烧录/MCP 受管动作与 S02/S04 凭据 handler 等产品级缺项仍返回带类型的 `CapabilityUnavailable`。
+
+验证：`node --test apps/cli/test/*.test.mjs` 42/42；`platform-test.mjs --suite commands-cli` `state=passed`（约 34 秒，含真实 Pi 夹具终端用例）。新增 `apps/cli/test/task-store.test.mjs` 与 `main.test.mjs` 的任务 ID 用例属测试改动，待用户审阅；`task_verify run` 无操作员基线，返回 unverified。未调用真实模型、未接 Host、未读取凭据。限制：当前 `taskId` 由 CLI 本地任务簿授予；接入 WorkspaceService 后需与 `TaskRunTree.taskId` 映射或合并，本轮未做。

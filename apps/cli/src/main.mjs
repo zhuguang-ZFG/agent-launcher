@@ -20,7 +20,7 @@ import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
 import { listPlugins, inspectPlugin } from "./backends/plugins.mjs";
 import { findSession, listSessions } from "./backends/sessions.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
-import { cancelTask, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
+import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
 
 export function defaultContext() {
@@ -181,12 +181,8 @@ async function runCommand(rest, ctx, session) {
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
         case "session.resume": return await runResume(root, values, flags, ctx, json, rootIdentity);
-        case "task.status": {
-            if (values.has("task")) {
-                throw new ChipdeckError("CapabilityUnavailable", "task.status 的 --task 需要 F07 任务服务；当前只按 --operation 查询操作记录；不生成新 ID");
-            }
-            return emitTaskStatus(root, values.get("operation"), ctx, json, "task.status");
-        }
+        case "task.status":
+            return emitTaskStatus(root, { operation: values.get("operation"), task: values.get("task") }, ctx, json, "task.status");
         case "task.cancel":
             return await emitTaskCancel(root, values.get("operation"),
                 values.has("operation-id") ? assertUuid(values.get("operation-id"), "--operation-id") : newOperationId(),
@@ -503,9 +499,8 @@ async function runAgentStatus(flagArgs, ctx, session) {
     refuseSessionControls(session, ctx);
     const args = parseTaskArgs(flagArgs, "status");
     if (args.task && args.operation) throw new ChipdeckError("InvalidInput", "agent status 的 --operation 与 --task 只能选一个");
-    if (args.task) throw new ChipdeckError("CapabilityUnavailable", "agent status 的 --task 需要 F07 任务服务；当前只按 --operation 查询操作记录");
-    if (!args.operation) throw new ChipdeckError("InvalidInput", "agent status 需要 --operation <UUID>；不猜最近操作");
-    return emitTaskStatus(session.root, args.operation, ctx, args.json, "task.status");
+    if (!args.operation && !args.task) throw new ChipdeckError("InvalidInput", "agent status 需要 --operation <UUID> 或 --task <UUID>；不猜最近操作");
+    return emitTaskStatus(session.root, { operation: args.operation, task: args.task }, ctx, args.json, "task.status");
 }
 
 async function runAgentCancel(flagArgs, ctx, session) {
@@ -534,6 +529,7 @@ function taskView(record) {
 
 function taskData(record, view, extra = {}) {
     return {
+        taskId: record.taskId ?? null,
         recordState: view.state,
         commandId: record.commandId,
         promptDigest: record.promptDigest,
@@ -552,14 +548,26 @@ function taskData(record, view, extra = {}) {
     };
 }
 
-function emitTaskStatus(root, operation, ctx, json, commandId) {
-    const target = assertUuid(operation, "--operation");
-    const record = readTaskRecord(root, target);
-    if (!record) throw new ChipdeckError("ResultUnknown", `没有操作 ${target} 的本地权威记录；不生成新 ID、不重放`);
+function resolveTaskRecord(root, { operation, task }) {
+    if (operation !== undefined && operation !== "") {
+        const operationId = assertUuid(operation, "--operation");
+        const record = readTaskRecord(root, operationId);
+        if (record) return record;
+        throw new ChipdeckError("ResultUnknown", `没有操作 ${operationId} 的本地权威记录；不生成新 ID、不重放`);
+    }
+    const taskId = assertUuid(task, "--task");
+    const record = findTaskRecordByTaskId(root, taskId);
+    if (record) return record;
+    throw new ChipdeckError("ResultUnknown", `没有任务 ${taskId} 的本地权威记录；不生成新 ID、不重放`);
+}
+
+function emitTaskStatus(root, target, ctx, json, commandId) {
+    const record = resolveTaskRecord(root, target);
     const view = taskView(record);
+    const identity = record.taskId ? `任务 ${record.taskId}（操作 ${record.operationId}）` : `操作 ${record.operationId}`;
     emit(ctx, json,
-        queryResult({ commandId, state: view.state, operationId: target, data: taskData(record, view) }),
-        [`操作 ${target}：${view.state}`, view.note, `记录：${taskRecordPath(root, target)}`]);
+        queryResult({ commandId, state: view.state, operationId: record.operationId, data: taskData(record, view) }),
+        [`${identity}：${view.state}`, view.note, `记录：${taskRecordPath(root, record.operationId)}`]);
     return EXIT.OK;
 }
 
@@ -585,16 +593,17 @@ function settleTask(root, record, ctx, json, resumed) {
     }
     const view = taskView(record);
     const data = taskData(record, view, { resumed });
+    const identity = record.taskId ? `任务 ${record.taskId}（操作 ${record.operationId}）` : `操作 ${record.operationId}`;
     if (view.state === "completed") {
         emit(ctx, json,
             operationReceipt({ commandId: "agent.run", state: "completed", operationId: record.operationId, data }),
-            [`代理运行完成；操作 ${record.operationId}`, `输出：${record.output?.stdout ?? "（无）"}`]);
+            [`代理运行完成；${identity}`, `输出：${record.output?.stdout ?? "（无）"}`]);
         return EXIT.OK;
     }
     if (view.state === "cancelled") {
         emit(ctx, json,
             operationReceipt({ commandId: "agent.run", state: "cancelled", operationId: record.operationId, data }),
-            [`操作 ${record.operationId} 已确认取消；已发生的副作用不回滚`]);
+            [`${identity} 已确认取消；已发生的副作用不回滚`]);
         return EXIT.CANCELLED;
     }
     if (view.state === "failed") {
@@ -611,7 +620,7 @@ function settleTask(root, record, ctx, json, resumed) {
     }
     emit(ctx, json,
         operationReceipt({ commandId: "agent.run", state: view.state, operationId: record.operationId, data }),
-        [`操作 ${record.operationId}：${view.state}`, view.note]);
+        [`${identity}：${view.state}`, view.note]);
     return EXIT.OK;
 }
 
@@ -702,6 +711,7 @@ async function runAgentRun(flagArgs, ctx, session) {
         },
     });
     if (!started.spawned) return settleTask(session.root, started.record, ctx, json, true);
+    if (started.record?.taskId) ctx.stderr.write(`任务ID：${started.record.taskId}\n`);
 
     if (detach) {
         const progress = await waitForProgress(session.root, id, 3_000);

@@ -229,6 +229,46 @@ test("CLI27 pi-backed commands fail closed when the runtime is missing", async (
     assert.equal(invalidStatus.exitCode, 2);
 });
 
+test("CLI27 task status resolves the stable task id without guessing", async (t) => {
+    const { root, run } = fixture(t);
+    const operationId = "123e4567-e89b-42d3-a456-426614174000";
+    const taskId = "223e4567-e89b-42d3-a456-426614174000";
+    const directory = join(root, "state", "CliState", "tasks");
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, `${operationId}.json`), `${JSON.stringify({
+        schemaVersion: 1, operationId, taskId, state: "succeeded",
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:01.000Z",
+        startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:01.000Z",
+        workerPid: null, workerStartedAt: null, cancelRequestedAt: null, cancelOperationId: null,
+        commandId: "agent.run", promptDigest: `sha256:${"0".repeat(64)}`,
+    }, null, 2)}\n`, "utf-8");
+
+    const byTask = await run(["agent", "status", "--task", taskId, "--json"]);
+    assert.equal(byTask.exitCode, 0, byTask.stderr);
+    const receipt = json(byTask.stdout);
+    assert.equal(receipt.commandId, "task.status");
+    assert.equal(receipt.operationId, operationId);
+    assert.equal(receipt.data.taskId, taskId);
+    assert.equal(receipt.data.recordState, "completed");
+
+    const viaCommand = await run(["command", "task.status", "--task", taskId, "--json"]);
+    assert.equal(viaCommand.exitCode, 0, viaCommand.stderr);
+    assert.equal(json(viaCommand.stdout).data.taskId, taskId);
+
+    const byOperation = await run(["agent", "status", "--operation", operationId, "--json"]);
+    assert.equal(byOperation.exitCode, 0, byOperation.stderr);
+    assert.equal(json(byOperation.stdout).data.taskId, taskId);
+
+    const unknownTask = await run(["agent", "status", "--task", "323e4567-e89b-42d3-a456-426614174000", "--json"]);
+    assert.equal(unknownTask.exitCode, 5);
+    assert.equal(json(unknownTask.stdout).error.code, "ResultUnknown");
+
+    const conflict = await run(["agent", "status", "--operation", operationId, "--task", taskId]);
+    assert.equal(conflict.exitCode, 2);
+    const invalid = await run(["agent", "status", "--task", "x"]);
+    assert.equal(invalid.exitCode, 2);
+});
+
 test("CLI27 doctor reports missing runtime and passes with an assembled bundle", async (t) => {
     const { root, run } = fixture(t);
     const missing = await run(["doctor", "--json"]);
