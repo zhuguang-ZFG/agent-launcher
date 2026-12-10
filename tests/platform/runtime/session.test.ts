@@ -1290,6 +1290,46 @@ test("F08 failed tool result becomes the next request's context parent", { timeo
     assert.equal(toolMessage?.toolCallId, "call_missing");
 });
 
+test("F07 workspace factory closes only owned storage when Pi session creation fails", async (t) => {
+    const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-create-failure-"));
+    const stores: SessionEventStore[] = [];
+    t.after(() => {
+        for (const store of stores) if (!store.isClosed) store.close();
+        rmSync(caseRoot, { recursive: true, force: true });
+    });
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(), restoreGeneration: randomUUID(), ownerId: randomUUID(), ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001", hostAuthorityId: randomUUID(), authorityEpoch: randomUUID(), rootClaimId: randomUUID(),
+    };
+    const control: BoundRootControl = {
+        owner, workspaceClaimId: randomUUID(),
+        dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        dispose: () => {},
+    };
+
+    for (const ownsStore of [true, false]) {
+        const store = SessionEventStore.create(join(caseRoot, `${ownsStore}.sqlite`), owner);
+        stores.push(store);
+        const options = {
+            projectRoot: workspaceRoot,
+            agentDir: isolated.agentDir,
+            modelRuntime: null,
+            model: {},
+            resourceLoader: {},
+            sessionDirectory: join(caseRoot, "sessions"),
+            store,
+            control,
+            egress: {},
+            budget: {},
+            ownsStore,
+        } as Parameters<typeof createWorkbenchWorkspace>[0];
+
+        await assert.rejects(createWorkbenchWorkspace(options), { code: "InvalidInput" });
+        assert.equal(store.isClosed, ownsStore, "factory failure must close owned storage and preserve caller-owned storage");
+        if (!ownsStore) assert.deepEqual(store.sessions(), [], "caller-owned storage remains usable after factory failure");
+    }
+});
+
 test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
     const server = createServer((request, response) => {

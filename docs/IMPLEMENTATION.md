@@ -3604,3 +3604,11 @@ Embit `agent run` 校验冻结输入摘要后，以 `--stdin-raw` 将提示送�
 隔离回归运行真实 Pi SDK，逐字节核对备份中的已提交会话正文与封存内容。回归拒绝异根写者、外部会话目录、已替换的会话目录、异根持久计划，以及经联接点指回会话树的待建目标；所有拒绝均不创建该备份目标。两次隔离旧行为对照分别在异根计划和联接点目标的拒绝断言处失败。
 
 本机窄验证：会话/工作台 34/34，`data-lifecycle` 28/28（`artifacts/f10-workbench-VkKOdl/report/gate-report.json`），`npm run platform:typecheck` 退出 0。新增回归已获用户批准；`task_verify` 未取得操作员基线，未执行已配置检查。本轮不涉及 Host/bootstrap、跨 SID、生产配置或实际磁盘写满。
+
+## 2026-12-10 F07 工作台工厂失败清理
+
+`createWorkbenchWorkspace` 先构造 `WorkbenchWorkspace` 再创建真实 Pi 会话；修复前会话创建或 attach 抛错会遗留自建 workspace 及其 `ownsStore` 的 store。现将两步放入同一 try/catch：失败时依次 dispose 已建会话、关闭 workspace，并重新抛出原始错误；调用方拥有的 store 不被关闭。
+
+新回归 `F07 workspace factory closes only owned storage when Pi session creation fails` 以 `modelRuntime=null` 触发创建期 `InvalidInput`，对 `ownsStore` 两种取值断言 `store.isClosed === ownsStore`，非拥有者再断言账本仍可查询。旧实现红基线仅在 `store.isClosed` 断言失败（`false !== true`），即所有权泄漏；修复后通过。
+
+本机验证：该用例 1/1，`session.test.ts` 22/22，`npm run platform:typecheck` 退出 0。新增回归经用户审阅批准；`task_verify plan/run` 均返回 unverified（verification baseline / project-or-git baseline unavailable），未执行任何操作员配置检查。未覆盖：产品组合根接线、live Host、跨 SID、真实磁盘写满。
