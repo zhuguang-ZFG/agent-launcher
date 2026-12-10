@@ -84,6 +84,7 @@ const suites = new Map([
     ['data-lifecycle', [
         'tests/platform/storage/capacity.test.ts',
         'tests/platform/backup/recovery.test.ts',
+        'tests/platform/backup/pi-session.test.ts',
     ]],
     ['distribution', [
         'tests/platform/package/verifier.test.mjs',
@@ -375,6 +376,7 @@ try {
         for (const [file, tap] of [
             ['tests/platform/storage/capacity.test.ts', 'storage-capacity.tap'],
             ['tests/platform/backup/recovery.test.ts', 'backup-recovery.tap'],
+            ['tests/platform/backup/pi-session.test.ts', 'backup-pi-session.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Capacity, retention and writer backup recovery', timeout: 600_000 });
             report.checks.push(check);

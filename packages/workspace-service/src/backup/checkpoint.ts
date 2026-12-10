@@ -1,6 +1,6 @@
 // F10 writer 检查点注册表：在一个同步屏障里取得 P1 写者的共同一致点。
 // P1 已覆盖：工作区存储（含操作账本）、内容库/事件、会话索引/事件。
-// 待接入：Pi SDK 会话文件写者（F09 资源由 SDK 落盘，后续包按同一 CheckpointWriter 注册）；
+// Pi SDK 会话文件写者由 agent-runtime/checkpoint.ts 提供（F10）；产品备份装配尚未注册。
 // P5 知识库与 P4 设备历史 writer 加入后在 P6 完成全域恢复。注册新写者不改变这里的屏障或 manifest 校验。
 
 import { createHash } from "node:crypto";
