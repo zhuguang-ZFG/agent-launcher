@@ -347,7 +347,7 @@ function files(directory, excludedDirectories = ['bin', 'obj']) {
 
 function inputs() {
     const paths = ['src/AgentLauncher.Core', 'src/AgentLauncher.Windows', 'src/AgentLauncher.Host', 'tests/AgentLauncher.Host.Tests',
-        'packages/contracts', 'packages/workspace-service']
+        'packages/contracts', 'packages/workspace-service', 'packages/agent-runtime']
         .flatMap(path => files(join(root, path), ['bin', 'obj', 'NuGet']));
     if (values.ownership) paths.push(...files(join(root, 'src/AgentLauncher.Worker'), ['bin', 'obj', 'NuGet']));
     paths.push(...['Directory.Build.props', 'runtime/dotnet-host.json', 'runtime/dependencies.json', 'runtime/product.json',
@@ -531,7 +531,7 @@ try {
     if (values.ownership) {
         const workspace = join(stage, 'workspace-runtime');
         const manifest = join(workspace, 'workspace-runtime.json');
-        const frozenWorkspace = frozen.filter(({ path }) => /^(?:packages\/(?:contracts|workspace-service)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/.test(path));
+        const frozenWorkspace = frozen.filter(({ path }) => /^(?:packages\/(?:contracts|workspace-service|agent-runtime)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/.test(path));
         for (const { path, sha256 } of frozenWorkspace) {
             const target = join(workspace, path);
             mkdirSync(dirname(target), { recursive: true });

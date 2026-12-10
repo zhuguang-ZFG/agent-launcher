@@ -98,6 +98,30 @@ test("AP12.04 a workspace accepts root control attachment without requiring a te
     assert.equal(runtime.child.exitCode, null);
 });
 
+test("AP12.04 bootstrap root.stop drives the workspace stop orchestration without faking a terminal tail", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId);
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    const request = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+
+    assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
+        request: { ...request, rootId: randomUUID() } }), { error: "OwnerIdentityMismatch" });
+    assert.equal(host.requests.length, 0);
+
+    const operationId = randomUUID();
+    const reply = await runtime.exchange({ name: "root.stop", operationId, request });
+    assert.equal(reply.result.childStop?.state, "children-stopped");
+    assert.equal(reply.result.complete, false);
+    assert.ok(reply.result.unresolved.some((entry: string) => entry.startsWith("terminal:")),
+        `unresolved: ${String(reply.result.unresolved)}`);
+    assert.deepEqual(host.requests.map(entry => entry.name), ["root.beginDrain", "root.stopChildren"]);
+
+    // A same-operation replay is read-only: it may query, but never begins or stops anything again.
+    assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId, request }), reply);
+    assert.deepEqual(host.requests.map(entry => entry.name), ["root.beginDrain", "root.stopChildren", "root.queryDrain"]);
+    assert.equal(runtime.child.exitCode, null);
+});
+
 function seedRunningSession(directory: string): { sessionId: string; operationId: string } {
     const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
     const workspace = WorkspaceStore.create(join(directory, "workspace.sqlite"), storeBinding);

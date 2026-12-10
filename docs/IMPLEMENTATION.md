@@ -3612,3 +3612,13 @@ Embit `agent run` 校验冻结输入摘要后，以 `--stdin-raw` 将提示送�
 新回归 `F07 workspace factory closes only owned storage when Pi session creation fails` 以 `modelRuntime=null` 触发创建期 `InvalidInput`，对 `ownsStore` 两种取值断言 `store.isClosed === ownsStore`，非拥有者再断言账本仍可查询。旧实现红基线仅在 `store.isClosed` 断言失败（`false !== true`），即所有权泄漏；修复后通过。
 
 本机验证：该用例 1/1，`session.test.ts` 22/22，`npm run platform:typecheck` 退出 0。新增回归经用户审阅批准；`task_verify plan/run` 均返回 unverified（verification baseline / project-or-git baseline unavailable），未执行任何操作员配置检查。未覆盖：产品组合根接线、live Host、跨 SID、真实磁盘写满。
+
+## 2026-12-10 F07 workspace root.stop 入口
+
+Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`）此前只处理认证 root 控制和 drain/children/writer 子阶段，没有产品停止入口。新增内部控制消息 `root.stop`：`{ name, operationId, request: StopRootAndExitRequest }`。处理顺序：要求已 `root.attach`；校验 `Uuid` 与公共 `StopRootAndExitRequest`；首次请求时以动态 `import()` 加载 `WorkbenchWorkspace`（`agent-runtime` 依赖 `workspace-service`，静态导入会成环；无会话时不会加载 vendored Pi SDK）并复用同根 `sessions/control/gate/ledger` 构造；调用 `stopRootAndExit` 后返回 `ShutdownOutcome`；进程退出前关闭 workspace。
+
+同根约束由 `WorkbenchWorkspace` 构造检查（`store.belongsTo(control.owner)`），停止编排复用既有 `ShutdownCoordinator`：`root.beginDrain`→`root.stopChildren`→（会话/F05/终端结算）→`root.readyWriter`→`root.stopWriter`。外部 root 元组在关栅栏前以 `OwnerIdentityMismatch` 拒绝；同 OperationId 重放只查询（`root.queryDrain`），不重新 begin/stop。
+
+运行时闭包同步扩展：`WorkspaceRuntimeLease.IsRuntimePath` 允许 `packages/agent-runtime/package.json` 与 `packages/agent-runtime/src/**.ts`；`platform-host-foundation.mjs` 的冻结输入加入 `packages/agent-runtime`，workspace 清单过滤纳入 `packages/agent-runtime/(package.json|src/**.ts)`。
+
+验证：`node --test tests/platform/host/root-drain.test.ts` 44/44（含新增 1 项）；`npm run platform:typecheck` 退出 0；pinned SDK `10.0.404` 构建 `AgentLauncher.Host` 0 警告/0 错误。`-Suite host` 在本机停在既有 `authority-status-readonly-absent` 前置（固定协调服务在位时不适用该 absent 断言，exit 4），ownership 门禁与 manifest/lease 的端到端验证未完成。新增回归属测试改动，待用户审阅。限制：Host 侧尚无 `root.stop` 发送方（F12 关窗入口），`bootstrap` 无终端 tail 服务，存在终端目标时如实保留 `terminal:*` unresolved 且不停止 writer。
