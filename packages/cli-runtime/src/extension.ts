@@ -13,7 +13,9 @@ import { readTool, realProjectRoot } from "../../agent-runtime/src/tools/read.ts
 
 const profileEnv = "EMBIT_CLI_PROFILE";
 const runtimeRootEnv = "EMBIT_CLI_RUNTIME_ROOT";
-const toolNames = ["project.inspect", "project.read"] as const;
+// 模型 API 只接受 [A-Za-z0-9_-] 的函数名，点号会被真实 provider 以 400 拒绝；
+// 线上名用下划线，产品契约里的逻辑 ID 仍是 project.inspect / project.read。
+const toolNames = ["project_inspect", "project_read"] as const;
 const skillTextLimit = 256 * 1024;
 const maxEnvLength = 16 * 1024;
 
@@ -180,10 +182,10 @@ function buildProfile(config: CliRuntimeConfig, root: string, projectRoot: strin
 
 function createTools(projectRoot: string): PiToolDefinition[] {
     const inspect: PiToolDefinition = {
-        name: "project.inspect",
+        name: "project_inspect",
         label: "Inspect project path",
         description: "Inspect metadata for a path inside the project root and list at most 200 direct directory entries.",
-        promptSnippet: "project.inspect {path} - show project path metadata and a shallow directory listing",
+        promptSnippet: "project_inspect {path} - show project path metadata and a shallow directory listing",
         parameters: {
             type: "object",
             properties: {
@@ -208,10 +210,10 @@ function createTools(projectRoot: string): PiToolDefinition[] {
         },
     };
     const read: PiToolDefinition = {
-        name: "project.read",
+        name: "project_read",
         label: "Read project file",
         description: "Read a UTF-8/UTF-16/GBK text file inside the project root, optionally limited to a line range.",
-        promptSnippet: "project.read {path, startLine?, endLine?} - read a text file inside the project root",
+        promptSnippet: "project_read {path, startLine?, endLine?} - read a text file inside the project root",
         parameters: {
             type: "object",
             properties: {

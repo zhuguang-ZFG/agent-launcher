@@ -64,6 +64,13 @@ test("AP22.02 exit codes follow the shared contract for success, approval, inval
     assert.equal(unknown.status, 2);
     assert.equal(singleJson(unknown.stdout).error!.code, "UnknownCommand");
 
+    // 裸别名曾落进 Pi 透传：把 "list" 当提示词发出一笔真实模型请求。
+    for (const argv of [["mcp", "list"], ["memory", "list"]]) {
+        const misrouted = run(argv);
+        assert.equal(misrouted.status, 2, `${argv.join(" ")}: ${misrouted.stdout}`);
+        assert.match(misrouted.stderr, /命令别名/u);
+    }
+
     const marker = join(root, "project");
     mkdirSync(marker, { recursive: true });
     writeFileSync(join(marker, "package.json"), "{}");
