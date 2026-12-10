@@ -3629,3 +3629,9 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 `embit command extension.skill --action list` 之前只扫描隔离代理目录的 `skills/`，构建随包的 5 个 SKILL.md 虽在 `runtime/skills/manifest.json` 中登记，却不出现在列表，`inspect/load` 也无法按固定版本读取。现 `listSkills` 合并随包与代理目录两处来源：随包项以清单为准并逐项核对 `bytes`/`sha256`（`source: "bundled"`），代理目录沿用正文摘要版本（`source: "agent"`），同 ID 时代理目录优先；列表输出新增 `bundledRoot`。`load` 对随包项在返回正文前重新计算摘要，与清单不符时以 `CapabilityUnsupported`（退出码 4）拒绝；运行时资源缺失时随包集合为空而不报错。
 
 验证：应用 CLI 测试 14/14（新增 1 项覆盖随包可见、固定版本读取与摘要篡改拒绝）；`tests/platform/cli/product-runtime.test.ts`、`output.test.ts` 8/8；`scripts/build-cli.ps1` 离线构建冒烟通过（doctor=ok commands=32 mcp=ok）；打包产物实测列出 5 个 `chipdeck.*@1.0.0-design` 随包技能且无清单错误，`load chipdeck.project-inspect` 返回正文与路径。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
+## 2026-12-10 S01 模型配置核心
+
+模型配置此前只有 provider 适配器，`model.manage` 虽注册但无配置契约、存储与执行器。本次按模型配置专项 §2/§4 落地本地核心：`packages/contracts/src/models.ts` 新增 `ModelProtocol`、`ModelSetting`（inherit/omit/explicit）、provider/identity/parameter 草稿、`ModelConfigurationRevision`（providerRef/model/parametersRef/previousRef/executionSubject/digest）及校验/分页 DTO；新增 `packages/model-router/src/config/schema.ts`（严格键校验、秘密字段拒绝、端点与引用格式、数值范围、执行主体摘要——排除显示名/别名/状态/`capabilityRef`）与 `config/store.ts`（不可变 provider/参数记录、配置 revision、`expectedRevision` CAS、原子校验和持久化、list/inspect/validate/saveDraft）。发布、回滚、角色绑定与探测未实现：publish 需要能力证据与 F10 单写者，CLI 执行器仍待 F11 typed bridge 接入 `model.manage`，因此该命令继续标记 unavailable，不提供假回执。
+
+验证：新增 `tests/platform/model-router/configuration.test.ts` 5/5（显示名重命名保持 executionSubject、参数改动改变主体、未知字段/秘密/端点/范围拒绝、引用复用、`PreviewStale` 冲突、`StateCorrupt`、分页）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
