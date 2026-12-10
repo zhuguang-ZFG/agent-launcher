@@ -3,10 +3,11 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import { fixture, repository } from "./harness.ts";
+import { fixture, repository, runInProcess } from "./harness.ts";
 import { sharedExtensionPath, sharedRuntime } from "./runtime-assets.ts";
 import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
 
@@ -156,4 +157,37 @@ test("the extension narrows the tool surface even when Pi builtin tools are enab
     const tools = (model.requests[0].tools as Array<{ function?: { name: string }; name?: string }>)
         .map(tool => tool.function?.name ?? tool.name);
     assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
+});
+
+test("session resume and unknown arguments inherit the product runtime profile", async (t) => {
+    const { root, env, write } = fixture(t);
+    const record = join(root, "fake-pi-calls.jsonl");
+    const fake = write("fake-pi.mjs", [
+        'import { appendFileSync } from "node:fs";',
+        "appendFileSync(process.env.FAKE_PI_ARGS,",
+        '    JSON.stringify({ argv: process.argv.slice(2), profile: process.env.EMBIT_CLI_PROFILE ?? null }) + "\\n");',
+    ].join("\n"));
+    const sessionId = "01JRESUME0000000000000000";
+    const sessionFile = write(`sessions/2026-12-10_${sessionId}.jsonl`,
+        `${JSON.stringify({ type: "session", id: sessionId, cwd: root })}\n`);
+    const childEnv = { ...env, EMBIT_PI_BUNDLE: fake, FAKE_PI_ARGS: record };
+
+    const resumed = await runInProcess(childEnv, root, ["command", "session.resume", "--session", sessionId], { stdinIsTTY: true });
+    assert.equal(resumed.status, 0, `${resumed.stdout}\n${resumed.stderr}`);
+    const passed = await runInProcess(childEnv, root, ["--print", "hi"], { stdinIsTTY: true });
+    assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+
+    const calls = readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        argv: string[]; profile: string | null;
+    });
+    assert.equal(calls.length, 2);
+    const prefix = ["--no-builtin-tools", "--no-extensions", "--no-skills", "--no-prompt-templates",
+        "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
+    assert.deepEqual(calls[0].argv, [...prefix, "--session", sessionFile]);
+    assert.deepEqual(calls[1].argv, [...prefix, "--print", "hi"]);
+    const profile = JSON.parse(calls[0].profile ?? "null") as { workMode: string; projectRoot: string; domain: unknown; skills: unknown[] };
+    assert.equal(profile.workMode, "ask");
+    assert.equal(profile.projectRoot, root);
+    assert.equal(profile.domain, null);
+    assert.deepEqual(profile.skills, []);
 });

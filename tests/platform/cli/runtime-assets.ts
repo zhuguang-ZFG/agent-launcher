@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runtimeExtensionPath } from "../../../apps/cli/src/runtime-profile.mjs";
 
 export const repository = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -37,5 +38,6 @@ export function sharedRuntime(): string {
 }
 
 export function sharedExtensionPath(): string {
-    return join(sharedRuntime(), "packages", "cli-runtime", "src", "extension.ts");
+    // 测试运行时只复制 TypeScript 源码；产品发行目录是 build-cli-runtime 预编译的 extension.js。
+    return runtimeExtensionPath(sharedRuntime());
 }

@@ -91,12 +91,12 @@ export function runPiStdoutTo(ctx, args, stream) {
     });
 }
 
-export function runPiInherit(ctx, args) {
+export function runPiInherit(ctx, args, env = piEnv(ctx.env)) {
     assertProjectConfigCompatible(ctx.cwd);
     if (!piAvailable(ctx.env)) throw missingRuntime();
     return new Promise((resolve) => {
         const child = spawn(process.execPath, [piBundlePath(ctx.env), ...args], {
-            cwd: ctx.cwd, env: piEnv(ctx.env), stdio: "inherit", windowsHide: false,
+            cwd: ctx.cwd, env, stdio: "inherit", windowsHide: false,
         });
         child.on("error", (error) => resolve({ status: 1, signal: null, error }));
         child.on("exit", (status, signal) => resolve({ status, signal }));

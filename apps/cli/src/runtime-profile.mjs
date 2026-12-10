@@ -17,7 +17,9 @@ export const RUNTIME_DOMAINS = Object.freeze({
 export const DEFAULT_WORK_MODE = "ask";
 export const MAX_SELECTED_SKILLS = 5;
 
-const extensionRelative = join("packages", "cli-runtime", "src", "extension.ts");
+// 发行目录只带预编译的 extension.js；源码检出（测试组装的 runtime）仍以 jiti 装载 extension.ts。
+const compiledExtensionRelative = join("packages", "cli-runtime", "src", "extension.js");
+const sourceExtensionRelative = join("packages", "cli-runtime", "src", "extension.ts");
 const buildHint = "先运行 scripts/build-cli.ps1 组装发行目录";
 
 function missing(detail) {
@@ -40,7 +42,8 @@ export function runtimeRoot(env = process.env) {
 }
 
 export function runtimeExtensionPath(root) {
-    return join(root, extensionRelative);
+    const compiled = join(root, compiledExtensionRelative);
+    return existsSync(compiled) ? compiled : join(root, sourceExtensionRelative);
 }
 
 function assertAssets(root) {
