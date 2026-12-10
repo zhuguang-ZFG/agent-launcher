@@ -138,3 +138,4 @@ powershell -NoProfile -File scripts/test.ps1
 本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。Embit 品牌矢量资产为本仓库原创设计；现行标志口径为英文字标 Embit。[品牌预览](docs/assets/chipdeck/preview.html)
 
 Embit is a Pi-derived embedded development agent workbench under active development. Windows comes first, with MCU, embedded Linux, FPGA/CPLD, and PLC workflows planned in stages. The runnable legacy application is a Windows WPF preview.
+工程案例与幕后记录，欢迎关注公众号「SIAI小宇宙」（微信搜一搜即可）。
