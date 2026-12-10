@@ -19,9 +19,10 @@ import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerpri
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
 import { listPlugins, inspectPlugin } from "./backends/plugins.mjs";
 import { findSession, listSessions } from "./backends/sessions.mjs";
-import { assertProjectConfigCompatible, piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
+import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
+import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment } from "./runtime-profile.mjs";
 
 export function defaultContext() {
     return {
@@ -412,7 +413,7 @@ async function runResume(root, values, flags, ctx, json, rootIdentity) {
     const operationId = values.has("operation-id") ? assertUuid(values.get("operation-id"), "--operation-id") : newOperationId();
     saveSubmission(root, rootIdentity, operationId, { commandId: "session.resume", sessionId });
     ctx.stderr.write(`提交恢复ID：${operationId}\n`);
-    const result = await runPiInherit(ctx, ["--session", session.file]);
+    const result = await runRuntimeInherit(ctx, ["--session", session.file]);
     if (result.signal) throw new ChipdeckError("ResultUnknown", `恢复会话被信号中断（${result.signal}）；会话文件未丢失，先核对再继续`);
     if (result.status !== 0) throw new ChipdeckError("OperationFailed", `Pi 恢复会话退出码 ${result.status}`);
     return EXIT.OK;
@@ -636,6 +637,9 @@ async function runAgentRun(flagArgs, ctx, session) {
     let operationId;
     let json = false;
     let detach = false;
+    let mode;
+    let domain;
+    const skills = [];
     for (let index = 0; index < flagArgs.length; index++) {
         const token = flagArgs[index];
         if (token === "--json") json = true;
@@ -644,8 +648,16 @@ async function runAgentRun(flagArgs, ctx, session) {
         else if (token.startsWith("--input-file=")) inputFile = token.slice("--input-file=".length);
         else if (token === "--operation-id") operationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
         else if (token.startsWith("--operation-id=")) operationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
-        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --input-file、--operation-id、--detach、--json（提示走 stdin）`);
+        else if (token === "--mode") mode = requireValue(flagArgs[++index], "--mode");
+        else if (token.startsWith("--mode=")) mode = token.slice("--mode=".length);
+        else if (token === "--domain") domain = requireValue(flagArgs[++index], "--domain");
+        else if (token.startsWith("--domain=")) domain = token.slice("--domain=".length);
+        else if (token === "--skill") skills.push(requireValue(flagArgs[++index], "--skill"));
+        else if (token.startsWith("--skill=")) skills.push(token.slice("--skill=".length));
+        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --mode、--domain、--skill、--input-file、--operation-id、--detach、--json（提示走 stdin）`);
     }
+    if (mode !== undefined && mode.length === 0) throw new ChipdeckError("InvalidInput", "--mode 不能为空");
+    if (domain !== undefined && domain.length === 0) throw new ChipdeckError("InvalidInput", "--domain 不能为空");
     const mergedValues = new Map(session.values);
     const mergedFlags = new Set(session.flags);
     if (inputFile !== undefined) mergedValues.set("input-file", inputFile);
@@ -682,6 +694,8 @@ async function runAgentRun(flagArgs, ctx, session) {
     if (!piAvailable(ctx.env)) {
         throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath(ctx.env)}；先运行 scripts/build-cli.ps1 组装发行目录`);
     }
+    // 只接受随包模式/领域/显式技能；资源缺失或选择无效时零冻结、零执行。
+    const runtimeProfile = resolveRuntimeProfile({ mode, domain, skills }, ctx.env);
     const prompt = inputFile !== undefined ? readPromptFile(inputFile) : await readPromptStdin(ctx);
     const id = operationId ?? newOperationId();
     const promptDigest = `sha256:${sha256Hex(prompt)}`;
@@ -708,6 +722,11 @@ async function runAgentRun(flagArgs, ctx, session) {
             promptDigest,
             cwd: ctx.cwd,
             output: taskOutputPaths(session.root, id),
+            runtime: {
+                workMode: runtimeProfile.workMode,
+                domain: runtimeProfile.domain,
+                skills: runtimeProfile.skills,
+            },
         },
     });
     if (!started.spawned) return settleTask(session.root, started.record, ctx, json, true);
@@ -735,9 +754,17 @@ async function passthrough(argv, ctx) {
     if (!piAvailable(ctx.env)) {
         throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath()}；先运行 scripts/build-cli.ps1，或使用 embit help 查看命令目录`);
     }
-    const result = await runPiInherit(ctx, argv);
+    const result = await runRuntimeInherit(ctx, argv);
     if (result.signal) return EXIT.UNKNOWN;
     return result.status ?? EXIT.FAILED;
+}
+
+// 交互式入口（恢复会话、未识别参数透传）同样走产品运行时档案：默认 ask + 只读工具 + 随包提示词/技能。
+// 这里没有选择参数可解，故固定默认档案；需要其他模式请用 agent run --mode。
+function runRuntimeInherit(ctx, args) {
+    const profile = resolveRuntimeProfile({}, ctx.env);
+    return runPiInherit(ctx, [...runtimeArguments(profile), ...args],
+        runtimeEnvironment(profile, piEnv(ctx.env), ctx.cwd));
 }
 
 function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {

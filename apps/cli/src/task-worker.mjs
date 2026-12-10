@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { sha256Hex } from "./args.mjs";
 import { readTaskRecord, updateTask, taskOutputPaths } from "./task-store.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv } from "./backends/pi.mjs";
+import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment } from "./runtime-profile.mjs";
 
 const root = process.env.EMBIT_TASK_ROOT;
 const operationId = process.env.EMBIT_TASK_OPERATION;
@@ -55,6 +56,14 @@ try {
 }
 if (!piAvailable(process.env)) {
     await failAccepted("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath(process.env)}`, 4);
+}
+
+// 记录里的档案只含选择值，资源与扩展路径在启动前按当前发行目录重算；缺失即失败，不退化到默认 Pi。
+let runtimeProfile;
+try {
+    runtimeProfile = resolveRuntimeProfile(record.runtime ?? {}, process.env);
+} catch (error) {
+    await failAccepted(error.code ?? "CapabilityUnavailable", error.message, error.exitCode ?? 4);
 }
 
 const claim = await updateTask(root, operationId, (current) => {
@@ -117,9 +126,9 @@ async function finalize(patch) {
 }
 
 try {
-    child = spawn(process.execPath, [piBundlePath(process.env), "--print", "--stdin-raw"], {
+    child = spawn(process.execPath, [piBundlePath(process.env), "--print", "--stdin-raw", ...runtimeArguments(runtimeProfile)], {
         cwd: process.cwd(),
-        env: piEnv(process.env),
+        env: runtimeEnvironment(runtimeProfile, piEnv(process.env), process.cwd()),
         stdio: ["pipe", stdoutFd, stderrFd],
         windowsHide: true,
     });

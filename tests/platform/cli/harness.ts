@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { main } from "../../../apps/cli/src/main.mjs";
 import { cancelTask, isTerminal, readTaskRecord, waitForExit } from "../../../apps/cli/src/task-store.mjs";
+import { sharedRuntime } from "./runtime-assets.ts";
 
 export const repository = fileURLToPath(new URL("../../../", import.meta.url));
 export const cliEntry = join(repository, "apps/cli", "bin", "embit.mjs");
@@ -60,6 +61,7 @@ export function fixture(t: Cleanup) {
         EMBIT_CODING_AGENT_DIR: join(root, "agent"),
         EMBIT_SESSION_DIR: join(root, "sessions"),
         EMBIT_PI_BUNDLE: join(root, "missing", "cli.js"),
+        EMBIT_CLI_RUNTIME_ROOT: sharedRuntime(),
         FAKE_PI_SIDE_EFFECT: join(root, "side-effects.jsonl"),
     };
     function childEnvOf(options: { env?: Record<string, string | undefined> } = {}) {

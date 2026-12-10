@@ -1,0 +1,196 @@
+// 产品形态端到端：agent run 以 Embit 系统提示（组合模板 + 显式技能）、仅两个只读工具运行，
+// 扩展真实执行 project.read 并把结果送回模型；无效模式/领域/技能与缺失运行时在冻结前失败。
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createServer, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import { fixture, repository, runInProcess } from "./harness.ts";
+import { sharedExtensionPath, sharedRuntime } from "./runtime-assets.ts";
+import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
+
+const bundle = join(repository, "vendor", "pi", "packages", "coding-agent", "dist", "bundle", "cli.js");
+
+function receiptOf(stdout: string) {
+    return JSON.parse(stdout) as { error?: { code: string; message: string }; state?: string; operationId?: string; data?: Record<string, unknown> };
+}
+
+async function withModelServer(t: TestContext, onRequest: (response: ServerResponse, index: number) => void) {
+    const requests: Array<Record<string, unknown>> = [];
+    const server = createServer((request, response) => {
+        let body = "";
+        request.setEncoding("utf8");
+        request.on("data", (chunk: string) => { body += chunk; });
+        request.on("end", () => {
+            requests.push(JSON.parse(body) as Record<string, unknown>);
+            response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+            onRequest(response, requests.length - 1);
+        });
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+    });
+    t.after(() => new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+        server.closeAllConnections();
+    }));
+    const address = server.address();
+    if (!address || typeof address === "string") assert.fail("local model server did not bind a TCP port");
+    return { requests, baseUrl: `http://127.0.0.1:${address.port}/v1` };
+}
+
+function chunk(response: ServerResponse, delta: Record<string, unknown>, finishReason: string | null) {
+    response.write(`data: ${JSON.stringify({ id: "probe", object: "chat.completion.chunk", created: 1, model: "mock-model",
+        choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`);
+}
+
+test("CLI product runtime forces the composed Embit prompt and executes read-only tools", async (t) => {
+    const { runAsync, write } = fixture(t);
+    const model = await withModelServer(t, (response, index) => {
+        if (index === 0) {
+            chunk(response, { role: "assistant", content: null, tool_calls: [{ index: 0, id: "call_1", type: "function",
+                function: { name: "project.read", arguments: JSON.stringify({ path: "README.md" }) } }] }, null);
+            chunk(response, {}, "tool_calls");
+        } else {
+            chunk(response, { role: "assistant", content: "产品路径完成" }, null);
+            chunk(response, {}, "stop");
+        }
+        response.end("data: [DONE]\n\n");
+    });
+    write("agent/models.json", JSON.stringify({ providers: { mock: {
+        baseUrl: model.baseUrl, api: "openai-completions", apiKey: "test-key",
+        models: [{ id: "mock-model", name: "Mock Model", contextWindow: 8192, maxTokens: 256 }],
+    } } }));
+    write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
+    write("README.md", "# 产品探针\nhello embit\n");
+
+    const operationId = randomUUID();
+    const result = await runAsync(["agent", "run", "--mode", "build", "--skill", "build-diagnose", "--operation-id", operationId, "--json"], {
+        input: "读一下 README，并说明当前角色。",
+        env: { EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", NO_PROXY: "127.0.0.1,localhost" },
+        timeoutMs: 60_000,
+    });
+    const receipt = receiptOf(result.stdout);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(receipt.state, "completed");
+    assert.equal(model.requests.length, 2, "one tool round then the final answer");
+
+    const first = model.requests[0];
+    const system = (first.messages as Array<{ role: string; content: unknown }>)
+        .filter(message => message.role === "system")
+        .map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content))
+        .join("\n");
+    assert.match(system, /你是Embit的工程协作者/u, "the composed Embit core prompt must replace the upstream prompt");
+    assert.match(system, /构建失败定位/u, "the explicitly selected skill must be composed into the prompt");
+    assert.ok(!system.includes("You are an expert coding assistant"), "the upstream Pi prompt must not appear");
+    const tools = (first.tools as Array<{ function?: { name: string }; name?: string }>).map(tool => tool.function?.name ?? tool.name);
+    assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
+
+    const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
+    const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
+    assert.match(toolText, /hello embit/u, "project.read must return the file text to the model");
+});
+
+test("agent run rejects unknown modes, domains and skills before freezing any operation", async (t) => {
+    const { runAsync } = fixture(t);
+    const attempts = [
+        { args: ["--mode", "ship"], match: /--mode 只支持/u },
+        { args: ["--domain", "gpu"], match: /--domain 只支持/u },
+        { args: ["--skill", "no-such-skill"], match: /不在随包清单/u },
+    ];
+    for (const attempt of attempts) {
+        const operationId = randomUUID();
+        const result = await runAsync(["agent", "run", ...attempt.args, "--operation-id", operationId, "--json"], {
+            env: { EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" },
+        });
+        assert.equal(result.status, 2, result.stdout);
+        assert.equal(receiptOf(result.stdout).error?.code, "InvalidInput");
+        assert.match(receiptOf(result.stdout).error!.message, attempt.match);
+    }
+});
+
+test("agent run fails closed when the runtime payload is missing", async (t) => {
+    const { runAsync } = fixture(t);
+    const result = await runAsync(["agent", "run", "--operation-id", randomUUID(), "--json"], {
+        env: { EMBIT_PI_BUNDLE: bundle, EMBIT_CLI_RUNTIME_ROOT: join(repository, "artifacts", "missing-runtime") },
+    });
+    assert.equal(result.status, 4, result.stdout);
+    assert.equal(receiptOf(result.stdout).error?.code, "CapabilityUnavailable");
+    assert.match(receiptOf(result.stdout).error!.message, /scripts\/build-cli\.ps1/u);
+});
+
+test("the extension narrows the tool surface even when Pi builtin tools are enabled", async (t) => {
+    const { write, env } = fixture(t);
+    const model = await withModelServer(t, (response) => {
+        chunk(response, { role: "assistant", content: "ok" }, null);
+        chunk(response, {}, "stop");
+        response.end("data: [DONE]\n\n");
+    });
+    write("agent/models.json", JSON.stringify({ providers: { mock: {
+        baseUrl: model.baseUrl, api: "openai-completions", apiKey: "test-key",
+        models: [{ id: "mock-model", name: "Mock Model", contextWindow: 8192, maxTokens: 256 }],
+    } } }));
+    write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
+    const cwd = join(env.EMBIT_CODING_AGENT_DIR!, "..");
+    // 故意不传 --no-builtin-tools：扩展必须在会话开始时把工具面收窄到两个只读工具。
+    const childEnv = {
+        ...piEnv({ ...env, EMBIT_CLI_RUNTIME_ROOT: sharedRuntime(), EMBIT_CLI_PROFILE: JSON.stringify({ workMode: "ask", projectRoot: cwd }) }),
+        PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", NO_PROXY: "127.0.0.1,localhost",
+    };
+    const child = spawn(process.execPath, [bundle, "--print", "--no-session", "--no-extensions", "--no-skills",
+        "--no-prompt-templates", "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath(),
+        "--provider", "mock", "--model", "mock-model"], { cwd, env: childEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    child.stdout.resume();
+    child.stdin.on("error", () => {});
+    child.stdin.end("读一下项目");
+    const code = await new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+    });
+    assert.equal(code, 0, stderr);
+    assert.equal(model.requests.length, 1);
+    const tools = (model.requests[0].tools as Array<{ function?: { name: string }; name?: string }>)
+        .map(tool => tool.function?.name ?? tool.name);
+    assert.deepEqual([...tools].sort(), ["project.inspect", "project.read"], `tools were ${JSON.stringify(tools)}`);
+});
+
+test("session resume and unknown arguments inherit the product runtime profile", async (t) => {
+    const { root, env, write } = fixture(t);
+    const record = join(root, "fake-pi-calls.jsonl");
+    const fake = write("fake-pi.mjs", [
+        'import { appendFileSync } from "node:fs";',
+        "appendFileSync(process.env.FAKE_PI_ARGS,",
+        '    JSON.stringify({ argv: process.argv.slice(2), profile: process.env.EMBIT_CLI_PROFILE ?? null }) + "\\n");',
+    ].join("\n"));
+    const sessionId = "01JRESUME0000000000000000";
+    const sessionFile = write(`sessions/2026-12-10_${sessionId}.jsonl`,
+        `${JSON.stringify({ type: "session", id: sessionId, cwd: root })}\n`);
+    const childEnv = { ...env, EMBIT_PI_BUNDLE: fake, FAKE_PI_ARGS: record };
+
+    const resumed = await runInProcess(childEnv, root, ["command", "session.resume", "--session", sessionId], { stdinIsTTY: true });
+    assert.equal(resumed.status, 0, `${resumed.stdout}\n${resumed.stderr}`);
+    const aliased = await runInProcess(childEnv, root, ["agent", "resume", "--session", sessionId], { stdinIsTTY: true });
+    assert.equal(aliased.status, 0, `${aliased.stdout}\n${aliased.stderr}`);
+    const passed = await runInProcess(childEnv, root, ["--print", "hi"], { stdinIsTTY: true });
+    assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
+
+    const calls = readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        argv: string[]; profile: string | null;
+    });
+    assert.equal(calls.length, 3);
+    const prefix = ["--no-builtin-tools", "--no-extensions", "--no-skills", "--no-prompt-templates",
+        "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
+    assert.deepEqual(calls[0].argv, [...prefix, "--session", sessionFile]);
+    assert.deepEqual(calls[1].argv, [...prefix, "--session", sessionFile]);
+    assert.deepEqual(calls[2].argv, [...prefix, "--print", "hi"]);
+    const profile = JSON.parse(calls[0].profile ?? "null") as { workMode: string; projectRoot: string; domain: unknown; skills: unknown[] };
+    assert.equal(profile.workMode, "ask");
+    assert.equal(profile.projectRoot, root);
+    assert.equal(profile.domain, null);
+    assert.deepEqual(profile.skills, []);
+});
