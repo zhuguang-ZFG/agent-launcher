@@ -6,7 +6,7 @@ import {
     closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync,
     rmdirSync, statSync, writeSync,
 } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { canonicalize, ContractError } from "../../../contracts/src/index.ts";
 import type {
     BackupPreviewRequest, BackupScope, DataRootIdentity, DataTargetIdentity, ImmutableReference, Sha256, UtcTimestamp, Uuid,
@@ -103,15 +103,15 @@ export function describeDataTarget(path: string, probe: VolumeProbe = defaultPro
             if (!ancestorStat.isDirectory()) throw new ContractError("InvalidInput", "target ancestor is not a directory");
             const identity = capturePathIdentity(ancestor, probe);
             if (!identity) throw new ContractError("DataRootUnavailable");
-            const remaining = relative(ancestor, target).replace(/\\/gu, "/");
-            if (remaining.length === 0 || remaining.startsWith("../") || remaining === "..") {
+            const remaining = relative(ancestor, target);
+            if (remaining.length === 0 || isAbsolute(remaining) || remaining === ".." || remaining.startsWith(`..${sep}`)) {
                 throw new ContractError("InvalidInput", "target path cannot be expressed relative to an existing ancestor");
             }
             return {
-                kind: "pending", canonicalPath: target,
+                kind: "pending", canonicalPath: join(identity.canonicalPath, remaining),
                 ancestorVolumeIdentity: identity.volumeIdentity,
                 ancestorRealPathIdentity: identity.realPathIdentity,
-                relativePath: remaining, expectedAbsent: true,
+                relativePath: remaining.split(sep).join("/"), expectedAbsent: true,
             };
         }
         const parent = dirname(ancestor);
@@ -501,12 +501,7 @@ export class BackupService {
         }
         const probe = this.#options.probe ?? defaultProbe;
         const targetIdentity = describeDataTarget(request.target.path, probe);
-        const sourceCanonical = realpathSync.native(this.#options.sourceRootIdentity.canonicalPath);
-        const targetCanonical = targetIdentity.canonicalPath.toLowerCase().replace(/\\/gu, "/");
-        const sourceBase = sourceCanonical.toLowerCase().replace(/\\/gu, "/");
-        if (targetCanonical === sourceBase || targetCanonical.startsWith(sourceBase + "/")) {
-            throw new ContractError("InvalidInput", "backup target must live outside the recursive backup scope");
-        }
+        this.#requireOutsideSource(targetIdentity.canonicalPath);
         const writers = this.#options.registry.writers();
         if (writers.length === 0) throw new ContractError("BackupCheckpointUnavailable", "no writers are registered");
         const estimatedBytes = 1; // 预估只是容量计划提示；真实准入由 CapacityLedger 预留。
@@ -542,19 +537,33 @@ export class BackupService {
         }
         const plan = this.#loadPlan(command.planId);
         if (plan.planHash !== command.planHash) throw new ContractError("PreviewStale", "backup plan hash changed");
+        if (plan.scope.rootId !== this.#options.sourceRootIdentity.rootId ||
+            canonicalize(plan.sourceRootIdentity) !== canonicalize(this.#options.sourceRootIdentity)) {
+            throw new ContractError("OwnerIdentityMismatch", "backup plan belongs to another source root");
+        }
         if (Date.parse(plan.expiresAt) <= Date.parse(this.#nowUtc())) {
             throw new ContractError("PreviewStale", "backup plan expired");
         }
         const probe = this.#options.probe ?? defaultProbe;
         const target = plan.targetIdentity.canonicalPath;
-        if (!sameDataTarget(plan.targetIdentity, describeDataTarget(target, probe))) {
+        let currentTarget: DataTargetIdentity;
+        try {
+            currentTarget = describeDataTarget(target, probe);
+        } catch (error) {
+            if (error instanceof ContractError && (error.code === "InvalidInput" || error.code === "DataRootUnavailable")) {
+                throw new ContractError("PreviewStale", "backup target identity changed after preview");
+            }
+            throw error;
+        }
+        if (!sameDataTarget(plan.targetIdentity, currentTarget)) {
             throw new ContractError("PreviewStale", "backup target identity changed after preview");
         }
+        this.#requireOutsideSource(currentTarget.canonicalPath);
         if (plan.targetIdentity.kind === "pending") {
             // 只在本操作冻结的 expectedAbsent 上创建目标；创建后重新核对实际物理身份。
             mkdirSync(target, { recursive: true });
             const created = capturePathIdentity(target, probe);
-            if (!created || created.canonicalPath.toLowerCase() !== resolve(target).toLowerCase()) {
+            if (!created || relative(target, created.canonicalPath) !== "") {
                 throw new ContractError("RestoreTargetChanged", "target path changed while it was created");
             }
         }
@@ -620,6 +629,14 @@ export class BackupService {
             manifestPath: finalManifestPath,
             diagnosticId: randomUUID(),
         };
+    }
+
+    #requireOutsideSource(target: string): void {
+        const source = realpathSync.native(this.#options.sourceRootIdentity.canonicalPath);
+        const fromSource = relative(source, target);
+        if (!isAbsolute(fromSource) && fromSource !== ".." && !fromSource.startsWith(`..${sep}`)) {
+            throw new ContractError("InvalidInput", "backup target must live outside the recursive backup scope");
+        }
     }
 
     #captureBarrier() {

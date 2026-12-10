@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, openSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, openSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DatabaseSyncOptions } from "node:sqlite";
 import { pathToFileURL } from "node:url";
@@ -298,15 +298,20 @@ export class SessionSubscription {
 export class SessionEventStore {
     #closed = false;
     readonly #db: DatabaseSync;
+    readonly #path: string;
     readonly #binding: StoreBinding;
     readonly #subscriptions = new Set<SessionSubscription>();
 
-    private constructor(db: DatabaseSync, binding: StoreBinding) {
+    private constructor(db: DatabaseSync, path: string, binding: StoreBinding) {
         this.#db = db;
+        this.#path = path;
         this.#binding = binding;
     }
 
     get isClosed(): boolean { return this.#closed; }
+
+    /** The ledger file this writer actually opened; owner-scope checks cannot trust a lexical path. */
+    get path(): string { return this.#path; }
 
     /** True when this ledger was opened for the same physical root tuple. */
     belongsTo(binding: StoreBinding): boolean {
@@ -326,9 +331,9 @@ export class SessionEventStore {
     static #start(path: string, binding: StoreBinding, create: boolean): SessionEventStore {
         let database: DatabaseSync | undefined;
         const absolute = resolve(path);
-        const file = join(dirname(absolute), basename(absolute));
         try {
-            if (create) closeSync(openSync(file, "wx", 0o600));
+            if (create) closeSync(openSync(absolute, "wx", 0o600));
+            const file = realpathSync.native(absolute);
             database = new DatabaseSync(pathToFileURL(file).href + "?mode=rw", { timeout: 0, defensive: true } as DatabaseSyncOptions);
             database.exec("PRAGMA trusted_schema = OFF; PRAGMA locking_mode = EXCLUSIVE; PRAGMA synchronous = EXTRA; BEGIN EXCLUSIVE");
             if (create) {
@@ -347,7 +352,7 @@ export class SessionEventStore {
             const migrated = database.prepare("SELECT schema_version FROM meta WHERE id = 1").get();
             corrupt(migrated !== undefined && Number(migrated.schema_version) === schemaVersion);
             database.exec("COMMIT");
-            return new SessionEventStore(database, structuredClone(binding));
+            return new SessionEventStore(database, file, structuredClone(binding));
         } catch (error) {
             database?.close();
             throw error instanceof ContractError ? error : sqlError(error);

@@ -17,6 +17,7 @@ import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
 import { readTool } from "./tools/read.ts";
+import type { WorkbenchBackupOptions } from "./workbench-backup.ts";
 import { WorkbenchWorkspace } from "./workbench-workspace.ts";
 import type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
 
@@ -170,7 +171,7 @@ function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy)
 export { createWorkbenchPromptRuntime };
 
 /** 创建固定 vendor SDK 的只读工作台会话；路径/模型/资源验证由适配器统一执行。 */
-export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions): Promise<WorkbenchAgentSession> {
+export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions, backupDirectory?: string): Promise<WorkbenchAgentSession> {
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench session options are required");
     }
@@ -179,7 +180,7 @@ export async function createWorkbenchSession(options: CreateWorkbenchSessionOpti
         ? createProjectTools(options.projectRoot)
         : validateExplicitTools(requestedTools);
     const effectiveTools = toolPolicy === undefined ? customTools : applyToolPolicy(customTools, toolPolicy);
-    return createWorkbenchAgentSession({ ...sessionOptions, customTools: effectiveTools });
+    return createWorkbenchAgentSession({ ...sessionOptions, customTools: effectiveTools }, backupDirectory);
 }
 
 export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionOptions {
@@ -192,6 +193,7 @@ export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionO
     /** F08 shared budget gate; required so one token pool admits every attached session. */
     budget: ModelBudgetGate;
     terminals?: TerminalService;
+    /** Supply a shutdown ledger only when backup does not already bind the workspace writer. */
     ledger?: RootOperationLedger;
     gate?: RootAdmissionGate;
     /** Optional current mode projection; prompts with a mode binding are checked before admission. */
@@ -199,6 +201,8 @@ export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionO
     attributes?: SessionAttributes;
     /** Close the caller-provided store with the workspace. */
     ownsStore?: boolean;
+    /** Optional local P1 backup for this root's existing writers. */
+    backup?: WorkbenchBackupOptions;
 }
 
 export interface CreatedWorkbenchWorkspace {
@@ -218,32 +222,20 @@ export async function createWorkbenchWorkspace(
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench workspace options are required");
     }
-    const { store, control, terminals, ledger, gate, mode, attributes, ownsStore, ...sessionOptions } = options;
+    const { store, control, terminals, ledger, gate, mode, attributes, ownsStore, backup, ...sessionOptions } = options;
     if (store === null || typeof store !== "object" || Array.isArray(store) ||
         control === null || typeof control !== "object" || Array.isArray(control)) {
         invalid("store and control are required");
     }
-    if (!store.belongsTo(control.owner)) {
-        throw new ContractError("OwnerIdentityMismatch", "the session ledger and root control belong to different roots");
-    }
-    const session = await createWorkbenchSession(sessionOptions);
-    let workspace: WorkbenchWorkspace | undefined;
+    const workspace = new WorkbenchWorkspace({ store, control, terminals, ledger, gate, mode, ownsStore, backup });
+    const session = await createWorkbenchSession(sessionOptions, workspace.backupSessionDirectory);
     try {
-        workspace = new WorkbenchWorkspace({
-            store,
-            control,
-            ...(terminals === undefined ? {} : { terminals }),
-            ...(ledger === undefined ? {} : { ledger }),
-            ...(gate === undefined ? {} : { gate }),
-            ...(mode === undefined ? {} : { mode }),
-            ...(ownsStore === undefined ? {} : { ownsStore }),
-        });
         const snapshot = workspace.attach(session, attributes);
         return { workspace, session, snapshot };
     } catch (error) {
-        // The attach/construction failure is authoritative; cleanup must not replace it.
+        // The attach failure is authoritative; cleanup must not replace it.
         try { session.dispose(); } catch { /* keep the original failure */ }
-        try { workspace?.close(); } catch { /* keep the original failure */ }
+        try { workspace.close(); } catch { /* keep the original failure */ }
         throw error;
     }
 }
@@ -259,3 +251,4 @@ export type { ModelBudgetGate, ModelBudgetGateOptions, ModelBudgetLedger } from 
 /** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
 export { WorkbenchWorkspace };
 export type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions };
+export type { WorkbenchBackupOptions };

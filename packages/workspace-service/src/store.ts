@@ -328,6 +328,9 @@ export class WorkspaceStore {
 
     get isClosed(): boolean { return this.#closed; }
 
+    /** The database file this writer actually opened; owner-scope checks cannot be answered by a lexical path alone. */
+    get path(): string { return this.#path; }
+
     private constructor(db: DatabaseSync, path: string, identity: ReturnType<typeof fileIdentity>, binding: StoreBinding, options: StoreOptions) {
         this.#db = db;
         this.#path = path;
