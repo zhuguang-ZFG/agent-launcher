@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
 import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
-import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterReady, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterReady, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { terminalResourceKey } from "../../../packages/workspace-service/src/operations/terminal.ts";
@@ -380,6 +380,10 @@ async function authority(t: TestContext, claimId: string, mode = "normal") {
                     if (mode === "drop-writer-stop") { socket.destroy(); return; }
                     result = tamperWriterStop(stopped);
                 }
+            } else if (request.name === "root.readyWriter" && intent?.operationId === request.operationId) {
+                result = intent?.childStop?.state === "children-stopped" && !writerReceipt
+                    ? { schemaVersion: 1, state: "writer-ready", writerClaimId: claimId }
+                    : null;
             } else if (request.name === "root.queryWriter" && intent?.operationId === request.operationId) {
                 result = writerReceipt ? structuredClone(writerReceipt) : null;
             } else {
@@ -767,6 +771,24 @@ test("AP12.04 root writer stop requires a complete child receipt and replays byt
         ["root.beginDrain", "root.stopWriter", "root.queryWriter", "root.stopChildren", "root.stopWriter", "root.stopWriter", "root.queryWriter", "root.queryDrain"]);
 });
 
+test("AP12.04 live writer readiness is acknowledged before the surviving Host stop", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId);
+    const control = bindRootControl(host.attach, binding, runtime.claimId);
+    t.after(() => control.dispose());
+    const operationId = randomUUID();
+    await control.dispatch({ name: "root.beginDrain", operationId });
+    await assert.rejects(control.dispatch({ name: "root.readyWriter", operationId }), { code: "OperationConflict" });
+    assert.equal(host.writerStopEffects(), 0);
+    await control.dispatch({ name: "root.stopChildren", operationId });
+    const ready = await control.dispatch({ name: "root.readyWriter", operationId }) as RootWriterReady;
+    assert.deepEqual(ready, { schemaVersion: 1, state: "writer-ready", writerClaimId: runtime.claimId });
+    assert.equal(host.writerStopEffects(), 0);
+    await assert.rejects(control.dispatch({ name: "root.queryWriter", operationId }), { code: "OperationConflict" });
+    assert.deepEqual(host.requests.map(request => request.name),
+        ["root.beginDrain", "root.stopChildren", "root.readyWriter", "root.queryWriter"]);
+});
+
 test("AP12.04 lost root writer stop reply recovers by query only", { timeout: 10_000 }, async t => {
     const runtime = await workspace(t);
     const host = await authority(t, runtime.claimId, "drop-writer-stop");
@@ -826,6 +848,11 @@ test("AP12.04 frozen intent admits a valid writer stop and rejects a tampered ne
     rejectWriter({ ...writerStop, schemaVersion: 2 });
     rejectWriter({ ...writerStop, retry: 1 });
     rejectWriter(null);
+    const writerReady: RootWriterReady = { schemaVersion: 1, state: "writer-ready", writerClaimId: writer };
+    assert.deepEqual(checkedRootWriterReady(writerReady, writer), writerReady);
+    assert.throws(() => checkedRootWriterReady({ ...writerReady, writerClaimId: randomUUID() }, writer), { code: "InvalidContract" });
+    assert.throws(() => checkedRootWriterReady({ ...writerReady, state: "writer-stopped" }, writer), { code: "InvalidContract" });
+    assert.throws(() => checkedRootWriterReady({ ...writerReady, extra: true }, writer), { code: "InvalidContract" });
     const plain = checkedRootDrainIntent(intent, binding, writer, intent.operationId);
     assert.throws(() => checkedRootWriterStop(writerStop, writer, plain), { code: "InvalidContract" });
     assert.throws(() => checkedRootDrainIntent({ ...intent, writerStop }, binding, writer, intent.operationId), { code: "InvalidContract" });

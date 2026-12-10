@@ -16,6 +16,9 @@ internal sealed record RootChildStop(int SchemaVersion, string State, string[] S
 internal sealed record RootWriterStop(int SchemaVersion, string State, string WriterClaimId, bool ParentExited, int? ExitCode,
     bool JobEmpty, string? FenceError, string? ProcessRecordError);
 
+// An authenticated live-writer readiness acknowledgement. It is never persisted and proves no process has stopped.
+internal sealed record RootWriterReady(int SchemaVersion, string State, string WriterClaimId);
+
 // An admission barrier and frozen ownership set, never a claim that execution or output has finished.
 internal sealed record RootDrainIntent(int SchemaVersion, RootOwnerBinding Owner, string OperationId, string WorkspaceClaimId,
     string State, string[] ProcessClaimIds, TerminalTarget[] TerminalTargets, string[] ResourceClaimIds,
@@ -263,6 +266,27 @@ internal sealed partial class HostAuthority
         return CopyChildStop(receipt);
     }
 
+    // The live writer authenticates the original tuple after settlement. This is an acknowledgement,
+    // not a receipt: the Host stops the writer only after the peer has consumed it and closed.
+    internal RootWriterReady ReadyRootDrainWriter(RootProcessClaim workspace, string operationId)
+    {
+        lock (sync)
+        {
+            if (workspace is null) throw new ContractError("OperationConflict");
+            _ = RequireBoundOwner(workspace.Owner);
+            AuthorityJson.Validate(registry, "Uuid", operationId);
+            var intent = rootDrainIntents.SingleOrDefault(value => value.Owner == workspace.Owner) ??
+                throw new ContractError("OperationConflict");
+            RequireOriginalDrain(intent, workspace, operationId);
+            if (intent.WriterStop is not null) throw new ContractError("OperationConflict");
+            RequireRootControlWorkspace(workspace);
+            RequireCompleteChildStop(intent);
+            // A refused admission fence is returned to the live writer and no stop follows.
+            _ = BeginRootDrain(workspace.Owner);
+            return new RootWriterReady(1, "writer-ready", workspace.ClaimId);
+        }
+    }
+
     internal RootWriterStop StopRootDrainWriter(RootProcessClaim workspace, string operationId)
     {
         RootProcess writer;
@@ -470,6 +494,13 @@ internal sealed partial class HostAuthority
     }
 
     internal static byte[] RootWriterResponseBytes(RootWriterPipeResponse response)
+    {
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(response, AuthorityJson.Options);
+        if (bytes.Length > WireJson.MaxFrameBytes) throw new ContractError("FrameTooLarge");
+        return bytes;
+    }
+
+    internal static byte[] RootWriterReadyResponseBytes(RootWriterReadyPipeResponse response)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(response, AuthorityJson.Options);
         if (bytes.Length > WireJson.MaxFrameBytes) throw new ContractError("FrameTooLarge");

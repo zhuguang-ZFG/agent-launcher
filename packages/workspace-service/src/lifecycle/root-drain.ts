@@ -23,6 +23,13 @@ export interface RootWriterStop {
     processRecordError: string | null;
 }
 
+/** A non-durable acknowledgement for the live writer; the Host stops it after this reply is consumed. */
+export interface RootWriterReady {
+    schemaVersion: 1;
+    state: "writer-ready";
+    writerClaimId: Uuid;
+}
+
 export interface RootDrainIntent {
     schemaVersion: 1;
     owner: RootOwnerBinding;
@@ -40,7 +47,7 @@ export interface BoundRootControl {
     /** Immutable tuple this authenticated pipe belongs to; compare before fencing or exchanging. */
     readonly owner: RootOwnerBinding;
     readonly workspaceClaimId: Uuid;
-    dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop>;
+    dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady>;
     dispose(): void;
 }
 
@@ -104,6 +111,14 @@ export function checkedRootChildStop(value: unknown, workspaceClaimId: Uuid, int
 export function checkedRootWriterStop(value: unknown, workspaceClaimId: Uuid, intent: RootDrainIntent): RootWriterStop {
     if (intent.workspaceClaimId !== workspaceClaimId) throw new ContractError("OwnerIdentityMismatch");
     return checkedWriterStop(value, workspaceClaimId, intent.childStop);
+}
+
+/** Validates the live writer's non-durable readiness acknowledgement for the bound claim. */
+export function checkedRootWriterReady(value: unknown, workspaceClaimId: Uuid): RootWriterReady {
+    const input = object(value, ["schemaVersion", "state", "writerClaimId"]);
+    if (input.schemaVersion !== 1 || input.state !== "writer-ready" ||
+        validateContract("Uuid", input.writerClaimId) !== workspaceClaimId) throw new ContractError("InvalidContract");
+    return { schemaVersion: 1, state: "writer-ready", writerClaimId: workspaceClaimId };
 }
 
 function checkedWriterStop(value: unknown, workspaceClaimId: Uuid, childStop: RootChildStop | undefined): RootWriterStop {
@@ -181,7 +196,7 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
     return {
         owner: structuredClone(owner),
         workspaceClaimId: claim,
-        async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop> {
+        async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady> {
             const input = object(value, ["name", "operationId"]);
             const operationId = validateContract("Uuid", input.operationId);
             if (input.name === "root.beginDrain") return remember(await pipe.beginDrain(operationId));
@@ -196,6 +211,13 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
                 // writer stop validates against the same complete child partition.
                 intent.childStop = structuredClone(childStop);
                 return childStop;
+            }
+            if (input.name === "root.readyWriter") {
+                const intent = intents.get(operationId) ?? remember(await pipe.queryDrain(operationId));
+                if (intent.writerStop !== undefined || !intent.childStop || intent.childStop.state !== "children-stopped") {
+                    throw new ContractError("OperationConflict");
+                }
+                return checkedRootWriterReady(await pipe.readyWriter(operationId), claim);
             }
             if (input.name !== "root.stopWriter" && input.name !== "root.queryWriter") throw new ContractError("InvalidContract");
             const intent = intents.get(operationId) ?? remember(await pipe.queryDrain(operationId));
