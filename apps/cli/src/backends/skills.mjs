@@ -1,4 +1,4 @@
-// 技能查看：只读扫描 chipdeck 代理目录下的技能包；加载只返回固定版本文本，不授予脚本权限。
+// 技能查看：只读扫描 Embit 代理目录下的技能包；加载只返回固定版本文本，不授予脚本权限。
 
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -9,8 +9,11 @@ import { sha256Hex } from "../args.mjs";
 const MAX_SKILL_BYTES = 256 * 1024;
 
 export function agentDir(env = process.env) {
-    if (env.CHIPDECK_CODING_AGENT_DIR) return env.CHIPDECK_CODING_AGENT_DIR;
-    return join(homedir(), ".chipdeck", "agent");
+    if (env.EMBIT_CODING_AGENT_DIR || env.CHIPDECK_CODING_AGENT_DIR) return env.EMBIT_CODING_AGENT_DIR || env.CHIPDECK_CODING_AGENT_DIR;
+    const home = env.USERPROFILE || env.HOME || homedir();
+    const current = join(home, ".embit", "agent");
+    const legacy = join(home, ".chipdeck", "agent");
+    return !existsSync(current) && existsSync(legacy) ? legacy : current;
 }
 
 function parseFrontmatter(text) {

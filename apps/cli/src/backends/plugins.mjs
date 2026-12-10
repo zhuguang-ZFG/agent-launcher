@@ -21,7 +21,9 @@ function readSettings(file) {
 
 export function listPlugins(env, cwd) {
     const userFile = join(agentDir(env), "settings.json");
-    const projectFile = join(cwd, ".chipdeck", "settings.json");
+    const currentProjectFile = join(cwd, ".embit", "settings.json");
+    const legacyProjectFile = join(cwd, ".chipdeck", "settings.json");
+    const projectFile = !existsSync(join(cwd, ".embit")) && existsSync(legacyProjectFile) ? legacyProjectFile : currentProjectFile;
     const packages = [];
     const collect = (settings, scope, file) => {
         for (const entry of settings.packages ?? []) {

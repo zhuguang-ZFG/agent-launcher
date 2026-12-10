@@ -2,10 +2,12 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/main.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 function collector() {
     const chunks = [];
@@ -59,7 +61,7 @@ test("CLI26 version and structured catalog", async (t) => {
     const { run } = fixture(t);
     const version = await run(["--version"]);
     assert.equal(version.exitCode, 0);
-    assert.match(version.stdout, /^chipdeck 0\.1\.0/);
+    assert.match(version.stdout, /^embit 0\.1\.0/);
     const help = await run(["command", "command.help", "--json"]);
     assert.equal(help.exitCode, 0);
     assert.equal(json(help.stdout).data.commands.length, 32);
@@ -220,8 +222,11 @@ test("CLI27 pi-backed commands fail closed when the runtime is missing", async (
     assert.match(json(status.stdout).error.message, /受管连接/);
     const passthrough = await run(["--print", "hi"]);
     assert.equal(passthrough.exitCode, 4);
-    const agentStatus = await run(["agent", "status", "--operation", "x"]);
-    assert.equal(agentStatus.exitCode, 4);
+    const agentStatus = await run(["agent", "status", "--operation", "123e4567-e89b-42d3-a456-426614174000"]);
+    assert.equal(agentStatus.exitCode, 5);
+    assert.match(agentStatus.stderr, /没有操作|权威记录/);
+    const invalidStatus = await run(["agent", "status", "--operation", "x"]);
+    assert.equal(invalidStatus.exitCode, 2);
 });
 
 test("CLI27 doctor reports missing runtime and passes with an assembled bundle", async (t) => {
@@ -237,4 +242,21 @@ test("CLI27 doctor reports missing runtime and passes with an assembled bundle",
     writeFileSync(bundle, "", "utf-8");
     const ready = await run(["doctor", "--json"], { CHIPDECK_PI_BUNDLE: bundle });
     assert.equal(ready.exitCode, 0, ready.stderr);
+});
+
+
+test("CLI Embit and legacy package bin aliases run the same offline entry", () => {
+    const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const outputs = [];
+    for (const name of ["embit", "chipdeck"]) {
+        assert.equal(typeof manifest.bin[name], "string");
+        const entry = fileURLToPath(new URL("../" + manifest.bin[name], import.meta.url));
+        const result = spawnSync(process.execPath, [entry, "--version"], { encoding: "utf8" });
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /^embit 0\.1\.0/);
+        assert.equal(result.stderr, "");
+        outputs.push(result.stdout);
+    }
+    assert.equal(outputs[0], outputs[1]);
+    assert.equal(manifest.piConfig.configDir, ".embit");
 });

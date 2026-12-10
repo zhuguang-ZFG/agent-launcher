@@ -28,7 +28,7 @@ export function setupSteps(ctx, root) {
         },
         {
             id: "project-registry", state: "ready",
-            detail: "chipdeck command project.open --path <目录> --preview 记录工程关联",
+            detail: "embit command project.open --path <目录> --preview 记录工程关联",
         },
         {
             id: "sessions", state: existsSync(sessionStore) ? "ready" : "missing",
@@ -49,7 +49,7 @@ export function homeData(ctx, root) {
     return {
         version: VERSION,
         setup: setupSteps(ctx, root),
-        discovery: ["chipdeck project list", "chipdeck agent sessions"],
+        discovery: ["embit project list", "embit agent sessions"],
         conveniences: CONVENIENCES.map((item) => ({ name: item.name, summary: item.summary })),
         interactive: Boolean(ctx.stdinIsTTY),
     };
@@ -62,7 +62,7 @@ export function renderHome(ctx, { json, root }) {
         return 0;
     }
     const lines = [
-        `ChipDeck ${VERSION} — 芯舟工作台首页`,
+        `Embit ${VERSION} — 嵌入式工作台首页`,
         "",
         "首次使用（setup 编排，只读现有服务事实）：",
         ...data.setup.map((step) => `  [${step.state === "ready" ? "就绪" : "缺项"}] ${step.id}：${step.detail}`),
@@ -70,7 +70,7 @@ export function renderHome(ctx, { json, root }) {
         "发现：",
         ...data.discovery.map((entry) => `  ${entry}`),
         "",
-        "命令目录：chipdeck help；诊断：chipdeck doctor；结构化输出：--json",
+        "命令目录：embit help；诊断：embit doctor；结构化输出：--json",
         "非交互终端不会等待输入；缺项按上表修复，不把缺失当作已就绪。",
     ];
     printHuman(ctx.stdout, lines);

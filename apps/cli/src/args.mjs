@@ -19,14 +19,14 @@ export const GLOBAL_FLAGS = {
     "wait-timeout": "value",
 };
 
-// 便捷入口（首页/发现/agent）共用的控制参数；与 `chipdeck command` 的注册表参数同一套声明。
+// 便捷入口（首页/发现/agent）共用的控制参数；与 `embit command` 的注册表参数同一套声明。
 export const SESSION_FLAGS = {
     "data-root": "value",
     "credential-stdin": "flag",
     "wait-timeout": "value",
 };
 
-export const WAIT_TIMEOUT_RANGE = { min: 1, max: 600 };
+export const WAIT_TIMEOUT_RANGE = { min: 1, max: 86400 };
 
 export function takeSessionFlags(argv) {
     const values = new Map();
@@ -100,7 +100,7 @@ export function parseFlags(argv, command) {
         }
         const kind = declared.get(name);
         if (!kind) {
-            throw new ChipdeckError("InvalidInput", `未知参数 --${name}；用 chipdeck help --command ${command.id} 查看同版帮助`);
+            throw new ChipdeckError("InvalidInput", `未知参数 --${name}；用 embit help --command ${command.id} 查看同版帮助`);
         }
         if (values.has(name) || flags.has(name)) {
             throw new ChipdeckError("InvalidInput", `重复参数 --${name}；保留原稿并只传一次`);

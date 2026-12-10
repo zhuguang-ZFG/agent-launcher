@@ -1,4 +1,4 @@
-// chipdeck CLI 入口：命令注册、参数/动作校验、可用性门、预览/提交冻结与执行分派。
+// embit CLI 入口：命令注册、参数/动作校验、可用性门、预览/提交冻结与执行分派。
 // 未识别的子命令或旗标沿用 Pi 底座进入代理运行（interactive/print）。
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
@@ -12,14 +12,16 @@ import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson,
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { renderHome } from "./home.mjs";
 import {
-    stateRoot, ensureStateWritable, saveSubmission, loadPreview, loadProjects,
-    loadCompletion, saveCompletion, submissionPath,
+    stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
+    loadCompletion, submissionPath,
 } from "./state.mjs";
 import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerprint } from "./backends/project.mjs";
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
 import { listPlugins, inspectPlugin } from "./backends/plugins.mjs";
 import { findSession, listSessions } from "./backends/sessions.mjs";
-import { piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit, runPiStdoutTo } from "./backends/pi.mjs";
+import { assertProjectConfigCompatible, piAvailable, piBundlePath, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
+import { cancelTask, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
+import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
 
 export function defaultContext() {
     return {
@@ -55,7 +57,7 @@ function reportError(ctx, error, argv) {
     const json = argv.includes("--json");
     const commandId = inferCommandId(argv);
     if (json) {
-        printJson(ctx.stdout, errorReceipt({ commandId, error: wrapped }));
+        printJson(ctx.stdout, errorReceipt({ commandId, error: wrapped, operationId: wrapped.operationId }));
     }
     ctx.stderr.write(`${wrapped.code}: ${wrapped.message}\n提示：${wrapped.hint}\n`);
     return wrapped.exitCode;
@@ -72,7 +74,7 @@ async function dispatch(argv, ctx) {
     const session = { root: values.get("data-root") ?? stateRoot(ctx.env), values, flags };
     const [verb, ...tail] = rest;
     if (verb === undefined || verb === "--json") {
-        if (tail.length > 0) throw new ChipdeckError("InvalidInput", `首页不接受参数「${tail[0]}」；用法 chipdeck [--json]`);
+        if (tail.length > 0) throw new ChipdeckError("InvalidInput", `首页不接受参数「${tail[0]}」；用法 embit [--json]`);
         refuseSessionControls(session, ctx);
         return renderHome(ctx, { json: verb === "--json", root: session.root });
     }
@@ -81,7 +83,7 @@ async function dispatch(argv, ctx) {
         return EXIT.OK;
     }
     if (verb === "--version" || verb === "-v" || verb === "version") {
-        ctx.stdout.write(`chipdeck ${VERSION}\n`);
+        ctx.stdout.write(`embit ${VERSION}\n`);
         return EXIT.OK;
     }
     if (verb === "command") return await runCommand(tail, ctx, session);
@@ -92,7 +94,7 @@ async function dispatch(argv, ctx) {
     if (verb === "doctor") return runDoctor(tail, ctx, session.root);
     if (verb === "project") {
         if (tail[0] !== "list") {
-            throw new ChipdeckError("InvalidInput", `project 只支持 list；打开工程用 chipdeck command project.open --path <目录> --preview`);
+            throw new ChipdeckError("InvalidInput", `project 只支持 list；打开工程用 embit command project.open --path <目录> --preview`);
         }
         return runProjectList(session.root, tail.slice(1), ctx);
     }
@@ -104,16 +106,20 @@ function requireValue(value, flag) {
     return String(value);
 }
 
-// 会话控制参数已通过校验，但对应服务未随本发行交付：如实拒绝，不读取凭据、不假装已接受。
-function refuseSessionControls(session, ctx) {
-    if (session.flags.has("credential-stdin")) {
-        if (ctx.stdinIsTTY) {
-            throw new ChipdeckError("InvalidInput", "--credential-stdin 需要管道或重定向输入；终端直连会回显凭据，拒绝读取");
-        }
-        throw new ChipdeckError("CapabilityUnavailable", "--credential-stdin 需要终端安全凭据 handler（S02/S04 未交接）；不读取、不保存凭据");
+// 凭据 handler 未随本发行交付：如实拒绝，不读取凭据、不假装已接受。
+function refuseCredentialStdin(session, ctx) {
+    if (!session.flags.has("credential-stdin")) return;
+    if (ctx.stdinIsTTY) {
+        throw new ChipdeckError("InvalidInput", "--credential-stdin 需要管道或重定向输入；终端直连会回显凭据，拒绝读取");
     }
+    throw new ChipdeckError("CapabilityUnavailable", "--credential-stdin 需要终端安全凭据 handler（S02/S04 未交接）；不读取、不保存凭据");
+}
+
+// --wait-timeout 只控制单次已提交请求的客户端跟随；首页/只读/状态/取消不接受。
+function refuseSessionControls(session, ctx) {
+    refuseCredentialStdin(session, ctx);
     if (session.values.has("wait-timeout")) {
-        throw new ChipdeckError("CapabilityUnavailable", "--wait-timeout 需要持久化 accepted 的任务服务；该服务未随本 CLI 发行提供，超时不取消、不重放");
+        throw new ChipdeckError("InvalidInput", "--wait-timeout 只适用于跟随 agent run 的单次已提交请求；首页、help/doctor、只读查询、status 与 cancel 不接受");
     }
 }
 
@@ -123,7 +129,7 @@ function runHelp(rest, ctx) {
         const token = rest[index];
         if (token === "--command") target = rest[++index];
         else if (token.startsWith("--command=")) target = token.slice("--command=".length);
-        else throw new ChipdeckError("InvalidInput", `帮助不接受参数「${token}」；用法 chipdeck help [--command <id>]`);
+        else throw new ChipdeckError("InvalidInput", `帮助不接受参数「${token}」；用法 embit help [--command <id>]`);
     }
     if (!target) {
         renderCatalog(ctx);
@@ -136,9 +142,9 @@ function runHelp(rest, ctx) {
 async function runCommand(rest, ctx, session) {
     const json = rest.includes("--json");
     const [idOrAlias, ...flagArgs] = rest.filter((token) => token !== "--json");
-    if (!idOrAlias) throw new ChipdeckError("InvalidInput", "缺少 commandId；用法 chipdeck command <commandId> [--参数 值] [--json]");
+    if (!idOrAlias) throw new ChipdeckError("InvalidInput", "缺少 commandId；用法 embit command <commandId> [--参数 值] [--json]");
     const command = findCommand(idOrAlias);
-    if (!command) throw new ChipdeckError("UnknownCommand", `命令不存在：「${idOrAlias}」；用 chipdeck help 查看规范 ID 与别名`);
+    if (!command) throw new ChipdeckError("UnknownCommand", `命令不存在：「${idOrAlias}」；用 embit help 查看规范 ID 与别名`);
     const parsed = parseFlags([...flagArgs, ...(json ? ["--json"] : [])], command);
     const { values, flags } = parsed;
     assertSessionFlags(new Map([...session.values, ...values]), new Set([...session.flags, ...flags]));
@@ -175,6 +181,16 @@ async function runCommand(rest, ctx, session) {
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
         case "session.resume": return await runResume(root, values, flags, ctx, json, rootIdentity);
+        case "task.status": {
+            if (values.has("task")) {
+                throw new ChipdeckError("CapabilityUnavailable", "task.status 的 --task 需要 F07 任务服务；当前只按 --operation 查询操作记录；不生成新 ID");
+            }
+            return emitTaskStatus(root, values.get("operation"), ctx, json, "task.status");
+        }
+        case "task.cancel":
+            return await emitTaskCancel(root, values.get("operation"),
+                values.has("operation-id") ? assertUuid(values.get("operation-id"), "--operation-id") : newOperationId(),
+                ctx, json, "task.cancel");
         default:
             throw new ChipdeckError("CapabilityUnsupported", `命令 ${command.id} 已注册但本发行版没有执行器`);
     }
@@ -409,7 +425,7 @@ async function runResume(root, values, flags, ctx, json, rootIdentity) {
 function runProjectList(root, args, ctx) {
     const json = args.includes("--json");
     for (const token of args) {
-        if (token !== "--json") throw new ChipdeckError("InvalidInput", `project list 不接受参数「${token}」；用法 chipdeck project list [--json]`);
+        if (token !== "--json") throw new ChipdeckError("InvalidInput", `project list 不接受参数「${token}」；用法 embit project list [--json]`);
     }
     const { projects } = loadProjects(root);
     const data = {
@@ -421,7 +437,7 @@ function runProjectList(root, args, ctx) {
     };
     emit(ctx, json, queryResult({ commandId: "project.list", data }),
         projects.length === 0
-            ? [`没有已记录的工程关联（${root}）；用 chipdeck command project.open --path <目录> --preview 记录`]
+            ? [`没有已记录的工程关联（${root}）；用 embit command project.open --path <目录> --preview 记录`]
             : [`工程关联 ${projects.length} 个（${root}）：`,
                 ...projects.map((entry) => `  ${entry.projectId}  ${entry.path}  操作 ${entry.operationId}`)]);
     return EXIT.OK;
@@ -430,7 +446,7 @@ function runProjectList(root, args, ctx) {
 function runAgentSessions(args, ctx) {
     const json = args.includes("--json");
     for (const token of args) {
-        if (token !== "--json") throw new ChipdeckError("InvalidInput", `agent sessions 不接受参数「${token}」；用法 chipdeck agent sessions [--json]`);
+        if (token !== "--json") throw new ChipdeckError("InvalidInput", `agent sessions 不接受参数「${token}」；用法 embit agent sessions [--json]`);
     }
     const store = listSessions(ctx.env);
     emit(ctx, json, queryResult({ commandId: "agent.sessions", data: store }),
@@ -446,12 +462,11 @@ function runAgentSessions(args, ctx) {
 async function runAgent(rest, ctx, session) {
     const [action, ...flagArgs] = rest;
     if (action === "run") return await runAgentRun(flagArgs, ctx, session);
+    if (action === "status") return await runAgentStatus(flagArgs, ctx, session);
+    if (action === "cancel") return await runAgentCancel(flagArgs, ctx, session);
     refuseSessionControls(session, ctx);
     if (action === "resume") return await runResume(session.root, parseAgentResume(flagArgs), new Set(), ctx, flagArgs.includes("--json"), "rootless");
     if (action === "sessions") return runAgentSessions(flagArgs, ctx);
-    if (action === "status" || action === "cancel") {
-        throw new ChipdeckError("CapabilityUnavailable", `agent ${action} 需要持久任务簿（F11 detach/status/cancel），该服务未随本 CLI 发行提供`);
-    }
     throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/status/cancel`);
 }
 
@@ -463,6 +478,148 @@ function parseAgentResume(flagArgs) {
         else if (token.startsWith("--session=")) values.set("session", token.slice("--session=".length));
     }
     return values;
+}
+
+function parseTaskArgs(flagArgs, action) {
+    let operation;
+    let task;
+    let callOperationId;
+    let json = false;
+    for (let index = 0; index < flagArgs.length; index++) {
+        const token = flagArgs[index];
+        if (token === "--json") json = true;
+        else if (token === "--operation") operation = requireValue(flagArgs[++index], "--operation");
+        else if (token.startsWith("--operation=")) operation = token.slice("--operation=".length);
+        else if (token === "--operation-id") callOperationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
+        else if (token.startsWith("--operation-id=")) callOperationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
+        else if (token === "--task") task = requireValue(flagArgs[++index], "--task");
+        else if (token.startsWith("--task=")) task = token.slice("--task=".length);
+        else throw new ChipdeckError("InvalidInput", `agent ${action} 不接受参数「${token}」；支持 --operation、--operation-id、--json`);
+    }
+    return { operation, task, callOperationId, json };
+}
+
+async function runAgentStatus(flagArgs, ctx, session) {
+    refuseSessionControls(session, ctx);
+    const args = parseTaskArgs(flagArgs, "status");
+    if (args.task && args.operation) throw new ChipdeckError("InvalidInput", "agent status 的 --operation 与 --task 只能选一个");
+    if (args.task) throw new ChipdeckError("CapabilityUnavailable", "agent status 的 --task 需要 F07 任务服务；当前只按 --operation 查询操作记录");
+    if (!args.operation) throw new ChipdeckError("InvalidInput", "agent status 需要 --operation <UUID>；不猜最近操作");
+    return emitTaskStatus(session.root, args.operation, ctx, args.json, "task.status");
+}
+
+async function runAgentCancel(flagArgs, ctx, session) {
+    refuseSessionControls(session, ctx);
+    const args = parseTaskArgs(flagArgs, "cancel");
+    if (args.task) throw new ChipdeckError("InvalidInput", "agent cancel 只接受 --operation <UUID>；--task 不是已登记的业务参数");
+    if (!args.operation) throw new ChipdeckError("InvalidInput", "agent cancel 需要 --operation <UUID>；不猜最近操作");
+    return await emitTaskCancel(session.root, args.operation, args.callOperationId, ctx, args.json, "task.cancel");
+}
+
+function taskView(record) {
+    if (record.state === "running" && !isProcessAlive(record.workerPid)) {
+        return { state: "unknown", note: "工作进程已退出但记录仍为 running；没有权威终态，不重放，先核对日志与宿主。", derived: true };
+    }
+    const state = record.state === "succeeded" ? "completed" : record.state;
+    const notes = {
+        accepted: "已持久接受；后台继续运行，EOF/关闭客户端不取消。",
+        running: "代理进程运行中；用 agent cancel 停止，取消不回滚已发生副作用。",
+        completed: "权威完成；原始回执可按操作 ID 重放。",
+        failed: "权威失败；修正后建立新操作，不重放旧 ID。",
+        cancelled: "已确认取消；已发生副作用不回滚，未确认的取消不会报 130。",
+        unknown: "没有权威终态；先核对原操作，不生成新 ID 重放。",
+    };
+    return { state, note: notes[state], derived: false };
+}
+
+function taskData(record, view, extra = {}) {
+    return {
+        recordState: view.state,
+        commandId: record.commandId,
+        promptDigest: record.promptDigest,
+        createdAt: record.createdAt,
+        startedAt: record.startedAt,
+        finishedAt: record.finishedAt,
+        workerPid: record.workerPid,
+        exitCode: record.exitCode,
+        signal: record.signal,
+        output: record.output,
+        cancelRequestedAt: record.cancelRequestedAt,
+        cancelOperationId: record.cancelOperationId,
+        unknownReason: record.unknownReason,
+        note: view.note,
+        ...extra,
+    };
+}
+
+function emitTaskStatus(root, operation, ctx, json, commandId) {
+    const target = assertUuid(operation, "--operation");
+    const record = readTaskRecord(root, target);
+    if (!record) throw new ChipdeckError("ResultUnknown", `没有操作 ${target} 的本地权威记录；不生成新 ID、不重放`);
+    const view = taskView(record);
+    emit(ctx, json,
+        queryResult({ commandId, state: view.state, operationId: target, data: taskData(record, view) }),
+        [`操作 ${target}：${view.state}`, view.note, `记录：${taskRecordPath(root, target)}`]);
+    return EXIT.OK;
+}
+
+async function emitTaskCancel(root, operation, callOperationId, ctx, json, commandId) {
+    const target = assertUuid(operation, "--operation");
+    const result = await cancelTask(root, target, { callOperationId: callOperationId ?? newOperationId() });
+    if (result.outcome === "missing") {
+        throw new ChipdeckError("ResultUnknown", `没有操作 ${target} 的本地权威记录；不生成新 ID、不重放`);
+    }
+    const view = taskView(result.record);
+    emit(ctx, json,
+        operationReceipt({ commandId, state: view.state, operationId: target, data: taskData(result.record, view, { cancelOutcome: result.outcome }) }),
+        [`操作 ${target}：${view.state}`, view.note]);
+    if (view.state === "cancelled") return EXIT.CANCELLED;
+    if (view.state === "completed") return EXIT.OK;
+    if (view.state === "failed") return EXIT.FAILED;
+    return EXIT.UNKNOWN;
+}
+
+function settleTask(root, record, ctx, json, resumed) {
+    if (!record) {
+        throw new ChipdeckError("ResultUnknown", "任务记录在等待期间消失；不重放，先核对状态目录");
+    }
+    const view = taskView(record);
+    const data = taskData(record, view, { resumed });
+    if (view.state === "completed") {
+        emit(ctx, json,
+            operationReceipt({ commandId: "agent.run", state: "completed", operationId: record.operationId, data }),
+            [`代理运行完成；操作 ${record.operationId}`, `输出：${record.output?.stdout ?? "（无）"}`]);
+        return EXIT.OK;
+    }
+    if (view.state === "cancelled") {
+        emit(ctx, json,
+            operationReceipt({ commandId: "agent.run", state: "cancelled", operationId: record.operationId, data }),
+            [`操作 ${record.operationId} 已确认取消；已发生的副作用不回滚`]);
+        return EXIT.CANCELLED;
+    }
+    if (view.state === "failed") {
+        const error = new ChipdeckError(record.errorCode ?? "OperationFailed",
+            record.errorMessage ?? `代理运行失败（退出码 ${record.exitCode ?? "unknown"}）；操作 ${record.operationId} 未完成`);
+        error.operationId = record.operationId;
+        throw error;
+    }
+    if (view.state === "unknown") {
+        const error = new ChipdeckError("ResultUnknown",
+            `操作 ${record.operationId} 没有权威终态；不重放、不换 ID，先核对 ${taskRecordPath(root, record.operationId)}`);
+        error.operationId = record.operationId;
+        throw error;
+    }
+    emit(ctx, json,
+        operationReceipt({ commandId: "agent.run", state: view.state, operationId: record.operationId, data }),
+        [`操作 ${record.operationId}：${view.state}`, view.note]);
+    return EXIT.OK;
+}
+
+function replayLegacyCompletion(completion, operationId, ctx, json) {
+    emit(ctx, json,
+        operationReceipt({ commandId: "agent.run", state: "completed", operationId, data: { ...completion.data, resumed: true } }),
+        [`操作 ${operationId} 已完成过；返回原回执，未再次运行`]);
+    return EXIT.OK;
 }
 
 async function runAgentRun(flagArgs, ctx, session) {
@@ -478,49 +635,95 @@ async function runAgentRun(flagArgs, ctx, session) {
         else if (token.startsWith("--input-file=")) inputFile = token.slice("--input-file=".length);
         else if (token === "--operation-id") operationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
         else if (token.startsWith("--operation-id=")) operationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
-        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --input-file、--operation-id、--json（提示走 stdin）`);
+        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --input-file、--operation-id、--detach、--json（提示走 stdin）`);
     }
     const mergedValues = new Map(session.values);
     const mergedFlags = new Set(session.flags);
     if (inputFile !== undefined) mergedValues.set("input-file", inputFile);
     assertSessionFlags(mergedValues, mergedFlags);
-    refuseSessionControls(session, ctx);
-    if (detach) {
-        throw new ChipdeckError("CapabilityUnavailable", "--detach 需要持久化 accepted 的任务服务；该服务未随本 CLI 发行提供，不假装已接受");
+    refuseCredentialStdin(session, ctx);
+    if (detach && session.values.has("wait-timeout")) {
+        throw new ChipdeckError("InvalidInput", "--wait-timeout 不适用于 --detach；detach 只等到持久 accepted，后台继续运行");
+    }
+    const waitSeconds = session.values.has("wait-timeout") ? Number(session.values.get("wait-timeout")) : 300;
+    const identity = contextIdentity(new Map());
+
+    // 恢复优先：已有 operation-id 时先查冻结提交/任务记录，绝不读取新的 input-file 或 stdin。
+    if (operationId) {
+        const record = readTaskRecord(session.root, operationId);
+        const submission = record ? undefined : loadSubmission(session.root, identity, operationId);
+        if (record || submission) {
+            if (inputFile !== undefined) {
+                throw new ChipdeckError("InvalidInput", `操作 ${operationId} 已冻结；恢复不接受新的 --input-file，且未读取该文件`);
+            }
+            if (record) {
+                if (record.rootIdentity && record.rootIdentity !== identity) {
+                    throw new ChipdeckError("OperationConflict", `操作 ${operationId} 属于其他上下文（${record.rootIdentity}）；不跨根/跨上下文恢复`);
+                }
+                return settleTask(session.root, record, ctx, json, true);
+            }
+            const done = loadCompletion(session.root, identity, operationId);
+            if (done) return replayLegacyCompletion(done, operationId, ctx, json);
+            throw new ChipdeckError("ResultUnknown", `操作 ${operationId} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, operationId)}`);
+        }
     }
 
-    const prompt = inputFile ? readPromptFile(inputFile) : await readPromptStdin(ctx);
+    // 新提交：先确认运行时与工程配置，再读取输入并冻结；任一失败均零执行。
+    assertProjectConfigCompatible(ctx.cwd);
+    if (!piAvailable(ctx.env)) {
+        throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath(ctx.env)}；先运行 scripts/build-cli.ps1 组装发行目录`);
+    }
+    const prompt = inputFile !== undefined ? readPromptFile(inputFile) : await readPromptStdin(ctx);
     const id = operationId ?? newOperationId();
-    const identity = contextIdentity(new Map());
-    // 先持久冻结再执行：持久失败则零执行；同一 ID 只能对应同一提示摘要。
-    const frozen = { commandId: "agent.run", promptDigest: `sha256:${sha256Hex(prompt)}` };
+    const promptDigest = `sha256:${sha256Hex(prompt)}`;
+    const frozen = { commandId: "agent.run", promptDigest };
     const { existing } = saveSubmission(session.root, identity, id, frozen);
     if (existing) {
+        const record = readTaskRecord(session.root, id);
+        if (record) return settleTask(session.root, record, ctx, json, true);
         const done = loadCompletion(session.root, identity, id);
-        if (!done) {
-            throw new ChipdeckError("ResultUnknown", `操作 ${id} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, id)}`);
-        }
-        emit(ctx, json,
-            operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data: { ...done.data, resumed: true } }),
-            [`操作 ${id} 已完成过；返回原回执，未再次运行`]);
-        return EXIT.OK;
+        if (done) return replayLegacyCompletion(done, id, ctx, json);
+        throw new ChipdeckError("ResultUnknown", `操作 ${id} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, id)}`);
     }
 
     ctx.stderr.write(`提交恢复ID：${id}\n`);
-    const result = json ? await runPiStdoutTo(ctx, ["--print", prompt], ctx.stderr) : await runPiInherit(ctx, ["--print", prompt]);
-    if (result.signal) throw new ChipdeckError("ResultUnknown", `代理运行被信号中断（${result.signal}）；不重放未知工具，先核对原操作 ${id}`);
-    if (result.status !== 0) throw new ChipdeckError("OperationFailed", `代理运行退出码 ${result.status}；操作 ${id} 未记为完成`);
-    const data = { promptDigest: frozen.promptDigest };
-    saveCompletion(session.root, identity, id, data);
-    emit(ctx, json,
-        operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data: { ...data, resumed: false } }),
-        [`代理运行完成；操作 ${id}`]);
-    return EXIT.OK;
+    const started = await startTask({
+        root: session.root,
+        operationId: id,
+        prompt,
+        cwd: ctx.cwd,
+        env: ctx.env,
+        base: {
+            commandId: "agent.run",
+            rootIdentity: identity,
+            promptDigest,
+            cwd: ctx.cwd,
+            output: taskOutputPaths(session.root, id),
+        },
+    });
+    if (!started.spawned) return settleTask(session.root, started.record, ctx, json, true);
+
+    if (detach) {
+        const progress = await waitForProgress(session.root, id, 3_000);
+        return settleTask(session.root, progress ?? readTaskRecord(session.root, id), ctx, json, false);
+    }
+
+    const interrupt = {};
+    const remove = installTaskInterrupt({ root: session.root, operationId: id, stderr: ctx.stderr, state: interrupt });
+    try {
+        const terminal = await followTask({
+            root: session.root, operationId: id, timeoutMs: waitSeconds * 1000,
+            json, stdout: ctx.stdout, stderr: ctx.stderr, interrupt,
+        });
+        return settleTask(session.root, terminal, ctx, json, false);
+    } finally {
+        remove();
+    }
 }
 
 async function passthrough(argv, ctx) {
     if (!piAvailable(ctx.env)) {
-        throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath()}；先运行 scripts/build-cli.ps1，或使用 chipdeck help 查看命令目录`);
+        throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath()}；先运行 scripts/build-cli.ps1，或使用 embit help 查看命令目录`);
     }
     const result = await runPiInherit(ctx, argv);
     if (result.signal) return EXIT.UNKNOWN;
@@ -540,8 +743,8 @@ function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {
         brand = undefined;
     }
     checks.push({
-        name: "brand", ok: brand?.piConfig?.name === "chipdeck",
-        detail: brand?.piConfig?.name === "chipdeck" ? `品牌 package.json：${manifestFile}` : `未见 chipdeck 品牌 package.json：${manifestFile}`,
+        name: "brand", ok: ["embit", "chipdeck"].includes(brand?.piConfig?.name),
+        detail: ["embit", "chipdeck"].includes(brand?.piConfig?.name) ? `品牌 package.json：${manifestFile}` : `未见 embit 品牌 package.json：${manifestFile}`,
     });
     const bundle = piBundlePath(ctx.env);
     checks.push({ name: "pi-runtime", ok: existsSync(bundle), detail: existsSync(bundle) ? `Pi 运行时：${bundle}` : `缺少 Pi 运行时：${bundle}` });
@@ -558,7 +761,7 @@ function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {
     const ok = checks.every((check) => check.ok);
     if (json) printJson(ctx.stdout, queryResult({ commandId: "doctor", state: ok ? "completed" : "unavailable", data: { checks } }));
     else {
-        printHuman(ctx.stdout, [`ChipDeck 诊断（chipdeck ${VERSION}）：`, ...checks.map((check) => `  [${check.ok ? "通过" : "未通过"}] ${check.name}：${check.detail}`)]);
+        printHuman(ctx.stdout, [`Embit 诊断（embit ${VERSION}）：`, ...checks.map((check) => `  [${check.ok ? "通过" : "未通过"}] ${check.name}：${check.detail}`)]);
         if (!ok) ctx.stderr.write("诊断存在未通过项；按明细修复后重试，不把缺失当作已就绪。\n");
     }
     return ok ? EXIT.OK : EXIT.UNAVAILABLE;

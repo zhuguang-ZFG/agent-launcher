@@ -1,4 +1,4 @@
-// F11 commands-cli 夹具：真实子进程驱动 apps/cli/bin/chipdeck.mjs，状态/会话/代理目录全部隔离；
+// F11 commands-cli 夹具：真实子进程驱动 apps/cli/bin/embit.mjs，状态/会话/代理目录全部隔离；
 // 假 Pi 运行时只用于验证 CLI 分发、冻结提交与零重放，不代表真实代理回合。
 
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { main } from "../../../apps/cli/src/main.mjs";
 
 export const repository = fileURLToPath(new URL("../../../", import.meta.url));
-export const cliEntry = join(repository, "apps/cli", "bin", "chipdeck.mjs");
+export const cliEntry = join(repository, "apps/cli", "bin", "embit.mjs");
 
 export function collector() {
     const chunks: string[] = [];
@@ -27,10 +27,10 @@ export function fixture(t: Cleanup) {
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const env: Record<string, string | undefined> = {
         ...process.env,
-        CHIPDECK_CLI_STATE_DIR: join(root, "state"),
-        CHIPDECK_CODING_AGENT_DIR: join(root, "agent"),
-        CHIPDECK_SESSION_DIR: join(root, "sessions"),
-        CHIPDECK_PI_BUNDLE: join(root, "missing", "cli.js"),
+        EMBIT_CLI_STATE_DIR: join(root, "state"),
+        EMBIT_CODING_AGENT_DIR: join(root, "agent"),
+        EMBIT_SESSION_DIR: join(root, "sessions"),
+        EMBIT_PI_BUNDLE: join(root, "missing", "cli.js"),
         FAKE_PI_SIDE_EFFECT: join(root, "side-effects.jsonl"),
     };
     function run(argv: string[], options: { input?: string; env?: Record<string, string | undefined> } = {}) {
@@ -48,21 +48,25 @@ export function fixture(t: Cleanup) {
         if (result.error) throw result.error;
         return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
     }
-    function fakeBundle(options: { exit?: number; stdout?: string } = {}) {
+    function fakeBundle(options: { exit?: number; stdout?: string; sleepMs?: number } = {}) {
         const file = join(root, "fake-pi.cjs");
+        const sleepMs = options.sleepMs ?? 0;
         writeFileSync(file, [
-            `const { appendFileSync } = require("node:fs");`,
+            `const { appendFileSync, readFileSync } = require("node:fs");`,
             `const log = process.env.FAKE_PI_SIDE_EFFECT;`,
-            `if (log) appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2) }) + "\\n");`,
+            `const stdin = readFileSync(0, "utf8");`,
+            `if (log) appendFileSync(log, JSON.stringify({ argv: process.argv.slice(2), stdin }) + "\\n");`,
             `process.stdout.write(${JSON.stringify(options.stdout ?? "pi-run-output")} + "\\n");`,
+            ...(sleepMs > 0 ? [`Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${sleepMs});`] : []),
             `process.exit(${options.exit ?? 0});`,
         ].join("\n"), "utf8");
         return file;
     }
     function sideEffects() {
         const file = env.FAKE_PI_SIDE_EFFECT as string;
-        if (!existsSync(file)) return [] as Array<{ argv: string[] }>;
-        return readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { argv: string[] });
+        if (!existsSync(file)) return [] as Array<{ argv: string[]; stdin: string }>;
+        return readFileSync(file, "utf8").trim().split("\n").filter(Boolean)
+            .map((line) => JSON.parse(line) as { argv: string[]; stdin: string });
     }
     function write(relativePath: string, content: string | Buffer) {
         const file = join(root, relativePath);

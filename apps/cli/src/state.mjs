@@ -1,16 +1,18 @@
 // 本地状态：预览冻结、客户端提交记录与工程关联。写入原子（同目录 tmp + rename），
 // 损坏或未知既存数据只报错不覆盖为空。
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ChipdeckError } from "./errors.mjs";
 import { canonicalJson, sha256Hex } from "./args.mjs";
 
 export function stateRoot(env = process.env) {
-    if (env.CHIPDECK_CLI_STATE_DIR) return env.CHIPDECK_CLI_STATE_DIR;
+    if (env.EMBIT_CLI_STATE_DIR || env.CHIPDECK_CLI_STATE_DIR) return env.EMBIT_CLI_STATE_DIR || env.CHIPDECK_CLI_STATE_DIR;
     const base = env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
-    return join(base, "ChipDeck");
+    const current = join(base, "Embit");
+    const legacy = join(base, "ChipDeck");
+    return !existsSync(current) && existsSync(legacy) ? legacy : current;
 }
 
 function ensure(filePath) {
