@@ -148,6 +148,14 @@ function toolCallResponse(
     res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string,
     usage: ReportedUsage = { input: 7, output: 2 }, terminal = true,
 ): void {
+    twoToolCallResponse(res, [{ toolName, toolCallId, argumentsJson }], usage, terminal);
+}
+
+function twoToolCallResponse(
+    res: ServerResponse,
+    calls: Array<{ toolName: string; toolCallId: string; argumentsJson: string }>,
+    usage: ReportedUsage = { input: 7, output: 2 }, terminal = true,
+): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, {
         ...chunkBase,
@@ -155,14 +163,21 @@ function toolCallResponse(
             index: 0,
             delta: {
                 role: "assistant",
-                tool_calls: [{ index: 0, id: toolCallId, type: "function", function: { name: toolName, arguments: argumentsJson } }],
+                tool_calls: calls.map((call, index) => ({
+                    index, id: call.toolCallId, type: "function",
+                    function: { name: call.toolName, arguments: call.argumentsJson },
+                })),
             },
             finish_reason: null,
         }],
     });
     sse(res, {
         ...chunkBase,
-        choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "" } }] }, finish_reason: "tool_calls" }],
+        choices: [{
+            index: 0,
+            delta: { tool_calls: calls.map((_call, index) => ({ index, function: { arguments: "" } })) },
+            finish_reason: "tool_calls",
+        }],
     });
     reportUsage(res, usage);
     if (terminal) res.write("data: [DONE]\n\n");
@@ -754,6 +769,89 @@ test("F09 mode change after tool-start blocks the tool body", { timeout: 120_000
     });
     assert.equal(nextText, "must not be requested");
     assert.equal(requests.length, 2);
+});
+
+test("F09 already-dispatched parallel tools finish before the stale binding blocks the next request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                twoToolCallResponse(response, [
+                    { toolName: "project.read", toolCallId: "call_first", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                    { toolName: "project.read", toolCallId: "call_second", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                ]);
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-partial-batch");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed during the batch");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    let advanced = false;
+    run.session.subscribe(event => {
+        events.push(event);
+        // The first body has already completed. Invalidate before Pi can execute the second
+        // call so this exercises a genuinely partial batch, not two pre-execution blocks.
+        if (!advanced && event.kind === "tool-result" &&
+            (event.payload as { toolCallId?: string }).toolCallId === "call_first") {
+            advanced = true;
+            currentRevision = 2;
+        }
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt twice", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(advanced, true);
+    assert.equal(requests.length, 1, "the stale batch must not start a follow-up model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.deepEqual(starts.map(start => start.payload.toolCallId), ["call_first", "call_second"]);
+    assert.deepEqual(starts.map(start => start.payload.status), ["running", "running"]);
+    assert.deepEqual(results.map(result => result.payload.toolCallId), ["call_first", "call_second"]);
+    assert.deepEqual(results.map(result => result.payload.receipt.state), ["succeeded", "succeeded"],
+        "Pi dispatches a parallel batch before the first result event; both admitted bodies may finish");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessages = run.session.getMessages().filter(message => message.role === "toolResult");
+    assert.equal(toolMessages.length, 2);
+    assert.match(JSON.stringify(toolMessages[0]?.content), /hello world/u);
+    assert.match(JSON.stringify(toolMessages[1]?.content), /hello world/u);
+
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2, "the partial batch releases busyship for the new revision");
 });
 
 test("F09 mode change after a tool result blocks the next model request", { timeout: 120_000 }, async (t) => {
