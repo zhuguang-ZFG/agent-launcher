@@ -71,6 +71,7 @@ export function renderHome(ctx, { json, root }) {
         ...data.discovery.map((entry) => `  ${entry}`),
         "",
         "命令目录：embit help；诊断：embit doctor；结构化输出：--json",
+        "工程案例与幕后记录：公众号「SIAI小宇宙」（微信搜一搜即可）。",
         "非交互终端不会等待输入；缺项按上表修复，不把缺失当作已就绪。",
     ];
     printHuman(ctx.stdout, lines);

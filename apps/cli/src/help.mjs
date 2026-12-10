@@ -62,6 +62,7 @@ export function renderCatalog(io) {
     lines.push("", "未识别子命令/旗标透传给 Pi，同样收窄到只读运行时；产品选择用 --runtime-*，Pi 自己的 --mode（text/json/rpc）与 --skill 原样转发。");
     lines.push("", ...controlFlagLines());
     lines.push("", "退出码：0 成功；1 失败；2 参数/上下文无效；3 缺授权；4 依赖不可用；5 结果未知；130 已确认取消。");
+    lines.push("", "工程案例与幕后记录：公众号「SIAI小宇宙」（微信搜一搜即可）。");
     io.stdout.write(`${lines.join("\n")}\n`);
 }
 
