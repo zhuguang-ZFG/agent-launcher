@@ -21,7 +21,7 @@ FPGA覆盖RTL编辑/审查、testbench、仿真、综合、布局布线、时序
 
 ### 1.1 支持矩阵与操作可用性
 
-`DomainSupportEntry`按领域、adapter及合同版本、工程格式及版本、语言或方言、工具身份、运行环境、目标和具体操作匹配。运行环境包括ChipDeck Host和实际工具执行环境各自的OS/CPU架构，以及工具依赖的运行时与驱动版本。工具身份包括供应商、产品、edition、版本/build、调用接口版本及所需许可类别或功能。语言或方言包括标准版本及可用子集。目标引用公共契约的版本化`HardwareTargetIdentity`及`HardwareCatalogSnapshot`。FPGA/CPLD精确到完整part/order code及后缀、器件类别、package/pinout、speed和temperature grade、silicon stepping/revision、所需器件支持数据库/包与板卡/BOM版本；涉及连接时加入实际编程器、驱动、协议、IDCODE/chain身份及配置存储目标。PLC精确到控制器/CPU完整厂商料号、硬件修订、firmware、runtime及宿主OS/CPU、设备描述/库版本；模块化PLC另绑定有序槽位/位置上的每个I/O/通信/功能模块原始订货码、硬件/固件修订与设备描述版本。涉及连接时加入协议、角色和接口版本。不涉及某维度的操作按合同明确标为不适用。例如通用语言仿真可对指定引擎和语言版本验证，器件原语、加密IP及门级时序模型则需要对应工具和模型证据。目录的识别状态和操作支持状态分离，目录中有型号不能据此生成`verified`记录。
+`DomainSupportEntry`按领域、adapter及合同版本、工程格式及版本、语言或方言、工具身份、运行环境、目标和具体操作匹配。运行环境包括Embit Host和实际工具执行环境各自的OS/CPU架构，以及工具依赖的运行时与驱动版本。工具身份包括供应商、产品、edition、版本/build、调用接口版本及所需许可类别或功能。语言或方言包括标准版本及可用子集。目标引用公共契约的版本化`HardwareTargetIdentity`及`HardwareCatalogSnapshot`。FPGA/CPLD精确到完整part/order code及后缀、器件类别、package/pinout、speed和temperature grade、silicon stepping/revision、所需器件支持数据库/包与板卡/BOM版本；涉及连接时加入实际编程器、驱动、协议、IDCODE/chain身份及配置存储目标。PLC精确到控制器/CPU完整厂商料号、硬件修订、firmware、runtime及宿主OS/CPU、设备描述/库版本；模块化PLC另绑定有序槽位/位置上的每个I/O/通信/功能模块原始订货码、硬件/固件修订与设备描述版本。涉及连接时加入协议、角色和接口版本。不涉及某维度的操作按合同明确标为不适用。例如通用语言仿真可对指定引擎和语言版本验证，器件原语、加密IP及门级时序模型则需要对应工具和模型证据。目录的识别状态和操作支持状态分离，目录中有型号不能据此生成`verified`记录。
 
 | 操作状态 | 判定与执行 |
 |---|---|

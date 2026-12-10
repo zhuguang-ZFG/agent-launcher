@@ -67,19 +67,23 @@ F04首次冻结说明：平台v1尚未发布；首版控制信封固定包含`ne
 | DeviceService（E10既有设备/串口入口） | list/inspect、previewAccess、open/capture/read/subscribe/unsubscribe/send/reconfigure/close、stopCapture、inspectNetwork/previewNetworkChange/applyNetworkChange | connection/capture/subscription身份分开，统一串口/TCP/UDP流和Wi-Fi控制；Host/lease/Journal复用，完整字段及读写/外发边界见资源专项 |
 | MigrationService | preview/apply/status/resume/restore | 冻结计划/源目标摘要/备份/冲突；不能猜映射 |
 
-Renderer 和 CLI 调用公开的ChipDeck服务接口。内部 Node runtime 请求工具仍经 ToolBroker。插件 API 权限及直接 OS 访问沿第 12 节的信任规则。
+Renderer 和 CLI 调用公开的Embit服务接口。内部 Node runtime 请求工具仍经 ToolBroker。插件 API 权限及直接 OS 访问沿第 12 节的信任规则。
 
 ### 2.1 模型直连与用量归属
 
-ModelBinding 冻结用户配置的 provider、模型、凭据身份、网络、当前授权和预算。普通兼容 API 调用只记录能核验的实际连接和用量。F08 账本对每个模型请求保留单一结算记录。ChipDeck工作区服务可查询原回执、费用与取消状态。
+ModelBinding 冻结用户配置的 provider、模型、凭据身份、网络、当前授权和预算。普通兼容 API 调用只记录能核验的实际连接和用量。F08 账本对每个模型请求保留单一结算记录。Embit工作区服务可查询原回执、费用与取消状态。
 
-每个活动Agent runtime占现有16-Agent额度之一；后台服务/renderer不算Agent，工具进程仍纳入所属任务Job。协作角色不能通过隐藏子runtime或另开数据根绕过上限。设备lease、模型并发/限额和运行槽位分别控制，不能用全局一个mutex阻塞所有不相关工程。跨根共用的HostAuthority身份/代际、资源仲裁存储和SID隔离按[数据生命周期第4节](2026-12-05-agent-platform-data-lifecycle.md)固定，根owner不能各自建立独立槽位/设备/卷容量真相。
+来源当前准入使用[模型配置专项§4](2026-12-05-model-configuration.md)的SourceAdmissionState，由S01/S04原配置owner按root/sourceId维护；严格Schema沿原`packages/contracts/src/models.ts`登记，来源subject、lifecycleRevision与draft/published/disabled状态不依赖已退役的桥接契约。model.manage的disable通过同一ModelConfigurationChangePlan冻结sourceId/expectedLifecycleRevision、subject、前后状态及全部受影响引用/权限，原owner CAS与最终dispatch准入排序；不能凭旧ModelBinding绕过当前停用/撤权，也不另建来源状态库。已派发请求继续保留原OperationId、结果、取消事实和用量对账，停用不等于撤销已发生的副作用。
+
+draft/disabled拒绝普通新请求；重新发布所需的受控探测仅按模型专项§7/§9.2的原ModelProbePlan、独立OperationId、固定用途/目的地/fixture和有界预算准入，并核对当前来源subject/lifecycleRevision及授权。当前策略禁止探测或凭据/权限已撤销时仍拒绝，旧探测批准不能跨新fence。探测不改变publication，只有明确重新启用且证据/当前授权满足的publish预览可恢复普通准入；草稿、回滚、角色绑定和探测不隐式启用。历史schema/回执保持原字节，旧BridgeActionPlan不恢复为现行写入口。
+
+产品默认采用跨根共享的`subagentConcurrency=4`，实际配置N必须在本版已验证支持范围内，统计同时持有执行许可的非根TaskRun，递归后代共用配额。根协调Agent不计为subagent，但其实际模型、进程与工具资源仍须准入；后台服务/renderer也不计subagent。TaskRun数量、subagent执行许可和Host实际runtime进程claim分别核对，不承诺一任务一进程，也不以进程数冒充subagent并发数。设备lease、模型并发/限额、构建并发及Host进程容量分别控制，不能用全局一个mutex阻塞所有不相关工程。跨根共用的HostAuthority身份/代际、资源仲裁存储和SID隔离按[数据生命周期第4节](2026-12-05-agent-platform-data-lifecycle.md)固定，根owner不能各自建立独立槽位/设备/卷容量真相。旧启动器实例数量不定义subagent配额；其历史夹具不证明新平台subagent并发。
 
 Windows终端用Host托管ConPTY，Renderer的xterm仅收发和显示；尺寸变化、Unicode/ANSI、粘贴/选择/复制与进程退出单独验证。关闭明确的终端会话停止其拥有的进程，切换/隐藏面板不停止；不能因普通终端标签关闭误杀另一Agent。向终端发送命令是用户操作或已授权工具，模型不能通过终端输出中的文本获得执行权。
 
 ### 2.2 CLI输出和退出码
 
-CLI的 `--json` 输出版本化OperationReceipt/事件，不夹杂进度颜色/人类提示；诊断走stderr。退出码：0=请求成功完成或只读查询成功；1=执行失败；2=无效输入/配置；3=缺授权；4=依赖/资源不可用；5=中断/状态未知；130=用户取消且已确认停止。异步 `--detach` 可在accepted后退出0，但JSON必须包含operationId和state=accepted，不能填succeeded；调用方用status查询最终状态。EOF/客户端断开不当取消，显式cancel按权威结果返回。
+CLI的 `--json` 输出一个版本化OperationReceipt/查询结果或脱敏错误JSON文档，不夹杂事件分片、进度颜色/人类提示；诊断走stderr。事件订阅仍用公共EventEnvelope与cursor，由CLI内部恢复；未来公开事件流另按§23发布显式格式，不改变现有单JSON语义。具体TTY/无TTY、首配、文本输入与等待边界见[命令专项§2.6](2026-12-05-commands-build-simulation-performance.md#26-cli产品形态首次使用与终端合同)。退出码：0=请求成功完成或只读查询成功；1=执行失败；2=无效输入/配置；3=缺授权；4=依赖/资源不可用；5=中断/状态未知；130=用户取消且已确认停止。异步 `--detach` 可在accepted后退出0，但JSON必须包含operationId和state=accepted，不能填succeeded；调用方用status查询最终状态。EOF/客户端断开、stdout断管或客户端等待到期不当取消、不重放，未确认终态退出5，显式cancel按权威结果返回。历史已发布strict schema与摘要不回写；新CLI控制DTO由F11沿§23登记。
 
 ### 2.3 终端、窗口与停止退出
 
@@ -254,7 +258,7 @@ interface HardwareCatalogEntry {
 
 构建工程脚本/插件作为代码拥有其进程权限，Windows Job仅管理进程生命周期。权限UI不得把这些机制描述为全面沙箱。扩展默认独立进程，不能导入主进程获得任意权限。
 
-模型 API 凭据仅由ChipDeck Host 保护服务保存和使用。日志、普通备份、崩溃目录与导出均不含密钥或令牌。
+模型 API 凭据仅由Embit Host 保护服务保存和使用。日志、普通备份、崩溃目录与导出均不含密钥或令牌。
 
 ## 5. 生命周期和崩溃恢复
 
@@ -287,6 +291,59 @@ CaptureConfig必须包含通道映射、采样率/模式、最大时长/字节�
 ### 6.1 Agent使用串口、网口与Wi-Fi
 
 串口、网口与Wi-Fi的模型访问必须同时遵守[资源访问专项](2026-12-05-agent-resource-access.md)：Host持有句柄，模型只取得限域工具与有界流；接收/发送/配置/监听分权，持续流进入模型仍核Context/Egress/费用。DTR/RTS打开副作用、半写未知、同IP换板、Wi-Fi切换的网络影响均有独立反例。E10按串口→有线TCP/UDP→Wi-Fi子轮次实现，不以无限raw socket或通用shell绕过原租约。
+
+### 6.2 firmware.inspect：固件静态检查接入合同
+
+**范围与版本：** 本节细化总spec§6.1.1，属于待实现合同，不代表工具已注册。只检查原ArtifactStore中已封存的ELF/Intel HEX，不接受文件路径、URL、设备地址或内联固件。工具ID和CommandRegistry ID均为`firmware.inspect`，合同`apiVersion=1.0.0`；F04按§23发布新的精确schema及摘要，禁止原地扩展已发布strict schema。服务为E12原分析模块的受管adapter，不新增进程/设备/任务服务。
+
+**签名与字段：** 使用§1的`CommandEnvelope<FirmwareInspectRequest>`、`OperationReceipt<FirmwareInspectResult>`及原ToolBroker的status/cancel；外层name为firmware.inspect，operationId/workspaceId及权限身份不重复塞入payload。下列DigestReference沿现有`{id: UUID, digest: Sha256}`；UUID和摘要按§1格式，所有对象拒绝额外字段。
+
+```typescript
+interface FirmwareInspectRequest {
+  projectId: string;
+  worktreeId: string;
+  artifactRef: DigestReference;
+  artifactManifestRef: DigestReference;
+  buildResultRef: DigestReference;
+  format: "auto" | "elf" | "intel-hex";
+}
+interface FirmwareInspectResult {
+  artifactRef: DigestReference;
+  artifactManifestRef: DigestReference;
+  buildResultRef: DigestReference;
+  sourceDigest: Sha256;
+  environmentDigest: Sha256;
+  format: "elf" | "intel-hex";
+  fileBytes: number;
+  reportRef: DigestReference;
+  analysisContract: ApiContractRef;
+  evidenceKind: "static-analysis";
+}
+```
+
+`projectId/worktreeId`为UUID；三个引用必须在当前workspace/project/worktree读取范围内，buildResult必须为succeeded，manifest必须属于该buildResult且包含所选artifact；服务从封存BuildResult取得sourceDigest/environmentDigest，不能信任客户端自报来源。输入证明仍保留BuildResult.inputValidity/inputProof/automaticUseEligible原值：unproven产物可作显式静态查看但不得升级为已认证构建；首条工程闭环的通过另要求原E03/E04输入证明。没有合法来源链的导入文件不属于本版接口，不以空引用伪装。
+
+完整报告以JSON Artifact保存：`{schemaVersion:1, request:FirmwareInspectRequest, sourceDigest, environmentDigest, analysisContract, inspection:FirmwareInspection}`。结果及报告中的`sourceDigest/environmentDigest`均使用公共`Sha256`类型，严格schema约束为64位小写十六进制；服务还必须核对其值来自封存BuildResult，不能因格式合法就信任调用方。FirmwareInspection采用现有`packages/embedded-tools/src/analysis/types.ts`的精确判别联合，F04随本合同封存schema；elf分支包含fileBytes/bitness/endianness/elfType/machine/entryPoint/sectionCount/loadSegments/limitations，intel-hex分支包含fileBytes/recordCount/dataBytes/entryPoint/entryPointKind/segments/limitations，禁止合并两分支字段。ELF地址、大小类64位值沿现有十六进制字符串输出，不转为可能丢精度的JSON number；HEX无入口时保留null。报告不含原固件字节，不宣称目标兼容、烧录安全或Flash/RAM利用率。结果返回报告引用，完整报告通过原Artifact读取权限获取；送模型仍走F08上下文与外发判断。
+
+**大小、时间与取消：** 固件非空且最多16MiB；ELF各表项/输出段最多4096，HEX最多262144记录及4096输出段；完整报告UTF-8最多4MiB，控制结果包含信封最多64KiB，超限整体失败，不截断后报成功。服务只读取封存Artifact，读取前核声明长度，流式读取时计实际字节并校验同一份消费字节的摘要，不能先hash路径再重开另一文件。分析与报告封存总时限30秒（从running起使用单调时钟，不含准入排队）；UI线程不执行解析。受管分析执行单元在读取/解析/封存阶段响应取消，最大100ms协作检查间隔；超时要求停止并等待单元退出。当前同步纯函数不是取消验收证据，E12实现分块检查或可停止执行单元后才能声明支持取消。
+
+取消沿原Journal排序：结果已持久化先返回原终态；否则取消成功须已停止读取/解析且不再发布成功结果，写cancelled。超时已确认停止为failed/ToolFailed，未确认停止为interrupted，保留原操作查询，不以客户端超时推断停止。重连/重复operationId查询原记录不重算；同ID异摘要为OperationConflict。成功结果发布前再次核对当前读取授权，撤权不泄露报告；仅写受管报告/账本，不改工程、不启动编译器、不申请设备lease。
+
+**校验与错误矩阵：** 公共回执沿现有error.code/diagnosticId，不新增随意字符串到OperationErrorCode。diagnosticId指向受管诊断记录，其领域reason使用下表固定值，包含可选非负字节offset和脱敏说明，不回显固件正文；所有本工具失败retryable=false，修正后由用户发起新操作。
+
+| 条件 | 公共error.code / 领域reason | 必须观察到的行为 |
+|---|---|---|
+| 未知字段、无效引用格式、format非法 | InvalidInput / InvalidRequest | 零Artifact正文读取，零解析 |
+| 无读取权或读取/发布前撤权 | PermissionDenied / AccessDenied | 不暴露受限内容；已开始的执行停止并按原账本收尾 |
+| handler未交付或当前缺可用分析模块 | CapabilityUnavailable / InspectorUnavailable | 不注册假成功handler，不回退shell |
+| 来源记录缺失、引用关系/摘要不符、消费字节被替换 | EvidenceIncomplete / MissingProvenance 或 EvidenceStale / ArtifactChanged | 不解析为可信本次结果；完整缺失与不匹配分别留证 |
+| 空/损坏/截断固件或显式格式与内容不符 | ToolFailed / InvalidFirmware | 对应解析失败，显式格式不自动换解析器 |
+| auto无法识别或已识别格式含不支持特征 | CapabilityUnsupported / UnsupportedFirmware | 不回退BIN、不猜地址或器件 |
+| 输入/表项/段/记录超限 | ToolFailed / FirmwareTooLarge | 有界拒绝，不继续分配稀疏地址范围 |
+| 完整报告或控制结果超限 | ToolFailed / ReportTooLarge | 不发布截断成功结果 |
+| 30秒到期且已确认停止 | ToolFailed / InspectionTimedOut | failed；停止未确认则interrupted，原ID查询 |
+
+**正常/基本/反例及必测断言：** 正常例为E04本次真实构建ELF的原引用→报告引用→回到同一源码/构建；基本例为有合法构建来源的HEX静态查看，不提供设备结论；反例为拿另一worktree的ELF或旧manifest检查当前构建，必须在可信结果发布前拒绝。测试必须覆盖摘要被替换、显式格式不回退、损坏/超限、取消与完成竞争、撤权、重连查询不重算及UI选择变化后旧结果不覆盖。错误做法是把任意路径送给解析函数后标记“可烧录”；正确做法是经原Artifact读取与ToolBroker校验来源，只发布绑定摘要的静态证据。场景与owner映射见总spec§6.1.2及AP补充门禁。
 
 ## 7. 运行包、升级与性能验收
 
@@ -450,11 +507,11 @@ IndexGeneration固定embedding provider/model revision、维度/归一化、OCR/
 
 ## 14. 生产切换与旧功能边界
 
-迁移范围沿[总spec§1.1](2026-12-05-embedded-agent-workbench-design.md)。工作区、工程、ChipDeck模型直连设置、版本升级、备份恢复和回退使用同一迁移契约。历史 New API、CCS、模型网关、反代、外部客户端接管及其他用户移出功能逐字段标 excluded-by-scope，原数据与历史证据保留。
+迁移范围沿[总spec§1.1](2026-12-05-embedded-agent-workbench-design.md)。工作区、工程、Embit模型直连设置、版本升级、备份恢复和回退使用同一迁移契约。历史 New API、CCS、模型网关、反代、外部客户端接管及其他用户移出功能逐字段标 excluded-by-scope，原数据与历史证据保留。
 
 S11 在原矩阵登记源行为、来源版本、当前实现、范围状态、适用证据和剩余责任。范围状态独立于历史执行结果。导入与恢复预览展示映射、排除原因和原值位置。核心工作区能力缺口留在验收范围。
 
-CutoverPlan 冻结ChipDeck工作区的物理根、配置、generation、版本和回退包。阶段为 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。停止旧工作区的新写入后，以原所有者核对在途结果。新工作区使用唯一 active-generation 记录，发生部分切换时保留事实和恢复位置。
+CutoverPlan 冻结Embit工作区的物理根、配置、generation、版本和回退包。阶段为 preflight→prepare→quiesce/drain→switch→verify→commit 或 rollback。停止旧工作区的新写入后，以原所有者核对在途结果。新工作区使用唯一 active-generation 记录，发生部分切换时保留事实和恢复位置。
 
 每步持久保存旧值、新值、摘要和回执。需回滚时先冻结并保全新任务、配置与用量增量，再执行相容迁移或导出及回退。文件恢复与工作区运行切换分别验收。
 
@@ -484,7 +541,7 @@ MigrationPlan/CutoverPlan为每个会写的文件冻结`recoveryMaterial`判别�
 
 前像随相关迁移/回滚计划和未决操作保持原保留引用；不可因通用GC/卸载/旧备份恢复而删掉仍需的材料。确定收尾且回滚保留窗口结束后按现有凭据清理流程解除引用；可移植备份仅保留不可直接执行的恢复引用与需要同机/用户重绑定的说明，不能因此声称另一机器能逐字节恢复秘密。加密前像是受控恢复材料，区别于可供浏览/导出的普通备份正文。
 
-ChipDeck自身配置的必需正反例由 S02/S14/S15 按 AP09.03、AP13.03、AP13.05、AP13.06 验证。含合成密钥且格式不规则的配置修改后崩溃，同用户按原记录恢复字节完全一致；普通Diff/日志/备份/诊断扫描无原密钥。密钥保护不可用、另一用户、旧凭据撤销、同binding轮换后旧secretVersion失效、原路径被替换或目标被人工编辑分别在写入前拒绝；仅当前有效凭据路径可恢复成功。错误做法是备份脱敏JSON再填当前key并声称原样恢复；正确做法是先验证受保护的精确前像，再按当前授权与CAS恢复并核对最终字节hash。AP10.02/.03/.05 和 LEG-04/06 仅用于核对已移出的网关迁移、客户端接管和模型反代无恢复入口。
+Embit自身配置的必需正反例由 S02/S14/S15 按 AP09.03、AP13.03、AP13.05、AP13.06 验证。含合成密钥且格式不规则的配置修改后崩溃，同用户按原记录恢复字节完全一致；普通Diff/日志/备份/诊断扫描无原密钥。密钥保护不可用、另一用户、旧凭据撤销、同binding轮换后旧secretVersion失效、原路径被替换或目标被人工编辑分别在写入前拒绝；仅当前有效凭据路径可恢复成功。错误做法是备份脱敏JSON再填当前key并声称原样恢复；正确做法是先验证受保护的精确前像，再按当前授权与CAS恢复并核对最终字节hash。AP10.02/.03/.05 和 LEG-04/06 仅用于核对已移出的网关迁移、客户端接管和模型反代无恢复入口。
 
 ## 15. 命令、构建、仿真、优化与图形工作台接入
 
@@ -666,7 +723,7 @@ SessionIndex为同一SessionService事件/Journal的可重建投影，不创建�
 
 listSessions按当前用户/工程/target权限过滤，使用稳定sort (updatedAt desc, sessionId)和不透明分页cursor；每页结果返回index revision及摘要，不在摘要夹带未授权消息。searchSessionHistory默认仅本机已存会话标题与正文索引，不启动模型、embedding、网络或MCP，不读取排除文件；过滤器绑定当前project/target、归档状态和index generation，cursor过期返回CursorExpired。每个命中在打开时重新核对会话权限、ScopeRevocation与来源血缘；失权来源正文显示受限占位且不返回snippet，撤权内容不能用于新分支的ContextSnapshot。索引是可重建搜索投影，用户可关闭正文索引而保留标题/metadata搜索。
 
-forkSession创建全新sessionId、rootPromptOperationId及独立ModelBinding/运行manifest，保存parentSessionId/forkPoint指向不可变来源历史。不接受活动工具调用/结果配对之间、未知副作用中间或未完成prompt中的任意游标。forkPoint为session-start或最后一个已settled、工具调用/结果完整配对的prompt边界；lastSettledPromptOperationId、throughSequence、来源message manifest须相互匹配。工具失败/取消可作为已配对结果保留，interrupted/unknown或未配对调用不得分支。冻结来源operation/message摘要和实际纳入的消息序列。新分支只复制/引用历史内容用于上下文，不重放任何工具、浏览器/HTTP请求、构建、烧录或设备命令，不复制Approval、TaskRun claim、未决队列、运行槽位或已消费批准；未结operation必须先在原会话核对，分支不继承其执行权。来源Artifact与Memory引用重新验证当前访问权限/撤权，无法读取的内容不得静默带入模型上下文。
+forkSession仅创建全新sessionId、分支元数据及草稿；首次显式PromptSubmission再创建新的rootPromptOperationId及独立ModelBinding/运行manifest，保存parentSessionId/forkPoint指向不可变来源历史。不接受活动工具调用/结果配对之间、未知副作用中间或未完成prompt中的任意游标。forkPoint为session-start或最后一个已settled、工具调用/结果完整配对的prompt边界；lastSettledPromptOperationId、throughSequence、来源message manifest须相互匹配。工具失败/取消可作为已配对结果保留，interrupted/unknown或未配对调用不得分支。冻结来源operation/message摘要和实际纳入的消息序列。新分支只复制/引用历史内容用于上下文，不重放任何工具、浏览器/HTTP请求、构建、烧录或设备命令，不复制Approval、TaskRun claim、未决队列、运行槽位或已消费批准；未结operation必须先在原会话核对，分支不继承其执行权。来源Artifact与Memory引用重新验证当前访问权限/撤权，无法读取的内容不得静默带入模型上下文。
 
 编辑历史用户消息采用fork而非改写原Session。用户可选择历史user message并创建其前一完整settled边界的分支，将编辑内容作为新的user submission；原消息及其后代保持原摘要和回执可查。编辑历史assistant/tool消息不把它重写成用户输入，也不允许修补旧tool-result；需要另起分支时从最近可选的完整prompt边界开始，并在预览中显示会保留/舍弃的消息摘要。fork apply以新OperationId提交，source session无字节变化，branch的首次PromptSubmission为新的请求并重新过当前权限、模型与Egress检查。两个窗口同时重命名/归档/fork时按revision CAS拒绝过期写，不覆盖新状态。
 
@@ -680,7 +737,7 @@ F07交付SessionIndex投影修复、分页查询、原Journal只读历史/证据
 
 任务依赖DAG说明哪些结果是前置条件，父子执行树说明谁拥有正在运行的工作，两者不能互相代替。`TaskRunTree`由WorkspaceService持久维护treeId、rootTaskId、rootRunId、rootOperationId、revision；每个节点固定taskId/runId、parentRunId（根为空）、spawnOperationId、sessionId/attemptId/runtimeClaimId引用、子runId集合、关联操作/检查点、permissionScopeRefs与budgetScopeRefs，以及admissionState（open/closed）、cancelEpoch和可选waitReason（仅投影当前持久等待身份，不覆盖运行回执state）。required UserQuestion打开时写入{kind:user-question,questionId,questionRevision,sourceOperationId}，答复/取消在原TaskRun协调域清除此投影。取消TaskRun须在同一关闭准入事务中将其开放问题标为cancelled；不可回答或迟到提交不能复活被取消的run。runId区分同任务的不同执行，后代必须唯一归属一个父run；跨任务依赖只引用证据，不隐式把另一执行树纳入取消范围。记录沿原Task存储/OperationJournal持久化，运行与资源事实仍由HostAuthority及既有回执决定，不新建任务执行账本。
 
-`delegateTask(CommandEnvelope<DelegationRequest>)`冻结父tree/run、任务目标、角色、ContextSnapshot、project/worktree/target、允许工具与预算范围。服务在同一任务协调域检查所有祖先准入仍开、当前授权与依赖subject有效，并持久登记子节点及spawnOperation关联，然后才可取得Host claim并启动runtime。新子任务权限取父授权上限、角色限制和当前权限交集；每次dispatch仍查当前撤权，角色/提示词/子模型不能提升权限。子请求沿F08同一预算ledger核对项目/账号/会话及root任务适用上限，同一预留计入各上限但不重复扣费；创建新session不能重置父任务预算。槽位仍共用16上限；无槽时委派明确ResourceBusy/等待原因，不能让占满槽位的父runtime无限等待未获槽子runtime，只有确认暂停退出的runtime才可让出槽位。
+`delegateTask(CommandEnvelope<DelegationRequest>)`冻结父tree/run、任务目标、角色、ContextSnapshot、project/worktree/target、允许工具与预算范围。服务在同一任务协调域检查所有祖先准入仍开、当前授权与依赖subject有效，并持久登记子节点及spawnOperation关联，然后才可取得Host claim并启动runtime。新子任务权限取父授权上限、角色限制和当前权限交集；每次dispatch仍查当前撤权，角色/提示词/子模型不能提升权限。子请求沿F08同一预算ledger核对项目/账号/会话及root任务适用上限，同一预留计入各上限但不重复扣费；创建新session不能重置父任务预算。所有层级的非根run共用§18.6的subagent执行许可；Host进程容量独立核验。无许可或物理资源时明确ResourceBusy/等待原因，不能让等待后代的父run占满执行许可而阻止子run推进；逻辑让出与实际进程claim释放按§18.2分别确认。
 
 `cancelTaskRun(treeId,runId)`针对该run及其全部后代，在同一协调域先关闭目标节点准入并增加cancelEpoch，再枚举已持久后代并向各自原operation/claim发取消。子注册在取消前提交则必须纳入取消，取消后注册或派发则拒绝；不能只枚举一次进程列表后任由新孙任务逃逸。取消无需等待模型输入队列，后代SessionService按第16.5节关闭接收/clearQueue/abort，Host按其原归属停止；不作用兄弟任务、无关执行树或其他数据根，也不把旧run取消重定向到重试产生的新run。副作用取消不是撤销源码/固件/设备状态。
 
@@ -733,13 +790,13 @@ S10至少验证父取消与子/孙注册竞争、子spawn回执丢失、后代�
 
 等待结果在同一树/会话协调域按原waitId/revision提交一次，每次提交先核对已关闭的父准入及当前期限，原总期限到期优先于本次maxWaitMs。仍可等待时，达到all/any条件即冻结实际ChildRunReport引用；仅task.await自己的maxWaitMs先到时冻结`pending`与当时权威状态，进入result-ready。cancel、原总期限或模式失效先提交时，先关闭原父准入、固定收尾原因并进入settling，沿原取消/模式规则收尾后代；全部确证收尾后才以该原因形成原工具结果，不返回成功报告或重启模型，未知后代继续保留claim和待核对状态。结果已提交后到达的取消/失效仍关闭后续准入，但不改写该结果；迟到子报告只补原子run证据，不产生第二次工具配对。结果及原toolCallId的配对记录由原会话写者/适配器持久保存，关闭旧attempt时也不以启动新的模型请求来补配对。
 
-等待结果就绪且原父准入仍开时，父run登记一次恢复申请，与新子runtime申请进入同一Host槽位队列；当前具备准入条件的申请按登记顺序取槽，不为原树预留或优先插队，实际运行数仍不超过16。恢复前复核祖先准入、模式、当前权限、原预算/期限及资源；合法时由Host建立新的runtime进程claim并关联原run/attempt，从检查点取得原等待结果，仅补尚未持久配对的原toolCallId，再继续原attempt。不得重调task.delegate、创建第二子run、重发已派发副作用或新建prompt；无法准入则保持受阻，原限额继续生效。让槽意图、进程退出、槽位释放、结果提交或工具配对任一边界崩溃，都先核对原Journal、检查点与Host claim：退出未证实不释放，结果已提交不重算，配对已持久不再追加；恢复事实未知不得自动另起父runtime。
+等待结果就绪且原父准入仍开时，父run登记一次恢复申请，与新子run申请进入同一准入队列；当前具备准入条件的申请按登记顺序取得subagent执行许可及实际所需Host资源，不为原树预留或优先插队，非根活跃run总数不超过本次有效配置`subagentConcurrency=N`（默认4，N须在已验证范围内）。根run恢复只取其实际所需资源，不占subagent许可。恢复前复核祖先准入、模式、当前权限、原预算/期限及资源；合法时由Host建立新的runtime进程claim并关联原run/attempt，从检查点取得原等待结果，仅补尚未持久配对的原toolCallId，再继续原attempt。不得重调task.delegate、创建第二子run、重发已派发副作用或新建prompt；无法准入则保持受阻，原限额继续生效。让槽意图、进程退出、槽位释放、结果提交或工具配对任一边界崩溃，都先核对原Journal、检查点与Host claim：退出未证实不释放，结果已提交不重算，配对已持久不再追加；恢复事实未知不得自动另起父runtime。
 
 TaskWaitBinding及等待/恢复投影由S10-A沿公共§23发布版本化schema与能力，补原TaskRunTree/Journal和会话适配器；不得向已冻结strict v1直接加字段。以上是S10-A待实现及验收的调度契约，不重新认证F04–F06，也不把检查点样例当作真实Pi恢复或槽位释放证据。
 
 ### 18.3 深度、扇出与累计上限
 
-`DelegationLimits`随树根冻结，祖先只能收紧、不能放宽：`maxDepth`初始候选2（根run深度为0，即允许子与孙），可取1–4；`maxChildrenPerRun`（同一父run同时未收尾的子run数）初始候选4，可取1–16；`maxRunsPerTree`（累计登记的run数，含重试与重开产生的新run）初始候选32，可取1–256。实际值取用户或项目策略与祖先限制的更小值，在委派预览显示已用/上限；数值由S10实测后锁定。超限在登记前返回`DelegationLimitExceeded`，不创建子session、不占槽位、不预留预算；取消后重开、换session或换AgentDefinition都不重置树内累计数。16个runtime槽位仍是跨树的硬总限；新子run在spawnOperation登记时、父run在第18.2节的恢复申请登记时取得同一槽位队列顺序，当前具备准入条件者按该顺序准入。恢复不沿用原spawn的早期顺序插队，释放或让出的槽位不预留给特定树。
+`DelegationLimits`随树根冻结，祖先只能收紧、不能放宽：`maxDepth`初始候选2（根run深度为0，即允许子与孙），可取1–4；`maxChildrenPerRun`（同一父run同时未收尾的子run数）初始候选4，取值不超过当前已验证的subagent并发支持范围；`maxRunsPerTree`（累计登记的run数，含重试与重开产生的新run）初始候选32，可取1–256。实际值取用户或项目策略与祖先限制的更小值，在委派预览显示已用/上限；数值由S10实测后锁定。超限在登记前返回`DelegationLimitExceeded`，不创建子session、不占槽位、不预留预算；取消后重开、换session或换AgentDefinition都不重置树内累计数。这些默认树限额可收紧单次委派，但不能当作产品并发上限；并发验收须事先冻结允许所测活跃后代数及相应累计run数的测试档案，默认按4验证；更高档案必须先有证据，不能仅改配置放大。跨树非根run共用本次有效配置`subagentConcurrency=N`（默认4，N须在已验证范围内），物理runtime容量另列；新子run在spawnOperation登记时、父run在第18.2节的恢复申请登记时取得同一准入队列顺序，当前具备准入条件者按该顺序准入。恢复不沿用原spawn的早期顺序插队，释放或让出的槽位不预留给特定树。
 
 正例：根run委派开发子run，开发子run再委派审查孙run，深度2在默认下允许。反例：孙run再委派曾孙run在默认下被拒绝；父run为绕开maxChildrenPerRun反复取消并重开子任务，被maxRunsPerTree与AutoRunLimits的toolOperations同时阻止。
 
@@ -753,7 +810,65 @@ scope决定信任：builtin随发布包；user为用户显式创建；project为
 
 委派时`agentRef`（id、version、digest）随TaskContract冻结；发布新版本不改变在途子run；定义被禁用或撤权后，未派发的委派失效，在途run按实际结果收尾，沿第12节与第23.3节的epoch规则。
 
-第18.1–18.4节新增的类型与字段由F04原owner按第23节发布新schema版本与兼容测试后，S10才接入；F04已完成的门禁不因此失效，F05/F06等当前包不以这些字段为完成条件。对应AP16.03与AP19.04的补充子场景，全部仍是待实现用例。
+第18.1–18.6节新增的类型与字段由F04原owner按第23节发布新schema版本与兼容测试后，S10才接入；F04已完成的门禁不因此失效，F05/F06等当前包不以这些字段为完成条件。对应AP16.03与AP19.04及容量/Hooks补充场景，全部仍是待实现用例。
+
+### 18.5 Agent Hook Contract
+
+Hook 是受控的生命周期观察与前置准入机制，不是第二个任务执行器、权限中心或主进程回调表。所有 Hook 由`ExtensionService`管理，执行在隔离的Extension Host中；HostAuthority、ToolBroker、当前grants、设备lease、EgressDecision和OperationJournal始终是权威，Hook不能绕过或扩大它们。
+
+```typescript
+type HookEventKind =
+  | "task.preflight"      // 委派/任务准入前同步闸门
+  | "tool.before"         // 工具派发前同步闸门
+  | "tool.after"          // 工具结果后的异步观察
+  | "task.settled"        // TaskRun确定收尾后的异步观察
+  | "task.cancelled"      // 取消事实确定后的异步观察
+  | "session.recovered"   // 会话恢复后的异步观察
+  | "evidence.created";   // 新证据登记后的异步关联
+
+interface HookDefinition {
+  id: string; version: number; digest: string;
+  scope: "builtin" | "user" | "project" | "session";
+  event: HookEventKind; matcher: HookMatcher;
+  capabilityCeiling: string[]; timeoutMs: number;
+  maxConcurrency: number; sourceRefs: ImmutableReference[];
+}
+
+interface HookInvocation {
+  invocationId: string; operationId: string; eventRevision: number;
+  hookRef: { id: string; version: number; digest: string };
+  event: HookEventKind; payloadRef: ImmutableReference;
+  permissionEpoch: string;
+  state: "queued" | "running" | "succeeded" | "denied" | "failed" | "timed-out" | "cancelled" | "unknown";
+  outcome?: "allow" | "deny" | "require-approval" | "defer" | "observe";
+}
+```
+
+`task.preflight`与`tool.before`只在静态Schema、当前授权、目标身份和资源预留已经通过后触发。它们可以返回`allow`、`deny`、`require-approval`或有界`defer`；同步Hook超时、断连、协议错误或结果未知时，新的不可逆派发拒绝并保留可查询HookInvocation。`tool.after`、`task.settled`、`task.cancelled`、`session.recovered`和`evidence.created`只能返回`observe`，用于证据、诊断或通知；它们失败不回滚已完成工具，也不能改写原OperationReceipt。
+
+Hook输入默认只包含事件身份、冻结摘要、状态、目标引用、权限/资源摘要和有界结果引用。原始prompt、完整工具参数、凭据、环境变量、工程全文和设备字节必须通过显式受保护`ContentRef`逐项授权，不能因Hook绑定自动获得。Hook输出是结构化结果，不能直接修改工具参数、目标、模型、权限、Egress或TaskRunTree；需要改参数时必须建立新的typed preview/approval和新的requestDigest。
+
+Hook不能等待它所拦截的同一OperationId、同一工具批次或其自身后代，否则返回`HookCycleDetected`。`defer`只允许等待不同的已登记资源/用户批准，并受原Task/Attempt deadline限制。Hook队列本身不占subagent执行许可；父run因纯调度等待让出许可仍须满足§18.2，不能仅因Hook排队直接减计数。Hook自身使用独立`hookConcurrency`和有界队列，其实际进程也受Host管理，不能通过Hook绕过subagent许可、模型限额、构建限额或设备独占。
+
+HookDefinition的导入、启用、禁用、升级和回滚均先预览来源、版本、digest、作用域、事件、匹配条件、权限上限、超时和并发；工程目录中的Hook默认不执行。Git/厂商/工程脚本Hook只有在用户对具体来源和grant明确批准后才可运行，来源变化使排队预览stale；只读inspect、画像和离线检查必须证明Hook调用数为零。未知来源代码、任意主进程Hook、隐式shell、继承凭据和未声明网络/设备访问均拒绝。
+
+每次HookInvocation以`invocationId + operationId + eventRevision`幂等写入原Journal；重复事件返回原回执，不重跑Hook。Hook版本、权限epoch、匹配快照或事件revision变化时，未派发调用返回`HookBindingStale`，在途调用只允许按原OperationId查询或取消。服务重启先从Journal恢复queued/running状态并查询隔离Host；无法证明Hook已结束时保留`unknown`，不重放可能的写入、外发或设备动作。
+
+Hook门禁验收覆盖正常allow、deny、批准、超时、断连、未知回执、撤权竞态、版本更新、重复事件、Hook自等待死锁、父等待让槽、当前已验证subagent并发档案下独立背压，以及`tool.after`失败不改变原工具事实。Hook合同本身不证明第三方Hook格式兼容；具体外部格式须经ExtensionService版本化adapter和独立实测后登记。
+
+### 18.6 Subagent并发与物理资源容量
+
+产品默认同时执行4个subagent，其余排队，并发可在已验证范围内配置。默认值`subagentConcurrency=4`不是旧启动器的窗口/实例数，也不是累计/排队任务数。非根TaskRun从获准执行至确定收尾或持久移交纯调度等待占一个subagent许可；递归子孙、不同树/根/SID共用额度，重试/恢复不重复计数，未知执行仍保留许可。根协调run不占subagent许可，创建新根仍需用户/任务准入，不能将后代改标根run绕过额度。
+
+TaskService持久维护原TaskRunTree；跨根许可由原HostAuthority在现有资源仲裁记录中绑定treeId/runId/parentRunId/OperationId/epoch，沿原F05 Journal提交和查询，不另建许可账本。逻辑执行许可与实际进程claim分别记录关联：独立runtime、共享宿主、模型请求、Hook和工具进程均以实际部署拓扑验收，未验证的共享宿主不声明支持。Host物理进程容量档案必须冻结具体机器/实现/版本，足以承载本次声明的subagent并发及根协调/后台服务；不能继续用旧窗格常量限制subagent，也不能简单改该常量冒充subagent调度实现。
+
+已有§18.2独立进程路径保留：先持久关闭派发/检查点与移交等待，再确认原进程退出，才释放对应进程claim并让出其执行许可。若后续支持共享宿主，须另以严格版本化协议证明该run暂停且无法继续派发后才能让出逻辑许可，其他run仍运行时不得释放整个宿主claim；该分支未验证则不启用。未知状态、未配对业务工具或副作用仍不得让出许可。任务队列数、活跃subagent数、等待数、根run数、实际进程数分别报告。
+
+每个受支持并发档案均使用可重叠执行的真实Pi派生会话，在冻结机器/模型接收器与工具负载下验证活跃数、队列公平、取消、崩溃恢复、内存和成本。首发默认4，实际支持上限由F06/S10实测后发布到版本化档案；用户设置超过已验证上限时明确拒绝并说明，不静默降级或放行。模型接收器可使用明确标注的本地协议夹具，外部供应商吞吐另行实测。排队记录、空session或等待项不算活跃并发。100仅为后续压力研究候选，不是首发承诺或发行门禁；16/32/64也不是由旧启动器派生的升级关卡。
+
+模型请求、构建进程、设备/探针lease、Hook invocation、存储和网络出口分别有自己的并发/容量档案。总准入取相关策略交集；一个资源类别受阻时，其他不相关工程可继续。队列按登记顺序公平推进，父runtime的纯调度等待可在检查点、原进程退出和槽位释放均持久确认后让出runtime槽；让槽不释放工程、设备、预算或未知副作用claim，也不让恢复申请插队。
+
+每次容量实验记录实际活跃subagent与进程峰值、排队时长、拒绝原因、取消延迟、Hook/模型/构建/设备独立使用量、进程与Job排空、崩溃恢复和重复副作用计数。容量探针不能只创建排队记录或空会话；必须分别证明真实subagent活跃数与实际进程数、跨根HostAuthority共享、父等待推进、撤权/取消与恢复。本会话开发用subagent数量由当前工具环境决定，不是产品能力或验收结果。F06负责许可/物理claim关联，S10负责真实委派与公平恢复，S06负责Hook独立背压，S16消费同包最终证据；后置集成不反向成为现有F05/F06基础门禁前置。
 
 ## 19. 长期记忆与跨项目显式共享
 
@@ -783,7 +898,7 @@ scope决定信任：builtin随发布包；user为用户显式创建；project为
 
 模型控制请求使用 EgressPolicy 的 model-auth、model-catalog 与 model-health，分别约束所选 adapter 的直连认证、目录和健康请求。相应 scope 不包含 chat。秘密经 Host 凭据 transport。旧策略保留原用途权限，首次使用新用途按实际授权核对。S02/F08 同步策略 Schema、消费与失败测试。
 
-MCP认证控制请求只使用`mcp-auth`，不得借用model-auth/model-catalog/model-health、chat或research。仅S05按用户明确server计划经S02/F08唯一Egress权威发起受支持协议的metadata、client registration、token exchange/refresh与revoke；工具调用、资源正文读取和模型生成不在此purpose内。每条mcp-auth目的地必须绑定`providerId=mcp:<serverId>`、精确endpointIdentity与mcpAuthenticationBinding；该binding冻结server revision/origin、规范化resource、authorization server/issuer身份、受信metadata digest及端点角色。首次metadata发现只能访问用户已登记server的精确发现端点；不同源authorization server关系取得后须先预览授权目的地并发布完整binding，不能自动追随metadata/redirect。应用发起的每个认证HTTP请求仍核对端点角色及当前policy revision/epoch。系统浏览器只在用户明确同意并启动精确的初始authorize URL；浏览器随后发往IdP/联邦站点的请求不由ChipDeck Egress代理/逐跳控制，UI必须说明该边界。撤权/取消使未完成loginOperation失效、清除待用state并拒绝后续callback/token exchange；已打开浏览器中已发生或后续的外部流量无法由应用证明被撤回或停止。logout先关闭本地新准入，远端revoke未获授权或结果未知则报告未确认，不用撤销动作绕过Egress。
+MCP认证控制请求只使用`mcp-auth`，不得借用model-auth/model-catalog/model-health、chat或research。仅S05按用户明确server计划经S02/F08唯一Egress权威发起受支持协议的metadata、client registration、token exchange/refresh与revoke；工具调用、资源正文读取和模型生成不在此purpose内。每条mcp-auth目的地必须绑定`providerId=mcp:<serverId>`、精确endpointIdentity与mcpAuthenticationBinding；该binding冻结server revision/origin、规范化resource、authorization server/issuer身份、受信metadata digest及端点角色。首次metadata发现只能访问用户已登记server的精确发现端点；不同源authorization server关系取得后须先预览授权目的地并发布完整binding，不能自动追随metadata/redirect。应用发起的每个认证HTTP请求仍核对端点角色及当前policy revision/epoch。系统浏览器只在用户明确同意并启动精确的初始authorize URL；浏览器随后发往IdP/联邦站点的请求不由Embit Egress代理/逐跳控制，UI必须说明该边界。撤权/取消使未完成loginOperation失效、清除待用state并拒绝后续callback/token exchange；已打开浏览器中已发生或后续的外部流量无法由应用证明被撤回或停止。logout先关闭本地新准入，远端revoke未获授权或结果未知则报告未确认，不用撤销动作绕过Egress。
 
 MCP认证成功不授权tools/list或业务调用。远程MCP的catalog读取及目录刷新、`tools/call`、`resources/read`、`prompts/get`和既有调用的status/cancel须单独通过`mcp-operation`与同一S02/F08 EgressPolicy/Decision/epoch；不借用`mcp-auth`、模型用途、普通chat或research。策略按`serverId/serverRevision/origin`、精确endpointIdentity、操作种类及允许的resource身份/tool definition摘要绑定，限制`maxContentBytes`；resource与tool允许列表只含逐项冻结的身份/摘要，不支持通配，空集合表示禁止该类对象；operationKinds必须非空，且数组外字段/未知操作拒绝。Tool call的tool definition digest须属于本轮catalog；`resource-read`/`prompt-read`须有精确resource身份。单次EgressDecision再冻结实际contentManifestDigest、原OperationId（若恢复/取消）、当前permission epoch与发送来源范围。资源/提示响应的后续模型处理另过相应chat等用途。S05取得mcp-operation并不授ToolBroker执行批准，ToolBroker grant也不授网络外发；调用必须两者均许可且当前有效。status/cancel仅对原已派发OperationId、原用户批准与受保护recovery-custody执行查询/控制，不能创建新业务请求或升级为任意工具调用。S02/F08收到撤权须在实际网络派发前拒绝，未完成/未知操作按原回执核对，不假报对端已收到取消。
 

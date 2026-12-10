@@ -1,10 +1,10 @@
-# ChipDeck：品牌、图标与命令帮助契约
+# Embit：品牌、图标与命令帮助契约
 
-日期：2026-12-05，2026-12-07更新。对外产品名由用户确认为 **ChipDeck**（仅用英文）。「芯舟」为曾用中文名，不作现行对外产品名；不得写「芯舟 · ChipDeck」或 ChipArk 为现行官方名称。现行标志为英文字标 ChipDeck（叠排 chip/deck 与单行 ChipDeck，白字于渐变底），不以舟形/金文「舟」/艹+舟合字为现行官方标志。仓库内 `docs/assets/chipdeck/` 源稿与导出脚本路径保持不变，不新造图标文件路径；应用/CLI/安装器集成与OS实际图标验收、以及把源稿对齐到现行字标，仍待后续执行。窗口标题等程序内文案可能仍显示旧名（如 AgentLauncher.App），直至以后改程序重建。这里定义产品呈现，不改变Pi派生架构及旧功能责任。
+日期：2026-12-05，2026-12-08更新。用户确认完整采用 **Embit**，应用、CLI、安装器、包元数据、字标与新默认目录均使用新名称；旧名仅供兼容读取和历史追溯。现行标志为黑曜底、暖白几何 **E**、青绿短线，完整英文名称为 Embit；原 CD 图形退出当前呈现，不再保留过渡品牌。仓库内 `docs/assets/chipdeck/` 是保留的源码路径，并非对外品牌。所有资源导出与应用/安装器/OS实际接线验收按真实证据记录，不能以规格定义冒充已安装运行。
 
 ## 1. 名称与身份
 
-对外产品名为 **ChipDeck**（官方大小写如此；不得以 ChipArk 作主名称）。描述“嵌入式开发 Agent 工作台”。「芯舟」仅可在历史叙述或说明“品牌改名不破坏旧配置/数据身份”时出现，不作现行对外名称。对外CLI为`chipdeck`，包内真实可执行入口由F11/F12生成并验收。Windows应用ID设计值`io.chipdeck.desktop`；这是本地产品标识选择，未核验域名、商标或公共包名可注册性。发布公共包前另核验注册，不影响本地开发。
+对外产品名为 **Embit**（官方大小写如此），描述“嵌入式开发 Agent 工作台”。CLI为 `embit`，Windows应用ID为 `io.embit.desktop`，内部包使用 `@embit/*`，Git tag前缀为 `embit-v`。新默认产品数据根为 `%LOCALAPPDATA%\Embit`，CLI状态目录为 `.embit`；既有旧根只按原物理身份和所有权兼容读取，无静默移动或新建第二权威。改名不改变历史OperationId、schema标识或原回执摘要。Embit的域名、商标及公共包名可注册性仍须在S12/S16公开发行前核验，不宣称已获得名称权利。
 
 品牌主张为“懂工程、能动手、有证据、长经验”，具体产品行为沿总spec§1.2的七步工程主流程；在欢迎页/README/关于页说明，不把口号替代能力证据。产品覆盖MCU/嵌入式Linux/FPGA/PLC，各领域支持状态按实际adapter与验证矩阵展示。
 
@@ -12,40 +12,52 @@
 
 唯一产品版本源为`runtime/product.json`，当前开发基线`0.1.0-alpha.1`，未公开发布。根package.json及lock根条目同步该值；`packages/contracts`的1.0.0为独立协议包版本，Pi固定版本与Host运行时版本也不冒充产品版本。F11/F12/S16从该文件生成CLI --version/JSON、关于页、安装器/卸载入口及GitHub文件名，不各处硬编码。图标源/导出manifest与产品版本分别有hash，包manifest绑定最终字节。
 
-采用SemVer及alpha/beta/rc预发布序号；Git tag为`chipdeck-v<version>`。Windows数字FileVersion采用major.minor.patch.buildNumber，四段均为0–65535，buildNumber按公开构建递增，当前0.1.0.1；完整SemVer写入ProductVersion/InformationalVersion并在UI/CLI显示。不能截断预发布号或只改标签冒充stable，应用数据schema、协议major、extension API及上游Pi版本独立协商，不随产品小版本盲升。
+采用SemVer及alpha/beta/rc预发布序号；Git tag为`embit-v<version>`。Windows数字FileVersion采用major.minor.patch.buildNumber，四段均为0–65535，buildNumber按公开构建递增，当前0.1.0.1；完整SemVer写入ProductVersion/InformationalVersion并在UI/CLI显示。不能截断预发布号或只改标签冒充stable，应用数据schema、协议major、extension API及上游Pi版本独立协商，不随产品小版本盲升。
 
 构建证据另记录真实commit、dirty/source-manifest摘要、工具锁、构建号、平台/架构与包摘要，源码树未提交时明确dirty；静态版本配置不写猜测的commit。F13检查UI/CLI/Host产品元数据、文件名与manifest一致，未知/缺失时构建失败；S16再核setup/bootstrap/ZIP、Windows文件属性/快捷方式/托盘与公开Release同版。版本或品牌更新不能搬用户配置根，旧Launcher仍保留自己的版本身份。当前版本文件与图标导出不等于产品安装包已完成。
 
-品牌名称不作为ProjectId、RootOwner、SessionId或迁移键。不为改名批量改现有`AgentLauncher.*`项目、`%LOCALAPPDATA%\AgentLauncher`或凭据target。旧数据只经CutoverPlan迁入新根；产品数据根首选`%LOCALAPPDATA%\ChipDeck`，若工程生命周期或恢复选择了隔离根，以实际RootOwner身份为准。禁止开机静默搬目录。
+品牌名称不作为ProjectId、RootOwner、SessionId或迁移键。不为改名批量改现有`AgentLauncher.*`项目、`%LOCALAPPDATA%\AgentLauncher`或凭据target。旧数据只经CutoverPlan迁入新根；产品数据根首选`%LOCALAPPDATA%\Embit`，若工程生命周期或恢复选择了隔离根，以实际RootOwner身份为准。禁止开机静默搬目录。
 
 新平台聚焦嵌入式与项目开发。公益站签到、机场运营、泛 AI 教程、New API/CCS 管理与迁移及模型反代属于用户移出项。迁移预览列出不导入原因和原值位置。模型直连、必要连接设置和工作区迁移沿总 spec §1.1。工程工具从编辑器、任务、设置和统一命令面板可达。
 
-标题格式为`<工程> — <当前页> — ChipDeck`，无工程为`ChipDeck`。程序未改名前，实际窗口标题可能仍显示旧内部名。关于页显示完整名、产品版本、包manifest digest、Pi派生基线、数据根、诊断和第三方许可。窗口、快捷方式、任务栏、托盘、安装/卸载入口使用相同名称，不把内部包名当用户文案。
+标题格式为`<工程> — <当前页> — Embit`，无工程为`Embit`。程序未改名前，实际窗口标题可能仍显示旧内部名。关于页显示完整名、产品版本、包manifest digest、Pi派生基线、数据根、诊断和第三方许可。窗口、快捷方式、任务栏、托盘、安装/卸载入口使用相同名称，不把内部包名当用户文案。
 
-商业品质覆盖应用、图形安装器、独立命令行安装器。安装器同样使用 ChipDeck 品牌资产、清晰中文步骤/路径/版本/签名状态和恢复说明；控制台使用文本层级和可读状态，纯文本/JSON与交互TTY分别验收。安装bootstrap的命令定义由[发行专项](2026-12-05-github-distribution.md)的安装控制面拥有，不能依赖尚未安装的F11业务CommandRegistry；二者复用品牌/术语/文档生成原则，不能将`/install`偷偷注册为Agent工具。
+商业品质覆盖应用、图形安装器、独立命令行安装器。安装器同样使用 Embit 品牌呈现、清晰中文步骤/路径/版本/签名状态和恢复说明；控制台使用文本层级和可读状态，纯文本/JSON与交互TTY分别验收。安装bootstrap的命令定义由[发行专项](2026-12-05-github-distribution.md)的安装控制面拥有，不能依赖尚未安装的F11业务CommandRegistry；二者复用品牌/术语/文档生成原则，不能将`/install`偷偷注册为Agent工具。
 
 ## 2. 图标与设计资产
 
-单一来源仍为[资产清单](../../assets/chipdeck/manifest.json)，可查看[预览](../../assets/chipdeck/preview.html)；**不新造图标文件路径**。现行设计记录为英文 **ChipDeck** 字标：叠排 chip/deck 与单行 ChipDeck，白字于渐变底。不以舟形 pictogram、金文「舟」、艹+舟合字、「原创芯片与舟图标」或类似航行图形为现行官方标志；也不把「行业第一」等宣传语做成标志元素。仓库内既有 SVG/PNG/ICO 导出路径可继续由同一脚本维护，但源稿对齐到现行字标、以及应用/安装器/OS 接线验收，仍待后续执行；文档不得声称窗口内嵌图标或窗口标题已随改名完成。
+### 2026-12-08：本轮视觉重设计
+
+沿既有资产路径交付 Embit 几何 E 图形：黑曜底、暖白前景与青绿短线，横向使用完整 Embit 字标。16/20/24px与托盘使用同源简化图形，移除微字和细连接线，避免缩小后粘连；不要求完整五字母在16px可读。预览明确展示图形与完整名称的关系，应用的可访问名称与托盘提示使用 Embit。正式资源以矢量源为主，候选对比图保留为审美选择记录，不作为最终源摘要。
+
+交付包括双主题SVG/横向字标、单色和小尺寸稿、双主题尺寸预览、源摘要、PNG与多帧ICO，以及桌面壳现有SVG引用资源的同步。资产校验通过仅代表设计/导出一致，不证明实际运行窗口、安装器、快捷方式、任务栏和托盘的OS验收；不为视觉改名更换旧数据身份或生产选包。颜色与源摘要以本次重导后的manifest为准，后文旧颜色描述只在与本轮manifest一致时适用。
+
+单一来源为[资产清单](../../assets/chipdeck/manifest.json)，可查看[预览](../../assets/chipdeck/preview.html)；**不新造图标文件路径**。现行设计为黑曜几何 E 图形，英文完整字标使用 **Embit**。不以舟形 pictogram、金文「舟」、艹+舟合字或类似航行图形为现行官方标志，也不把宣传语做成标志元素。SVG/PNG/ICO沿既有路径与同一脚本维护；源稿对齐与导出不等于完整应用/安装器/OS 接线验收，实际窗口与托盘仍需逐入口验证。
 
 | 资产 | 用途 | 约束 |
 |---|---|---|
-| `icon-light.svg` | 浅背景主图标/应用图标 | 64×64 viewBox；现行目标为 ChipDeck 字标可读的应用图标，不以舟形为官方形态 |
+| `icon-light.svg` | 浅背景主图标/应用图标 | 64×64 viewBox；黑曜几何 E 图形，暖白前景及青绿连接线 |
 | `icon-dark.svg` | 深背景高可见图标 | 明暗反转，不能依赖背景才能辨识 |
 | `icon-monochrome.svg` | 单色工具栏/印刷/可模板化托盘 | inline SVG可用currentColor；栅格化必须明确前景色，透明背景 |
-| `icon-small.svg` | ≤24px应用入口 | 专用简化稿，小尺寸仍可辨认 ChipDeck；不把大图缩小后细线消失当合格 |
-| `wordmark-light.svg` / `wordmark-dark.svg` | 启动页、关于页、README和可用的长横向位置 | 360×72横向构图；**ChipDeck** 字标与产品描述有清楚层级。系统字体回退，不捆绑字体；图标不得低于可读尺寸 |
+| `icon-small.svg` | ≤24px应用入口 | 专用 E 图形，与完整 Embit 字标在预览中对应；不要求完整五字母在16px可读 |
+| `wordmark-light.svg` / `wordmark-dark.svg` | 启动页、关于页、README和可用的长横向位置 | 360×72横向构图；**Embit** 字标与产品描述有清楚层级。系统字体回退，不捆绑字体；图标不得低于可读尺寸 |
 | `preview.html` | 16/24/32/48/64尺寸、横向字标与双主题样张 | 静态设计页，醒目标明功能待实现，不可冒充可运行应用 |
 
-应用图标外沿留至少其边长1/8净空；不可拉伸或把正在运行/失败状态烘入品牌图标。主识别在16px任务栏入口上须仍能读出 ChipDeck 字标关系；单色稿在高对比度与反白情境保持清楚。运行状态用独立徽章与文字，不能只靠颜色；托盘提示含名称、任务数、待批准数和连接状态，未知状态照实显示。
+应用图标外沿留至少其边长1/8净空；不可拉伸或把正在运行/失败状态烘入品牌图标。16px任务栏入口采用专用 E 图形，单色稿在高对比度与反白情境保持清楚。运行状态用独立徽章与文字，不能只靠颜色；托盘提示含名称、任务数、待批准数和连接状态，未知状态照实显示。
 
-使用系统中文/英文字体；代码优先Consolas并可配置等宽字体，仓库不捆绑未核许可商业字体。品牌色按manifest：深青`#12343b`、薄荷`#8ce6d0`、纸白`#f3faf8`；浅色界面可点击文本用`#146653`，薄荷色不直接用作白底正文。组件布局/4.5:1正文对比/焦点/DPI继续遵守[UI规范](2026-12-05-agent-platform-ui.md)。
+使用系统中文/英文字体；代码优先Consolas并可配置等宽字体，仓库不捆绑未核许可商业字体。E方案的黑曜、暖白和青绿色值以最终manifest为准，品牌更新不自动改动整套工作台主题。浅底正文不用浅色强调色。组件布局/4.5:1正文对比/焦点/DPI继续遵守[UI规范](2026-12-05-agent-platform-ui.md)。
 
 F12生成`apps/desktop/resources/brand/`下ICO、PNG与托盘资源，尺寸和名称由manifest.exports冻结；构建验证每尺寸实际存在、alpha边缘和ICO多帧。托盘图标在Windows深/浅任务栏实际查看；打包后快捷方式/任务栏不能出现默认Electron图标。macOS ICNS/template及Linux桌面图标在相应平台包实现时验证，不预先声称已支持。
 
-每次Logo源稿变化后，须重算`manifest.json`的源hash，重导全部19个RGBA PNG和9帧ICO，并更新目标摘要/大小/渲染器证据。`node scripts/check-product-identity.mjs`核对产品版本、根package/lock、品牌名、图标/字标来源和全部图标导出文件；`--source-only`只验源稿，不能证明导出通过。预览须同时检查双主题 ChipDeck 字标、16/20/24px与较大应用图标，核对小尺寸仍可读、不粘连或消失。导出属于设计资源准备，F12/S16仍须将同字节图标接入应用/安装器并验证实际窗口、快捷方式、任务栏与托盘。
+每次Logo源稿变化后，须重算`manifest.json`的源hash，重导全部19个RGBA PNG和9帧ICO，并更新目标摘要/大小/渲染器证据。`node scripts/check-product-identity.mjs`核对产品版本、根package/lock、品牌名、图标/字标来源和全部图标导出文件；`--source-only`只验源稿，不能证明导出通过。预览须同时检查双主题 Embit 字标、16/20/24px与较大应用图标，核对小尺寸仍可读、不粘连或消失。导出属于设计资源准备，F12/S16仍须将同字节图标接入应用/安装器并验证实际窗口、快捷方式、任务栏与托盘。
 
 ## 3. 单一命令帮助定义
+
+### 2026-12-08：Embit在CLI中的呈现
+
+CLI呈现与Embit名称保持一致。CLI交互首页使用紧凑文字字标`Embit`，下一行可附“嵌入式开发 Agent”；彩色TTY以暖白文字/青绿连接线呼应图形，不在终端强行输出PNG/ICO、半块像素画或依赖私有字体。ASCII/无色模式为`Embit`。按终端能力、NO_COLOR及用户设置选择纯文本；不支持颜色时无ANSI泄漏。首页完成后的后续轮次不重复大标题，窄终端保持单行 Embit。
+
+帮助首行仅显示名称、版本及简短用途；单次任务、重定向、日志与JSON不插入装饰字标、终端控制码或欢迎文案，JSON stdout保持协议要求。Windows快捷方式可使用同源ICO；终端标签页/窗口图标依终端宿主或显式配置决定，不能声称运行`embit`必然替换Windows Terminal图标。此为F11首页/首用的品牌呈现合同，当前CLI文字帮助不等于该首页已实现；本轮不接管并发CLI实现。
 
 [命令专项](2026-12-05-commands-build-simulation-performance.md)的CommandRegistry仍是ID、参数、权限和执行的权威。帮助、CLI、slash、菜单与Agent看到同一安装版本；手写[命令手册](../../CHIPDECK-COMMANDS.md)是产品目标说明，不是一份额外运行时注册表。
 
@@ -77,7 +89,7 @@ interface CommandHelpResult {
 // help(commandId, context): Promise<CommandHelpResult>
 ```
 
-`/help --command embedded.build`和`chipdeck help --command embedded.build`查同一ID；无`--command`列分组、搜索与目录状态。允许`--command build`作为唯一别名查找，多个扩展别名冲突返回AmbiguousCommand并列规范ID，不猜。未知命令返回UnknownCommand并保留原输入；帮助缺必要字段或缺中文释义返回InvalidCommandDefinition，扩展不进入可执行注册表。
+`/help --command embedded.build`和`embit help --command embedded.build`查同一ID；无`--command`列分组、搜索与目录状态。允许`--command build`作为唯一别名查找，多个扩展别名冲突返回AmbiguousCommand并列规范ID，不猜。未知命令返回UnknownCommand并保留原输入；帮助缺必要字段或缺中文释义返回InvalidCommandDefinition，扩展不进入可执行注册表。
 
 CommandHelpResult与overview的命令ID/version/definitionDigest必须一致。总览的registered只表示可以浏览贡献，actionNames及各分支条件来自同版actionPolicies，不生成代表整条命令“已可执行”的布尔值。无具体action/参数时仍能读全部帮助；打开详情、复制模板或接受补全不隐式prepare/preview。选择具体动作与参数草稿后，UI/CLI按命令专项§2.1调用同一`availability(CommandAvailabilityRequest)`，展示与其action、参数摘要和查询关联匹配的结果；needs-input定位缺项，正常查询不因另一写入分支缺权限被禁用。每项检查仍只是提示，不产生批准或执行权。
 
@@ -89,7 +101,7 @@ CommandHelpResult与overview的命令ID/version/definitionDigest必须一致。�
 
 ## 4. 命令动作与CLI组织
 
-完整规范ID/flags映射见手册；核心业务入口采用`chipdeck command <规范ID> <同名flags> [--json]`，与slash同一argumentBindings。`command`是受控命令分发器，不是任意shell。便捷CLI `project inspect`、`agent run/status/cancel/resume`、`doctor`保留F11既有接口；别名转为相同服务请求，不能另写状态/取消实现。CLI顶层`--help`和`--version`离线可用，`--version --json`列包版本/协议版本，不触发模型登录。
+完整规范ID/flags映射见手册；核心业务入口采用`embit command <规范ID> <同名flags> [--json]`，与slash同一argumentBindings。`command`是受控命令分发器，不是任意shell。便捷CLI `project inspect`、`agent run/status/cancel/resume`、`doctor`保留F11既有接口；按命令专项§2.6补裸TTY首页、`setup`、`project list`、`agent sessions`与交互多轮。它们转为相同服务请求，不能另写状态/取消/配置实现。CLI顶层`--help`和`--version`离线可用，`--version --json`列包版本/协议版本，不触发模型登录。发行入口为同包`embit.cmd`，可选加入PATH；开发bin和包内入口均消费产品版本唯一源。详细首用、TTY/无TTY、UTF-8、单JSON/等待/退出语义及同版手册由命令专项§2.6和手册§7–8约束，不只验命令目录存在。
 
 运行中P1第二次发送返回ResourceBusy并保留当前草稿；后续S10实现并通过后才启用公共SessionInputEntry的queue/steer，UI明确“排队下一轮/引导当前轮”，不能都叫“发送”。`/cancel`为独立控制通道；父任务停止范围与TaskRunTree一致，无关终端和其他根任务不能被误杀。命令帮助把取消确认与副作用撤销分开解释；不支持能力使用CapabilityUnsupported，依赖未就绪使用CapabilityUnavailable，不能另写颠倒名称的错误码。
 

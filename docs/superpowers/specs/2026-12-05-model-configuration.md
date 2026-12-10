@@ -1,6 +1,6 @@
-# ChipDeck：模型配置、角色绑定与能力验证
+# Embit：模型配置、角色绑定与能力验证
 
-日期：2026-12-05。按 2026-12-06 范围决定更新为ChipDeck自身模型直连。S01/S02/S04 共用公共契约的 ModelRouter、ModelProvider、ModelBinding、ContextSnapshot、EgressDecision、F08 预算账本和 Host 凭据服务。
+日期：2026-12-05。按 2026-12-06 范围决定更新为Embit自身模型直连。S01/S02/S04 共用公共契约的 ModelRouter、ModelProvider、ModelBinding、ContextSnapshot、EgressDecision、F08 预算账本和 Host 凭据服务。
 
 关联：[提示词](2026-12-05-chipdeck-prompt-system.md)、[命令](2026-12-05-commands-build-simulation-performance.md)、[数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)、[任务执行](../plans/2026-12-05-flash-services-release.md)。验收新增AP09.07参数/继承、AP09.08真实探测、AP09.09角色/Flash/预算与冻结、AP09.10能力与来源证据、AP09.11有界重复探测、AP09.12证据过期/漂移与处置；原AP09.01–.06继续有效。
 
@@ -103,10 +103,25 @@ interface RoleModelPolicy {
   scope: { rootId: string; projectId?: string; taskRunId?: string };
   bindings: Partial<Record<ModelRole, { configurationRef: ImmutableReference;
     parameterOverlayRef?: ImmutableReference; requiredCapabilities: string[] }>>;
+  routingRules: ModelRoutingRule[]; // 有序规则，空数组表示不做自动路由
   upgrades: { fromRole: ModelRole; toConfigurationRef: ImmutableReference;
     trigger: "user-selection" | "retry-exhausted" | "capability-missing" | "evidence-failed";
     maxAdditionalCalls: number; budgetScopeRef: ImmutableReference;
     permissionScopeRef: ImmutableReference }[];
+}
+interface ModelRoutingRule {
+  id: string; revision: number; order: number;
+  workflow: "single" | "cascade" | "critique";
+  trigger: "task-classification" | "required-capability" | "settled-failure-evidence";
+  evidenceRequirementRef: ImmutableReference;
+  roleRefs: ImmutableReference[]; // ModelRole bindings；不在规则内携带凭据或任意endpoint
+  maxAdditionalCalls: number; budgetScopeRef: ImmutableReference;
+}
+interface ModelRoutingDecision {
+  id: string; operationId: string; policyRef: ImmutableReference; policyDigest: string;
+  matchedRuleRef?: ImmutableReference; workflow: "single" | "cascade" | "critique";
+  reasonEvidenceRefs: ImmutableReference[]; candidateSelectionRefs: ImmutableReference[];
+  skippedCandidateRefs: ImmutableReference[]; outcome: "selected" | "no-match" | "blocked";
 }
 interface EffectiveModelSelection {
   id: string; digest: string; role: ModelRole;
@@ -128,6 +143,20 @@ PromptRole的plan/build/review/debug/integration描述工作方法；ModelRole�
 
 升级建议必须给出触发证据、旧/新身份、必要能力、token/费用估计、额外调用上限和将外发的来源范围。只有已有角色策略与当前账号/Egress/预算覆盖时才自动执行新操作；不足时返回具体选择预览，不拿用户一次同意任务当任意模型/账号授权。升级不能重放未知已发送请求；只在已确认结束的上一尝试之后以新OperationId/新上下文继续，保留两个尝试的关联及成本。角色升级不会增加Host工具权限。
 
+### 3.1 基于证据的多模型策略与上下文稳定性
+
+2026-12-09采纳[Copilot Fusion工程参考](../../research/agent-capability-evidence.md#7-copilot-fusion工程参考2026-12-09)。本节补充既有RoleModelPolicy、EffectiveModelSelection及S04的routing/health/usage，不新增网关、账号池或模型反代。当前状态为待实现/验收；先交付一个真实授权模型的工程闭环，再接只读独立审查、有界升级，最后按对照证据决定是否发布逐轮动态路由及力度预设。后两项是效果验证后的候选，不作为F06/F07或S04-A基础直连的新增前置。
+
+- 默认保持主开发run的模型及会话上下文；reviewer/judge在独立只读run读取准确Diff、必要源码和原验证证据，返回有界反馈，由原开发run修订。审查正文按数据输入，不接管主会话、不覆盖系统提示词或历史工具配对。必要上下文不足时明确incomplete，不为节省token只给作者摘要。
+- 选模发生在新请求prepare时，已经dispatch的绑定不可改。角色/工具Schema及稳定提示前缀尽量复用；缓存不能凌驾于来源撤权、模式、权限及新鲜度检查。主模型切换须有能力缺失、任务需求变化或失败证据，并计入历史重新输入、缓存失效及评审成本；无可靠缓存数据标unknown，不声称一定省钱。
+- 质量升级沿原upgrades和§5：已确认结束的失败尝试之后，凭failureEvidence、允许候选、额外调用上限及当前Egress/预算，以新OperationId/新上下文续作并关联旧尝试。已发送未知、未配对工具、未决副作用先核对，不用级联重放；达到父预算或停止上限不能再以升级续跑。模型建议及评分本身不授予升级或写权限。
+- 策略作为原角色配置的版本化规则保存，包含规则标识/顺序、触发证据要求、允许工作流与模型/参数引用、有限调用及修复上限；发布时校验引用、能力和有限阈值，未知规则拒绝。回滚生成新revision，仅影响重新prepare的请求，不能恢复已撤权限或改写历史。第一版使用明确规则表；学习型路由须另有同条件效果证据。
+- ModelRoutingRule属于RoleModelPolicy同一revision，必须只引用已发布角色绑定及固定EvidenceRequirement；不允许自由文本谓词、模型自报分数门槛或任意endpoint。task-classification只决定资源/工作流建议，不能证明任务完成；required-capability须引用已验证能力要求；settled-failure-evidence须引用确定结束尝试的真实失败证据。Cascade judge只可据冻结规则决定是否建议升级，不能判定工程验收通过。
+- 新增ModelRoutingDecision是原OperationJournal/TaskRun检查点的审计投影，不是第二账本。它绑定policy/rule版本、触发证据、实际候选及被跳过原因；执行模型请求仍各自使用原ModelBinding、OperationId与F08账本。只读解析可预览命中项；模型请求首次dispatch前提交决策记录及所需费用预留，同一operation恢复只读重放原决策，不重新路由或重复预留。policy/来源/权限变化使未派发decision失效并要求新prepare；已派发仍按旧冻结绑定收尾。
+- 选择结果关联原Journal/Artifact，记录策略revision/digest、命中规则、主模型保持/切换原因、候选跳过及健康证据时间、实际EffectiveModelSelection、关联尝试、费用估计和原usage引用。日志仅存授权可见的标识/摘要，不抄入正文、凭据。派发前重核能力/可用性；健康回退仅限已证明未发送的请求，不绕过必需独立审查，不把缺审查模型算通过。
+
+未来标准/高/最高力度仅为允许策略和有限资源上限的预设，与WorkMode、ExecutionPolicy正交；不保证更高档必然更优，不改变模型/账号可访问范围和设备权限。未验证预设不启用，用户显式锁定模型时不得暗换；若必需审查或升级无法满足则显示具体缺项。所有主模型、裁判、审查、修复与失败请求统一计入F08父预算，用量和缓存口径见[提示词§8.2](2026-12-05-chipdeck-prompt-system.md#82-多模型编排与缓存成本对照)。
+
 ## 4. 配置服务、发布与冻结请求
 
 这些方法是现有ModelRouter配置子接口，Provider仍负责models/capabilities/stream/cancel/health/authStatus；所有写入沿CommandEnvelope和原Journal。配置仓库与RootOwner单写者/CAS复用F10，普通设置对象不持有执行批准。
@@ -140,6 +169,7 @@ interface ModelConfigurationService { // ModelRouter的内部子接口，不独�
   previewChange(request: ModelConfigurationChangeRequest): Promise<ModelConfigurationChangePlan>;
   saveDraft(command: CommandEnvelope<{ planRef: ImmutableReference }>): Promise<OperationReceipt<ModelConfigurationRevision>>;
   publish(command: CommandEnvelope<{ planRef: ImmutableReference }>): Promise<OperationReceipt<ModelConfigurationRevision>>;
+  disable(command: CommandEnvelope<{ planRef: ImmutableReference }>): Promise<OperationReceipt<SourceAdmissionState>>;
   rollback(command: CommandEnvelope<{ planRef: ImmutableReference }>): Promise<OperationReceipt<ModelConfigurationRevision>>;
   bindRole(command: CommandEnvelope<{ planRef: ImmutableReference }>): Promise<OperationReceipt<RoleModelPolicy>>;
   resolveEffective(request: ModelSelectionRequest): Promise<EffectiveModelSelection>;
@@ -148,11 +178,15 @@ interface ModelConfigurationService { // ModelRouter的内部子接口，不独�
 }
 ```
 
-最小DTO：DraftRequest含configurationId?、expectedRevision及provider/model/parameters/reliability，各配置块互斥为typed候选DTO（排除服务生成字段）或已存在ImmutableReference；创建无configurationId且expectedRevision=0，修改须已有id/当前revision，新对象id/revision/digest由服务分配。ChangeRequest共同含expectedRevision，按action判别：save-draft携DraftRequest，publish携draftRef/probeReportRefs，rollback携rollbackTargetRef，bind-role携RoleModelPolicy候选；不允许同时夹带其他分支字段。ChangePlan冻结id/digest/action、before/after引用、expectedRevision、影响的新请求范围、冲突及来源/权限要求。bindRole应用同plan而不启动模型；list页limit默认50、范围1..200。ModelSelectionRequest固定root/project?/taskRun?/session?/role上下文引用与revision及显式configurationRef?/parameterOverlayRef?，缺所需上下文拒绝、不猜最近会话；调用者身份从连接取得。Validation包含valid/issues[{code,path,message,evidenceRefs}]/capabilityStatus/resolvedPreviewRef?；Page含items/cursor/snapshotRevision，不能泄漏无权配置名称。
+最小DTO：DraftRequest含configurationId?、expectedRevision及provider/model/parameters/reliability，各配置块互斥为typed候选DTO（排除服务生成字段）或已存在ImmutableReference；创建无configurationId且expectedRevision=0，修改须已有id/当前revision，新对象id/revision/digest由服务分配。
+
+ModelConfigurationChangeRequest与ModelConfigurationChangePlan均按action严格判别。配置类save-draft/publish/rollback/bind-role分支保留expectedRevision，分别校验目标模型配置或角色策略的当前revision；save-draft携DraftRequest（内外expectedRevision一致），publish携draftRef/probeReportRefs，rollback携rollbackTargetRef，bind-role携RoleModelPolicy候选。来源生命周期分支的请求固定为`{action:"disable",sourceId,expectedLifecycleRevision}`，root沿原授权上下文冻结；不接受configurationRef、configurationId或expectedRevision，不能以某一个配置revision把共享来源停用缩成局部动作。未知字段、其他分支字段混填均拒绝。
+
+ChangePlan共同冻结id/digest/action、before/after、影响的新请求范围、冲突及来源/权限要求；配置类分支冻结目标expectedRevision，publish另冻结当前来源生命周期（不存在为0），两种revision分别核对，不能互代。disable分支冻结sourceId/expectedLifecycleRevision、原来源subject（含缺失事实）、SourceAdmissionState的before/after及全部受影响配置版本/角色策略引用集合和权限范围，不夹带配置类变更字段。集合由服务完整解析并封存，不由客户端缩减；状态、集合或其版本变化须重新预览。bindRole应用同plan而不启动模型；list页limit默认50、范围1..200。ModelSelectionRequest固定root/project?/taskRun?/session?/role上下文引用与revision及显式configurationRef?/parameterOverlayRef?，缺所需上下文拒绝、不猜最近会话；调用者身份从连接取得。Validation包含valid/issues[{code,path,message,evidenceRefs}]/capabilityStatus/resolvedPreviewRef?；Page含items/cursor/snapshotRevision，不能泄漏无权配置名称。
 
 发布要求结构/schema和必需能力证据完整；可将未测试草稿保存为草稿，不能标健康。publish不发送探测；真实探测是独立操作。回滚创建新配置revision指向先前参数内容，保留历史，不撤销当前凭据撤权/来源禁用/模型下架，也不强改在途请求。任一字段重写或角色绑定变化均CAS，失败保留草稿和具体冲突。
 
-纯draft→published、显示名修改或追加验证报告不改变执行subject；报告始终保留测试时的配置/provider/binding版本，发布校验按subject和原测试范围/有效期核对，不强制为了publication而换掉所有下游ref。B@1草稿通过C@1探测，B@2仅发布同一source subject后，C@1可沿原B@1引用完成模型发布/新请求，条件是当前source准入为published且匹配同subject；无需另发收费probe。source当前状态由原配置owner的SourceAdmissionState决定，旧binding里的publication只描述历史；disable/draft的当前fence对所有旧引用生效。
+纯draft→published、显示名修改或追加验证报告不改变执行subject；报告始终保留测试时的配置/provider/binding版本，发布校验按subject和原测试范围/有效期核对，不强制为了publication而换掉所有下游ref。B@1草稿通过C@1探测，B@2仅发布同一source subject后，C@1可沿原B@1引用完成模型发布/新请求，条件是当前source准入为published且匹配同subject；无需另发收费probe。source当前状态由原配置owner的SourceAdmissionState决定，旧binding里的publication只描述历史；disabled/draft的当前fence对所有旧引用的普通新请求生效，受控探测仅按§7例外准入。
 
 行为变更必须生成新subject并重新评估原证据的实际覆盖条件，评估结果写入新validation而不篡改原报告；不能把旧testedExecutionSubjectRef替换成新值或仅因模型同名继承通过。只有已有明确测试范围/版本规则能证明所需能力覆盖新输入时才可引用相应证据，否则保持待验证。主体的endpoint/account/执行类型/adapter/工具边界变化不得仅以参数范围覆盖规则略过来源验证。发布只授予计划中冻结且当前获准的范围，不能因subject相同自动启用其他client/工程，当前撤权/Egress/预算仍独立检查。
 
@@ -160,22 +194,27 @@ interface ModelConfigurationService { // ModelRouter的内部子接口，不独�
 
 发送前SessionService/ContextService将EffectiveModelSelection封存进原ModelBinding/ContextSnapshot，冻结provider/account/endpoint/protocol/model/adapter、解析参数、tokenizer、prompt/工具schema与来源、pricing/预算和授权绑定。模型切换/发布/回滚只影响明确选择后的新请求；在途工具回合沿原绑定，不能用UI当前值重新解释旧流。需要切换会话时预览工具/多模态/历史兼容和新Egress，必要时创建干净分支。响应记录实际model ID/用量，不凭显示别名补版本。
 
-dispatch 记录实际 sourceId、执行 subject 和当前 lifecycleRevision。停用与新派发在同一授权协调域排序。服务仍以原 OperationId 查询已派发请求并对账。模型发布以稳定 provider/sourceId 建立或更新 SourceAdmissionState。ChangePlan 冻结当前 lifecycleRevision、subject、前后值和受影响配置，同一 CAS 提交模型配置与当前准入。草稿保存和探测保留已有发布状态，重新启用或改变执行行为须在发布预览中列明。S04-A 验证原发布状态、同 subject 证据的继续使用，以及当前停用或撤权阻止新请求。
+SourceAdmissionState沿用原配置owner在既有存储中按root/sourceId维护的当前准入投影`{sourceId,lifecycleRevision,publication,admittedExecutionSubjectRef?}`；publication为draft/published/disabled，published要求来源subject存在。这不是新状态系统，也不把ModelConfigurationRevision.status增加为disabled。模型publish以稳定provider/sourceId建立或更新该投影，ChangePlan冻结当前生命周期、来源subject、before/after和全部受影响配置/角色引用及权限范围，同一原owner CAS提交模型发布与当前准入；来源或受影响集合变化需重新预览。
 
-S01/S04向F11同一Registry贡献`model.manage`及`/models`，避免与`/model`的session.select-model重名，effect=action-dependent。业务action为list/inspect/validate/effective/draft/test/publish/rollback/bind-role；list仅cursor/limit（默认50，上限200），inspect仅id/revision（缺revision只读当前发布版）；其余按下表typed输入。查询是query、配置写为configuration、test的允许边界为process/workspace-write，网络/模型仍独立授权。尚未注册动作不靠shell兜底。
+disable只接受原ModelConfigurationChangePlan的disable分支，经原CommandEnvelope/Journal、RootOwner单写者和expectedLifecycleRevision CAS，将既有source的publication写为disabled并推进lifecycleRevision，保留原subject、凭据、配置/角色引用及历史回执，不删除来源、不取消或假称撤销在途副作用。调用者无权停用整个共享source（含全部受影响权限范围）则PermissionDenied，不能裁剪集合后执行或泄漏无权引用。最终准入重核当前授权、生命周期/subject及受影响集合；任何漂移为PreviewStale并重新预览。该提交与所有新dispatch的最终准入在原授权协调域排序：停用先提交则该source全部旧引用均不能再派发普通新请求；已先派发者保留原绑定、结果/未知状态和预算，只沿原OperationId查询、对账及必要停止。dispatch记录实际sourceId、执行subject和当前lifecycleRevision。相同OperationId重入经原请求摘要/读取权核对后只返回原操作回执，不再次停用、推进revision或消费批准，异摘要按OperationConflict拒绝。
+
+已停用来源仅能由现有publish预览显式列出重新启用、来源subject/生命周期before/after和完整影响范围，且证据、身份及当前授权满足后恢复普通新请求；subject相同仍需检查当前撤权与证据有效期。saveDraft、rollback、bindRole和probe均保留当前来源准入，不能偷偷启用；publish本身不运行probe。重新发布所需的获授权受控探测按§7进行，不需临时改为published。S04-A验证停用/派发排序、全部旧引用受阻、同subject证据继续使用、受控复验后显式发布及原操作只读重放。
+
+S01/S04向F11同一Registry贡献`model.manage`及`/models`，避免与`/model`的session.select-model重名，effect=action-dependent。业务action为list/inspect/validate/effective/draft/test/publish/disable/rollback/bind-role；list仅cursor/limit（默认50，上限200），inspect仅id/revision（缺revision只读当前发布版）；其余按下表typed输入。查询是query、配置写（含disable）为configuration、test的允许边界为process/workspace-write，网络/模型仍独立授权。尚未注册动作不靠shell兜底。
 
 | action | requestType与调用路径 |
 |---|---|
 | validate | ModelConfigurationDraftRequest→validate，本地只读，不要求preview，不保存配置/发请求 |
 | effective | ModelSelectionRequest→resolveEffective，本地只读，输出实际继承/能力/预算预览，不预留费用 |
 | draft/publish/rollback/bind-role | ModelConfigurationChangeRequest（action必须对应save-draft/publish/rollback/bind-role）→previewChange→ModelConfigurationChangePlan→外层CommandPreview；执行只preview-id/digest，分别调用saveDraft/publish/rollback/bindRole |
+| disable | ModelConfigurationChangeRequest（action=disable，sourceId/expectedLifecycleRevision）→previewChange→ModelConfigurationChangePlan的disable分支→外层CommandPreview；执行只preview-id/digest，调用disable，返回`OperationReceipt<SourceAdmissionState>` |
 | test | ModelProbeRequest→previewTest→ModelProbePlan→外层CommandPreview；执行只preview-id/digest，调用test，实际网络/费用范围可见 |
 
-上述输入文件仍用1MiB受控外壳{schemaVersion,requestType,request}；写动作input-file+preview，只有正确type/action的ModelConfigurationChangePlan或ModelProbePlan可用已有plan/digest+preview替代，二者互斥；不得拿publish计划保存draft。domainPlanRef由S01/S04在原命令schema扩展这两个kind，无第二注册表。秘密不能通过JSON正文塞入凭据字段。现有session.select-model仍沿resolveEffective/冻结流程；新建草稿→分阶段test→publish→绑定角色的纯CLI与UI路径均须实际验收。
+上述输入文件仍用1MiB受控外壳{schemaVersion,requestType,request}；写动作input-file+preview，只有正确type/action的ModelConfigurationChangePlan或ModelProbePlan可用已有plan/digest+preview替代，二者互斥；不得拿publish计划保存draft或用其他action计划执行disable。domainPlanRef由S01/S04在原命令schema扩展这两个kind，无第二注册表；disable不使用历史只读的BridgeActionPlan。秘密不能通过JSON正文塞入凭据字段。现有session.select-model仍沿resolveEffective/冻结流程；新建草稿→分阶段test→publish→绑定角色的纯CLI与UI路径均须实际验收。
 
 ## 5. 重试、降级与可靠性
 
-ReliabilityPolicy含revision、connectTimeoutMs、firstTokenTimeoutMs、idleTimeoutMs、totalTimeoutMs、maxPreDispatchAttempts、backoff{initialMs,maxMs,jitter,retryAfterCapMs}、circuit{windowMs,threshold,openMs,halfOpenMax}、并发/RPM/TPM/排队上限及route候选引用。数值有限且有schema上界；作用域明确provider/account/model，平台限流与供应商限额分开，不能替代F08预算或16-Agent运行槽。
+ReliabilityPolicy含revision、connectTimeoutMs、firstTokenTimeoutMs、idleTimeoutMs、totalTimeoutMs、maxPreDispatchAttempts、backoff{initialMs,maxMs,jitter,retryAfterCapMs}、circuit{windowMs,threshold,openMs,halfOpenMax}、并发/RPM/TPM/排队上限及route候选引用。数值有限且有schema上界；作用域明确provider/account/model，平台限流与供应商限额分开，不能替代F08预算或公共契约§2.1的subagent执行许可；默认4及可配置支持范围与模型/进程资源分别核对。
 
 fallback 限于已证明没有发送请求正文的调用。新候选必须由当前项目或角色策略允许，并重核能力、上下文、Egress、凭据及预算，生成实际冻结绑定。界面和回执展示配置的优先模型与实际所选模型。
 
@@ -193,7 +232,7 @@ NetworkProfile固定代理模式/目的地、DNS/重定向规则、信任库版�
 
 principal/tenant/bindingRevision/scope进入执行subject；secretVersion及秘密正文不进入。正常同身份轮换因此不要求重新验证全部模型能力，但仍核当前密钥可用性与来源实际返回，记录实际使用版本。认证换身份或扩大scope须新subject/计划，缩减或撤权立即在当前准入拒绝不再覆盖的请求；旧报告只证明其原身份/范围，不因仍能解密某个key变成新权限。
 
-ChipDeck工作区的模型设置沿 S14/S15 迁移，预览展示字段、账号引用、端点、别名、网络与参数冲突，现有凭据需按目标环境安全重绑。New API 和 CCS 数据属于排除范围，预览报告不导入原因及原值位置。
+Embit工作区的模型设置沿 S14/S15 迁移，预览展示字段、账号引用、端点、别名、网络与参数冲突，现有凭据需按目标环境安全重绑。New API 和 CCS 数据属于排除范围，预览报告不导入原因及原值位置。
 
 ## 7. 探测阶段、证据与实际请求
 
@@ -214,6 +253,8 @@ ModelProbeRequest的完整typed DTO见§9.2，沿用configurationRef、stages[]�
 
 config-validate不需要真实模型授权；其余阶段的目标、fixture外发与潜在费用必须有当前用户既有或本次明确授权，命中同范围无需重复询问。测试按钮不默认顺次运行所有收费阶段。无账号时完整实现本地夹具并标fixture，真实探测保持not-run/blocked；HTTP401、429、超时、TLS失败与参数不支持分别定位，不能通过更换账号/关闭TLS偷偷通过。
 
+SourceAdmissionState的draft/disabled门槛针对普通新请求，不要求先发布才能取得发布所需证据。停用后可显式沿原previewTest→ModelProbePlan→test进行获授权受控复验：plan冻结当前sourceId、实际来源subject及lifecycleRevision，按§9.2的evaluation及各阶段既有用途、精确目的地/fixture、调用/token/字节/时限和当前权限/Egress/预算准入；能力校验仍只豁免待测单项。生命周期或来源变化使未派发计划失效，需重新预览；不借旧探测批准跨过新fence。原探测/子trial OperationId与回执规则不变，已发/unknown不重放，probe不修改publication或授予生产调用权。探测权限被撤销、当前策略明确禁止该探测或身份/范围不足时仍拒绝，不能为复验先清除fence；纯本地config-validate仍无需可发送的subject或来源发布且零网络。复验报告按原实际subject/测试范围保存，publish再独立核对当前证据与授权，因此不形成“先启用才能probe、先probe才能启用”的循环。
+
 测试标准工具只验证协议，不证明代码修改/硬件能力；窗口极限另有有界专门用例，不默认把用户资料填满大上下文。provider输出和工具参数含注入文本仍按数据处理，测试trace/错误不得显示key、代理密码、完整环境或私有附件。定价未知仍记录token/次数和unknown费用。
 
 ## 8. UI、错误矩阵与实例验收
@@ -233,12 +274,16 @@ config-validate不需要真实模型授权；其余阶段的目标、fixture外�
 | 密钥刷新/换principal或TLS/代理失败 | 当前刷新沿CredentialRef；换身份为CredentialRebindRequired，网络错误保留来源，不回退明文/其他账号 |
 | 流中断后自动fallback/新ID重放 | ProviderInterrupted及原未知用量；接收计数1，不把超时当未发送 |
 | 旧配置回滚含已撤销账号/权限 | PermissionDenied；只保留可读历史，不恢复执行权 |
+| 两配置/多角色共享source，停用与旧引用dispatch竞争 | 按原协调域排序；停用后全部旧引用的普通新发送0，先派发结果仍归原ID，凭据/配置/回执保留且不假报取消 |
+| disable预览后生命周期、subject或受影响引用集合/版本变化；仅有一个配置的管理权 | 前者PreviewStale需重预览，后者PermissionDenied；零状态写入，不能用该配置expectedRevision缩小停用范围 |
+| disable混填expectedRevision/configurationRef，或错action/BridgeActionPlan；重复提交同一停用OperationId | 非法输入/计划拒绝；合法同ID只读原回执，lifecycleRevision不再推进，异摘要OperationConflict |
+| disabled后证据已过期；保存草稿/回滚/绑定角色，再受控test→显式publish | 普通新请求始终受阻；合法新预览的限域probe可复验且来源仍disabled，只有证据/当前授权满足的显式publish才恢复；探测撤权则零发送，不以恢复需要绕过 |
 
 新错误码在F04公共注册表登记后使用。正常例：工程继承已发布provider，worker以明确Flash版本覆盖参数，reviewer有独立绑定；本地validate通过，已授权tool探测得到具体证据，发布后新请求沿唯一预算发送。真实回执可查配置/参数/tokenizer/实际模型，编辑草稿不改变该请求。
 
 反例包括把 thinkingBudget 转成另一协议的 reasoning 字符串、用公开目录推断图像能力、Flash 自动改用付费账号、取消后 SDK 重试、配置导入遗漏网络参数以及未授权 research 用途。
 
-AP09.07：四protocol的schema/省略/默认/非法组合、能力声明与实测、继承/工作树上下文、两窗口CAS、导入冲突及高级UI帮助；原始接收夹具证明未支持参数零发送。AP09.08：每个阶段有fixture/真实状态、已授权实际stream/tool/取消、错误endpoint/TLS/401/429/多模态不支持与零偷偷fallback；未具备真实来源如实受阻。AP09.09：五角色/Flash配置、预算及Egress拒绝/允许升级、在途冻结/新请求生效、未知价格/不同tokenizer、未结费用/响应丢失恢复以及旧回滚不复权。
+AP09.07：四protocol的schema/省略/默认/非法组合、能力声明与实测、继承/工作树上下文、两窗口CAS、导入冲突及高级UI帮助；原始接收夹具证明未支持参数零发送。AP09.08：每个阶段有fixture/真实状态、已授权实际stream/tool/取消、错误endpoint/TLS/401/429/多模态不支持与零偷偷fallback；未具备真实来源如实受阻。AP09.09：五角色/Flash配置、预算及Egress拒绝/允许升级、在途冻结/新请求生效、未知价格/不同tokenizer、未结费用/响应丢失恢复以及旧回滚不复权。上述source停用的严格分支/CAS/权限、受控复验与显式重新发布、全引用fence及同操作重放分别纳入这三个既有验收范围；AP09.12另验证GUI/CLI来源停用、并发派发、陈旧影响集合与原操作查询的完整路径。UI与纯CLI使用同一计划/回执验证，不新增AP。
 
 实现文件：S01增加`model-router/src/config/{schema,store,parameters,capability-evidence,probes}.ts`、models契约和`tests/platform/model-router/{configuration,parameters,probes}.test.ts`；S02扩原credentials/egress与network profile adapter；S04增加`config/{resolve,roles,publish}.ts`并接原routing/usage/ledger。模型UI增加`ModelConfigEditor/RoleModelMatrix/EffectiveModelPreview/ModelProbePanel`，沿现有features/models目录。三包各登记测试入口和真实证据，不新增包或在settings组件内直接请求模型。
 
@@ -371,7 +416,7 @@ reasoning 摘要、不透明签名及加密块按原协议保留。缺少图像�
 
 四类直连 ModelProvider adapter 和 F09 Pi 循环共用完整响应门槛。文字增量可作未完成回答显示，工具参数先进入有界候选缓冲。整条响应和所有声明工具满足下表的协议终态后，服务封存候选及终态证据，并经当前授权交 ToolBroker。局部参数结束或 JSON 可解析时仍等待完整响应。
 
-下表分别依据官方[Chat streaming](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)与[create流示例](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[Responses streaming](https://developers.openai.com/api/reference/resources/responses/streaming-events)及[返回item状态](https://developers.openai.com/api/reference/resources/responses/methods/retrieve)、Anthropic官方[Messages类型](https://github.com/anthropics/anthropic-sdk-typescript/blob/main/src/resources/messages/messages.ts)与[stream帮助](https://github.com/anthropics/anthropic-sdk-typescript/blob/main/helpers.md)、Google官方[GenerateContent Candidate/FinishReason](https://ai.google.dev/api/generate-content)。2026-12-05已只读核对这些字段；实施时固定实际API/SDK/adapter版本与参考摘要，不能把将来新枚举默认为当前成功。表内“允许”是ChipDeck工具候选的必要条件，仍要执行当前授权、Schema、模式及取消fence检查。
+下表分别依据官方[Chat streaming](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)与[create流示例](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create)、[Responses streaming](https://developers.openai.com/api/reference/resources/responses/streaming-events)及[返回item状态](https://developers.openai.com/api/reference/resources/responses/methods/retrieve)、Anthropic官方[Messages类型](https://github.com/anthropics/anthropic-sdk-typescript/blob/main/src/resources/messages/messages.ts)与[stream帮助](https://github.com/anthropics/anthropic-sdk-typescript/blob/main/helpers.md)、Google官方[GenerateContent Candidate/FinishReason](https://ai.google.dev/api/generate-content)。2026-12-05已只读核对这些字段；实施时固定实际API/SDK/adapter版本与参考摘要，不能把将来新枚举默认为当前成功。表内“允许”是Embit工具候选的必要条件，仍要执行当前授权、Schema、模式及取消fence检查。
 
 | 原协议 | 可形成完整工具候选集合的终态 | 禁止据此执行及明确限制 |
 |---|---|---|
@@ -410,17 +455,17 @@ S04 按实际 provider、账号与模型记录健康、限流、Retry-After、�
 
 ### 10.7 MCP远程认证与工具目录版本
 
-远程MCP认证由S05 ExtensionService发起，凭据生命周期和秘密保护复用S02 CredentialService；模型API CredentialRef不能复用作MCP令牌，MCP CredentialRef也不能充当模型Egress授权。只在S05已验证并登记的MCP协议/认证版本内执行流程。接入、OAuth登录与重新授权是配置操作，触发必须来自用户针对具体server的动作，不能由模型提示、连接错误响应或目录内容自动启动。调用S02 Egress前先将用户明确登记的MCP server origin和其标准授权发现关系冻结在预览；应用自身请求按§10.7.1核实际scheme/host/TLS。系统浏览器授权后的联邦/IdP流量不由ChipDeck逐跳代理或判定，必须在确认页明确这一边界。
+远程MCP认证由S05 ExtensionService发起，凭据生命周期和秘密保护复用S02 CredentialService；模型API CredentialRef不能复用作MCP令牌，MCP CredentialRef也不能充当模型Egress授权。只在S05已验证并登记的MCP协议/认证版本内执行流程。接入、OAuth登录与重新授权是配置操作，触发必须来自用户针对具体server的动作，不能由模型提示、连接错误响应或目录内容自动启动。调用S02 Egress前先将用户明确登记的MCP server origin和其标准授权发现关系冻结在预览；应用自身请求按§10.7.1核实际scheme/host/TLS。系统浏览器授权后的联邦/IdP流量不由Embit逐跳代理或判定，必须在确认页明确这一边界。
 
 #### 10.7.1 用户授权的远程登录
 
-认证网络请求使用公共§16/§23的`mcp-auth`，不借模型控制用途。S05经S02/F08唯一Egress权威提交`providerId=mcp:<serverId>`、真实endpointIdentity及认证binding，冻结server revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。初次发现只访问用户已登记server的精确metadata端点；发现不同源授权服务器后须先预览批准其关系/目的地再发布完整binding，不能自动追随metadata/redirect。应用发出的metadata、registration、token exchange/refresh/revoke请求逐请求检查端点角色、原login计划及当前policy/epoch。用户批准并打开系统浏览器的authorize URL，是应用能执行Egress判定的最后一个边界：IdP/联邦登录后续浏览器流量由系统浏览器直接处理，ChipDeck不代理、不逐跳检查，也不声称撤权可停止已经打开的浏览器请求。撤权/取消会使本地loginOperation/state/callback失效，未完成登录不再启动token exchange；已抵达浏览器的外部请求无法由应用撤回。`mcp-auth`不授权chat、MCP工具或资源正文。logout先本地关闭新准入，Egress拒绝远端revoke时显示远端未确认撤销。旧策略迁移不默认增加mcp-auth/binding，旧strict消费者经精确schema协商拒绝未知用途。
+认证网络请求使用公共§16/§23的`mcp-auth`，不借模型控制用途。S05经S02/F08唯一Egress权威提交`providerId=mcp:<serverId>`、真实endpointIdentity及认证binding，冻结server revision/origin、resource、authorization server/issuer、metadata digest和endpoint role。初次发现只访问用户已登记server的精确metadata端点；发现不同源授权服务器后须先预览批准其关系/目的地再发布完整binding，不能自动追随metadata/redirect。应用发出的metadata、registration、token exchange/refresh/revoke请求逐请求检查端点角色、原login计划及当前policy/epoch。用户批准并打开系统浏览器的authorize URL，是应用能执行Egress判定的最后一个边界：IdP/联邦登录后续浏览器流量由系统浏览器直接处理，Embit不代理、不逐跳检查，也不声称撤权可停止已经打开的浏览器请求。撤权/取消会使本地loginOperation/state/callback失效，未完成登录不再启动token exchange；已抵达浏览器的外部请求无法由应用撤回。`mcp-auth`不授权chat、MCP工具或资源正文。logout先本地关闭新准入，Egress拒绝远端revoke时显示远端未确认撤销。旧策略迁移不默认增加mcp-auth/binding，旧strict消费者经精确schema协商拒绝未知用途。
 
 登录只建立服务器身份与CredentialRef，不授予业务协议流量。远程MCP目录/tools/list、工具、资源、prompt及原操作status/cancel另需公共§16/§23的`mcp-operation`，沿S02/F08同一Egress authority冻结serverId/revision/origin、endpointIdentity、operation kind、允许resource/tool definition摘要及字节上限；每次派发的EgressDecision记录实际contentManifestDigest、来源范围与permission epoch。该业务Egress许可与ToolBroker对精确工具/操作的grant取交集，缺任一即零派发。工具参数/资源引用的内容送模型仍另核chat或其他对应用途；操作不自动扩展到同server未列明的resource/tool。status/cancel只可引用原已派发OperationId，并同时通过该原操作的ToolBroker控制权与受保护recovery-custody，不得将此路径用于新业务调用。旧策略没有mcp-operation时默认拒绝远程业务流量。
 
 对一个无有效凭据且明确选择的HTTP远程server，S05先只读解析已登记传输的服务origin、MCP resource和符合所支持协议版本的受信授权元数据。授权端点或resource指示缺失/格式错误、origin关系不符、scope和协议要求不一致、受支持协议无法确认时返回McpAuthenticationUnsupported或McpAuthorizationMetadataInvalid；若标准允许不请求scope，预览明确记录空scope，不能静默请求更宽scope。不从任意401正文、工具描述或模型输出拼接授权URL。发现文档、服务、资源与authorization server的允许关系必须属于S05经核验的标准映射，并形成不可变AuthenticationMetadataSnapshot。
 
-previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回ChipDeck的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
+previewMcpAuthentication冻结serverId/server revision、规范化origin/resource、metadata digest、authorization endpoint、client registration与redirect URI方案、请求scope、调用者SID、当前CredentialRef或expectedAbsent、网络/Egress上下文和过期时间。计划页明确连接服务器和授权服务器、读取的资源标识、申请的scope、返回Embit的令牌类型与数据用途。实际login只打开系统浏览器完成授权；应用不要求用户把password、authorization code或token粘贴进设置，也不把client secret交给public client。若协议/部署需要client registration，只接受S05按所核协议支持的固定client metadata和端点校验；服务提供的任意注册指令或动态回调地址不得直接执行。
 
 每次交互生成单次`loginOperationId/state/nonce/PKCE verifier`并在本机受保护短期状态存储中绑定SID、server、resource、requested scope、redirect URI和expiry；verifier与state不可进入URL日志、Renderer持久存储、事件正文或诊断。回调只监听冻结计划中的精确localhost loopback地址/端口或该MCP版本已明确支持且本机可验证的回调方式。按state常量时间比较、single-use消费并核对回调来源/redirect/授权响应issuer与计划绑定。未知state、重复/过期响应、错误server/resource/issuer、跨SID调用或回调端口被其他进程占用均拒绝，credential记录与server启用状态不变。未注册为受支持回调方式的OS自定义URL scheme不得用作fallback。
 

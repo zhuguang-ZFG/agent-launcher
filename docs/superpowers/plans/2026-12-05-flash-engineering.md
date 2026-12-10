@@ -25,6 +25,12 @@ E21 落实[文件依赖/上下文](../specs/2026-12-05-file-dependency-context.m
 | E22 | 四来源项目引用/host-task/获许可模块复用/实例与导出 | F13/E01/E02/E21；分阶段推进，host-task接E03，不等六类MCU全通过 |
 | E23/E24 | FPGA/PLC专业流程与联合证据 | F13/E01/E02/E03/E21；A离线→B仿真→C工具→D设备，逐分支接原服务 |
 
+### 工具接入优先级（2026-12-09）
+
+按[总spec§6.1.1](../specs/2026-12-05-embedded-agent-workbench-design.md#611-工具接入顺序与首条工程闭环2026-12-09)组织原包内子轮次：先E01/E02工程、Diff/Git及恢复，E03/E04真实CMake/ESP-IDF构建与诊断，再由E12静态分支接通同次Artifact的firmware.inspect。首条隔离真实工程先验一个具备环境的adapter，并保留编译失败→修复→复验→固件检查及UI/CLI/Agent各入口证据。随后E05扩PlatformIO/CubeIDE，E07语言服务与E10/E11/E12硬件分支按已满足依赖推进；仿真、测量、资料/MCP及系统/FPGA/PLC沿原包交付，独立分支不等待无关设备。
+
+这只是原任务的接入顺序，不改dependsOn、F13底座门槛或最终AP范围，不新建任务账本；E06及其他既定能力仍须完整交付。现有纯字节算法可继续软件验证，模型工具发布必须具备F09工具准入及F13/E03来源接口。具体派单和完成状态仅在HANDOFF维护。
+
 ## 共用执行约定
 
 以下文件名是拟创建/修改路径；已有同职责文件时先定位，扩展原文件，不复制平行实现。执行者先读路径下AGENTS及现有接口。新建文件前使用`rg --files`核对；其他Agent正在修改的文件先协调所有权。
@@ -145,6 +151,10 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 
 ## E03：环境、BuildPlan与产物执行核心
 
+- [ ] 0b. S12版本接口到位后按编译专项§3.1.1联调工程pin与升级/回退，原build/core测试注册`toolchain-project-pin-switch`（AP04.04，build）：两个工程分别锁旧/新版，升级不改绑定，profile CAS后只影响后续任务，活动/unknown旧任务保留可执行文件，旧产物/缓存不能充当新版本证据，回退保留新记录及用户代码；有引用版本禁止受管删除。S12未到位可继续已有工具的EnvironmentProfile，不将此消费分支反向加为底座前置。
+
+- [ ] 0a. 按总spec§6.1.2向E12交接原ArtifactStore的读取授权、不可变BuildResult/manifest/artifact成员关系及同一消费字节hash校验接口；共享`build/`与`artifacts/manifest.ts`归本包，E12只消费。纯静态分析不改变inputProof/automaticUseEligible，不新增并行来源库。
+
 **自动验证接入：** 实际build/test结果按工程§3.8冻结ValidationPlan的方法/必需断言和测试源摘要输出；原始失败/未发现/skip/受阻分别保存，后续修复或测试标准变更生成新subject/计划并重验，不能仅退出0让S10自动收尾通过。S09关键结论检查按真实方法/产物/运行消费，不复制构建成功为实板成功。
 
 **dependsOn:** F13、E01、E02。
@@ -174,7 +184,11 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 
 **停止/可继续:** Host/Journal基础不可靠时停止执行实现并回前置；外部SDK缺失仍可完成结构化进程/产物/取消夹具。
 
+**首条工程闭环交接：** E03/E04负责真实失败构建、诊断定位及新ChangeSet修复后的成功构建，将本次BuildResult/ArtifactManifest交给E12静态检查分支；按总spec§6.1.1保留同一工程/最终源码/环境/产物摘要链、取消与产物被替换反例。先取得一个adapter的实际证据再扩第二个，不用回显程序替代这条集成验收，不因单例通过关闭AP04.01/.06。
+
 ## E04：CMake与ESP-IDF适配及输入认证正例
+
+- [ ] 0a. 按总spec§6.1.2冻结首个工程`first-engineering-input.json`，完整记录来源/许可/目标/工具实际版本摘要、错误/修复patch、预期ELF及包身份；先CMake STM32F103C8T6，缺环境才在冻结前选ESP-IDF ESP32，两者皆缺则受阻。`tests/platform/build/first-engineering-flow.test.ts`由本包维护，交付时登记build suite；必需场景`first-engineering-frozen-build-repair-inspect`（AP04.01）。E02/E03/E12及各入口owner交接后验真实基线→固定编译错误→Diff修复→复验→同次ELF检查，保存原始失败/成功链、换revision不混证据及零设备调用。集成分支等待所需服务，E04本身构建准备不等待E12整包，不改dependsOn。
 
 **dependsOn:** F13、E03。
 
@@ -185,7 +199,7 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 **输入→输出:** 两adapter产生同一BuildPlan；inputSnapshot.executionMode、materializedSnapshotRef/protectionEvidenceId；生成输入记录producerOperationId/generatedManifestDigest/consumerStepIds；BuildResult.inputValidity/inputProof/automaticUseEligible分开。
 
 - [ ] 1. 确认本机已授权工具版本；锁定两个隔离工程及许可证/来源，记录固定CLI文档后写结构化argv适配，禁止猜参数。
-- [ ] 2. CMake读取Presets/toolchain/target，ESP-IDF读取target/sdkconfig/锁文件；不隐式set-target或覆盖用户配置。
+- [ ] 2. CMake读取Presets/toolchain/target，ESP-IDF读取target/sdkconfig/锁文件；不隐式set-target或覆盖用户配置。按[研究G01/C02](../../research/github-pain-points-20261208.md)在原idf套件加入所选target、sdkconfig与实际子进程IDF_TARGET冲突、不同IDF工具/Python环境串用的反例；清理build目录不当作来源一致证明，派发前失配明确拒绝或返回可审阅的新预览，不删除用户配置或修改全局PATH。
 - [ ] 3. 每类实现configure/build/clean、原生日志诊断和产物；按专项§3.3.1用受验证的编译器/构建工具输出协议取得生产者及诊断路径基准，保留与实际编译一致的映射，不能把Ninja父cwd或最后一条目录提示套给所有并行输出。生成头、SDK/依赖诊断分别关联其封存manifest，无法确定则沿E03的raw-only分支。ESP读取生成的分区/flash元数据，不凭app.bin猜布局。
 - [ ] 4. 建立源快照、可写生成目录和消费阶段边界；生成写者排空后封存头文件/源/链接输入，消费者实际读封存版本。
 - [ ] 5. 选择并实测Windows输入保护措施；验证覆盖/替换/删除/目录替换和既有写句柄，不能只设只读属性或比前后hash。
@@ -374,6 +388,7 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 - [ ] 10. 实现Windows WLAN状态/有界主动扫描/连接/断开与`host.network`冻结预览，凭据只用SecretStore/OS引用。按资源§6分别记录submission/postcondition/causality/nativeActivity/settlement：普通observed-postcondition在冻结观察终态及本地收尾后可完成，不把无request ID通知强绑attempt；漏通知/取消/冲突无收尾证据则原claim recovery fence，causally-confirmed缺能力执行前拒绝。测试切网造成模型/SSH/设备流中断、网络操作本地取消、用户手工换网后不覆盖、无权限扫描零调用及凭据不进上下文/日志；不得以关闭WLAN handle证明native已取消，真实Wi-Fi承载收发与主机配置分别留证。
 - [ ] 11. AP06.01/.02/.03按资源专项§7登记serial/tcp/udp/wifi、stream/agent-trigger/egress、identity/recovery/wlan全部子场景；UI资源授权面板/帮助/文本HEX/停止可操作，未实现适配器不注册空handler。E20接板端Wi-Fi配置/boot身份，缺板不伪报该联调通过。
 - [ ] 11a. E10-A将connection/capture/subscription的ID与generation写入实际回执，订阅注销不关闭共享捕获，旧ref迟到不影响新连接；新open计划不要求尚未分配的连接代际。E10-C记录接口claim、before/after配置代际、通知序号、API接受与实际后置的分别证据；WLAN不提供对外部设置的原子控制，无法证明无用户介入就禁自动回退并提供新预览，旧通知不结算新操作。新增反例入原resource-access/wifi-lifecycle测试，不把“不见通知”当未发生变化。
+- [ ] 11b. E10-A沿资源专项§5.1交付内置通信监控与虚拟串口对增量：先冻结provider/驱动签名、许可、分发与OS实例身份核验/生命周期能力，再实现同DeviceService的virtual-create/remove与bridge-start/stop计划/回执；create预览只冻结请求名/命名空间/expectedAbsent等前置，不要求未来pair/OS实例或已获claim，原OperationId持久准入分配逻辑身份/claim后重核缺席条件；实际OS引用只写结果，不回填已批准plan。remove才冻结现有精确pair/代际/OS引用及依赖清单；拟文件`serial/{virtual-pairs,bridges}.ts`、Host Devices中的平台adapter及原`leases-serial`/`resource-access`测试。不把进程内模拟标成OS COM，不假称普通COM可旁听他人占用。外部应用实际打开端口对并双向通信，验证源/目的逐方向raw和桥背压；覆盖首次创建预览零副作用、预览后名称抢占、OS创建成功但回执丢失时按原op恢复且创建次数仍1、证据不足保留unknown/claim、结果不改变plan摘要，以及缺驱动/权限、部分创建删除、外部占用、崩溃恢复、旧代际误删、转发半写/取消及零自动重放。真实板卡桥接另留实机证据，缺驱动提供者只阻OS虚拟端口分支，不阻原串口采集；常规创建不安装驱动或提权，缺handler不注册空命令。
 
 **正常例:** 两块不同DUT并行采集；同一板串口让位给已批准烧录流程后按实际回执恢复，UTF-8跨块不损坏。
 
@@ -401,7 +416,7 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 - [ ] 2. ESP读取工程生成的bootloader/partition/app元数据；STM32依据已核对ELF/地址与芯片，禁止猜默认起始地址。
 - [ ] 3. 按实际用户板卡/探针/工具版本锁支持组合与官方argv；只创建对应已核实的adapter配置，不假定所有探针可互换。
 - [ ] 4. 预览列每段、擦写范围、复位影响和设备；批准后串口让位→lease→再次核对→派发，所有子操作关联父OperationId。
-- [ ] 5. 执行烧录与实际校验，记录每段结果；校验成功后核对运行固件身份，不把进程exit0或工具文字替代结果。
+- [ ] 5. 执行烧录与实际校验，记录每段结果；校验成功后核对运行固件身份，不把进程exit0或工具文字替代结果。按[研究G02/C01](../../research/github-pain-points-20261208.md)在原flash套件覆盖probe身份不匹配、OpenOCD启动失败/非零退出后收到普通“finished”文本、串口占用与权限/断连等不同原因；分列发现、server、下载和校验结果，前置失败禁止下载且不能被迟到提示改成成功，不自动选另一COM或结束外部占用进程。
 - [ ] 6. 注入派发后回执前崩溃、拔线、取消；未知效果保留占用，不自动重烧，恢复先核对原操作。
 - [ ] 7. 两类真实目标各执行成功与失败实例，再按实际结果恢复监视；UI/CLI展示构建/烧录校验/业务验证分开状态。
 - [ ] 8. 实现固件发行预览/导出和版本追溯查询：封存上述manifest及必要依赖，导出重读校验每个hash；按已知设备/烧录操作可查“当时烧了哪些映像、来自哪份源码配置、哪些规则实测通过”。E14验收证据到位后生成新发行版本，不原位篡改已导出manifest；未验证产物可以导出但明确未验证，不能标验收发行。该包先验manifest/查询，AP20.03完整闭环另依E14结果。
@@ -418,21 +433,37 @@ WorktreePlan另固定materializationManifestRef/Digest；逐路径SourceInputMat
 
 ## E12：真实Debug、寄存器副作用与固件分析
 
+- [ ] 0a. 静态工具接线按公共契约§6.2/总spec§6.1.2执行：F04先交精确schema，E03交来源/读取接口；本包只维护analysis算法及拟新增`analysis/service.ts`、`tests/platform/embedded-tools/inspect-service.test.ts`，其余bridge/registry/UI交各owner。注册embedded-tools必需场景`firmware-inspect-artifact-provenance`与`firmware-inspect-limits-cancel-recovery`（AP18.03），覆盖报告来源、错成员/跨worktree/替换/撤权、显式格式、配额/超时/取消竞争、重连查询不重算及零设备动作。当前同步解析器通过不算取消能力完成；静态分支不等E10/E11实板，完整Debug仍保留下述整包前置。
+
+### 2026-12-08：首批内置固件检查的软件准备
+
+用户明确嵌入式为核心并要求实际内置工具。先在原`packages/embedded-tools/src/analysis/`准备纯字节ELF/Intel HEX检查器和统一入口，供后续原Artifact/ToolBroker adapter消费；这是不连接服务/设备的算法准备，不因该模块可运行跳过下述F13/E03真实Artifact/来源前置，不关闭E11/E12或把它提前注册为模型能力。
+
+本批范围：主Agent负责`packages/embedded-tools/package.json`、`tsconfig.json`、`src/analysis/{types,inspect}.ts`、`src/index.ts`、根锁文件与本节/总spec工具矩阵及集成测试；ELF worker仅负责`analysis/elf.ts`与`tests/platform/embedded-tools/elf.test.ts`，HEX worker仅负责`analysis/intel-hex.ts`与`tests/platform/embedded-tools/intel-hex.test.ts`。不改并发CLI/scripts、既有strict协议/Host/生产配置，不引第三方依赖。
+
+1. 先写失败测试，再实现最小解析。输入是调用方明确提供且有界的Uint8Array；算法不读路径、不启动进程、不联网、不接板卡。统一结果保留文件格式/长度、真实头字段、地址/段与限制；未知目标不能推成板卡支持。
+2. ELF32/ELF64及大小端按gABI显式判别，检查头/表尺寸、偏移与文件边界、文件段/内存长度、溢出/扩展表计数等不支持分支，返回可定位的格式错误。分离文件字节、内存范围、BSS；不把LOAD统计冒充芯片Flash/RAM利用率。
+3. Intel HEX逐记录核长度、类型/地址/校验、扩展地址、entry、EOF和重叠/溢出；地址空洞不填充大buffer，输出有界真实数据段；不猜默认烧录偏移、器件或校验通过即安全可烧。
+4. 统一入口按魔数/显式格式调用，不执行文件；实际子模块测试+根typecheck+原contracts/operations相关回归按影响执行。测试用显式synthetic内存夹具，不算厂商工具/板卡验证。
+5. 后续E03/E11/E12原owner把已验证Artifact/manifest/hash/目标与此结果绑定，再经原ToolBroker的版本化`firmware.inspect`工具入口、权限/大小/取消/OperationReceipt发布；缺来源/handler不向模型暴露。其他核心工具仍按总spec§6.1及其原E/S包交付，不以本批代替完整工具链。
+
 **dependsOn:** F13、E10、E11。
 
 共享Debug协议沿用F04领域Schema；E09所列共用Debug初始子步骤可由本包先建立，只依赖F13并由单一owner修改/交接。E12仅扩展hardware adapter与实机能力，和虚拟分支使用同一服务接口；实机交付不依赖仿真快照能力或E09整体通过。
 
 E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03的已验证Artifact/来源接口，owner仅修改`analysis/{elf,map}.ts`及`tests/platform/debug/analysis.test.ts`，冻结现有输入/结果Schema，使用已知段布局和损坏/截断/错架构文件验证。它不启动GDB、不读取RTT/SWO/FreeRTOS设备状态、不连接探针，也不关闭E12实机验收；步骤6其余动态能力仍按整包前置。E15只消费已通过的这部分证据，不因共用E12编号等待E10/E11硬件。
 
-**必读:** 总规§6.3；公共§6、§13.1；专项§5.1；参考Cortex-Debug边界及嵌入式Agent补充中的embedded-debugger-mcp；UI§9。兼容试验先验证受控只读查询/停止，保留缺值/错误，禁止沿用读取失败PC/SP填0或配置级写权限替代逐操作授权。
+**首条工程闭环静态分支：** 沿上述静态分支前置与软件准备步骤5，由E12 owner将现有ELF/Intel HEX解析结果绑定E03本次Artifact/manifest/hash，并经F09原ToolBroker发布firmware.inspect；F13及来源/授权接口未就绪时只做算法与契约验证。UI/CLI/Agent沿原服务读取同一结果，覆盖损坏/替换产物、缺handler、取消和旧结果晚到；这条软件分支不连接探针、不申请设备lease，不等待E10/E11实板。结果交E11作后续计划输入，不能反过来要求先烧录才能检查，也不把结构合法当兼容或Flash/RAM利用率。测试沿原embedded-tools、debug/analysis及工具接入套件登记，AP18.01/.03仅登记实际覆盖子场景。
+
+**必读:** 总规§6.1.1、§6.3；公共§6、§13.1；专项§5.1；参考Cortex-Debug边界及嵌入式Agent补充中的embedded-debugger-mcp；UI§9。兼容试验先验证受控只读查询/停止，保留缺值/错误，禁止沿用读取失败PC/SP填0或配置级写权限替代逐操作授权。
 
 **拟改文件:** `packages/embedded-tools/src/debug/{service,protocol,mi,dap,registers}.ts`、`analysis/{elf,map,faults}.ts`；`src/AgentLauncher.Host/Devices/Debug/`；`tests/platform/debug/{service-contract,control,register-effects,analysis}.test.ts`。共享service/protocol及其契约测试执行上述单一owner交接规则。
 
 **输入→输出:** DebugSession.hardware绑定ELF/固件/DUT/探针/lease/generation，simulation分支仍独立；寄存器元数据含readSideEffect及芯片/修订/SVD/勘误来源；查询结果附符号/目标版本。
 
 - [ ] 1. 先完成或接收共用Debug初始子步骤并登记E12契约测试；固定实际GDB/MI或DAP协议与厂商依赖边界，写Connecting/Running/Halted/Stopping/Disconnected/Faulted及返回事件测试。
-- [ ] 2. 接attach/launch、断点、pause/continue/step；以目标回执更新状态，发出GDB命令不等于板已停。
-- [ ] 3. 实现栈/变量/寄存器/内存/反汇编的范围/字节/时限校验；错ELF为SymbolMismatch，禁止可信符号化。
+- [ ] 2. 接attach/launch、断点、pause/continue/step；以目标回执更新状态，发出GDB命令不等于板已停。按[研究G03](../../research/github-pain-points-20261208.md)冻结实际核心、ELF/符号、工具/server版本和启动/复位命令顺序；保留可比较的脱敏清单及运行失败，不从“工具版本相同”推断配置相同或根因已确定。
+- [ ] 3. 实现栈/变量/寄存器/内存/反汇编的范围/字节/时限校验；错ELF为SymbolMismatch，禁止可信符号化。按[研究G04](../../research/github-pain-points-20261208.md)在原control/服务契约夹具覆盖断点后切核心/帧/选择再收到旧反汇编响应、分页交错及旧水位刷新；旧响应不能覆盖当前视图，不能将视图错误直接解释为目标执行错误，真实调试另保留证据。
 - [ ] 4. none区可按声明读；read-clear/fifo-pop/unknown外设禁止面板打开自动轮询，单次读取按副作用授权，留读取证据。
 - [ ] 5. 寄存器/内存写、复位、可能执行目标代码的表达式独立批准；撤权和代际变化在实际命令提交处拒绝。
 - [ ] 6. 按目标能力开放RTT/SWO/FreeRTOS与HardFault解析；解析ELF/map显示Flash/RAM，缺值不填0、未知SVD不猜安全。
@@ -510,6 +541,8 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 **停止/可继续:** 当前固件/窗口或设备身份未知停止相应验收；继续历史查询与另一已验证目标。需要新自测协议时先按真实工程确定，不猜日志格式。
 
 ## E15：冻结优化计划、正确性门禁与无板性能采集
+
+- [ ] 0a. 工具链更新效果复用本包原ExperimentPlan/PerformanceEvidence及AP27，不另造升级评分：以固定工程/输入/方法比较精确旧/新版工具，先核正确性与ABI/功能约束，逐项显示已升级、可构建和实际改善/退化/不可比。缓存条件不一致、缺样或缺板上数据不得宣称固件运行提速；实际设备指标由E16交付。
 
 **dependsOn:** F13、E02、E03、E04、E07。
 
@@ -632,7 +665,7 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 - [ ] 4. 实现pin/clock/DMA/IRQ/priority/heap/stack/linker/外设共享规则，记录版本/资料来源/单位；冲突精确定位，unknown不填默认安全值。验证OS优先级方向/有效位数、双heap、错port/ABI、段重叠与DMA/cache规则。
 - [ ] 5. 实现裸机、独立FreeRTOS、ESP-IDF三个frontends；复用现有编译器/IDF执行和flash manifest。每类完成有效配置/构建/失败/取消、driver+middleware非空依赖、ELF/map与有效输入证明，不能拿IDF里的FreeRTOS替代独立分支。用无WSL/SSH/helper的Windows已验证环境跑配置应用→localEnvironmentRef→预览产生local-host/BuildSet→原Host实际构建正例；预览工具进程创建数0。本地分支拒绝远端字段、环境引用冒充executorRef、互斥选择同时传入、工具平台不匹配、预览后环境/Host身份换代，派发数0。补同Host双domain共享组件C但使用不同已验证adapter/target环境的成功例，再验同target不同构建单元；按回执buildTargets的buildId完整冻结映射。漏项/重复/未知buildId、错应用回执/target/configuration、跨Host环境、子计划错绑或预览后换一项环境均拒绝，不能强迫两domain共用单profile。真正运行的失败/取消与unknown仍按原Job/claim收尾。
 - [ ] 6. 实现RT-Thread原生SCons/Kconfig/Env/packages前端：识别BSP/rtconfig.py/rtconfig.h与包索引，固定每包实际提交，隔离RTT_CC/RTT_EXEC_PATH等进程环境。menuconfig可能的Env/自动包更新进入DependencyPlan；缺缓存零下载，latest漂移需新预览；实跑一个固定BSP的配置/原生构建/缺包/编译错误/取消。
-- [ ] 7. 实现Zephyr west/SDK/modules/board qualifiers/Kconfig/DTS与sysbuild domain映射；冻结manifest imports及真实提交，原生配置/多domain构建输出分别关联。验证west update独立依赖计划、缺module/错误overlay/错误board/取消；build不得含隐式flash。
+- [ ] 7. 实现Zephyr west/SDK/modules/board qualifiers/Kconfig/DTS与sysbuild domain映射；冻结manifest imports及真实提交，原生配置/多domain构建输出分别关联。验证west update独立依赖计划、缺module/错误overlay/错误board/取消；build不得含隐式flash。按[研究G05/Z01](../../research/github-pain-points-20261208.md)对实际支持版本核对overlay自动选择、DTC_OVERLAY_FILE有序输入、EXTRA_DTC_OVERLAY_FILE覆盖优先级、CMake缓存和最终zephyr.dts；在原系统配置测试中加入切board/shield后旧缓存与用户覆盖反例，预览显示来源且失配拒绝旧计划，不靠静默clean/更改引脚补救。RFC G06只留来源/适用性研究，不当作已支持配置接口。
 - [ ] 8. 将中间件/driver/OS依赖、license/SBOM来源与缺失项绑定图及产物；冲突只出候选Diff，禁止自动换包版本。UI连接system.manage的inspect/validate/configure以及原build入口，状态/取消沿公共命令，记录实际指针与CLI JSON对照。两工作树相同revision的用例显式选择W2，图→配置→应用→每个子构建均保持W2，W1正文读写为0；切换UI不改已冻结意图，混入W1图/回执/子计划均拒绝。
 - [ ] 9. V0/V1/V2和五类实际工具链分别验证，保留原生argv/版本/有效配置/生成清单/ELF/map/日志/失败证据。运行分支交E20逐AP保留，不以软件构建通过提前关闭实板要求。
 

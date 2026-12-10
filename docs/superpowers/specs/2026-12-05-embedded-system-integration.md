@@ -22,7 +22,7 @@ OTA、安全启动、量产、密钥熔丝不因支持Linux/RTOS自动成为已�
 
 ### 1.1 Linux单板机：目标、构建执行器与产品宿主
 
-树莓派（Raspberry Pi）和香橙派（Orange Pi）作为Linux目标板纳入E19连接/部署与E20运行验证范围；名称代表板卡系列，不是架构或整系列兼容保证。当前交付路线是Windows x64运行ChipDeck，经受管SSH connector访问明确选定的目标。单板机也可在另有实际证据时作为Linux构建执行器，执行器支持不代表可在其上运行完整ChipDeck。直接在板上运行ChipDeck桌面/后台服务属于后续独立Linux ARM64产品宿主适配，需重验运行闭包、进程/资源保护、桌面与安装；当前未实现、不作为Windows首发前置，不承诺ARM32产品宿主。
+树莓派（Raspberry Pi）和香橙派（Orange Pi）作为Linux目标板纳入E19连接/部署与E20运行验证范围；名称代表板卡系列，不是架构或整系列兼容保证。当前交付路线是Windows x64运行Embit，经受管SSH connector访问明确选定的目标。单板机也可在另有实际证据时作为Linux构建执行器，执行器支持不代表可在其上运行完整Embit。直接在板上运行Embit桌面/后台服务属于后续独立Linux ARM64产品宿主适配，需重验运行闭包、进程/资源保护、桌面与安装；当前未实现、不作为Windows首发前置，不承诺ARM32产品宿主。
 
 支持矩阵逐组合冻结板卡型号/修订、SoC与CPU ISA、实际内核架构、用户态位宽/ABI/libc、系统镜像来源/版本/摘要、kernel/DTB与boot身份、SSH及helper/工具版本、权限和操作证据。64位SoC运行32位用户态时不能按SoC名称选择ARM64 helper；CPU架构、用户态ABI和实际可执行文件加载能力分别核验，缺兼容helper时拒绝相应托管执行，不自动安装或提权。身份未知只阻需要该身份的动作，已有授权的有界只读观察可保留明确unknown。
 

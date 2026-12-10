@@ -76,3 +76,9 @@ Agent 可以让同一个基础模型获得相关资料、调用编译器和测�
 先把简单单 Agent＋结构化工具＋真实验证做到稳定，再逐个加入上下文、记忆、研究和协作，对没有收益的模块允许关闭。每次改变只声明已实测任务上的成功率、费用和失败类型变化，不将新增按钮、资料量、角色数或论文成绩当本产品性能。
 
 当前证据能支持“这些机制值得作为可检验设计”；ChipDeck 的提升幅度仍待上述实例实验。发布说明必须同时列出无改善/退化场景与未验证硬件范围。
+
+## 7. Copilot Fusion工程参考（2026-12-09）
+
+来源：GitHub官方文章[Copilot Fusion: #1 among coding agents, at one-third the cost](https://blog.github.com/ai-and-ml/copilot-fusion-1-among-coding-agents-at-one-third-the-cost/)，发布于2026-12-07；本会话已读取正文。借鉴稳定主模型上下文、只读judge/critic、按任务证据选择Single/Cascade/Critique、版本化规则及全流程成本核算。文章报告的评测日期为2026-12-04，Fusion Max每任务4.13美元，对照Claude Code＋Opus 5.5 Max为12.61美元，按包含缓存的API标价计算；95%缓存命中率属于该评测。这里只核对官方文章陈述，没有独立重跑或核验榜单，也没有取得可直接移植的完整策略/源码，不把上述数字作为Embit目标或保证。
+
+采纳落点为[模型配置§3.1](../superpowers/specs/2026-12-05-model-configuration.md#31-基于证据的多模型策略与上下文稳定性)、[模式§7.4a](../superpowers/specs/2026-12-05-agent-modes.md#74a-多模型审查与有界升级)、[提示词§8.2](../superpowers/specs/2026-12-05-chipdeck-prompt-system.md#82-多模型编排与缓存成本对照)与原S04/S09/S10。阶段顺序为单模型真实闭环→只读独立审查→有界升级→对照后再决定动态路由/力度预设；保持现有任务/AP/依赖。规则与评分只帮助分配资源，真实构建/测试/实板证据决定工程验收；模型升级不重放未知操作。本文仅补设计依据，真实模型成本/成功率改善仍未验证。

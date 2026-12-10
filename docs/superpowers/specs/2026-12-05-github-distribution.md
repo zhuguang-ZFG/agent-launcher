@@ -1,4 +1,4 @@
-# ChipDeck：GitHub 下载、安装与升级交付规格
+# Embit：GitHub 下载、安装与升级交付规格
 
 日期：2026-12-05。状态：**待实现的发行契约**。归属S16，复用S12下载/更新信任、S13备份/恢复、S15接管及F12品牌打包；不新增任务包，不创建另一套更新权限或数据所有者。验收AP13.08–.10，联动AP13.03/.05/.06/.07、AP20.01/.02/.04。
 
@@ -10,7 +10,7 @@
 
 `.github/workflows/ci.yml`的gate在main push通过检查后生成`agent-launcher-<sha8>.zip`，使用upload-artifact保存30天；注释虽称Release，实际没有create-release/upload-release-asset。Actions artifact与GitHub Releases资产是两条渠道，前者需要可用run/未过期附件且下载通常需要GitHub登录，不是永久下载链接。当前未核实某个具体run附件仍可下载，不提供猜测的asset URL。
 
-旧`scripts/build.ps1`能生成WPF App/Worker配套目录及`distribution.json`，`Launch.ps1 -CheckOnly`核对文件hash和.NET 8 Desktop Runtime x64。旧包仍依赖用户安装桌面运行时、所选Agent CLI；外部Terminal/worktree场景另需Windows Terminal/Git。它不是Pi派生ChipDeck，也不是本规格的安装器。
+旧`scripts/build.ps1`能生成WPF App/Worker配套目录及`distribution.json`，`Launch.ps1 -CheckOnly`核对文件hash和.NET 8 Desktop Runtime x64。旧包仍依赖用户安装桌面运行时、所选Agent CLI；外部Terminal/worktree场景另需Windows Terminal/Git。它不是Pi派生Embit，也不是本规格的安装器。
 
 ## 2. 正式下载渠道与文件名
 
@@ -18,19 +18,19 @@
 
 | 产物 | 用途 |
 |---|---|
-| `ChipDeck-${version}-windows-x64-setup.exe` | 完整离线GUI安装器；同一安装流程内置受限管理员helper并自动继续当前用户安装 |
-| `ChipDeck-${version}-windows-x64-bootstrap.exe` | 独立命令行安装器，内置机器预置组件；在线取得固定官方版本或安装已下载离线包，无需先安装ChipDeck |
-| `ChipDeck-${version}-windows-x64-portable.zip` | 完整目录便携包，内含同版bootstrap与机器payload；首次运行缺服务时由受控helper预览授权并继续启动 |
-| `chipdeck-release-${version}.json` | 发行源身份、资产hash/大小、兼容性、签名与验证索引 |
+| `Embit-${version}-windows-x64-setup.exe` | 完整离线GUI安装器；同一安装流程内置受限管理员helper并自动继续当前用户安装 |
+| `Embit-${version}-windows-x64-bootstrap.exe` | 独立命令行安装器，内置机器预置组件；在线取得固定官方版本或安装已下载离线包，无需先安装Embit |
+| `Embit-${version}-windows-x64-portable.zip` | 完整目录便携包，内含同版bootstrap与机器payload；首次运行缺服务时由受控helper预览授权并继续启动 |
+| `embit-release-${version}.json` | 发行源身份、资产hash/大小、兼容性、签名与验证索引 |
 | `SHA256SUMS.txt` | 对GUI安装器、命令行安装器、ZIP、发行清单、SBOM、用户说明的最终下载字节列SHA-256；不包含自身 |
-| `chipdeck-release-${version}.sig` | 受信发布清单的分离签名；若未建立签名能力则不伪造，自动更新保持禁用 |
+| `embit-release-${version}.sig` | 受信发布清单的分离签名；若未建立签名能力则不伪造，自动更新保持禁用 |
 | `chipdeck-sbom-${version}.json` | 固定schema与生成器版本的SPDX/CycloneDX实际组件清单 |
 | `INSTALL-${version}.md`、`RELEASE-NOTES-${version}.md` | 与该包一致的完整安装步骤、支持矩阵、变更与限制 |
 | `chipdeck-evidence-${version}.json` | 可公开的构建/门禁/干净机安装证据索引，不含工程秘密/凭据/用户路径 |
 
 GitHub自动生成的Source code ZIP/tar.gz仅为源码，不是安装包；README和Release正文必须说明。校验清单及应用包携带LICENSE、NOTICE、第三方许可；私有工具链/付费SDK、无再分发许可芯片手册和驱动不混入发行包。
 
-版本标签用`chipdeck-v<SemVer>`区分旧Launcher预览；阶段预发布用`-alpha.N/-beta.N/-rc.N`并设GitHub prerelease。最终发行候选也可使用预定最终SemVer，但公开时仍设prerelease=true；只有同一资产完成发布后下载验证及full-product后才移除该标记并进入stable。已带版本后缀的包不能只改标签伪装最终SemVer。stable只由稳定标签与完整晋级证据指向，不能把latest指针当作版本校验。阶段包的标题/首段明确“哪些已实现、哪些未支持”；foundation门禁只支持底座阶段预览，不能使S16/full-product通过。全产品验收未闭合不能发布“全功能已完成”的表述。full-product 要求 2026-12-06 冻结范围内的 `core-required` 能力全部通过，并在同一候选包完成 `user-removed` 的排除检查。AP10/AP11 核对 New API、CCS、模型反代及其支付、商业订阅、媒体运营和通用管理已退出，候选包无对应入口、后台任务和恢复激活。冻结范围见[总 spec §1.1](2026-12-05-embedded-agent-workbench-design.md)。相同版本与资产名一经公开不允许换字节；修复必须新版本，撤回版本留说明和替代版本。
+版本标签用`embit-v<SemVer>`区分旧Launcher预览；阶段预发布用`-alpha.N/-beta.N/-rc.N`并设GitHub prerelease。最终发行候选也可使用预定最终SemVer，但公开时仍设prerelease=true；只有同一资产完成发布后下载验证及full-product后才移除该标记并进入stable。已带版本后缀的包不能只改标签伪装最终SemVer。stable只由稳定标签与完整晋级证据指向，不能把latest指针当作版本校验。阶段包的标题/首段明确“哪些已实现、哪些未支持”；foundation门禁只支持底座阶段预览，不能使S16/full-product通过。全产品验收未闭合不能发布“全功能已完成”的表述。full-product 要求 2026-12-06 冻结范围内的 `core-required` 能力全部通过，并在同一候选包完成 `user-removed` 的排除检查。AP10/AP11 核对 New API、CCS、模型反代及其支付、商业订阅、媒体运营和通用管理已退出，候选包无对应入口、后台任务和恢复激活。冻结范围见[总 spec §1.1](2026-12-05-embedded-agent-workbench-design.md)。相同版本与资产名一经公开不允许换字节；修复必须新版本，撤回版本留说明和替代版本。
 
 ### 2.1 开源来源、署名与再分发声明
 
@@ -52,7 +52,7 @@ Windows版本基线按实际Tauri、.NET Host和固定WebView2组合在干净环
 
 固定Pi源码仍不足以确定运行内容：该版本普通build会实时读取模型目录，providers/data也未随源码提交。发行闭包沿F03的`runtime/pi-model-data.lock.json`、受许可原始快照、生成器适配及生成输出摘要；`prepare-pi-model-data`只读锁定快照，再执行`check:model-data`和`build:offline`。禁止发行构建隐式fetch最新目录，缺快照/hash不符/许可未核时停止。包内只带已许可必要生成资源；原始目录响应是否可再分发单独核对，不因上游源码MIT就默认第三方响应同许可。
 
-图形setup、bootstrap和portable首启必须提供同一受控安装流程。安装包内置产品运行所需Tauri/WebView2固定runtime、Node/Pi、自包含Windows Host、机器协调payload及验证材料，不要求用户先安装运行时/SDK/业务CLI或另行下载依赖。首次运行缺机器协调服务时，安装器说明受影响范围并由Windows UAC请求授权，随后仅以管理员权限启动签名的最小预置辅助进程；应用、模型、工具和用户数据仍在原标准用户上下文安装或启动。授权完成后安装器自动返回原流程并继续，不要求用户另开终端、切换账户或再次安装。UAC拒绝或组织策略阻止授权时，安装器不留下半安装状态并返回可供组织部署的错误与OperationId。无TTY流程不得弹出UAC或等待输入，应要求调用者提供受支持的组织管理员执行上下文。应用运行依赖不得留给用户手工安装；Git、编译器、SDK、WSL、驱动和仪器仅影响各自的可选任务能力，不阻止产品安装/启动。应用二进制根为`%LOCALAPPDATA%\Programs\ChipDeck`，数据默认`%LOCALAPPDATA%\ChipDeck`；仅最小机器协调组件放入受保护的ProgramData固定位置。用户选其他数据根必须沿既有物理根身份与RootOwner预检。二进制根与数据根分离；普通ZIP便携仍将应用留在解压目录，首次启动可调用同版bootstrap准备机器服务，不承诺把凭据和数据放到U盘随处可用。便携包仍使用已选用户数据根，换机器/用户需要核对预置授权、迁移及凭据重绑。旧`%LOCALAPPDATA%\AgentLauncher`只通过S14/S15明确迁移，不因改名自动搬走。
+图形setup、bootstrap和portable首启必须提供同一受控安装流程。安装包内置产品运行所需Tauri/WebView2固定runtime、Node/Pi、自包含Windows Host、机器协调payload及验证材料，不要求用户先安装运行时/SDK/业务CLI或另行下载依赖。首次运行缺机器协调服务时，安装器说明受影响范围并由Windows UAC请求授权，随后仅以管理员权限启动签名的最小预置辅助进程；应用、模型、工具和用户数据仍在原标准用户上下文安装或启动。授权完成后安装器自动返回原流程并继续，不要求用户另开终端、切换账户或再次安装。UAC拒绝或组织策略阻止授权时，安装器不留下半安装状态并返回可供组织部署的错误与OperationId。无TTY流程不得弹出UAC或等待输入，应要求调用者提供受支持的组织管理员执行上下文。应用运行依赖不得留给用户手工安装；Git、编译器、SDK、WSL、驱动和仪器仅影响各自的可选任务能力，不阻止产品安装/启动。应用二进制根为`%LOCALAPPDATA%\Programs\Embit`，数据默认`%LOCALAPPDATA%\Embit`；仅最小机器协调组件放入受保护的ProgramData固定位置。用户选其他数据根必须沿既有物理根身份与RootOwner预检。二进制根与数据根分离；普通ZIP便携仍将应用留在解压目录，首次启动可调用同版bootstrap准备机器服务，不承诺把凭据和数据放到U盘随处可用。便携包仍使用已选用户数据根，换机器/用户需要核对预置授权、迁移及凭据重绑。旧`%LOCALAPPDATA%\AgentLauncher`只通过S14/S15明确迁移，不因改名自动搬走。
 
 安装容器由S16的独立C# bootstrap与Tauri Windows打包产物共同编排，使用唯一安装事务；Tauri默认安装钩子不得另开依赖安装、卸载或更新权威。具体Tauri CLI/bundler、Rust crates及所用NSIS工具若实际采用，须按精确版本写锁文件与runtime/dependencies.json，核对来源/hash/许可。安装器显式per-user及真实卸载保数流程仍必需，不从任何打包器默认选项推定安全。Electron-builder/NSIS的旧研究保留在历史参考，不作为Tauri安装配置或证据。GitHub来源证明与产品功能验收分开。
 
@@ -62,7 +62,7 @@ Windows版本基线按实际Tauri、.NET Host和固定WebView2组合在干净环
 
 首启顺序继续是包完整性→只读核对机器预置与实际协调服务身份→数据根/schema→用户Host→唯一RootOwner→可交互首屏。setup、bootstrap或portable首次入口若确认机器组件`expectedAbsent`，在同一启动流程中展示变更计划、取得一次可见UAC授权、完成受限预置后自动回到原标准用户流程继续安装/启动；不得先进入“受阻诊断”后要求用户另找安装器或手工准备依赖。已安装应用被直接启动且发现组件缺失时，打开同版内置bootstrap的上述流程，结束后继续本次启动。机器前提已满足且没有模型/网络/编译器时可查看UI、帮助、工程和配置，不自动下载或发模型请求。只有固定机器位置存在但服务身份/协议/ACL不可核验，或UAC/组织策略拒绝必要授权时，才进入明确受阻/受控修复诊断；此时不创建产品数据根、不执行任务，保留操作ID及同流程恢复入口。其他失败进入repairRequired并保留旧根。独立包不能读取开发仓库的node_modules、源码路径、用户Pi或测试环境变量来补依赖。
 
-**一次性机器预置与每用户安装分权执行、同一流程完成。** setup、bootstrap和portable内同版bootstrap都内置F06同源`authority plan|apply|status|resume|repair`入口、最小自包含机器payload及其认证材料，不要求已安装ChipDeck，也不需联网下载机器前提。固定服务名为`ChipDeck.Coordinator.v1`，使用受限虚拟服务账户，仅承载原HostAuthority；应用/模型/工具不得运行在管理员或服务账户下。内部管理员入口仍要求管理员计划和精确授权：`authority plan --action provision`或`authority plan --action service-upgrade`只读输出精确机器范围，随后`authority apply --plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`；已持久化的service-upgrade任一阶段可按原参数运行`authority resume --operation-id <id> --plan-digest <sha256> --accept-plan`。`authority repair`也要求同一组plan/digest/operation-id/accept参数，且计划必须为action=repair。普通业务命令不隐式触发UAC；由用户主动启动的setup/bootstrap/portable可显示计划并请求Windows UAC，再在同一安装会话中调用受限管理员辅助进程。机器组件完成后安装器自动返回原非管理员用户流程，不能把应用安装到管理员账户。
+**一次性机器预置与每用户安装分权执行、同一流程完成。** setup、bootstrap和portable内同版bootstrap都内置F06同源`authority plan|apply|status|resume|repair`入口、最小自包含机器payload及其认证材料，不要求已安装Embit，也不需联网下载机器前提。固定服务名为`Embit.Coordinator.v1`，使用受限虚拟服务账户，仅承载原HostAuthority；应用/模型/工具不得运行在管理员或服务账户下。内部管理员入口仍要求管理员计划和精确授权：`authority plan --action provision`或`authority plan --action service-upgrade`只读输出精确机器范围，随后`authority apply --plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`；已持久化的service-upgrade任一阶段可按原参数运行`authority resume --operation-id <id> --plan-digest <sha256> --accept-plan`。`authority repair`也要求同一组plan/digest/operation-id/accept参数，且计划必须为action=repair。普通业务命令不隐式触发UAC；由用户主动启动的setup/bootstrap/portable可显示计划并请求Windows UAC，再在同一安装会话中调用受限管理员辅助进程。机器组件完成后安装器自动返回原非管理员用户流程，不能把应用安装到管理员账户。
 
 预置/修复/首次发现/重启的权威协议归数据生命周期§4.1：SYSTEM/Administrators所有的固定目录、受保护payload/清单/SCM配置、从SCM和实际进程token/映像取得ProcessEvidence、原机器记录中的初始化和中断恢复。管理员授权不能使已有不明或用户可写目录自动可信。`authority status`只读，`authority repair`仅在内部受限管理员入口接受独立action=repair计划，并使用`--plan <file> --plan-digest <sha256> --operation-id <id> --accept-plan`；它只续可证明的原阶段，不清除held/unknown claim或另造安装账本。setup/bootstrap可编排同一计划与帮助流程，但不能绕过校验。所有预置命令有同版中文帮助、稳定错误/JSON输出，不进入业务CommandRegistry、Agent工具或自动任务授权。F06先交本地管理员审阅摘要的隔离验证，F13封装最小入口，S12/S16增加正式发行信任及整机演练；前者不反向依赖后者已交付。
 
@@ -70,7 +70,7 @@ Windows版本基线按实际Tauri、.NET Host和固定WebView2组合在干净环
 
 ### 3.1 GUI安装器的交互质量与同版帮助
 
-GUI安装器、独立命令行安装器和应用内更新是三个一等入口，共用同一安装/更新执行服务、PackageManifest/发行信任、物理安装/数据根身份及操作回执。GUI的NSIS壳负责呈现与引导，不自行复制目录、改激活指针或维护另一份迁移数据库。界面沿ChipDeck品牌与UI spec组件/焦点/可访问性约束，流程至少包含来源与版本→安装范围/路径→检查与具体计划→进度→结果；升级/修复/卸载复用相同状态，不退化为无说明系统弹窗。
+GUI安装器、独立命令行安装器和应用内更新是三个一等入口，共用同一安装/更新执行服务、PackageManifest/发行信任、物理安装/数据根身份及操作回执。GUI的NSIS壳负责呈现与引导，不自行复制目录、改激活指针或维护另一份迁移数据库。界面沿Embit品牌与UI spec组件/焦点/可访问性约束，流程至少包含来源与版本→安装范围/路径→检查与具体计划→进度→结果；升级/修复/卸载复用相同状态，不退化为无说明系统弹窗。
 
 首屏同时显示实际候选/稳定状态、当前/目标版本、已核验来源与真实签名状态、已测Windows范围；不得以图标暗示未经验证的发布者。路径页区分程序与数据、显示物理解析后的目标、所需峰值空间和可用空间，能处理中文/空格/长路径与权限错误。用户PATH、桌面快捷方式、完成后启动均独立可选，变更前显示范围；恢复上一步不丢选择，失败后保留仍有效的输入。安装/数据根重叠、其他产品/不明目录、占用冲突须给具体原因与可执行下一步，禁止只显示“安装失败”。
 
@@ -82,13 +82,13 @@ Release固定提供`INSTALL-${version}.md`，安装包内放同版`docs/INSTALL.
 
 ### 3.2 命令行安装器：独立交付与操作契约
 
-首发为Windows x64的自包含.NET 10 LTS控制台程序`ChipDeck-${version}-windows-x64-bootstrap.exe`，内置匹配的最小Host安装/机器预置入口、可信来源/公钥与帮助；不要求Node、PowerShell 7、.NET SDK、已安装chipdeck业务CLI或先打开GUI。产品业务CLI仍由TypeScript实现，bootstrap沿C#/.NET Host边界，不增加Rust/Go或通用脚本执行器。其安装执行组件与GUI/应用内更新从同一源码和版本构建；机器预置成功后已有安装绑定原HostAuthority/RootOwner，新装只在该公共authority下建立新根身份，不另建机器authority。不得在临时目录创建第二套全局安装权威、批准/OperationJournal或绕过活动设备claim。自包含引导运行时缺失或被策略阻止时报告缺项，不能借用户PATH下载执行别的runtime。
+首发为Windows x64的自包含.NET 10 LTS控制台程序`Embit-${version}-windows-x64-bootstrap.exe`，内置匹配的最小Host安装/机器预置入口、可信来源/公钥与帮助；不要求Node、PowerShell 7、.NET SDK、已安装chipdeck业务CLI或先打开GUI。产品业务CLI仍由TypeScript实现，bootstrap沿C#/.NET Host边界，不增加Rust/Go或通用脚本执行器。其安装执行组件与GUI/应用内更新从同一源码和版本构建；机器预置成功后已有安装绑定原HostAuthority/RootOwner，新装只在该公共authority下建立新根身份，不另建机器authority。不得在临时目录创建第二套全局安装权威、批准/OperationJournal或绕过活动设备claim。自包含引导运行时缺失或被策略阻止时报告缺项，不能借用户PATH下载执行别的runtime。
 
 在线来源只接受`--source official`与显式`--target-version <SemVer>`，解析固定仓库/tag/资产与受信签名清单；不默认latest、不接受任意URL/镜像脚本或降级HTTPS。官方GitHub资产的必要重定向按固定来源策略核对，网络/代理使用显式且脱敏的受控配置，不将代理凭据放argv；连接/总时限、字节上限、断点下载与缓存hash由S12同一服务管理。没有可信发布清单时bootstrap不执行在线或离线安装；Authenticode未签名但发布清单可信的人工预览仍按§4明确告知，不能伪称代码已签名，不提供跳过校验参数。分发页让用户先保存bootstrap、查看签名/hash再运行，官方不提供`irm | iex`或下载后直接管道执行的安装指令。
 
 离线入口用`--source offline --package <portable.zip> --manifest <release.json> --manifest-signature <release.sig>`，核对固定版本、目标架构、原始资产hash、内部认证信封及PackageManifest；离线模式禁止后台联网补依赖或遥测。完整离线setup独立包含同一受信应用payload、最小机器预置payload、§4内部认证信封与签名；机器前提已满足时由标准用户直接安装，尚未预置时安装器在同一流程中请求受限UAC授权、部署机器组件并继续当前用户安装。文件齐全不代替Windows管理员授权；UAC被拒绝或组织策略限制时明确受阻且不留下半安装。setup不内嵌含自身最终hash的外层release manifest。独立bootstrap安装ZIP仍要求上述同版外层JSON/SIG；不能把setup单文件流程的条件套到ZIP入口。在线与离线最终安装结果采用同一payload与服务，manifest不能被文件扩展名或同目录名代替。
 
-**首次安装的预览保存与操作定位。** 按[数据生命周期§4](2026-12-05-agent-platform-data-lifecycle.md#4-后台服务的发现选主与接管)的机器公共HostAuthority/原子claim和[公共契约§10.1](2026-12-05-agent-platform-contracts.md#101-副作用前的唯一持久化边界)的rootId/restoreGeneration/OperationId定位执行，安装器不能要求目标数据根或已安装Host先存在才能plan。首发固定用户元数据位置为`%LOCALAPPDATA%\ChipDeck.Control\install-v1\`，由Windows KnownFolder解析当前SID的LocalAppData并核对物理路径/ACL，不接受`--metadata-dir`、环境变量注入、当前目录或TEMP fallback。该位置独立于默认和自选dataRoot，属于现有HostAuthority安装入口的SID隔离预览/定位投影，**不是另一份公共authority、资源claim或OperationJournal**；机器公共协调存储仍由HostAuthorityDescriptor.coordinationStoreIdentity指向F03/Host冻结的同一位置。元数据目录被重定向/替换、ACL不符或未来schema时返回具体错误并保留原记录，不清空重建。
+**首次安装的预览保存与操作定位。** 按[数据生命周期§4](2026-12-05-agent-platform-data-lifecycle.md#4-后台服务的发现选主与接管)的机器公共HostAuthority/原子claim和[公共契约§10.1](2026-12-05-agent-platform-contracts.md#101-副作用前的唯一持久化边界)的rootId/restoreGeneration/OperationId定位执行，安装器不能要求目标数据根或已安装Host先存在才能plan。首发固定用户元数据位置为`%LOCALAPPDATA%\Embit.Control\install-v1\`，由Windows KnownFolder解析当前SID的LocalAppData并核对物理路径/ACL，不接受`--metadata-dir`、环境变量注入、当前目录或TEMP fallback。该位置独立于默认和自选dataRoot，属于现有HostAuthority安装入口的SID隔离预览/定位投影，**不是另一份公共authority、资源claim或OperationJournal**；机器公共协调存储仍由HostAuthorityDescriptor.coordinationStoreIdentity指向F03/Host冻结的同一位置。元数据目录被重定向/替换、ACL不符或未来schema时返回具体错误并保留原记录，不清空重建。
 
 `plan`只在此受控位置原子保存有期限的预览正文/摘要及查找引用。每条预览至少绑定previewId/digest、ownerSid、machineIdentity、预期hostAuthorityId/协议、安装动作/版本/包与内部信封摘要、授权范围、目标安装/dataRoot意向、过期时间；已有dataRoot记录经核对的rootId/restoreGeneration/物理身份，尚不存在的根记录待绑定身份及“最近已存在祖先的卷/目录身份+剩余规范相对路径”，不能假造已存在目录的fileId。正常GUI退出或CLI结束后可从同一入口重开该预览，非默认根无需再次猜路径。计划阶段不创建目标程序/数据目录、不登记活动RootOwner、不启动或激活产品后台服务、不拿执行slot或消费安装批准；仅创建上述有限元数据，读取现有安装事实以及明确来源的必要元数据。无已装Host时，随bootstrap/setup交付的同源最小安装入口使用原HostAuthority发现与命名空间处理预览；不能按exe所在目录另造authority，固定机器存储的身份/ACL检查明确证明服务尚未预置时，预览标记expectedAbsent；用户通过交互apply确认后，setup/bootstrap才可在同一安装操作中请求一次可见UAC授权并调用受限预置helper，随后自动继续原用户安装。机器目录、服务或记录存在但身份、ACL、协议或权限不可核实时保持受阻并禁止apply，不能创建私有authority；无TTY且没有组织管理员执行上下文时不请求UAC、不产生安装变更。
 
@@ -142,10 +142,10 @@ Release固定提供`INSTALL-${version}.md`，安装包内放同版`docs/INSTALL.
 以下是将实现的真实命令形态，目前bootstrap/Release尚不存在，不在本轮执行。用户先从官方Release保存同版bootstrap和相关资产并完成来源/签名/hash核对；安装手册提供在线与离线完整样例，动态值必须来自真实plan结果，不填示例digest骗过确认：
 
 ```powershell
-$installerPath = '.\ChipDeck-<版本号>-windows-x64-bootstrap.exe'
+$installerPath = '.\Embit-<版本号>-windows-x64-bootstrap.exe'
 & $installerPath --help
 & $installerPath --version
-& $installerPath plan install --source official --target-version '<版本号>' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\ChipDeck" --data-dir "$env:LOCALAPPDATA\ChipDeck" --add-user-path false --desktop-shortcut false --json --progress none
+& $installerPath plan install --source official --target-version '<版本号>' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\Embit" --data-dir "$env:LOCALAPPDATA\Embit" --add-user-path false --desktop-shortcut false --json --progress none
 # 读取上述真实预览的范围与previewId/previewDigest后，才填入实际值：
 & $installerPath apply --preview-id '<实际预览ID>' --preview-digest '<实际摘要>' --operation-id '<本次唯一ID>' --non-interactive --accept-plan --json --progress json
 & $installerPath status --operation-id '<同一操作ID>' --json --progress none
@@ -165,7 +165,7 @@ S16须新增独立bootstrap源码/构建目标与真实CLI安装行为用例，�
 
 ```typescript
 interface GitHubReleaseManifest {
-  schemaVersion: 1; product: "ChipDeck"; version: string;
+  schemaVersion: 1; product: "Embit"; version: string;
   channel: "alpha" | "beta" | "rc" | "stable";
   tag: string; sourceCommit: string; sourceDirty: false;
   workflow: { repository: string; workflowPath: string;
@@ -219,6 +219,33 @@ S16拟新增`.github/workflows/release.yml`与`scripts/{package-platform,verify-
 
 构建可重现要求分层：同commit/锁/工具/来源与模型数据输入在两个干净工作目录断网重建，比较内部未签名payload及规范文件清单；时间戳/Authenticode/压缩元数据不同单列。未达到逐字一致时写“来源可重建，差异已列明”，不能宣传bit-for-bit reproducible。源码压缩包必须含构建所需受许可派生源码/补丁与锁文件；模型数据快照、生成输出和原始响应各自的许可及取得方式入来源清单，未随源码分发的必要对象必须固定、可取得且已验证，缺对象不能声称可重建。Git LFS/submodule等外部对象必须固定并验证完整，不发布pointer冒充源码。构建时间、测试报告、签名和最终下载hash各有不同身份，不能互相代替。
 
+### 5.1 开源Agent式仓库与源码到发行的交付链
+
+2026-12-07用户明确要求项目架构和发布流程达到可供他人开箱即用的开源Agent产品标准。沿已选Pi源码派生、TypeScript workspace、CLI/桌面共用服务与.NET Host实施；不为模仿项目外观新增第二执行引擎。Pi的源码/许可参考仍见总spec§3与参考专题；其他开源Agent的终端首用、贡献与发布方式作为设计对照，未核验的第三方版本/命令不直接照搬为已验证接口。
+
+| 仓库区域 | 职责与可交付边界 |
+|---|---|
+| `apps/cli/` | 可直接面向终端用户的交互/单次/脚本入口、可执行映射和中文帮助；不私建任务/配置/凭据数据库，不绕过Host调用全局Pi |
+| `apps/desktop/`、`packages/ui/` | Tauri薄壳、React工作台与共享视图组件；CLI基本使用不依赖启动桌面或WebView |
+| `packages/agent-runtime/`、`workspace-service/`、`contracts/` | Pi adapter、会话/工具/命令协调、严格协议和公开Schema；模型、扩展、知识、工程能力按现有package边界接入，两个客户端共用同一后台权威 |
+| `src/AgentLauncher.Host/`、Installer及旧.NET模块 | Windows进程/资源/凭据与安装边界；Host/协议使用固定.NET10，旧模块保持.NET8，不为了结构一致批量改名/升级 |
+| `vendor/pi/`、`runtime/` | 固定上游源码与派生补丁、产品版本唯一源、工具/runtime来源/hash/许可锁；不把开发机全局安装当运行依赖 |
+| `tests/`、`scripts/`、`.github/workflows/` | 可复现开发/构建/测试/打包/发行入口与CI；基础/产品门禁分别留证，发布消费已验同字节资产 |
+| 根README/CONTRIBUTING/LICENSE/NOTICE与`docs/` | 清晰介绍、安装和五分钟首次任务路径、架构/支持矩阵、源码开发、测试/贡献、故障报告/版本恢复和第三方署名；待交付能力明确标注 |
+
+F03/F11/F12/F13与S16沿原owner交接以下交付链，不新增包级前置：
+
+1. **从源码开发：** CONTRIBUTING给一次clone后的精确固定工具版本、锁定依赖安装、开发CLI/桌面命令、源码构建及最小相关测试。F11登记根workspace的CLI开发/构建/测试脚本和真实bin映射；F12登记桌面开发/构建；旧/新.NET入口明确SDK隔离。示例必须由干净checkout按固定工具实际执行，不把伪命令或开发机PATH当说明。源码开发可以需要工具链；最终用户安装不能需要开发工具链。
+2. **常规CI：** PR/主干按固定版本执行构建、类型/协议、CLI实际子进程、回归与包闭包检查，继续维护适用旧门禁。帮助与文档示例需纯解析/schema验证；失败/跳过和未接服务不能靠“帮助有条目”变通过。GUI/真实终端测试保留独立环境/证据；凭据与设备不足只阻具体实例。CLI package版本/bin/runtime不能脱离runtime/product.json及固定Node锁。
+3. **版本与变更说明：** runtime/product.json维护产品SemVer，packages可有独立协议版本；变更说明逐版写新增/修复/不兼容变化、迁移/回滚、支持范围和已知限制，链接同SHA证据。tag、源提交、依赖锁、最终产品身份一致，不把app内硬编码版本当第二版本源。
+4. **最终用户取得：** 首发Windows x64的setup/bootstrap/portable既有资产均包含真实CLI入口及固定Node/Pi/Host。包内统一提供`embit.cmd`作为PowerShell 5.1/cmd可直接调用的入口，使用脚本自身目录定位已验Node与CLI，不调用用户PATH上的node/npm/pi；开发bin是源码入口，不代替该发行入口。入口路径和hash进产品清单并在同版INSTALL写明。未选加入PATH时从包目录`.\embit.cmd`可运行；选择加入PATH只增加本产品受管项，回滚/卸载不删他人的值。发行命令示例应写`.\embit.cmd`；加入PATH后`embit`是同一入口。
+5. **正式Release：** 使用本节既有手动tag/SHA→固定构建→签名/清单→精确包门禁→draft→prerelease下载实装→同字节晋级流程。Release同时带同版INSTALL、CLI命令手册、变更说明、来源/许可/SBOM及hash/签名材料；bootstrap的安装语法与业务CLI帮助分开。GitHub自动Source ZIP不能冒充运行包，不能把过期CI artifact当长期下载渠道。
+6. **独立终端验收：** 从公开资产获取、校验、安装或完整解压后，不打开桌面、不安装开发运行时，按同版手册完成命令专项§2.6流程。CLI首次启动可连接/启动同包后台服务，经过原身份/authority握手；不要求GUI先写某个配置文件。缺机器服务回原bootstrap安装流程，不自行提权；缺模型不阻本地帮助/工程检查。Windows x64终端客户端仍按声明的Windows宿主基线验证，不由“无GUI”推断Windows Server/Core或Linux已支持。
+
+首发不额外承诺npm全局安装、curl安装脚本、Homebrew、容器或其他OS资产；将来新增渠道须复用同版可信manifest、完整Host/运行闭包与升级/卸载语义，实际安装通过后再写进下载页。产品能独立用CLI与是否另发瘦身CLI资产是两项决定；本轮以既有三种Windows资产完成开箱即用，不另增未验证发行渠道。
+
+S16按AP13.08/.10、AP20.01/.02与AP22现有子场景核对上述交付链；pre/post-publication分界沿本节原规则。任何仅源码启动、npm link、维护者手改JSON、手装Node或先开GUI才可运行的结果均不能关闭最终CLI开箱验收。
+
 ## 6. 升级、迁移与回滚状态
 
 复用S12既有DependencyPlan及下载/验证/激活服务、S15 CutoverPlan：`downloaded → verified → staged → waiting-for-drain → backup-committed → schema-preflight → activate → verify → committed`，错误进入blocked/failed/recovery-required。这是现有回执串联的发行阶段视图，不新增独立UpdatePlan权威。安装器、应用内更新及手工便携换包共用此协调流程；不能让NSIS直接覆盖运行中的服务来绕过RootOwner。
@@ -239,7 +266,7 @@ S16拟新增`.github/workflows/release.yml`与`scripts/{package-platform,verify-
 
 Windows“已安装的应用”入口必须登记本产品专属的current-user安装ID和受信控制入口，不直接调用NSIS递归删除。系统启动该入口时只凭安装ID读取并核验原安装记录、包摘要及物理程序/数据根，显示与bootstrap相同的卸载预览和进度，再调用同一安装服务与operation journal。路径/注册记录不匹配或控制入口损坏时失败关闭，保留原注册和恢复定位，不猜目录。卸载注册项与恢复定位须保留到payload-committed；随后进入finalizing-registration，按原操作移除该安装自己的注册、开始菜单/桌面快捷方式和显式加入的用户PATH项，PATH采用精确原值比较，绝不覆盖其他应用的并发更改。失败/重启可由原入口或官方同版bootstrap按同一OperationId查询、续办终态清理。
 
-GUI安装器、bootstrap、应用内更新和portable自带的停止/移除入口均调用同一UninstallPlan。portable移除按冻结PackageManifest逐项删除已验证属于ChipDeck的payload。计划列出其中登记的用户工程/worktree、备份、扩展包和未知文件并排除。发现非产品文件时保留非空目录并说明残留；发现dataRoot与payload交叠、未知重解析点或身份变化时受阻，先走对应迁移/恢复。便携目录应通过受管入口移除。目录已被用户或外部工具删除时，同SID可由bootstrap以原installation-id进入卸载结算，核对原ProductInstallRegistration、保存的PackageManifest、原根/祖先身份与缺失状态、原进程/Job排空及claims，结算剩余OS入口和原安装登记。缺失文件逐项记already-absent，重现的不同对象保留并报告冲突。原登记或身份无法验证时保留RecoveryRequired。
+GUI安装器、bootstrap、应用内更新和portable自带的停止/移除入口均调用同一UninstallPlan。portable移除按冻结PackageManifest逐项删除已验证属于Embit的payload。计划列出其中登记的用户工程/worktree、备份、扩展包和未知文件并排除。发现非产品文件时保留非空目录并说明残留；发现dataRoot与payload交叠、未知重解析点或身份变化时受阻，先走对应迁移/恢复。便携目录应通过受管入口移除。目录已被用户或外部工具删除时，同SID可由bootstrap以原installation-id进入卸载结算，核对原ProductInstallRegistration、保存的PackageManifest、原根/祖先身份与缺失状态、原进程/Job排空及claims，结算剩余OS入口和原安装登记。缺失文件逐项记already-absent，重现的不同对象保留并报告冲突。原登记或身份无法验证时保留RecoveryRequired。
 
 卸载先关闭被移除installId的新准入，排空其Host、扩展进程、任务及writer；共享根和其他安装的运行引用纳入预览，仍被使用的payload保持受阻。removing-owned-files前先持久记录每批删除意图和文件身份，删除后核验并保存回执。逐项删除使用经核验的祖先/对象句柄，路径或内容替换时保留冲突对象。全部产品payload核验移除后提交payload-committed，再进入finalizing-registration清理本安装的快捷方式、PATH及卸载注册，最后提交committed并撤销ProductInstallRegistration。机器记录中的终态与撤销安装登记原子提交。用户控制投影和维护入口保留至committed可查，随后清理可重建投影，清理中断不丢失原权威回执。
 

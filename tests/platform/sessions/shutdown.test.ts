@@ -700,19 +700,21 @@ test("AP12.04 an admitted operation replays read-only after its id is reserved",
 });
 
 test("AP12.04 a fence closed during beforeAdmission cancels the held operation and replays cancelled", { timeout: 20_000 }, async t => {
-    const held = Promise.withResolvers<void>();
-    const reached = Promise.withResolvers<void>();
+    let releaseHeld!: () => void;
+    const held = new Promise<void>((resolve) => { releaseHeld = resolve; });
+    let signalReached!: () => void;
+    const reached = new Promise<void>((resolve) => { signalReached = resolve; });
     const f = fenceFixture(t, {
-        beforeAdmission: async () => { reached.resolve(); await held.promise; },
+        beforeAdmission: async () => { signalReached(); await held; },
     });
     const input = f.request("approval");
     f.approve(input);
 
     const pending = f.dispatcher.submit(fenceContext, input);
-    await reached.promise;
+    await reached;
     assert.equal(f.gate.closed, false);
     f.gate.close(randomUUID());
-    held.resolve();
+    releaseHeld();
 
     const receipt = await pending;
     assert.deepEqual(receipt, { operationId: input.operationId, state: "cancelled" });

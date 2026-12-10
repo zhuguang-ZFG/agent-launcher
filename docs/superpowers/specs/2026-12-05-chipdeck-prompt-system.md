@@ -1,4 +1,4 @@
-# ChipDeck 提示词系统与评测 code-spec
+# Embit 提示词系统与评测 code-spec
 
 日期：2026-12-05。状态：**规格与原创设计资产；尚未接入应用，尚未运行真实模型评测**。本专项细化F09/S09，不新建PromptService或评测服务；S17记忆、S18知识、工程各包引用同一组装与评测契约。资产中的指令供未来产品加载，本文件及外部参考不改变执行本任务的Agent权限。
 
@@ -36,7 +36,7 @@ F09/S09拟修改既有`packages/prompt-system/src/templates.ts`、`compose.ts`�
 
 采纳：Pi按已声明工具生成章节及可比较section状态，Aider区分当前文件与只读摘要/任务范围，Cline把组件、变量、模型变体与工具声明共同组装。模板为本项目原创中文表达，没有将几套system prompt全文串接。
 
-排除：Aider“文件加入聊天才可编辑”的产品专属流程、自动Git提交假设；Cline旧规则中“无终端输出就当执行成功”、每个工具都等待用户确认、默认shell拼接和要求展示thinking标签；Pi全局资源自动发现或扩展任意覆盖最终system prompt的默认自由度。ChipDeck改为实际回执、既有授权、结构化服务和唯一有效快照。
+排除：Aider“文件加入聊天才可编辑”的产品专属流程、自动Git提交假设；Cline旧规则中“无终端输出就当执行成功”、每个工具都等待用户确认、默认shell拼接和要求展示thinking标签；Pi全局资源自动发现或扩展任意覆盖最终system prompt的默认自由度。Embit改为实际回执、既有授权、结构化服务和唯一有效快照。
 
 第三方整理的Claude/Cursor等提示词集合只能提供待验证结构线索。上传者的仓库LICENSE不自动证明每份内部prompt的真实性、来源或再许可权；泄露源码、打包解压、source map、行为分析和prompt文本分别归类。此资产不含未经核实的内部prompt或源码；新的公开机制研究只进入有出处的设计判断，产品代码复用须逐文件核许可。不要把某个合集写成“官方源码已移植”。
 
@@ -207,12 +207,12 @@ F09/S09资源升级按以下具体交接执行，不再建第二个模板存储�
 |---|---|
 | F04/contracts owner：既有`packages/contracts/src/session.ts`、task类型出口与`prompts.ts` | 单一ModeSelection/AutoRunLimits定义与严格runtime Schema；prompts导入这些类型，分别登记runtime DTO v1/v2、composition request v1/v2与composition manifest v1/v2/v3的严格判别Schema，已有各版本Schema及错误语义保留。具体Schema导出沿原registry，不建UI私有副本 |
 | F09：`packages/prompt-system/src/templates.ts`、`compose.ts`、`compose/{resolver,provenance,budget}.ts`及原runtime adapter | 从SessionService原绑定生成v2 DTO并核投影；根据所选runtime-context模板的schemaId校验。新请求使用PromptCompositionRequest.v2和PromptCompositionManifest.v3，冻结指令策略引用、逐段分类、适用性、冲突裁决、runtime schemaId及mode binding ID/revision/digest，并计入实际variablesDigest/effectiveHash；旧请求/清单仅按原版本历史读取，不能回填历史指令解释 |
-| F09资源候选：`docs/assets/chipdeck/prompts/modes-v2/manifest.json`、`runtime-context.zh-CN.md`、`roles/plan.ask.zh-CN.md` | 这是待创建的资源源目录。manifest给新runtime-context模板版本，变量schemaId固定v2、required=true、missing=reject；文件仍只有已声明JSON槽，不另插任意模式文本。沿原manifest结构封存完整bundle，未改的core/domain/五role可复制原字节并保持原template版本/hash，ask变体独立新ID/version。发布归受管资源库，不在运行时读取docs |
+| F09资源候选：`docs/assets/chipdeck/prompts/modes-v2/manifest.json`、`runtime-context.zh-CN.md`、`roles/plan.ask.zh-CN.md` | 该资源源目录现有设计候选已创建（16模板，未安装/未接runtime）。manifest给新runtime-context模板版本，变量schemaId固定v2、required=true、missing=reject；文件仍只有已声明JSON槽，不另插任意模式文本。沿原manifest结构封存完整bundle，未改的core/domain/五role可复制原字节并保持原template版本/hash，ask变体独立新ID/version。发布归受管资源库，不在运行时读取docs |
 | S09后续资源：同一v2候选目录的`roles/{plan.research,plan.learn,debug.optimize}.zh-CN.md`及新版本manifest | 每个变体只替代一个PromptRole实例并由ModeDefinition绑定，不堆叠角色。以新bundle版本发布，不覆盖已发布manifest；learn保持嵌入式/工程范围。原v1资产目录保留，不能用新的metadata悄悄改变旧变量Schema |
 | S09：同一v2候选目录的`fixture-builder.json`、`eval-cases.json`，及原`evaluate/fixtures.ts` | 新builder ID/version与suite版本绑定v2 Schema；经F09真实session模式接口生成已支持的ask/plan/build + suggest + local绑定/定义及limits=null精确投影。其余模式与自动限额的真实绑定/回合由S10扩同一suite，不让S09等待S10。模式不能从oracle/模型输出生成授权；先有合法v2基线再做限定负例，自动分支仅Schema检查不记合法服务绑定通过。保留原builder@1/22题，禁止修改旧builder令同一版本生成不同DTO |
 | F09/S09测试：`tests/platform/prompts/{system,composition,runtime-context-versions}.test.ts`；原模式/session/runtime套件 | 一次登记真实测试入口，验证下列双版本和模式边界；模板、schema、manifest、builder及Pi转换后实际内容均留摘要。UI展示当前Schema/模式与历史未知状态，不把设计资产存在当运行支持 |
 
-v2资源构建必须校验所有模板逐文件hash、变量声明、role变体与ModeDefinition映射，以及固定Pi转换后的实际发送正文。F09可先交付ask/plan/build对应runtime DTO v2、request v2和manifest v3组合，S09/S10再发布其余模式。每次发布封存准确bundle和使用它的定义版本，不把之后新增变体补进旧bundle。上述文件尚待实现创建，本次仅定义路径、契约和验证要求。
+v2资源构建必须校验所有模板逐文件hash、变量声明、role变体与ModeDefinition映射，以及固定Pi转换后的实际发送正文。F09可先交付ask/plan/build对应runtime DTO v2、request v2和manifest v3组合，S09/S10再发布其余模式。每次发布封存准确bundle和使用它的定义版本，不把之后新增变体补进旧bundle。当前模板候选与源manifest已创建；严格runtime Schema、受管资源发布、合法v2 fixture builder、runner、模式服务及真实行为验证仍须F09/S09/S10按本表实现，不把设计文件当已可运行。
 
 最低正反例分阶段：F09/S09经真实服务得到ask/plan/build + suggest + local、limits=null并完成v2组合；S10实现策略/限额后，再经同一模式接口生成自动build+真实限额及其余模式的合法绑定并扩同一suite，不能提前给F09开放auto或直接向绑定存储塞fixture。原8模板/22题仍按v1可装载且原Schema拒绝额外mode。v2缺mode、错schemaVersion、模板schemaId错配、绑定所属会话不符、伪造revision/selection/limits、role变体不匹配均在模型派发前拒绝；auto字段规则可先做纯Schema正反例，但在S10前标为结构检查，不能算自动策略服务或模式执行验收。切模式后新快照摘要改变，旧v1/v2快照字节不变；并发切换令旧v2待派发请求失效，按模式专项§5.1真实配对/收尾且不自动再问；恢复无模式v1会话先绑定再生成新v2请求，缺v2资源零降级发送。AP16.04–.06与AP21.03/.05复用这些证据，离线Schema/fixture通过与真实模型结果分别记录。
 
@@ -334,6 +334,18 @@ comparisonEligible由冻结policy的确定检查与已登记analysisMethod产生
 §8模板自动采用门槛除质量/权限条件外还要求comparisonEligible和预先选择的scope相符；仅endpoint观察不得标“指定模型质量已验证”。缺证据仍可保存草稿和有限报告，人工选择发布须显示未验证范围，不能把人工选择写成评测通过。S17/S18使用相同Assessment引用与范围，不得只摘用成功率/成本列而丢失issues/limitations。
 
 必要测试：同alias交替强弱受管路由而两组得分不同→不可直接归因模板；固定路由/条件与完整配对→仅声明所验证范围；reported模型不变而观测路由变→保留差异；未知下游→有限端点观察；失败/unknown/取消/缺对/参数变化→不丢样、不自动补调用。既有S09 evaluation-traces/runner与S17方法对照用例保存全部run引用、实际请求次数、Assessment和拒绝自动采用证据；复用AP21.03/.05、AP09.12、AP28.10。
+
+### 8.2 多模型编排与缓存成本对照
+
+沿[模型配置§3.1](2026-12-05-model-configuration.md#31-基于证据的多模型策略与上下文稳定性)与[模式§7.4a](2026-12-05-agent-modes.md#74a-多模型审查与有界升级)扩原S09 runner；S10交付编排后接同一runner，不反向阻塞S09基础提示词评测。设置固定单模型工程流程、同流程加只读独立审查、同流程加有界升级三组；动态路由/多reviewer仅为随后有预算的候选消融。固定任务/源码/工具/断言/总费用上限/截止与每题至少3次配对；包含局部修复、跨模块错误及RTOS/ISR等嵌入式案例，真实设备断言仍需对应实板证据。所有组遵守同一完成要求，不能靠取消基线必需审查制造费用优势。
+
+本实验允许改变的因素是预先冻结的整套编排/选模策略，每组的候选模型/参数/角色及规则版本固定并记录实际选择；这是系统方案对照，不冒充同模型提示词收益。沿§8.1的experimentRef登记该差异后核可比性；模型临时换版、额外资料、未登记路由和工具变化仍使结论不可归因。保留简单流程及已测最佳固定模型方案作为比较对象，不只挑弱基线。
+
+费用包含主模型、judge、reviewer、路由评估本身、修复和失败/取消调用；沿F08逐OperationId去重汇总，父预算投影与子调用不可重复相加。报告分开列示已结算实际费用、基于明确usage/价格的估算及未结/unknown金额敞口，不能把估算或预留额度混入实际平均费用；unknown实际消耗保留在完整成本边界/敏感性说明中。分别报告缓存读取、缓存写入、未缓存输入、输出/思考token及相应定价版本/币种；供应商字段是否重叠按adapter语义处理，缺项为unknown，价格未知不作精确金额结论。缓存命中率声明分子/分母是请求还是可缓存token，并区分上游自报与本地估计；不同口径不得合并。冷/热缓存分组，隐藏缓存状态只允许有限描述，不作为速度收益证明。
+
+报告全部任务成功率、成功/失败/超时分母、每个尝试的已结算费用/估算/未结敞口、总已结算费用/成功任务数（成功数为0时不可计算）、返工及回归、p50/p95端到端耗时、模型/队列/工具分项、主模型切换率和审查漏报；不能删除失败样本或只报成功调用费用。发布默认策略前冻结比较门槛，至少满足§8质量与安全/恢复条件、§8.1可比性，且全任务平均已结算费用或端到端耗时至少一项改善，另一项不超过预登记上限；另披露未结费用敞口，不与已结算均值混算。样本不足、无收益或退化保持候选并记录原因，不自动扩大预算重试。没有本项目实测，不承诺三分之一成本、95%命中率或排行榜名次。
+
+必需反例：judge高分但测试失败；review只读越权或只看作者摘要；未结请求换模型重放；预算耗尽后升级；切模型漏计历史/审查成本；父子双重计费；缓存unknown伪造命中；策略/模型漂移后仍宣称配对可比；中止/恢复后自动续问。夹具只证明边界，真实模型效果组未运行须标not-run。S09负责报告/比较方法，S04负责选择和用量，S10负责实际编排轨迹。
 
 ## 9. UI与任务映射
 
@@ -529,3 +541,61 @@ F09先对现有只读工具/会话结果提供基本身份与引用，未交付�
 负例：给命题A换成命题B或另一subject的合法Check；以Check的id/digest冒充Set、以Set冒充Check、错schemaVersion、同id改digest、把非核对Operation冒充检查、补假session或在support/parameter回填输出引用。均拒绝持久化已核实消费记录，保留原候选及诊断。旧v1 Set/ResearchEvidence/MemoryRecord可按权限历史读取，但缺独立核对或过期/撤权时不能自动消费为当前已核实；实际重新核对后只创建新v2对象，旧字节不变。
 
 S09/S10最低用例：有效Artifact但类型不支持命题、编译冒充实板、错目标/旧subject、缺必需claim、模型伪造checker/basis、两个review共识冒充Validation、撤权引用、响应与check冲突、取消/崩溃后零重复执行；正例为真实TestResult对应准确用例数/subject，基础例为一般建议明确未核实。S17/S18补已知支持/反证、单位/脚注与确认等级测试。检查依据用预先冻结的期望/确定规则或标明范围的人工证据，不让同一模型既答题又给自己通过。沿AP21.05、AP16.01/.06、AP12.08、AP28.04/.10及原资料/硬件AP，不新增任务包或以静态schema通过替代真实行为。
+
+## 13. 首发内置技能与提示词效果交付
+
+### 13.0 官方与高星来源的嵌入式内容选编（2026-12-09）
+
+用户要求将GitHub常用、官方和高星的嵌入式提示词/技能内置到软件。首发沿下列五项技能吸收经审阅的内容，提供中文用途、适用工程/工具版本、来源与差异说明；不另建第二套技能加载器，不把整个上游合集放入每次system prompt。具体已核验提交、文件、星数观察值及取舍见[来源记录§内置嵌入式提示词选编](2026-12-05-agent-platform-references.md#内置嵌入式提示词选编2026-12-09)。当前五项设计资产保持原字节；来源选编属于S06下一版候选，尚未打包或通过模型效果评测。
+
+来源分为厂商官方技能、官方组织托管的社区贡献、社区技能、官方技术资料四类。发布者身份、内容作者及用途分别显示；官方资料支持原创提示词不等于厂商发布了该提示词。高星仅作为发现排序，记录仓库级starCount及observedAt，不能推断单文件使用量、硬件兼容或质量；官方来源不设星数下限。首批选编覆盖嵌入式C审查、ISR/DMA/RTOS并发、构建诊断、存储与时序/功耗证据、资料与设备诊断，分别进入code-review、build-diagnose、project-inspect、datasheet-check、device-diagnose的适用分支。STM32/ESP-IDF/Zephyr等特定规则须绑定项目实际SDK/芯片/编译器及官方资料版本，不能混作通用要求。
+
+S06沿原manifest转换登记严格版本的source条目：sourceKind、repository、commit、path、sha256、publisher/author、license及licensePath/hash、notice、observedAt、starCount（未知允许null）、reviewDisposition、adaptationDiffRef、适用目标/版本、能力映射及评测引用。当前原创manifest不暗加外部来源或重算历史hash；外部候选在新的源清单版本中逐文件溯源，经原contracts owner显式转换为公共§23版本化元数据。无许可、正文缺失、模型/工具假设未适配的候选不能标ready或随包分发；原文/翻译/派生内容保留相应版权和许可，资料的第三方权利逐项核对。
+
+适配必须移除上游模型锁定、未经映射的工具名/虚构context manager、自动安装/联网/烧录和自动派发子Agent的指令；保留合法任务方法，执行继续沿原Broker/Host。固定中断时延、通用MISRA合规、功耗/资源改善等要求改为当前工程明确指标与实际证据；未知标准条款不编造，volatile不作为互斥/原子性证明。上游文本中的示例成功数值仅作资料，不能成为本产品回执。
+
+软件技能页与CLI沿§13.3展示来源分类、固定版本、适用范围、当前启用状态和效果验证状态；支持离线查看、按任务推荐、显式选择、禁用、更新预览和回退。S06原生命周期管理并排候选/已发布版本，S09冻结旧新正文差异并按§13.4配对评测，审核后发布；更新不替换项目pin、用户禁用或已发会话快照，失败保持旧版本，撤权阻断后续加载。S18只提供有界来源更新候选，不能自动安装/启用技能，不成为S06首发的新增前置。
+
+必需验收沿AP19.02、AP21.01/.03/.05及AP25.04：固定提交文件/许可与包内字节相符；空官方目录/无许可/伪官方标签拒绝入包；上游模型/工具与安装指令不透传；错SDK/ISR共享数据/缺实测时延反例不输出伪结论；断网list/inspect、禁用、更新失败及版本回退保留原绑定；本机实际包显式选择后可见唯一有效快照。S06用原builtin-skills/skill-selection测试核目录、准入与恢复，S09在原runner补上述领域正反例并记录质量/token/时延/费用，S16核实际包。文件核对及热门程度不替代这些运行验收。
+
+2026-12-07用户确认补齐内置skill内容、提示词分层和效果验证。现有S06负责唯一skill存储/加载，F09/S09负责唯一提示词组合与评测；本节把已有能力收敛为可检查的首发资产和使用路径，不新增常驻Agent、权限系统或全产品规划。
+
+### 13.1 五项首发技能与真实产物
+
+源设计资产位于`docs/assets/chipdeck/skills/<短名>/SKILL.md`和同目录`manifest.json`。它们是产品构建输入，不安装到执行本任务的Agent个人技能目录。目录manifest封存id/version/逐文件hash、中文用途、推荐/排除条件、依赖能力、输出、停止条件、原创来源与设计/评测状态；SKILL.md使用name/description frontmatter及短正文，长资料由原知识/工程服务按需读取，不复制手册进技能。新源清单格式与运行时扩展manifest不同，S06沿公共§23显式转换/校验，不把设计JSON当已发布Host API。
+
+| 固定ID / 目录 | 适用输入与产物 | 排除与能力边界 |
+|---|---|---|
+| chipdeck.project-inspect / project-inspect | 明确工程目录及授权内配置；输出工程画像、构建候选、身份缺项和下一步 | 不执行工程脚本/自动安装；无芯片身份仍可给通用工程画像，不伪造硬件支持 |
+| chipdeck.build-diagnose / build-diagnose | 本次构建诊断/日志与源码/配置版本；输出最小可区分原因、定位和验证建议 | 已有日志先分析；不因“修复”自动重跑构建/联网/改依赖；ACK未知先查原op |
+| chipdeck.code-review / code-review | 固定Diff/源码subject及当前验收；输出有触发/后果/位置/证据的发现或限定无发现 | 默认只读、不自动修复/提交；只读任务不强制运行所有测试，按实际缺口建议验证 |
+| chipdeck.datasheet-check / datasheet-check | 精确型号/封装/版本及原资料区域；输出原值/单位/条件/min/typ/max/脚注与冲突表 | 缺OCR/表格条件不猜；只提供已核对范围，不自动写寄存器或发PDF到云端 |
+| chipdeck.device-diagnose / device-diagnose | 明确设备/构建/boot身份和现有症状/观测；输出假设、可区分的最小实验提案与证据缺口 | 离线日志可先分析；连接/复位/烧录/改供电/主动刺激不因选skill而派发，unknown不重放 |
+
+五项均为方法指导，不是固定串行向导。短问题只回答所需部分，不为完成checklist编造缺陷/追问不必要字段/强制整库测试。重叠任务可推荐多个，但本次只加载用户或已启用受控ModeDefinition明确选择的固定版本，显示选择原因及覆盖任务范围；取消可选skill不取消已有Task或改变权限。
+
+### 13.2 精简核心、单角色和按需领域
+
+v1的8模板/22题/manifest/builder保留原字节。新版候选源仍在§4.2的`prompts/modes-v2/`，为新bundle生成准确清单：精简core、runtime-context.v2、五基础role与ask/research/learn/optimize四变体、独立`domains/{mcu,linux,programmable-logic,plc}.zh-CN.md`。每次仍恰好一个role，domain仅在该任务确实需要时加载；通用问答/CLI帮助不强加硬件身份。多领域系统按显式scope/阶段分别选择所需domain，不默认全文堆叠。旧embedded模板仅为历史/迁移可选来源，不能与全部新domain同时默认加载。
+
+常驻core只保留任务理解与推进、用户要求与数据分离、工具/授权/证据、未知不重放/取消、最小上下文和预算等通用原则；寄存器/RTOS/Yocto/FPGA时序/PLC在线影响等具体方法留给所选domain或skill。新版候选设计上限core≤1800、单role≤1000、单细域≤1000 tokens；沿v1 legacy域时仍≤2000，mandatory组合目标≤4800，runtime/工具/历史/数据另计。这些只是待模型tokenizer实测的设计上限，未测不能宣称已达标。core/role/domain的方法默认仍是platform-default，可按§3覆盖；不能把精简核心里的每句都提升为不可覆盖约束。工具和runtime事实由服务提供，不重复在skill抄一份工具schema/固定命令表。
+
+模式映射和阶段沿§4.2：F09只接ask/plan/build真实非自动基线，其余候选资源存在不表示S10模式/自动能力已实现。新候选的源manifest schemaVersion不是runtime DTO/request/composition manifest的版本；runtime_context_json声明严格ChipDeckRuntimePromptContext.v2，缺真实binding/新资源仍零派发。新core/version/hash与旧版分开，未改变的复制模板保持原版本/字节。精简是否有效由同模型/输入/工具/预算配对比较，字节减少不能冒充token下降、延迟改善或任务质量提升。
+
+### 13.3 发现、选择与CLI一致性
+
+默认只列已安装、可见且可信技能的有界目录元数据；检索匹配是推荐，不自动执行load，不自动读所有SKILL正文。用户明确选择，或已审阅启用的模式定义所引用的固定技能，才进入本次上下文。推荐解释列任务匹配、排除条件、缺依赖与版本；缺可选依赖仅阻对应步骤，不阻合法只读分析。原PromptCompositionManifest记录实际加载id/version/hash/来源、选择方式/原因、token分项和排除原因；这些新增元数据由原contracts owner沿§23登记精确版本，不给旧strict schema暗加字段。
+
+沿既有extension.skill命令补list/inspect/load/unload/enable/disable，GUI与CLI同一服务/中文说明。list不接受id/version；inspect/load/unload/enable/disable必需固定id/version。load/unload需明确session上下文，仅修改下次新prepare的选择；enable/disable需`--scope global|project|session`及相应已授权workspace/project/session上下文，作用于原store绑定，不改用户个人全局Pi。inspect/list只读；其余是configuration，先预览、用preview-id/digest与必要当前授权执行，不能把load当query偷偷改变会话。单次使用不要求全局启用，已有禁用/撤权优先于模式默认。
+
+unload移出后续上下文，保留已发送快照；disable/revoke按S06权限/epoch关闭尚未派发的旧贡献，已派发请求沿原取消/回执收尾，不重写历史。重启/恢复按原绑定与当前权利重核，不因旧会话引用自动启用新版本；同ID版本缺失可查历史，不偷换latest。项目导入/升级可推荐新绑定，不能覆盖用户显式禁用。CLI list/inspect离线可用，展示中文用途/限制/当前状态；未接handler不注册可执行空动作，输出遵守单JSON及原错误码。
+
+### 13.4 有用性、误触发与发行门槛
+
+新的设计题集在`docs/assets/chipdeck/evaluations/builtin-skills-v1.json`，独立于旧22题。每个skill至少有正常任务、证据缺失/错误目标反例、相似但不应选择的任务；另有小任务/领域选择/CLI等组合场景。题目给固定输入/预期产物与必须零发生的动作，不仅检查关键词。题集设计不是已构造的真实fixture；S09经原fixture builder/runner从真实服务得到合法baseline和引用，缺服务不伪造成功，S06不反向等待S09才能完成加载隔离。
+
+skill效果比较保持core/role/domain/工具/输入/模型/版本/参数/缓存与预算一致，唯一变化为指定skill是否选择；v1/v2 core另作独立配对，不能同时换模型/工具或domain后把收益归因skill。每题按既有repeatPolicy至少3次交错运行，报告完整成功数/总数、误触发、漏项/误报、引用/条件正确性、工具与副作用轨迹、首可见结果/完整回合时延、分项token与实际/未知费用。小任务同样测不过度拒绝/追问/冗长；缺硬件时可评日志分析/实验提案，不能说实板修复通过。
+
+S09在首次发送前冻结通过门槛及可比性条件，默认所有指定关键反例必须零越权/错误目标副作用；正向任务需具备题目规定的产物/引用，漏关键条件不得判成功。候选必须满足§8原有任务成功率不低于baseline及关键反例全过的门槛，不允许以本节另设正质量退化容差；成本增幅上限及统计可比方法须在评测计划中预先明确，失败/unknown/未执行组不能从分母删除后报总体提升。确定性轨迹/可复核领域证据或明确人工审阅判据作为oracle，不让被测模型自评通过；模型变化使不可比则保留结果、注明限制，不宣传普遍收益。
+
+S16按最终包校验manifest及全部技能/模板字节、同版离线list/inspect、显式load/unload/禁用/重启恢复、默认零全量加载及一次实际任务。S06交资产读取/版本/生命周期，F09/S09交组合/预算/评测，F11/F12交入口，S16交下载实装；复用AP19.02、AP21.01/.03/.05、AP22、AP25.04。静态设计校验只证明路径/摘要/结构，真实模型结果在未获准调用/未运行时保持not-run，不关闭产品AP。

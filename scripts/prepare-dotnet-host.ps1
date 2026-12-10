@@ -44,5 +44,5 @@ $result = [ordered]@{
     targetFramework = $pin.targetFramework
 }
 $json = $result | ConvertTo-Json -Depth 4
-[IO.File]::WriteAllText((Join-Path $outputPath 'chipdeck-sdk.json'), $json + "`n", (New-Object Text.UTF8Encoding($false)))
+[IO.File]::WriteAllText((Join-Path $outputPath 'embit-sdk.json'), $json + "`n", (New-Object Text.UTF8Encoding($false)))
 $json

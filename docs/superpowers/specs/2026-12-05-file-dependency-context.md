@@ -1,4 +1,4 @@
-# ChipDeck：文件分类、依赖图与任务上下文
+# Embit：文件分类、依赖图与任务上下文
 
 日期：2026-12-05。状态：待实现、待验证。依据[公共契约](2026-12-05-agent-platform-contracts.md)、[工程生命周期](2026-12-05-agent-platform-project-lifecycle.md)、[构建/LSP契约](2026-12-05-commands-build-simulation-performance.md)、[系统集成](2026-12-05-embedded-system-integration.md)、[并行规范](../../AGENT-PLATFORM-PARALLEL.md)。E21交付本专项；AP30.01–AP30.06均待实例验证。
 

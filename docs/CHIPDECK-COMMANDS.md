@@ -1,18 +1,20 @@
-# ChipDeck 命令手册
+# Embit 命令手册
 
-这是待实现产品的完整命令约定，当前仓库尚未提供可用的`chipdeck`发行命令。安装后的实际清单以`chipdeck --help`和应用帮助为准。参数/权限权威见[命令专项](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)，品牌与帮助结构见[品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)。下列`<id>`等为需替换的占位值，例子未执行。
+2026-12-08 用户确认产品名为 **Embit**，业务CLI统一使用 `embit`，安装包、帮助与命令示例使用同名入口。旧名称仅供明确的兼容读取和历史追溯，不能成为新入口默认值；内部历史schema标识与文档源路径仍按原协议和来源核对。
 
-安装ChipDeck本身使用独立的Windows x64命令行安装器`ChipDeck-<version>-windows-x64-bootstrap.exe`，同样属于待交付产品；它在尚未安装应用时也应能查帮助、交互或无TTY安装。安装参数、退出码、在线/离线包、升级/卸载及恢复说明集中在[INSTALL](INSTALL.md)和[发行专项§3.2](superpowers/specs/2026-12-05-github-distribution.md)。本手册以下为安装后工作台的业务命令，不能拿其help证明bootstrap已经实现；安装bootstrap也不作为slash/Agent工具隐式开放。首次机器协调预置由setup/bootstrap在同一安装流程中展示范围并通过一次受限UAC授权完成；安装器随后自动回到原用户上下文。未预置状态可由同一安装apply处理，工作台自身不提权；用户不直接执行authority管理命令。`authority plan/apply/status/repair`属于独立预置入口，中文帮助/权限和恢复按INSTALL执行，不注册为业务slash或Agent工具，也不因普通plan/apply而自动触发。
+这是待实现产品的完整命令约定，当前仓库尚未提供可用的`embit`发行命令。安装后的实际清单以`embit --help`和应用帮助为准。参数/权限权威见[命令专项](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)，品牌与帮助结构见[品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)。下列`<id>`等为需替换的占位值，例子未执行。
 
-本手册与运行时注册表共用同一份中文释义来源：斜杠命令、命令面板、帮助页与`chipdeck --help`/`help --command`显示的summary、逐参数说明、示例标题/预期、前置、副作用、输出、取消与错误含义/恢复都是中文，`commandId`、别名、flag、错误码、路径和型号保持原样不翻译。缺任一中文释义的命令（含扩展贡献）按品牌规范§3返回InvalidCommandDefinition，不进入可执行注册表；手册条目缺中文或与注册表不一致属文档缺陷，不能替代注册表的中文释义。
+安装Embit本身使用独立的Windows x64命令行安装器`Embit-<version>-windows-x64-bootstrap.exe`，同样属于待交付产品；它在尚未安装应用时也应能查帮助、交互或无TTY安装。安装参数、退出码、在线/离线包、升级/卸载及恢复说明集中在[INSTALL](INSTALL.md)和[发行专项§3.2](superpowers/specs/2026-12-05-github-distribution.md)。本手册以下为安装后工作台的业务命令，不能拿其help证明bootstrap已经实现；安装bootstrap也不作为slash/Agent工具隐式开放。首次机器协调预置由setup/bootstrap在同一安装流程中展示范围并通过一次受限UAC授权完成；安装器随后自动回到原用户上下文。未预置状态可由同一安装apply处理，工作台自身不提权；用户不直接执行authority管理命令。`authority plan/apply/status/repair`属于独立预置入口，中文帮助/权限和恢复按INSTALL执行，不注册为业务slash或Agent工具，也不因普通plan/apply而自动触发。
+
+本手册与运行时注册表共用同一份中文释义来源：斜杠命令、命令面板、帮助页与`embit --help`/`help --command`显示的summary、逐参数说明、示例标题/预期、前置、副作用、输出、取消与错误含义/恢复都是中文，`commandId`、别名、flag、错误码、路径和型号保持原样不翻译。缺任一中文释义的命令（含扩展贡献）按品牌规范§3返回InvalidCommandDefinition，不进入可执行注册表；手册条目缺中文或与注册表不一致属文档缺陷，不能替代注册表的中文释义。
 
 ## 1. 三种入口，同一执行结果
 
 - 对话输入`/build ...`：适合研发中直接操作；开头`//`表示普通文本的斜杠。
 - 命令面板/菜单：适合搜索、查看参数说明和生成预览；复杂配置打开结构化表单。
-- 终端输入`chipdeck command embedded.build ... --json`：适合脚本和流水线，调用与UI相同服务。
+- 终端输入`embit command embedded.build ... --json`：适合脚本和流水线，调用与UI相同服务。
 
-slash只接受`/别名 --参数 值`，无未声明位置参数。引号保留空格，反斜杠不转义；`--flag=value`等价于`--flag value`；相同引号重复两次表示引号字面值。不执行管道、反引号、`$()`或环境变量展开，未知命令不回退shell。示例：`/open --path "D:\固件项目\控制板"`。应用内`/help --command embedded.build`查询详情，CLI等价`chipdeck help --command embedded.build`。
+slash只接受`/别名 --参数 值`，无未声明位置参数。引号保留空格，反斜杠不转义；`--flag=value`等价于`--flag value`；相同引号重复两次表示引号字面值。不执行管道、反引号、`$()`或环境变量展开，未知命令不回退shell。示例：`/open --path "D:\固件项目\控制板"`。应用内`/help --command embedded.build`查询详情，CLI等价`embit help --command embedded.build`。
 
 CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session <id>`、`--task-run <id>`、`--attempt <id>`绑定实际上下文；服务独立校验当前调用者可访问性。与业务参数中的同类身份必须一致，冲突拒绝。worktree须属于冻结工程并与源码上下文相符，不能猜当前目录或最近工作树。无UI缺必需上下文时返回InvalidInput，不猜最近工程/集合。`--json`输出结构化OperationReceipt/查询结果；诊断在stderr，不能混入stdout JSON。身份、秘密和真实设备绑定从受控选择器/配置得到，不把凭据填进命令行。
 
@@ -20,7 +22,7 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 
 执行使用`--preview-id <id> --preview-digest <digest>`；已有范围授权不足时才加`--approval <id>`。服务解引用冻结DTO/领域计划，并核对type/action/上下文/权限，外层与内层复用一次授权和同一操作，不重复弹窗。执行不接受新input-file或plan/digest覆盖；更改参数须新预览。只读命令无需预览控制参数。领域计划不是授权，拿revise计划执行forget、跨项目换plan或改digest都拒绝。
 
-`--operation-id <UUID>`是本次调用的幂等身份；`--operation <id>`是status/cancel的目标，两者不同。首次执行请求发送前，CLI将冻结请求的受控Artifact引用、原摘要/授权绑定及根/身份信息原子保存到`%LOCALAPPDATA%\ChipDeck\ClientSubmissions\<rootIdentityDigest>\<operationId>.json`，并在stderr显示恢复ID；保存失败不执行。不含令牌/完整环境/原输入正文，记录不是执行状态真相。响应丢失后用`chipdeck command <原commandId> --operation-id <原ID> --json`查询/恢复原提交，先加载冻结文件，不能重读输入文件、重新prepare或生成新digest。携带新业务参数/新批准覆盖旧ID会拒绝；本地文件缺失时先查服务，已有操作仅返回原状态，服务不可达则受阻。详细冻结与首次ID规则见命令专项§2.5。
+`--operation-id <UUID>`是本次调用的幂等身份；`--operation <id>`是status/cancel的目标，两者不同。首次执行请求发送前，CLI将冻结请求的受控Artifact引用、原摘要/授权绑定及根/身份信息原子保存到`%LOCALAPPDATA%\Embit\ClientSubmissions\<rootIdentityDigest>\<operationId>.json`，并在stderr显示恢复ID；保存失败不执行。不含令牌/完整环境/原输入正文，记录不是执行状态真相。响应丢失后用`embit command <原commandId> --operation-id <原ID> --json`查询/恢复原提交，先加载冻结文件，不能重读输入文件、重新prepare或生成新digest。携带新业务参数/新批准覆盖旧ID会拒绝；本地文件缺失时先查服务，已有操作仅返回原状态，服务不可达则受阻。详细冻结与首次ID规则见命令专项§2.5。
 
 ## 2. 内置命令与全部业务参数
 
@@ -47,7 +49,7 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 | `task.status` / `/status` | `--operation`或`--task`二选一 | 权威运行/等待/取消/终态；不从日志猜测结果 |
 | `task.cancel` / `/cancel` | `--operation`要停止的操作ID | 取消进度和最终回执；父任务涵盖TaskRunTree中所属子任务 |
 | `extension.mcp` / `/mcp` | `--action`为list/status/connect/disconnect/prompt/login/reauthenticate/logout/discover；按action提供`--server?`等输入，结构化授权/发现输入走typed input-file | 连接状态、登录/重授权/登出计划或目录发现回执；凭据与OAuth材料不进CLI参数/文件，登录和目录刷新执行均经显式预览及S02 Egress |
-| `extension.skill` / `/skill` | `--action`为list/inspect/load；`--id?`、`--version?` | 固定版本说明或上下文引用；加载文本不授予脚本权限 |
+| `extension.skill` / `/skill` | `--action`为list/inspect/load/unload/enable/disable；`--id? --version? --scope?`按下表条件 | 固定版本说明、会话选择或启停配置；加载文本不授予脚本权限 |
 | `extension.plugin` / `/plugin` | `--action`为list/inspect/enable/disable；`--id?`、`--scope?` | 插件状态/变更预览；启用可信代码须显示执行边界 |
 | `memory.manage` / `/memory` | `--action`见下一节；`--id?`、`--query?`、`--scope?`、`--collection?`、`--plan?`、`--digest?`；结构化输入用外层`--input-file` | 记忆查询、候选或变更/导出预览；跨项目共享不改变来源访问权 |
 | `system.manage` / `/system` | `--action`为inspect/validate/configure/deploy/diagnose/test/export；结构化输入用外层`--input-file`，计划条件见下一节 | 系统图、配置/资源检查、部署、运行证据与导出；各action显示实际副作用，服务在E18–E20实现 |
@@ -74,7 +76,9 @@ E10新增资源命令的完整字段/权限/失败语义以[资源专项§2–7]
 | mcp/logout | `--input-file <McpLogoutRequest输入> --preview`或同一类型计划`--plan --digest --preview`；执行只接受原preview-id/digest/operation-id | 先关闭原CredentialRef的新派发，再按用户预览请求远端revoke；分别回报本地关闭与issuer撤销结果，断线/unknown沿原OperationId查询 |
 | mcp/discover | `--input-file <McpDiscoveryRequest输入> --preview`或同一类型计划`--plan --digest --preview`；执行只接受原preview-id/digest/operation-id | 绑定一个server与transport revision；preview列出连接/刷新所需Egress目的与能力，执行才联网。完整分页/Schema校验后发布catalogRevision；刷新失败不得继续使用stale缓存派发 |
 | skill/list | 不接受id/version | 列可见已安装版本 |
-| skill/inspect、load | `--id --version`必需 | 检查/加载固定可信内容；缺版本拒绝，不随latest漂移 |
+| skill/inspect | `--id --version`必需；拒绝scope和写控制参数 | 只读检查固定可信内容；缺版本拒绝，不随latest漂移 |
+| skill/load、unload | `--id --version`及明确session上下文；scope不得提供；先preview再preview-id/digest执行 | 配置下次prepare的会话选择/移出，不重写已发送快照，不执行正文/脚本 |
+| skill/enable、disable | `--id --version --scope global\|project\|session`及对应已授权上下文；先preview再执行 | 修改原store作用域绑定；禁用优先于模式默认，不触碰用户全局Pi目录 |
 | plugin/list | 不接受id/scope | 列安装/启用及可用性 |
 | plugin/inspect | `--id`必需 | 查看manifest/来源/版本/权限 |
 | plugin/enable、disable | `--id --scope`必需；scope为登记的project/workspace上下文 | 生成/执行冻结变更；安装升级走独立包流程 |
@@ -132,7 +136,7 @@ E10新增资源命令的完整字段/权限/失败语义以[资源专项§2–7]
 
 mode/apply输入外壳的requestType固定SessionModeChangeRequest，sessionId须与外层`--session`一致；expectedSessionRevision/expectedModeRevision、definitionRef及目标/限额均来自当前可见服务对象，不能自行填“已授权”。新会话默认ask+suggest+local；旧历史缺绑定以modeRevision=0预览首次选择，不改写旧Attempt。先派发操作保留原模式/模型/目标和回执，旧未派发工具/队列需复核；切换不等于取消原任务，停止仍用/cancel。已有授权可复用，恢复原OperationId不重复更新模式或发送模型。
 
-帮助和补全只显示当前实现且允许的候选，接受文本时保留为草稿。重复参数、查询携带写参数、同时传入 input-file 和 plan，或会话、角色、环境冲突时，保留原稿并给出字段说明。模型命令覆盖 ChipDeck 自身的直连配置、探测、角色绑定及预算。New API 和 CCS 管理迁移、其他 Agent 登录来源接管、模型监听和协议转发已移出命令范围。工作区迁移预览列出用户移出项及原值位置。项目开发所需资料、测试和工程文档按明确选择接入。
+帮助和补全只显示当前实现且允许的候选，接受文本时保留为草稿。重复参数、查询携带写参数、同时传入 input-file 和 plan，或会话、角色、环境冲突时，保留原稿并给出字段说明。模型命令覆盖 Embit 自身的直连配置、探测、角色绑定及预算。New API 和 CCS 管理迁移、其他 Agent 登录来源接管、模型监听和协议转发已移出命令范围。工作区迁移预览列出用户移出项及原值位置。项目开发所需资料、测试和工程文档按明确选择接入。
 
 ## 4. 常见工作流示例
 
@@ -172,7 +176,7 @@ mode/apply输入外壳的requestType固定SessionModeChangeRequest，sessionId�
 /help --command project.files
 /help --command model.manage
 /help --command session.mode
-chipdeck command embedded.build --workspace <工作区ID> --project <工程ID> --profile arm-gcc-debug --configuration Debug --intent incremental --json
+embit command embedded.build --workspace <工作区ID> --project <工程ID> --profile arm-gcc-debug --configuration Debug --intent incremental --json
 ```
 
 这些例子不会自动执行。切模型保持在途请求的原绑定；新模型目的地不自动获得记忆/源码外发许可。记忆纠错应创建新版本并撤回错误断言，不能编辑历史记录伪装原先正确。
@@ -180,9 +184,9 @@ chipdeck command embedded.build --workspace <工作区ID> --project <工程ID> -
 切换模式也先查询再预览。`mode.json`按SessionModeChangeRequest准备，引用实际模式定义、当前revision和所选策略/环境；下面各占位符必须替换，未覆盖授权时才补当前有效approval：
 
 ```text
-chipdeck command session.mode --workspace <工作区ID> --session <会话ID> --action query --json
-chipdeck command session.mode --workspace <工作区ID> --session <会话ID> --action apply --input-file "D:\输入\mode.json" --preview --json
-chipdeck command session.mode --workspace <工作区ID> --session <会话ID> --action apply --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
+embit command session.mode --workspace <工作区ID> --session <会话ID> --action query --json
+embit command session.mode --workspace <工作区ID> --session <会话ID> --action apply --input-file "D:\输入\mode.json" --preview --json
+embit command session.mode --workspace <工作区ID> --session <会话ID> --action apply --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
 ```
 
 执行步骤不再接受input-file或plan替换。响应丢失使用同OperationId恢复原提交，不能改文件再“重试”；当前已派发工作不会因下拉框切成ask就自动停止。模式定义尚未实现或自动限额不完整会明确拒绝，保留原绑定与草稿。
@@ -190,9 +194,9 @@ chipdeck command session.mode --workspace <工作区ID> --session <会话ID> --a
 下面展示纯CLI的记忆输入→预览→执行→响应丢失后查询。`proposal.json`必须按上述MemoryProposal输入schema准备；placeholder替换为实际预览/调用ID，已有范围授权不足时在执行步骤补当前有效approval引用：
 
 ```text
-chipdeck command memory.manage --workspace <工作区ID> --project <工程ID> --action propose --input-file "D:\输入\proposal.json" --preview --json
-chipdeck command memory.manage --workspace <工作区ID> --action propose --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
-chipdeck command memory.manage --operation-id <同一UUID> --json
+embit command memory.manage --workspace <工作区ID> --project <工程ID> --action propose --input-file "D:\输入\proposal.json" --preview --json
+embit command memory.manage --workspace <工作区ID> --action propose --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
+embit command memory.manage --operation-id <同一UUID> --json
 ```
 
 confirm/revise/forget使用MemoryChangeRequest文件，export使用MemoryExportRequest文件，重复同一预览/执行流程；各自新操作使用新ID。第三行只恢复原冻结提交，不重新读取proposal.json，即使该文件或当前模型后来改变也不改变旧请求。
@@ -200,18 +204,20 @@ confirm/revise/forget使用MemoryChangeRequest文件，export使用MemoryExportR
 知识更新检查同样分预览与执行；采用方案只输出供后续操作使用的计划：
 
 ```text
-chipdeck command knowledge.manage --workspace <工作区ID> --action status --limit 20 --json
-chipdeck command knowledge.manage --workspace <工作区ID> --action check --input-file "D:\输入\refresh-check.json" --preview --json
-chipdeck command knowledge.manage --workspace <工作区ID> --action check --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
-chipdeck command engineering.choose --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --action adopt --input-file "D:\输入\adoption.json" --preview --json
-chipdeck command embedded.build --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --input-file "D:\输入\build-set.json" --preview --json
-chipdeck command knowledge.manage --workspace <工作区ID> --action research --input-file "D:\输入\research.json" --preview --json
-chipdeck command project.files --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --action list --category source --limit 100 --json
+embit command knowledge.manage --workspace <工作区ID> --action status --limit 20 --json
+embit command knowledge.manage --workspace <工作区ID> --action check --input-file "D:\输入\refresh-check.json" --preview --json
+embit command knowledge.manage --workspace <工作区ID> --action check --preview-id <预览ID> --preview-digest <预览摘要> --operation-id <新UUID> --json
+embit command engineering.choose --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --action adopt --input-file "D:\输入\adoption.json" --preview --json
+embit command embedded.build --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --input-file "D:\输入\build-set.json" --preview --json
+embit command knowledge.manage --workspace <工作区ID> --action research --input-file "D:\输入\research.json" --preview --json
+embit command project.files --workspace <工作区ID> --project <工程ID> --worktree <工作树ID> --action list --category source --limit 100 --json
 ```
 
 ## 5. CLI便捷入口、停止与退出码
 
-F11保留`chipdeck project inspect --path <path>`、`chipdeck agent run`、`chipdeck agent status --operation <id>`、`chipdeck agent cancel --operation <id>`、`chipdeck agent resume --session <id>`、`chipdeck doctor`。`agent run`首次输入通过stdin或`--input-file`二选一，沿公共prompt schema和内容引用预检；不要求把长提示/秘密放argv。便捷入口也支持同一operation-id/冻结提交文件，恢复时不再读取stdin或输入文件。具体参数从同一JSON Schema产生。`--detach`仅在持久化accepted后返回操作ID；终端EOF不等于取消。
+完整CLI产品要求见[命令专项§2.6](superpowers/specs/2026-12-05-commands-build-simulation-performance.md#26-cli产品形态首次使用与终端合同)。目标包含交互终端、多轮Agent、单次调用和无TTY脚本；本手册不是单纯的命令ID目录。裸`embit`在TTY进入终端首页，`embit setup`引导首配，`embit project list`/`embit agent sessions`发现当前可见对象；这些是待实现合同，不代表当前可发行。核心任务能纯终端完成，不先启动GUI。
+
+F11保留`embit project inspect --path <path>`、`embit agent run`、`embit agent status --operation <id>`、`embit agent cancel --operation <id>`、`embit agent resume --session <id>`、`embit doctor`。`agent run`首次输入通过stdin或`--input-file`二选一，沿公共prompt schema和内容引用预检；不要求把长提示/秘密放argv。便捷入口也支持同一operation-id/冻结提交文件，恢复时不再读取stdin或输入文件。具体参数从同一JSON Schema产生。`--detach`仅在持久化accepted后返回操作ID；终端EOF不等于取消。
 
 | 退出码 | 含义 | 接下来怎么做 |
 |---|---|---|
@@ -224,6 +230,8 @@ F11保留`chipdeck project inspect --path <path>`、`chipdeck agent run`、`chip
 | 130 | 已确认取消 | 查看已发生的副作用/部分产物，不把取消当回滚 |
 
 Ctrl+C和`/cancel`提交取消请求；requested不等于cancelled。停止父任务先关闭新子任务/输入准入，再处理所属子任务；有unknown子项时展示未收口资源。关闭结果面板不停止任务；“关闭到后台”“停止当前工作区并退出”“结束指定终端”使用不同文案和作用域。UI断线只影响连接状态，不能把后台任务显示为已取消。
+
+`--json`是一次调用一个UTF-8 JSON文档（末尾换行），不混回答分片/事件/ANSI；流式回答与进度在人读模式的stderr，最终结果或回执在stdout。`--json`不提问，需显式提供输入/授权；无人值守缺输入退出2、缺授权退出3。`agent run`接受UTF-8文本stdin（到EOF）或文本`--input-file`二选一，上限1MiB；通用`command --input-file`接受结构化JSON，两者不可混淆。默认跟随等待300秒，可用`--wait-timeout <1..86400秒>`调整；超时/输出管道断开只离开客户端，未确认终态退出5，保留原operationId，不自动取消/重发。`--detach`只在持久accepted后退出0。二次Ctrl+C可离开客户端，只有已确认取消才退出130。
 
 ## 6. 常见错误解释
 
@@ -241,3 +249,36 @@ Ctrl+C和`/cancel`提交取消请求；requested不等于cancelled。停止父�
 | OperationConflict / StateCorrupt | 同ID不同冻结提交，或恢复文件损坏 | 保留原文件查服务；不拿当前输入重建旧摘要 |
 
 服务细分error.code以实际契约为准，帮助必须将技术码映射为中文含义和可操作下一步。AP25.01–.04、AP12.08、AP28.10、AP29.14及AP16.04–.06要求在实际UI/CLI中逐条核对；本手册完成不等于命令实现验收。
+
+## 7. 从下载到第一次终端任务
+
+以下是待交付产品的连续路径，S16发布前必须以最终包的实际输出核对并替换示例占位符。安装按[INSTALL](INSTALL.md)，完整开源仓库与发布链按[发行专项§5.1](superpowers/specs/2026-12-05-github-distribution.md#51-开源agent式仓库与源码到发行的交付链)。普通使用者不需要clone源码、npm install、npm link或先启动桌面。完整解压/安装后，在真实包目录运行`.\embit.cmd`；若安装时选择加入PATH，其他目录可用`embit`。包内入口始终使用同包固定运行时，不读全局node/pi。
+
+| 步骤 | 用户操作 | 必须看到的结果/下一步 |
+|---|---|---|
+| 核对包 | `.\embit.cmd --version`、`.\embit.cmd --help`、`.\embit.cmd doctor` | 同版产品/协议/包身份、中文入口说明、机器组件/模型/工具缺项与对应恢复步骤；help/version离线零根初始化 |
+| 首次配置 | `.\embit.cmd setup` | 终端向导展示默认/所选数据根，确认建立工作区并返回workspaceId；安全录入模型凭据，保存草稿，显式选择探测及预算，发布/绑定；断网可暂存草稿，继续本地操作 |
+| 选择工程 | `.\embit.cmd project list --workspace <上步返回ID>`或`project inspect --path "D:\工程\演示项目"` | 当前可见工程及ID，或工程画像/缺项；未登记时向导指向project.open的预览及确认，注册回执公开实际projectId |
+| 发起任务 | `.\embit.cmd agent run --workspace <实际ID> --project <实际ID>` | 在交互终端创建/选择会话，展示sessionId；输入“只读检查工程结构并解释构建方式”，明确发送后显示流式回答、工具范围及证据 |
+| 查看/停止 | `.\embit.cmd agent status --operation <实际操作ID> --json`；需要停止时用`agent cancel --operation <同一ID>` | 取得原权威回执；取消requested与cancelled分开，不能输出假成功 |
+| 再次使用 | `.\embit.cmd agent sessions --workspace <实际ID> --project <实际ID>`，选择后用`agent resume --session <实际会话ID>` | 读取/恢复原会话与证据；未知工具不重放，继续发送是新的显式请求 |
+
+首配和工程注册的每个写动作均展示原服务预览并复用当前有效授权；上述交互向导收集输入、展示实际回执、代填后续ID，不让新用户手抄内部DTO/digest。通用命令仍提供完整自动化能力。纯CLI密钥只在隐藏TTY输入，或首配显式`--credential-stdin`的独占stdin；首配JSON只含非秘密设置/凭据引用。不要在argv、普通文件、截图或故障报告里填真实密钥。离线不能生成模型回答，但帮助、首配草稿、工程画像/本地已有证据查询可用。
+
+单次任务使用UTF-8文本文件最便于跨PowerShell/cmd复现：
+
+```text
+.\embit.cmd agent run --workspace <实际ID> --project <实际ID> --input-file "D:\输入\prompt.txt" --detach --json
+.\embit.cmd agent status --operation <上条返回的operationId> --json
+.\embit.cmd agent cancel --operation <同一operationId> --json
+```
+
+`prompt.txt`是提示文本，不是通用命令的JSON输入；内容不会因含文件路径自动读取文件。detach退出0只表示已接受。提交响应丢失后，按§1用原OperationId恢复冻结提交，不再给input-file，不换新ID。无TTY首次配置、批准、模板生成/字段说明及精确返回字段须由同版CLI帮助提供，不能要求用户打开GUI拿凭据引用或授权ID；未实现安全录入/授权handler时明确受阻，不用万能yes兜底。
+
+## 8. 开箱验收与当前状态
+
+内置五项技能和新版提示词的目录、逐项产物、按需选择及效果评测见[提示词专项§13](superpowers/specs/2026-12-05-chipdeck-prompt-system.md#13-首发内置技能与提示词效果交付)。`extension.skill --action list`和inspect离线查看中文用途/限制/固定版本；load/unload/enable/disable修改配置，仍须同一冻结预览/授权流程，不能因“只是skill”绕过。用户从实际目录选择id/version；推荐不是自动启用，缺handler的设计资产不作为可执行贡献注册。最终CLI还须能查看本次加载原因、来源/开销和生效范围，无需手改配置文件。
+
+正式发布前，测试者从干净Windows、普通账户、无全局Node/Pi/.NET SDK、无先前产品配置开始，按第7节不打开桌面完成一次实际流程。验证PowerShell 5.1/cmd、中文空格目录、未加入PATH、离线帮助/工程检查、错误凭据/断网、流式任务、取消/超时/终端退出及原ID恢复；无TTY缺输入/授权即时失败，JSON可直接解析，stdout断管不重发。真实模型分支需允许使用的账号及费用上限，缺账号如实记受阻，不能以本地fixture代过。
+
+同版Release需附实际入口、命令手册、完整示例输入/脱敏输出、升级/卸载和常见错误恢复。源码构建通过、help可见或某个CLI单测通过，均不能单独声明开箱即用。原有AP22.01–.03由F11提供客户端基础，S02/S04接通首配，F13验随包闭包，S16验最终下载/实装，分期完成不互相制造依赖环。

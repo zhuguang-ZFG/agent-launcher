@@ -193,6 +193,8 @@ UI按钮、命令面板、CLI和Agent工具使用相同命令ID与参数Schema�
 | `session.mode` / `/mode` | `--action query\|apply`，显式session上下文；apply的SessionModeChangeRequest/Plan见§2.5 | query只读模式/能力；apply仅更新后续操作的模式绑定，不启动模型/工具/设备，不改在途回执 |
 | `session.resume` / `/resume` | `--session <id>` → 原会话状态、可恢复检查与恢复回执 | 恢复前核对runtime/版本/权限/上下文，未知工具结果不重放 |
 | `environment.inspect` / `/env` | profileId → 检测/版本/缺项 | 查询已有检测；探测工具进程需单独操作 |
+| `dependency.manage` / 暂无斜杠别名 | 严格action分支：`inspect`、`prepare-install`、`prepare-import`、`prepare-switch`、`prepare-rollback`；写操作通过原`CommandPreview`→`command.execute`提交preview-id/digest | inspect只读；prepare只生成原DependencyPlan/EnvironmentProfile预览，不执行安装/切换；执行复用原批准、Journal、CAS及S12/E03 owner。拒绝路径/shell参数，未授权来源/未知版本不派发 |
+| `firmware.inspect` / 暂无斜杠别名 | 公共契约§6.2的FirmwareInspectRequest → 原OperationReceipt/FirmwareInspectResult | query效果，沿原Artifact读取授权；只写受管报告/账本，不改工程或连接设备。完整结构化输入沿通用CLI/命令执行入口编码；不收路径/URL/内联固件，缺handler不可执行。预览/availability遵守本节零执行规则，实际分析单独提交 |
 | `embedded.configure` / `/configure` | profileId、config → BuildPlan预览 | CMake/SDK配置可执行工程代码，按process授权 |
 | `embedded.build` / `/build` | 单构建profileId、configuration、intent，或SystemBuildRequest结构化输入，二者互斥 → BuildResult/逐组件回执 | intent为incremental或rebuild；系统输入可引用已有集合或由配置应用回执预览生成，均冻结SystemBuildSet |
 | `embedded.clean` / `/clean` | buildDirectoryId → 清理结果 | 仅清理适配器拥有且验证身份的生成目录 |
@@ -206,14 +208,14 @@ UI按钮、命令面板、CLI和Agent工具使用相同命令ID与参数Schema�
 | `task.status` / `/status` | operationId或taskId → 权威状态 | 不从终端文字猜运行结果 |
 | `task.cancel` / `/cancel` | operationId → 取消进度/终态 | requested/acknowledged/settled区分 |
 | `extension.mcp` / `/mcp` | `--action list\|status\|connect\|disconnect\|prompt`；`--server <id>`、`--prompt <id>`、`--arguments <json>`按action条件必填 | connect/disconnect走实际服务与授权；prompt只展开来源可核对的上下文预览，不执行提示中的工具 |
-| `extension.skill` / `/skill` | `--action list\|inspect\|load`；`--id <id>`、`--version <version>`按action条件必填 | inspect/load固定可信内容版本；load不授予脚本执行权限 |
+| `extension.skill` / `/skill` | `--action list\|inspect\|load\|unload\|enable\|disable`；`--id --version --scope`按手册条件必填 | list/inspect只读；load/unload为会话选择配置，enable/disable为作用域配置，写动作走原preview/execute；不授予脚本执行权限 |
 | `extension.plugin` / `/plugin` | `--action list\|inspect\|enable\|disable`；`--id <id>`、`--scope <scope>`按action条件必填 | enable/disable经扩展服务预览和权限epoch；安装/升级仍走独立包预览流程 |
 | `memory.manage` / `/memory` | `--action list\|search\|inspect\|propose\|confirm\|revise\|retract\|share\|forget\|export\|import\|feedback`；`--id/--query/--scope/--collection/--plan/--digest`按action校验，结构化输入见第2.5节 | propose用MemoryProposal、feedback用MemoryFeedbackRequest；变更用MemoryChangePlan、导出用MemoryExportPlan；先核对范围/来源/版本，不把正文或秘密放argv |
 | `system.manage` / `/system` | `--action inspect\|validate\|configure\|deploy\|diagnose\|test\|export`；结构化输入及configure/deploy/test/export的`--plan/--digest`见第2.5节 | 系统图/规则/既有证据只读；配置生成与应用、部署、测试及证据导出各自冻结副作用，实际服务由E18–E20交付 |
 | `knowledge.manage` / `/knowledge` | `--action status\|check\|accept\|policy\|research`；status可带`--policy/--cursor/--limit`，其他action使用第2.5节结构化输入 | 有界本地状态、来源检查、候选接收、维护策略与免费资源研究；accept/research各引用自己的领域计划 |
 | `engineering.choose` / `/choose` | `--action prepare\|evaluate\|record\|adopt`；均使用第2.5节结构化输入 | prepare/adopt仅生成预览；evaluate实际评测、record保存决定；不能把采用预览当已安装/已应用 |
 | `project.files` / `/files` | `--action list\|inspect\|dependencies\|impact\|pack\|rules\|ownership`；list可带`--category/--cursor/--limit`，其余使用第2.5节结构化输入 | 本地分类/依赖/影响查询、上下文包和归属预览；只有rules可实际修改分类配置 |
-| `model.manage` / `/models` | list/inspect/validate/effective/draft/test/publish/rollback/bind-role。typed 输入见第 2.5 节 | ChipDeck模型直连配置、分阶段探测，用量和默认绑定。保存设置零网络 |
+| `model.manage` / `/models` | list/inspect/validate/effective/draft/test/publish/disable/rollback/bind-role。typed 输入见第 2.5 节 | Embit模型直连配置、分阶段探测，用量和默认绑定。disable停用整个source的新请求；配置写零网络 |
 | `project.integrate` / `/integrate` | `--action list\|inspect\|scan\|candidates\|attach\|export\|import-manifest`；按四项目专项typed输入 | 注册现有项目引用、候选与受控元数据导出；不搬源目录，不自动执行工具或恢复旧授权 |
 | `project.task` / `/project-task` | `--action inspect\|run`；HostTaskInspectRequest或HostTaskRequest输入 | 有界主机Python/Node/C测试与出版任务，真实入口/环境/输出冻结；不伪装MCU固件构建 |
 | `command.help` / `/help` | commandId可选 → 帮助/能力/示例 | 显示本机实际注册版本 |
@@ -254,7 +256,7 @@ flag/property的v1映射、每动作条件参数与CLI分发器见[命令手册]
 
 ### 2.5 CLI结构化输入、领域预览与冻结提交
 
-规范入口为`chipdeck command <commandId> <业务flags> <控制flags>`；便捷`agent run/status/cancel/resume`映射同一服务，不另建执行账本。外层保留`--workspace/--project/--worktree/--session/--task-run/--attempt`上下文、`--input-file`、`--preview`、`--preview-id/--preview-digest`、`--approval`、`--operation-id`、`--json/--detach`。worktree绑定当前授权工程中的真实工作树身份，不能猜当前目录/最近工作树或与冻结请求的project/source上下文冲突。查询/取消业务参数`--operation`是目标操作ID，`--operation-id`是本次调用自身幂等ID，二者不能混用。未知/重复非repeatable参数、业务与外层冲突均InvalidInput。预览/提交模式互斥和控制flag说明由同版共享CLI控制schema生成，与业务CommandHelp合并显示；parameterDescriptions仍只列业务inputSchema实际property，不再建平行注册表，不允许插件覆盖保留控制flag。
+规范入口为`embit command <commandId> <业务flags> <控制flags>`；便捷`agent run/status/cancel/resume`映射同一服务，不另建执行账本。外层保留`--workspace/--project/--worktree/--session/--task-run/--attempt`上下文、`--input-file`、`--preview`、`--preview-id/--preview-digest`、`--approval`、`--operation-id`、`--json/--detach`。worktree绑定当前授权工程中的真实工作树身份，不能猜当前目录/最近工作树或与冻结请求的project/source上下文冲突。查询/取消业务参数`--operation`是目标操作ID，`--operation-id`是本次调用自身幂等ID，二者不能混用。未知/重复非repeatable参数、业务与外层冲突均InvalidInput。预览/提交模式互斥和控制flag说明由同版共享CLI控制schema生成，与业务CommandHelp合并显示；parameterDescriptions仍只列业务inputSchema实际property，不再建平行注册表，不允许插件覆盖保留控制flag。
 
 `--input-file <path>`由受控客户端输入适配器打开明确的本地普通文件，验证真实身份、访问范围、最大1MiB、UTF-8 JSON及当前命令输入schema；读中变动、联接点越界、凭据排除、JSON损坏或未知字段均拒绝。JSON只承载DTO/内容引用，不加载模块、不运行脚本、不解释环境变量或自动跟随其中的文件路径/URL；文件本身不进入服务业务路径。读失败只返回InvalidInput/PermissionDenied/SourceChanged与字段位置或脱敏诊断，不回显原文、JSON片段、凭据或不可见路径。
 
@@ -284,21 +286,54 @@ E21贡献project.files，详细字段以[文件依赖分类专项](2026-12-05-fi
 
 project.files/pack使用ContextPackRequest，ownership使用OwnershipRequest，均为input-file+preview-only，分别返回FileContextPack/OwnershipManifest；条目/字节/token/深度及当前分配revision按专项验证，清单不授予写入/委派权限，execute和approval拒绝。ownership的proposedCreatePaths可选项必须提供path/parentPhysicalIdentityRef/expectedAbsent:true，经父目录身份/目标不存在核对后才列为新建候选；不能借预览实际建文件。rules使用FileClassificationRuleRequest{expectedRevision,rules,moduleBoundaryRules}→previewClassificationRules的FileClassificationRulePlan→外层CommandPreview，执行configureClassificationRules按CAS修改配置；不安装或修改工程源码。所有files动作不接受plan/digest快捷覆盖，rules执行只接preview-id/preview-digest；actionPolicies中rules为configuration，其余为query（pack/ownership仅preview），某动作不可用不阻塞其他授权查询。help覆盖分页边界、错图/错工作树、截断与unknown，不将依赖推测当完整图。
 
-S01/S04贡献model.manage /models，按[模型配置专项](2026-12-05-model-configuration.md)§4同版actionPolicies/schema执行。list只接受cursor/limit（默认50，1..200），inspect只接受id/revision（省略revision为当前发布版）；不接input-file/plan。validate使用ModelConfigurationDraftRequest，effective使用ModelSelectionRequest，两者本地query、不要求preview。draft/publish/rollback/bind-role使用对应action的ModelConfigurationChangeRequest→ModelConfigurationChangePlan，test使用ModelProbeRequest→ModelProbePlan，均input-file+preview或正确type/action的plan/digest+preview，执行只用preview-id/digest。外层draft规范化到领域save-draft的固定映射，同版help/schema记录；其他action原样对应，不允许客户端另填动作覆盖。配置写为configuration，test允许process/workspace-write且实际模型/网络另核范围；两计划kind不能互换。test分阶段/限额，不由保存或帮助暗发请求；真实模型授权、能力、预算和凭据由原服务检查，已发请求不随发布/回滚切换重放。
+S01/S04贡献model.manage /models，按[模型配置专项](2026-12-05-model-configuration.md)§4同版actionPolicies/schema执行。list只接受cursor/limit（默认50，1..200），inspect只接受id/revision（省略revision为当前发布版）；不接input-file/plan。validate使用ModelConfigurationDraftRequest，effective使用ModelSelectionRequest，两者本地query、不要求preview。draft/publish/disable/rollback/bind-role使用对应action严格判别的ModelConfigurationChangeRequest→ModelConfigurationChangePlan，test使用ModelProbeRequest→ModelProbePlan，均input-file+preview或正确type/action的plan/digest+preview，执行只用preview-id/digest。外层draft规范化到领域save-draft的固定映射，同版help/schema记录；其他action原样对应，不允许客户端另填动作覆盖。配置写（含disable）为configuration，test允许process/workspace-write且实际模型/网络另核范围；两计划kind及各action分支不能互换。test分阶段/限额，不由保存或帮助暗发请求；真实模型授权、能力、预算和凭据由原服务检查，已发请求不随发布/回滚切换重放。
+
+disable请求仅含action/sourceId/expectedLifecycleRevision，不含配置类分支的expectedRevision或configurationRef；预览冻结原来源subject/生命周期、before/after、全部受影响配置/角色引用及权限范围，执行调用ModelConfigurationService.disable并返回`OperationReceipt<SourceAdmissionState>`。原owner CAS/Journal与最终dispatch准入同域排序，停用覆盖该source全部旧引用的普通新请求，保留凭据/配置/原回执及在途事实；同OperationId重入只读原回执。生命周期或受影响集合变化需重预览，无权停用整个共享来源则拒绝，不能降为只停某一个配置。恢复仅走明确重新启用且证据/当前授权满足的publish预览；draft/rollback/bind-role/test不启用来源。disabled后的受控test仍按模型§7/§9.2的原用途/范围与当前授权执行，不先开放生产准入，也不重放原unknown试验。UI/CLI须覆盖共享来源停用、错分支/旧预览/权限不足零写入、同ID不再推进revision及受控复验→显式publish链路。
 
 原 v1 的 BridgeActionPlan 仅保留供历史记录解码。模型反代、来源桥、监听与外部客户端动作已退出，命令注册表的模型写操作使用 ModelConfigurationChangePlan 或 ModelProbePlan。
 
 memory的scope枚举为working/session/project/user/shared-collection。list/search省略scope仅在已指定当前project时默认project；working需要已鉴权taskRun/attempt，session需要sessionId，project需要projectId及服务解析的lineage，user由当前root/principal绑定，shared-collection必须`--collection <id>`。collection只在shared-collection接受，不借缺省选最近集合；新根/项目身份不可推断。写入scope以结构化请求/领域计划为准，CLI选择器若同时提供必须相同；字符串本身不产生权限。inspect的`--id`由服务在已授权范围解析到一个当前MemoryVersionRef；历史版本/复杂查询可用已登记结构化查询DTO，不能把另一个origin的同名ID静默替换。
 
-CLI首次实际发送执行前确定UUID `--operation-id`（省略则生成），将原CommandEnvelope封存为受控submission Artifact，再将`envelopeRef {artifactId,digest}`、intentDigest、authorizationBinding、requestDigest、definitionDigest、preview/领域引用及ContentRef原子flush到`%LOCALAPPDATA%\ChipDeck\ClientSubmissions\<rootIdentityDigest>\<operationId>.json`。该文件只供当前用户客户端恢复，记录schemaVersion/rootId/restoreGeneration/principal绑定及内容hash，不含secret正文/完整环境/原输入正文；带正文的原envelope按内容库权限保护。每个文件单写者/排他创建，不能覆盖同ID不同摘要；Artifact和本地文件未全部成功持久则不发送执行。CLI在首次执行请求前向stderr给脱敏OperationId/恢复位置，stdout继续保持JSON协议。它不是执行状态真相，终态始终查服务Journal。
+CLI首次实际发送执行前确定UUID `--operation-id`（省略则生成），将原CommandEnvelope封存为受控submission Artifact，再将`envelopeRef {artifactId,digest}`、intentDigest、authorizationBinding、requestDigest、definitionDigest、preview/领域引用及ContentRef原子flush到`%LOCALAPPDATA%\Embit\ClientSubmissions\<rootIdentityDigest>\<operationId>.json`。该文件只供当前用户客户端恢复，记录schemaVersion/rootId/restoreGeneration/principal绑定及内容hash，不含secret正文/完整环境/原输入正文；带正文的原envelope按内容库权限保护。每个文件单写者/排他创建，不能覆盖同ID不同摘要；Artifact和本地文件未全部成功持久则不发送执行。CLI在首次执行请求前向stderr给脱敏OperationId/恢复位置，stdout继续保持JSON协议。它不是执行状态真相，终态始终查服务Journal。
 
-带已有operation-id再次运行时，先查本地冻结提交再做当前身份/结果读取授权和服务状态查询，禁止先读input-file、重新parse当前定义、prepare上下文或替换批准。正常恢复形式为`chipdeck command <原commandId> --operation-id <id> --json`；不再接受新业务参数/输入/批准来覆盖。未传workspace时仅从唯一匹配且获授权的冻结文件解析根绑定，存在多条或用户给出冲突上下文则拒绝，不猜最近根。服务已有记录按原摘要返回回执；只在原记录明确未准入且当前执行校验仍通过时提交同一冻结请求，未知结果绝不新建ID重放。若用户指定ID但本地文件不存在，先只读查明确选择的根服务：已有记录仅返回可读状态并提示缺恢复材料，不能重建请求；缺根或查询不可达则受阻，不能猜未发送。服务明确无记录、且本次具有完整新预览/授权时才允许首次创建该ID。文件损坏、身份不符或Artifact缺失保留原文件并拒绝恢复；不能用当前输入重算成“同一次”提交。查询本身不需读取旧secret，凭据刷新仍沿公共binding/secretVersion规则。
+带已有operation-id再次运行时，先查本地冻结提交再做当前身份/结果读取授权和服务状态查询，禁止先读input-file、重新parse当前定义、prepare上下文或替换批准。正常恢复形式为`embit command <原commandId> --operation-id <id> --json`；不再接受新业务参数/输入/批准来覆盖。未传workspace时仅从唯一匹配且获授权的冻结文件解析根绑定，存在多条或用户给出冲突上下文则拒绝，不猜最近根。服务已有记录按原摘要返回回执；只在原记录明确未准入且当前执行校验仍通过时提交同一冻结请求，未知结果绝不新建ID重放。若用户指定ID但本地文件不存在，先只读查明确选择的根服务：已有记录仅返回可读状态并提示缺恢复材料，不能重建请求；缺根或查询不可达则受阻，不能猜未发送。服务明确无记录、且本次具有完整新预览/授权时才允许首次创建该ID。文件损坏、身份不符或Artifact缺失保留原文件并拒绝恢复；不能用当前输入重算成“同一次”提交。查询本身不需读取旧secret，凭据刷新仍沿公共binding/secretVersion规则。
 
 F11证明：accepted响应丢失后CLI退出/重启，以原ID/冻结文件查询不会增加模型或副作用次数；修改输入文件、权限epoch、模型配置或命令版本不会改旧digest；相同ID新参数拒绝，另一根/身份不能读取正文。S17再证明MemoryProposal→候选、MemoryChangePlan→确认/纠错、MemoryExportPlan→导出、MemoryFeedbackRequest→绑定旧快照的反馈全链；wrong-action/type/plan替换、缺collection、旧删除水位、反馈错版本和输入读失败均零未授权写入/外发。对应AP02.05、AP22.01、AP22.02、AP25.01、AP28.10。
 
 E22命令贡献的权威字段见[四项目专项§3–6](2026-12-05-local-project-integration.md)。`project.integrate`的list仅cursor/limit（默认50，1..200），inspect/candidates仅inventory-id/digest；scan/import-manifest分别用LocalProjectInventoryRequest/ProjectIntegrationManifestRequest，是有界query，不启动源脚本。attach以ProjectIntegrationRequest生成ProjectIntegrationPlan（configuration），export以ProjectIntegrationExportRequest生成ProjectIntegrationExportPlan（workspace-write）；二者input-file+preview或同type/action的plan/digest+preview，执行只用preview-id/preview-digest。导出不包含原工程正文/秘密/执行授权；import-manifest只解析元数据，明确重绑定readScope/路径后重新scan/attach，不直接恢复旧工程身份或权限。
 
 `project.task`的inspect使用HostTaskInspectRequest，查询已登记profile/plan/operation，不探测工具或执行脚本；run使用HostTaskRequest→BuildService.hostTasks.previewHostTask→HostTaskPlan→CommandPreview，effect为process/workspace-write，网络/来源/输出范围按实际计划独立核对。run支持input-file+preview或已存HostTaskPlan的plan/digest+preview，提交只preview-id/preview-digest；未知结果沿原OperationId查账本，状态/取消用task.status/task.cancel。输出与网络受有界profile约束，不把用户任意shell字符串当adapter。
+
+### 2.6 CLI产品形态、首次使用与终端合同
+
+2026-12-07用户要求CLI按可供他人开箱即用的开源Agent产品交付。CLI是独立可使用的终端客户端，与桌面共用workspace-service、Pi派生runtime和Host；启动CLI不要求先运行桌面窗口或WebView。源码开发入口不能代替发行入口，完整产品不能靠用户安装全局Pi、Node、Rust或.NET SDK才能运行。包内入口、固定运行时与发布流程按[发行专项§5.1](2026-12-05-github-distribution.md#51-开源agent式仓库与源码到发行的交付链)落实。此节补产品合同，不将正在开发的CLI声明为已交付。
+
+**三种使用方式：**
+
+| 方式 | 入口与行为 | 输出与权限 |
+|---|---|---|
+| 交互终端 | 裸`embit`在输入/输出均为TTY时进入终端首页；首次显示配置/打开工程/继续会话/帮助，已配置时明确展示当前所选根和工程。`embit agent run`在TTY且未提供输入源时进入该会话的多轮输入 | 支持中文、多行草稿、流式回答、工具预览/逐项授权、问题答复、取消和退出返回；复用原PromptSubmission/Question/ChangeSet与批准服务，不把交互批准伪装成普通消息。Enter发送、Shift+Enter换行；宿主不支持组合键时提供可见的多行编辑及显式发送替代，不靠不可见快捷键。IME组合阶段不发送 |
+| 单次调用 | `embit agent run`显式提供stdin文本或`--input-file`；默认跟随至终态，`--detach`仅在持久accepted后返回 | 创建/继续会话和新请求均显示实际sessionId/operationId；新会话需显式workspace/project，恢复只用原提交。忙会话保留输入并报ResourceBusy；S10能力交付前不隐式queue/steer |
+| 无TTY脚本 | 必需参数、输入与有效授权齐全才能提交；裸`embit`输出纯文本用法并退出2，绝不等待隐藏提问/弹窗 | `--json`采用下述单文档协议；缺授权退出3，缺依赖退出4，不提供通用`--yes`绕过预览/设备核对。人工审批可以在另一获权入口完成后按原预览恢复 |
+
+TTY与JSON分开选择：`--json`禁止交互提示，不向stdout写ANSI、spinner、banner或回答片段；即使有TTY也按显式输入/授权规则处理。`agent run`的文本文件/stdin是UTF-8提示文本，最多1MiB，接受并去除开头一个UTF-8 BOM，非法UTF-8、NUL、空白输入、双输入源或超限退出2且零模型请求；附件/复杂prompt按公共§16的typed ContentRef接口另行准备，不将文本中的路径/URL自动读取。通用`command --input-file`仍为§2.5的typed JSON，不因便捷入口而改格式。无TTY读stdin到EOF；TTY多行编辑的发送是显式提交，EOF/退出只离开输入，不提交半条草稿或取消后台。Windows PowerShell 5.1管道编码可能不同，同版帮助给出UTF-8文件输入做法，不能把乱码传给模型后算成功。
+
+**首次使用必须闭环：**
+
+1. `--help`、`help --command <id>`、`--version`及`--version --json`离线可用，不初始化数据根、不请求模型、不弹UAC。`doctor`默认只读，列包/协议/runtime/authority/凭据引用与可选工具的就绪状态，给具体下一步；修复另需原受控流程，不在诊断时下载或提权。
+2. `embit setup`为终端首配向导，复用RootOwner、Host凭据、模型配置与批准服务，不建立第二配置库。显示数据位置、模型协议/endpoint/model和预算；已有配置先查询并提供保留/修改预览，不重置或导入全局Pi凭据。数据根选择使用共享外层`--data-root <path>`，缺省使用产品默认根；显式路径仍经物理身份/权限检查，多根恢复须匹配原root。选择默认路径不是恢复最近工程/扩大读权。此flag与setup及下述便捷命令由F11同版控制schema登记，不能暗加到已发布strict v1。
+3. TTY密钥采用隐藏输入；无TTY使用`setup --input-file <首配JSON>`，文件只含非秘密配置和已有CredentialRef，需新密钥时显式`--credential-stdin`从独占stdin读取一个UTF-8秘密（上限64KiB，仅移除末尾一次CRLF/LF），与交互/提示输入互斥。拒绝argv、普通JSON、模型上下文和诊断中的秘密；读取失败零保存，保存成功只返回Host生成的引用。凭据保存与后续模型配置是不同原操作，配置失败不反复创建秘密；中断只查原回执，不擅自删除已保存凭据。安全输入能力由S02交付；F11未收到handler时显示未就绪，不用文件明文存储兜底。
+4. 向导用现有model.manage的draft→configurationRef→显式选择探测阶段→publish→绑定默认/角色流程；不要求用户手写内部DTO、UUID或digest。联网测试前展示目的地、发送范围与预算，保存草稿零联网；无账号/断网时能保留草稿、读帮助和检查本地工程，不能把未测模型标为可用。非交互首配按同一控制schema生成输入模板/字段帮助，副作用仍先预览，只有匹配preview-id/digest/当前授权才执行，不借setup一次确认授权未来所有模型/工具。
+5. 提供`embit project list`和`embit agent sessions`的授权内分页发现入口，分别复用ProjectService/SessionService；`project inspect --path`返回画像及是否已登记，不能将inspect偷偷变为注册。首次注册走现有project.open预览/执行，回执公开workspaceId/projectId；会话创建由agent run调用原SessionService，返回sessionId。`setup`和终端首页须给出实际回执ID对应的下一条命令/可选列表，不能让用户从日志猜ID。无GUI必须能依次完成模型首配→工程登记→会话创建→首轮回答/工具批准→查看证据→取消/恢复。
+
+以上便捷入口只转换成已有服务请求/命令ID，不再创建注册表、权限或Journal。首配输入模板与CLI控制schema由F11 owning contracts发布精确版本，凭据/模型handler由S02/S01/S04、会话交互由F07/F09/F11、后续队列由S10负责；新跨进程字段沿公共§23协商发布，不改旧严格schema/历史摘要。F11验基础与夹具，完整首配依赖实际S02/S04，S16按最终包收口；不得反向把真实模型首配变成F13前置。
+
+**输出、等待和恢复：**
+
+- `--json`每次调用stdout只输出一个UTF-8、无BOM的JSON文档并以换行结束。成功为相应严格OperationReceipt/查询结果，失败为同版控制schema的脱敏错误结果；协议包版本、operationId、状态和稳定error.code可机读，字段按各自schema说明，不伪造OperationId。普通查询及accepted/running回执的退出0仅说明此次查询/接受成功，跟随运行只有权威succeeded才报任务成功；失败1、输入2、授权3、依赖4、未知/中断5、确认取消130沿公共§2.2，不另定义第二退出码表。
+- 人读模式在stderr展示流式回答/工具进度及恢复ID，终态stdout给可保存摘要/证据引用；机器模式不向stdout混发EventEnvelope。现有公共§2.2“回执/事件”在业务CLI的`--json`落为单回执模式；事件订阅沿F07内部snapshot/cursor恢复。未来若公开JSON事件流，必须另选显式格式、定义版本/framing并走§23，不将多行事件悄悄塞进现有`--json`。
+- 同版控制schema增加`--wait-timeout <秒>`，仅控制单次已提交请求的客户端跟随等待（正整数1..86400，默认300；不适用于detach/只读瞬时查询，交互首页/编辑草稿的空闲不计时）。到期先查询原操作：已终态按原结果，否则保留operationId退出5并说明仍可能运行，不发cancel、不重发prompt/工具。状态查询、Ctrl+C独立取消及二次Ctrl+C离开客户端均有可见说明；只有权威cancelled退出130，未确认仍退出5。终端退出/关闭窗口、stdout管道断开不是取消或回滚；写流失败不循环重试/生成新请求，保存既有恢复引用后退出5，已观察终态仍以其权威状态供后续查询。
+- 用户能用另一个终端/GUI查询相同operationId及会话，从原cursor补快照；原批准过期/撤权或未知副作用不自动重放。输出大日志/回答/附件有界，完整结果进入ArtifactStore并返回可达引用和截断说明，不靠CLI无限缓存。精确输入上限、超时/终端降级和错误恢复必须进同版中文help及离线手册。
 
 ## 3. 编译环境与语言适配
 
@@ -368,6 +403,19 @@ E03原owner先发布新的精确EnvironmentProfile/EnvironmentCapabilities合同
 探测结果区分 `missing / detected / validated / incompatible / license-unavailable / unknown`。发现可执行文件不等于已验证构建成功；版本探测失败不能把版本填零。profile保存采用expectedRevision；工程目标、编译器、SDK、许可状态变化后重新预检。许可探测尽量只读；实际构建仍可能因许可证占用失败，应保留厂商诊断并脱敏。
 
 大型SDK、工具链、驱动、商业编译器不默认随发行包重分发。安装/下载是独立DependencyPlan，列源、版本、摘要、位置、许可、网络与磁盘要求，用户已有授权涵盖时执行；普通build不得隐式运行平台包管理器完成未知下载。固定离线缓存可用时仍校验摘要，不取同名最新版代替锁版本。
+
+### 3.1.1 工具链集成与升级回退
+
+沿现有DependencyPlan、EnvironmentProfile、BuildPlan与OperationJournal执行，不另建ToolchainUpdatePlan或独立版本状态库。应用内提供同一依赖/环境服务的检查、预览、安装/导入、版本选择、升级和回退入口；CLI使用上表`dependency.manage`同版CommandRegistry及严格action schema。`inspect`为query，准备/执行分支按原actionPolicies声明configuration或process effect；准备动作只返回可审阅计划，实际副作用仅由原`command.execute`提交精确preview-id/digest并复验授权、容量、来源与expectedRevision，未注册handler的动作不可派发。不提供裸shell或目标路径安装入口。S12维护来源与受管包，E03维护工程环境绑定，E04–E06及对应领域adapter提供验证方法，S16记录随发行包附带与按需安装清单及离线帮助。
+
+1. **先分清安装归属。** 受管工具版本安装在独立、具名、不可原位覆盖的目录，路径/文件manifest/hash随DependencyPlan冻结；外部用户安装只检测、引用并给厂商升级入口，不擅自覆盖或卸载。共享系统驱动、商业安装器不能并排时必须显式列影响范围并沿厂商/管理员流程，不把并排安装视为所有组件都支持。
+2. **预览影响与来源。** 更新计划显示来源认证、精确旧/新版本及摘要、许可证/再分发限制、下载/磁盘量、目标平台/ABI、受影响工程profile及当前占用。离线导入校验同一来源/摘要，缺网络或许可保持原环境；检查或普通build不隐式安装。与应用/runtime协议不兼容时不可激活，不用latest替换工程pin。
+3. **先暂存后验证。** 下载→校验→隔离安装/导入→探测→隔离回归；记录原OperationId和各阶段权威回执。源/签名/摘要不符、缺文件/磁盘满、取消或崩溃时保留旧可用版本，未完成候选不进入可选已验证状态，重启先查原记录。可执行文件探测与安装脚本按原受管执行边界，不把读取元数据算实际构建验证。
+4. **工程显式切换。** 新版本可用不改变已有工程pin。切换以旧EnvironmentProfile的expectedRevision为CAS前提，生成新profile revision和后续BuildPlan；已批准未派发的旧计划按既有失效规则拒绝，已派发任务保留原版本/环境到权威收尾，不能替换其执行文件。旧profile、源码、依赖锁、构建缓存与产物来源保留，缓存按新环境摘要隔离；不能把旧ELF当新工具的成功构建。
+5. **回退与清理分开。** 健康或工程回归失败时候选保持失败/待验证，原绑定不变；已显式切换后的回退需复核当前profile revision，生成新revision引用精确旧包，不覆写回退前的新记录或用户代码。旧包缺失只能显示不可回退并按新DependencyPlan恢复固定来源；有工程pin、活动/unknown任务或保留证据依赖的版本禁止删除，清理只针对受管且无引用的清单。
+6. **效果单独评测。** E15/E16比较固定输入的旧/新工具链构建与运行指标，功能/ABI/接口及任务要求先通过；升级、可构建、性能改善分别呈现。变更因素/缓存条件不一致或缺实机数据时报告不可比/证据不足，不把编译更快或体积更小推成板上更快。
+
+验收归原AP04.04/.05/.06、AP20.04及AP27：S12覆盖并排安装、离线导入、坏摘要/中断恢复与旧版本保全；E03覆盖两个工程各自pin不同版本、活动任务旧版本不变、CAS冲突、回退及引用阻止删除；真实工具流程按本机环境执行，受管测试程序只计失败注入夹具。S12和E03分别交接可用接口，不要求通用依赖下载等待全部编译器或硬件。
 
 ### 3.2 六类C/C++后端的最低支持矩阵
 

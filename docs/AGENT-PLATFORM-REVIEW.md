@@ -1,5 +1,85 @@
 # Agent 平台 Spec 复审：容易遗漏的执行边界
 
+## 2026-12-09：工具与内置技能 spec review 修复复核
+
+按用户同意修复本轮自查发现的契约与追踪缺口：firmware.inspect 的来源摘要统一为严格 Sha256 并要求服务端绑定封存 BuildResult；dependency.manage 明确严格 action 分支、prepare 零副作用及 command.execute 固定 preview-id/digest 提交；内置技能来源准入、配对效果评测、最终包逐字节来源核验补入 requiredScenarios、AP 绑定及 S06/F09/F13 任务步骤。旧 Hook 回归测试改为精确选中 AP19.03 场景，避免新增同 suite 的 AP19.02 条目造成选取歧义。
+
+本机验证：agent-context 文档检查通过（55包/53活跃/2退役/205 AP/22场景绑定）；`node --test tests/platform/runtime/gate-report.test.ts` 19/19；`node --test tests/agent-context-scope.test.mjs` 112/112；gate-requirements JSON 可解析，`git diff --check` 通过。一次中间运行发现旧测试误选 S06 聚合行，修正为 AP19.03 精确匹配后复跑通过。这里只证明 spec 结构和现有门禁测试，不证明技能有效性、模型评测、包内容或产品功能已验收；full-product requirements 仍为 null，55/205 范围不变，独立复审未完成。
+
+## 2026-12-09：工具合同、升级及内置提示词来源自查
+
+延续前轮规格细化，核对firmware.inspect只有同构建Artifact溯源才可分析，静态检查不声称板卡兼容；取消需可停执行且晚到结果由原Journal裁决。工具链管理区分受管并排安装与外部引用，升级不改工程pin/在途计划，回退保留历史；本机包、干净机、远端、模型及实板证据分列。9个新增必需场景归原owner/AP，fullProduct.requirements保持null，55包/53活跃/2退役/205AP及原依赖保留。
+
+来源选编自查发现并写入：GitHub官方组织托管社区内容不等于芯片厂商认证；乐鑫官方固定树实际无SKILL正文；社区许可证未知不随包复制；VoltAgent示例时延/资源与完成文本不能变成回执。首批选编需去固定模型/工具和隐含执行，再按原五项技能新版本交付，保留许可和适配Diff，旧manifest不重算。星数只是仓库级发现信息，S09仍须固定真实输入配对验证，S16仍须本机包验收。
+
+136/136范围/依赖/门禁回归、617链接的文档检查与所改文件空白检查通过，证据和限制见IMPLEMENTATION同日记录。子Agent因前轮模型服务404未产生独立结果，以上为主Agent自查；没有独立批准或产品效果结论。
+
+## 2026-12-09：工具接入顺序与首条工程闭环
+
+用户同意优先接通已有工具规划，本轮在总spec§6.1.1记录顺序、集成方式和验收出口，并同步E03/E04→E12静态分支交接、AP关联及HANDOFF。主Agent按本轮编辑前快照核对增量：只增加文档要求，原55包/53活跃/2退役、205项AP及dependsOn保持；E12静态来源支线沿既有F13/E03与F09准入，未把E10/E11硬件改成软件检查的前置。
+
+核对边界：现有ELF/HEX解析不等于firmware.inspect已注册；单工程构建不等于全部工具链通过；静态结构合法不等于板卡兼容或Flash/RAM利用率；UI/CLI调用成功不等于真实Agent调用通过；独立分支不因优先级表等待无关实板。第一条流程保留失败→修复→复验及同次产物身份，并要求取消/替换/晚到结果反例。
+
+范围/依赖117/117、文档入口检查及增量空白检查通过，详见IMPLEMENTATION同日记录。独立子Agent因模型服务404未能启动，不能将主Agent自查写为独立批准；没有产品运行/实际模型/设备证据，不关闭任何AP。
+
+## 2026-12-09：现行入口与操作、验收契约修复
+
+本轮修复5项已确认的规格问题；只改文档，不改运行时代码、生产配置或历史冻结证据，不把文档通过记为产品AP通过。任务仍为55包、53活跃、2退役，原依赖关系和205项最终验收范围保留。
+
+| 问题 | 根因与修复 | 影响章节、任务及验收 |
+|---|---|---|
+| P2：现行品牌决定互相冲突 | HANDOFF现行区仍要求ChipDeck及不全量更名，与Embit现行决定相反；现改为引用品牌规范及总spec，旧原文完整移入历史区，兼容路径和旧数据身份不改 | HANDOFF“用户已确认的方向”、历史批次；F01/F03/F11/F12读取现行输入，不重算已冻结结果 |
+| P2：阶段出口仍派发退役任务 | R0出口仍写F01→F02；现改为F01完成后按依赖推进F03，F02为user-removed、不派发、不作出口或前置，原阶段行保留历史 | HANDOFF“阶段推进”；F01/F03，F02历史编号保留 |
+| P1：S13与S16形成隐性验收环 | S16依赖S13，但S13先要求S16的真实bootstrap及卸载后维护闭包；现由S13真实验证原擦除服务、设置页、writer/pin和根外同OperationId恢复并交接材料，S16再封装并验证真实TTY、无TTY拒绝和卸载后独立离线闭包，均不得用模拟代替 | 数据生命周期§3.4、服务/发行计划S13步骤9与S16、AP13.09/.10；安装/维护闭包仍pre-publication，公开下载及同版指南smoke保持既定post-publication边界 |
+| P2：模型来源停用没有合法写入口 | 只有停用准入约束而无服务/Registry动作；补来源级disable、严格请求分支、完整引用影响集、原owner的lifecycle CAS和dispatch fence。停用拒绝普通新请求但保留原在途结果/对账；独立受控探测可复验证据但不启用，只有显式publish恢复准入 | 模型配置§4/§7/§9.2、命令专项model.manage、公共契约§2.1、S01/S04及AP09.07/.08/.09/.12；不恢复旧BridgeActionPlan写入口，不新建来源状态库 |
+| P2：虚拟串口创建要求引用未来实例 | create/remove共用身份要求，导致首次预览必须拥有尚不存在的pair/OS/claim；现将create请求及expectedAbsent、原OperationId持久准入绑定、实际结果分离，remove才冻结已有实例和精确依赖范围 | 资源接入§2/§5.1、E10步骤11b、AP06.01–AP06.03补充场景；抢名零创建，成功丢回执只补结果，证据不足unknown并保留claim，冻结计划摘要不回写 |
+
+复核范围：独立只读复核覆盖前两项HANDOFF、S13/S16分层、虚拟串口及其直接计划/AP交接，未发现剩余P1/P2；该独立复核不包含模型停用。模型修订由主Agent逐段核对服务签名、严格分支、公共来源状态、受控probe例外、S04与AP09.12，未扩展为运行时审查结论。模型预算段遗留的“16-Agent运行槽”也改为引用公共契约§2.1的默认4及可配置执行许可。
+
+### 输入变更与接收边界
+
+下表是本轮修改前后磁盘完整文件的SHA-256；修改前已含用户未提交工作，不是Git HEAD。仅本轮精确段落变化属于本次修复，未覆盖或归属其它工作。实施者开始受影响新步骤前按[EXECUTION§8.3](AGENT-PLATFORM-EXECUTION.md)核对输入；已派发操作按原身份收尾，不用新文案改写旧回执。REVIEW自身不列摘要，避免自引用。
+
+| 输入 | 修改前SHA-256 | 修改后SHA-256 |
+|---|---|---|
+| [HANDOFF](AGENT-PLATFORM-HANDOFF.md) | `2501e89fa8fe69daee37d4a750034b13821a8b3f6ce77523bb3943207609195c` | `9f336487a79f7f612d0b311239d4ad02f044cd848bd7cd28ad7e9c399cfd1185` |
+| [ACCEPTANCE](AGENT-PLATFORM-ACCEPTANCE.md) | `13dbf092d004f385501e0329205f5441f60f152aa04472f6f3bb14ccc6620262` | `eb036c98da518a82f7545602dcd8025a3dee1e5832286d4b757715fd9b452bc5` |
+| [服务与发行计划](superpowers/plans/2026-12-05-flash-services-release.md) | `4b2e546307be6403c4ba7405c045ad7c83476feefb0525b4ead6e228339f37a0` | `420ac04fb9f28256fdc8b7d1a8ce466b34ea937f78edbd129a33195d3352761b` |
+| [工程计划](superpowers/plans/2026-12-05-flash-engineering.md) | `999a8284e9ed6d8f9cd72e04af84d81ae8e963396bb4a7428559fc65adc07423` | `0a2b525911233a2f59f9c41d82eedc6422637b0aa585579b23497089cc0e71e4` |
+| [资源接入规格](superpowers/specs/2026-12-05-agent-resource-access.md) | `7c4639b84789597946d784326e9978cd2132df58530c301dc3377ef73d73d47e` | `e8ec683841acf613736978df3ead5dfd8db67027ba242ed2b90a31983306ebb3` |
+| [模型配置规格](superpowers/specs/2026-12-05-model-configuration.md) | `837b1d5d1b9ac92e590aef24ff03556ed95e23f1503e9c5a276336f09c6b8efc` | `68140ff05cf5d2951bda343185536874ee2faca649d2c9a858bb7eaf0000df62` |
+| [命令专项](superpowers/specs/2026-12-05-commands-build-simulation-performance.md) | `392dad86ee6980e006fd53c69d36ea9343461a113c2cf3852a2f3eca9fd4ec40` | `e2e7734c025fff6d19c9ae1efcdf57e989fe9f799938d2aeccba29b0af8a87da` |
+| [数据生命周期规格](superpowers/specs/2026-12-05-agent-platform-data-lifecycle.md) | `15315d6e1add36a8e7670c9802f8fac1ef89b3b34486670b8d811f3e224e74a3` | `3da734fb5ed52e698c6f117dc9741d7dd8ae77b068fc7b741a6775edc2486979` |
+| [公共契约](superpowers/specs/2026-12-05-agent-platform-contracts.md) | `d92cca3522ec4483d7f03e15a2fd778a50aaefbaee31e73861acd2cb2203f71b` | `5c8aaa1117847b47f5b42f071c3f65b4c7b6a33801524b77883412c904e37a32` |
+
+### 实际验证与限制
+
+- 五项同组静态探针修前全部失败、退出1，修后及最终复跑5/5通过、退出0；覆盖现行品牌、退役派发、create缺席前置、disable服务入口、S13不等待S16。它们不是完整语义证明。
+- 历史/兼容边界检查通过：旧阶段行仅留历史，现行显示文案无旧品牌决定，品牌规格旧文件名链接仍保留。附加探针曾误把链接目标中的chipdeck判成旧品牌文案，修正为检查可见文案后通过；没有改兼容路径迎合测试。
+- 九项输入修订完成后，`node scripts/check-agent-context.mjs`退出0：45文件、205/205 AP引用、9个必需场景绑定、55包/53活跃/2退役、`failures=[]`。
+- `node --test --test-reporter=tap tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`最终117/117通过，失败/取消/跳过均0；本轮规格输入`git diff --check`无空白错误。
+- 未运行完整应用、GUI、真实模型、安装/擦除或硬件试验。检查器仍明确`semanticCoverageVerified=false`、`conditionalReadinessVerified=false`、`applicationTestsRun=false`；完整发行清单及产品完成状态不因本轮改变，S13分包通过也不关闭S16后置AP。
+
+## 2026-12-08：范围、并发概念与需求证据闭合
+
+原审查及冻结输入见 `artifacts/spec-plan-audit-20261208/`，增量基线与验证见 `artifacts/spec-plan-closure-20261208/`。本轮修订的是设计和执行链，不回写历史实测或将产品AP判为通过。
+
+- 旧16窗格与subagent执行许可混用：总规/公共契约/计划现统一默认4个活动非根run、其余排队、在已验证范围内配置；实际Host进程、根协调run、模型/Hook/构建/设备独立核算，100为后续研究候选。旧Core与Host复用常量的实现尚未拆分，已落F06后置步骤，不能改一个常量冒充实现。
+- 旧启动器交付混入当前主线：F02退役，F03依赖F01仓库/输入基线，F13依赖F12；原F01/F02及交接细节归档，现存数据与Host保护仍沿当前AP验证。55个包中53活跃、2退役，历史编号不重排。
+- Hook/容量漏派：AP19.03/.06、AP16.03和AP02.07的9个场景在F06/F09/S06/S10有具体步骤，S16消费mandatory subset。完整发行清单未登记，`fullProduct.requirements=null`不变；subset不能替代完整清单。检查器验证精确AP/owner/suite/scenario及活跃owner步骤，加载器还要求evidencePhase一致；静态绑定不等于语义或实际行为通过。
+- 表格与历史接收：恢复AP17.02/.03及AP18以后表头；检查器拒绝孤立AP行。F09/F12补会话搜索/改名/归档、revision/消息配对边界、分叉草稿及显式新提交接收，不重放旧工具或自动发送。
+- 功能研究：实际读取6项GitHub正文、Zephyr官方overlay机制、Espressif工具/排障/勘误资料及PlatformIO论坛帖子；链接、版本、日期、访问层级与反例见两份[研究](research/github-pain-points-20261208.md)。先补E04/E11/E12/E18已有步骤；RFC保留候选，知乎及中文论坛受阻不冒充正文。总规§1.6和执行规则形成后续需求准入依据。
+
+独立复审实际发现P2：阶段字段仅检查非空，修改mandatory baseline并复制到完整清单时可将Hook场景错标发布后。已补两处校验：只允许pre-publication/post-publication，后者仅AP13.08/.10；新增baseline同步篡改、完整清单非法阶段及合法公开证据回归，先红后绿。红测保留phase-scope-red.tap与phase-gate-red.tap。另一路只读文档复核未发现新的P1/P2；不扩大为runtime或完整产品审查结论。
+
+实际验证：范围/依赖117/117、门禁加载器19/19通过，静态检查205/205 AP、9场景绑定、53活跃/2退役通过；diff检查无空白错误。未运行完整应用/GUI/硬件/真实模型或产品容量试验，F06/F07/S06/S10及相关AP不因本轮关闭。
+
+## 2026-12-08 固件检查独立实现复审
+
+`cli_spec_review`只读核对ELF/HEX解析与测试，实际运行原解析器33/33通过，并以超过2^53的ELF64地址探针确认精度。发现P2：节地址未按sh_addralign对齐仍被接受。主Agent增加32/64位、大小端回归，先红后修复，最终包含统一入口共39/39通过；新package和根TypeScript检查退出0。未发现文件/执行/设备旁路，限制与结果均不推断芯片、板卡或Flash/RAM利用率。该复审不替代工具注册、模型调用及实板验收，详情见IMPLEMENTATION本日记录。
+
+修复后同一reviewer限定复核节地址对齐条件、四类组合回归与已实现的统一入口，未发现剩余阻断；本次复核未重复运行测试，39/39与类型检查证据来自主Agent真实执行。
+
 2026-12-06范围更新：本页保留历次审查原文。New API/CCS替代、迁移接管及模型反代（S03、S04-B）已由用户移出，相关历史条款不再派发或阻断发行；当前责任以[交接入口](AGENT-PLATFORM-HANDOFF.md)及总spec§1.1为准。自身模型直连、预算和Agent工程执行仍按现行契约验证。
 
 截至 2026-12-07，本页累计 114 项编号规格发现，原编号与历史证据保留。各轮记录对应当时的设计、验收和静态核对。新平台实现与验证进展见[交接入口](AGENT-PLATFORM-HANDOFF.md)和[实施记录](IMPLEMENTATION.md)，验收结果见[平台验收矩阵](AGENT-PLATFORM-ACCEPTANCE.md)。用户新增的系统集成与资源接入范围登记在对应专项。
@@ -475,3 +555,19 @@ F06当前原锁/原记录上的首次apply编排仍按HANDOFF推进；本轮未�
 自查同时修复notifications/tools/list_changed断行、MCP目录权限措辞，以及公共Debug的subject.kind=cpu-firmware/programmable-logic与FPGA消费者使用不同字段/分支名的问题；logic simulation沿原设计快照而不要求尚不存在的bitstream。EnvironmentProfile跨MCU/FPGA/PLC领域的计划合同、Tauri薄壳/具名bridge、固定WebView2与Node闭包的职责沿既有owner交接，不把已通过的Electron源码probe回填为新壳产品证据。
 
 独立只读复核由/root/spec_closure_review完成，限定三项原阻断与以上直接上下游，未发现必须再改的规格阻断；前两次因429限流未完成的尝试不算复核。本结论不覆盖14份规格的全部历史语义，也不代表新合同已经实现。静态门禁及本轮精确差异证据统一保存在artifacts/continue-chipdeck-20261207；产品、管理员/跨SID、真实OAuth、板卡、OCR质量与安装验收均未由本次规格复核执行，不关闭相关产品AP。
+
+## 2026-12-07：CLI开箱与开源Agent交付链
+
+用户确认修订Rust首版依赖、旧多Agent退出责任账和HANDOFF历史状态歧义，并要求CLI可供他人开箱即用、项目结构与发布流程达到完整开源Agent产品标准。命令专项§2.6和手册§7–8补交互终端/多轮、setup安全首配、对象发现、文本stdin/文件与typed JSON区分、单JSON/等待超时/断管/取消和原ID恢复；发行§5.1补仓库职责、固定源码与工具、开发入口、CI/版本/tag、同字节Release及包内chipdeck.cmd/离线手册。INSTALL修正Electron残留并补纯CLI路径，F11 A–D、S01/S02/S04/S16与AP22分期承接，不增加任务包/AP、不回写strict v1，真实首配不反向成为F13前置。README/CONTRIBUTING连接同一合同，不虚构当前可发行状态。
+
+独立只读审查由/root/cli_spec_review完成，限定本轮CLI/发行/owner与直接上下游，未发现必须再改的规格阻断；不是全产品语义穷尽审查。文档入口检查退出0（45份/577链接/205 AP），范围与依赖99/99、失败/跳过0，git diff --check退出0。命令/结果、限定复核及文档差异存于artifacts/spec-cli-product-20261207-1796658386193；均为静态验证，不代表实际CLI、模型/工具、TTY、安装或公开下载验收。原apps/cli和scripts并发改动保留未接管，未切生产配置/运行包，未提交/推送或取得本轮CI。
+
+## 2026-12-08：首发内置技能与新版提示词设计资产
+
+用户同意补首发技能、精简系统提示词/模式/领域分层、CLI和有用性评测。新增docs/assets/chipdeck/skills五项原创SKILL.md及目录manifest、prompts/modes-v2的16模板与9mode单role映射、evaluations/builtin-skills-v1.json的15项技能正反/误触发及4组合设计场景。同步提示词§4.2/13、总spec、UI/命令/手册、F09/S06/S09及AP19.02/AP21.01/.03；配置动作load/unload/enable/disable先preview/execute，不增第二store/权限或任务包。v2 core从实际4222缩至2921 UTF-8字节，token/质量/时延未测；新资产全标design/not-run/零真实调用，builder/runner/严格runtime协议/真实模式接入仍按原owner分期，不关闭产品AP。
+
+预检以skill-creator/skill-scout方法核对已有skill格式和本地code-review/fix方法；一次GitHub repositories查询“SKILL.md embedded datasheet”返回0个匹配，限定检索不等于互联网无此技能。本轮采用原创、领域专用短说明，没有引入第三方正文或脚本，不安装到用户技能目录。实际作者分工为/root/builtin_skill_assets（skills目录）、/root/prompt_v2_assets（modes-v2）、主Agent（规格/评测设计/集成）；/root/cli_spec_review独立只读两轮发现状态措辞与质量门槛歧义，两项修正后限定复核无新增阻断。
+
+实际新资产核验退出0：5 skill/16模板逐文件hash/bytes/编码/变量、9mode映射、19设计题完整性通过，旧11文件相对HEAD未改。旧v1 core已有清单漂移单列失败（declared 4232字节/d732462e…，actual 4222字节/61acba67…，与HEAD相同），legacyIntegrityExitCode=1且allAssetIntegrityPassed=false；保留原字节/原manifest，拒绝不可信装载或作为有效基线，不重算历史摘要补绿。新v2 manifest记录legacySourceValidation，复用的旧role/domain逐文件有效，不宣称旧bundle全过。校验脚本首轮把明确的父目录provenance引用误按模板内部路径约束拒绝；修正为仅允许固定旧manifest引用后新资产通过，首轮报告保留。
+
+node scripts/check-agent-context.mjs退出0（45份/580链接/205 AP）；范围与依赖99/99、零失败/跳过；git diff --check退出0。证据在artifacts/skills-prompts-20261208-1796659497421，包含可重跑静态核验、首/末报告、检查日志与限定独立复核。未运行真实模型、设备、TTY、安装或公开下载；并发apps/cli/scripts改动保留未接管，未切生产配置/运行包，本轮未提交/推送或取得CI。下一步由F09/S06/S09/F11 owner消费真实资源/动作/Schema与评测合同；S16再验最终包，不另开平行计划。

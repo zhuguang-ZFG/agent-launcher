@@ -142,6 +142,39 @@ function checkSdkAttempt(artifactDirectory) {
         error: passed ? null : step.error ?? 'SDK compatibility did not pass every discovered test' };
 }
 
+function validateFullProductRequirements(fullProduct) {
+    const required = fullProduct?.requiredScenarios;
+    const inventory = fullProduct?.requirements;
+    const valid = rows => Array.isArray(rows) && rows.length > 0 && rows.every(row =>
+        row !== null && typeof row === 'object' &&
+        ['suite', 'owner', 'evidencePhase'].every(key => typeof row[key] === 'string' && row[key].trim().length > 0) &&
+        row.scenarios !== null && typeof row.scenarios === 'object' && !Array.isArray(row.scenarios) &&
+        Object.keys(row.scenarios).length > 0 && Object.entries(row.scenarios).every(([ap, scenarios]) =>
+            /^AP\d{2}\.\d{2}$/.test(ap) && Array.isArray(scenarios) && scenarios.length > 0 &&
+            scenarios.every(scenario => typeof scenario === 'string' && scenario.trim().length > 0)));
+    if (fullProduct?.owner !== 'S16' || !valid(required) || inventory !== null && !valid(inventory)) {
+        throw new Error('Invalid full-product coverage requirements');
+    }
+    const postPublicationCases = new Set(['AP13.08', 'AP13.10']);
+    for (const row of [...required, ...(inventory ?? [])]) {
+        if (!['pre-publication', 'post-publication'].includes(row.evidencePhase) ||
+            row.evidencePhase === 'post-publication' && Object.keys(row.scenarios).some(ap => !postPublicationCases.has(ap))) {
+            throw new Error(`Invalid full-product evidence phase: ${row.owner}/${row.evidencePhase}`);
+        }
+    }
+    if (inventory === null) return;
+    for (const row of required) {
+        for (const [ap, scenarios] of Object.entries(row.scenarios)) {
+            for (const scenario of scenarios) {
+                if (!inventory.some(candidate => candidate.suite === row.suite && candidate.owner === row.owner &&
+                    candidate.evidencePhase === row.evidencePhase && candidate.scenarios[ap]?.includes(scenario))) {
+                    throw new Error(`Full-product required scenario missing: ${row.suite}/${row.owner}/${ap}/${scenario}`);
+                }
+            }
+        }
+    }
+}
+
 const { values } = parseArgs({ options: Object.fromEntries([
     'suite', 'scope', 'artifacts', 'package-directory', 'package-digest',
 ].map(name => [name, { type: 'string' }])) });
@@ -160,6 +193,7 @@ try {
     if (requirements?.schemaVersion !== 1 || !Array.isArray(requirements.foundation) || requirements.foundation.length === 0) {
         throw new Error('Invalid foundation requirements');
     }
+    validateFullProductRequirements(requirements.fullProduct);
     report.requirements = values.scope === 'full-product' ? requirements.fullProduct?.requirements ?? [] : requirements.foundation;
     report.missingSuites = report.requirements.filter(({ suite }) => !suites.has(suite)).map(({ suite }) => suite);
     report.pending = [...report.requirements];

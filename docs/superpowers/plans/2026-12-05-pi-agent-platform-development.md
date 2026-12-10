@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans. 按阶段及依赖顺序执行，checkbox 记录交付，逐子项目完成 spec → 实现 → 验证。按当前会话授权组织执行，可将独立文件/模块交给不同Agent；不自动提交或推送。
 
-**Goal:** 交付基于 Pi 源码派生的嵌入式 Agent 平台。Windows 优先，桌面与 CLI 共用内核，覆盖 MCU、嵌入式 Linux、FPGA 和 PLC。按实际工具与设备证据分别交付工程能力、ChipDeck模型直连、扩展、知识库与提示词系统。
+**Goal:** 交付基于 Pi 源码派生的嵌入式 Agent 平台。Windows 优先，桌面与 CLI 共用内核，覆盖 MCU、嵌入式 Linux、FPGA 和 PLC。按实际工具与设备证据分别交付工程能力、Embit模型直连、扩展、知识库与提示词系统。
 
 **Architecture:** Tauri 2/React UI 与 CLI 共用后台工作区服务；Pi 派生 Node sidecar 提供 Agent 核心；薄 Rust shell只代理具名窗口命令和OS生命周期；Windows Host为实际执行/权限权威，不复制业务账本。
 
-**Tech Stack:** TypeScript/npm、Tauri 2/React、固定随包WebView2 runtime、Pi固定源码及Node sidecar、.NET 10 LTS Windows Host（旧项目保持.NET8）；现有系统作为迁移来源和回退。
+**Tech Stack:** TypeScript/npm、Tauri 2/React、固定随包WebView2 runtime、Pi固定源码及Node sidecar、.NET 10 LTS Windows Host（旧项目保持.NET8）；既有数据保留兼容与回滚保护，旧启动器产品和UI不再交付。
 
 **Spec:** [总 spec](../specs/2026-12-05-embedded-agent-workbench-design.md)。这是完整交付图，P0/P1 的逐步代码/测试任务见 [底座计划](2026-12-05-embedded-agent-workbench-m1.md)。后续独立子项目进入开发前锁定细节 spec，不把未检查的第三方接口当既有实现。
 
@@ -19,8 +19,8 @@
 未来升级与新增能力沿公共契约 §23 的版本/能力协商、命令帮助、声明式面板、扩展生命周期和升级回退。S09 与 S10 按服务计划消费已验证的 S04-A 模型直连接口。
 
 - Windows 首发，架构预留 macOS/Linux；STM32 和 ESP32 都需要，先通用底座。
-- 产品范围按总 spec §1.1 的 2026-12-06 决定。四领域、ChipDeck模型直连和用量预算、HTTP/SOCKS 出站连接及工作区迁移继续交付。New API/CCS 替代、管理、迁移、接管及模型反代属于用户移出项。历史代码、配置、数据与证据保留。Rust 选型沿 §2.3。
-- 工具能力并入编辑器/任务/设置且保留命令可达与原权限/恢复；旧WPF只维护迁移期必要阻断，不平行扩建完整新UI，实际迁移/回滚与保留能力验收后才另行确认退役入口。
+- 产品范围按总 spec §1.1 的现行用户决定；2026-12-08确认移出旧启动器产品内容。四领域、Embit模型直连和用量预算、HTTP/SOCKS 出站连接及工作区迁移继续交付。New API/CCS 替代、管理、迁移、接管及模型反代属于用户移出项。历史代码、配置、数据与证据保留。Rust 选型沿 §2.3。
+- 当前工程能力并入Embit编辑器/任务/设置，按AP交付命令可达、权限与恢复；旧工具箱修复、旧UI重建及旧启动器产品验收退出。复用代码和现存数据的保护继续验证，源码、配置、数据与历史证据保留，不因文档退役删除。
 - 新产品使用 Pi 源码二次开发，禁止用全局 Pi CLI 包装冒充完成。
 - 旧 Core 纯 BCL、零新增第三方 NuGet；新 TypeScript 依赖固定 lockfile，许可与源码来源留证。
 - 执行权、设备排他、幂等、防重复副作用、未知占用保留和恢复语义不得因重构降低。
@@ -30,7 +30,7 @@
 
 ## 总任务与依赖
 
-先执行 [R0旧工作核对](../../AGENT-PLATFORM-LEGACY-GAPS.md)：保留未提交成果、冻结实际运行包/证据、复现修复关键工具箱点击阻断、建立旧功能到新模块映射。R0不等于所有旧缺口已关闭，其余LEG项继续在下表阶段完成。
+从F01仓库/输入基线开始：保留未提交成果，冻结本轮实际输入、必要的包身份及数据安全证据。F02旧工具箱/UI修复与S03均为user-removed；55个任务编号中53个活跃、2个退役。F03依赖F01，F13只依赖F12，旧产品故障不再阻塞底座或发行。[LEG历史与保护映射](../../AGENT-PLATFORM-LEGACY-GAPS.md)仅追溯原始结果，并把仍适用的数据/进程保护映射到当前Embit AP。
 
 | 阶段 | 交付模块 | 主要验收 | 依赖 |
 |---|---|---|---|
@@ -40,13 +40,13 @@
 | P3 | 工程/编辑/LSP、多工具链/变更/构建、任务修复、软件仿真、既有项目基础接入、FPGA/PLC画像与离线仿真 | AP01/AP03/AP04/AP14/AP16/AP26/AP31/AP32/AP33 分支 | P1/P2；E22/E23/E24按实际包与子分支前置 |
 | P4 | STM32 与 ESP32 双链路、串口/网口/Wi-Fi资源、烧录/板上测试 | AP05/AP06/AP17/AP24 | P3 |
 | P5 | 深度调试/质量/性能优化、知识库/资料包/长期记忆/选型、系统集成、扩展深化/提示词评测、既有项目复用、FPGA/PLC厂商工具与指定设备闭环 | AP07/AP08/AP15/AP18/AP19/AP21/AP23/AP27/AP28/AP29/AP30/AP31/AP32/AP33 | P2/P3；物理分支等待所需P4公共能力，不等待无关整包 |
-| P6 | 范围内旧功能全映射、移出项留痕、真实迁移、UI 收口、可复现发行 | AP10/AP11/AP12/AP13/AP20/AP22 | 各阶段 |
+| P6 | Embit功能/AP闭环、移出项排除、现存数据安全迁移、UI 收口、可复现发行 | AP10/AP11/AP12/AP13/AP20/AP22 | 各阶段 |
 
 阶段可在独立模块持续推进；被硬件/授权阻塞的项保持受阻，不能被其他阶段通过掩盖。这里的阶段不是降低最终范围的优先级借口。
 
 ## P0 / P1：底座和 UI 基准
 
-按详细底座计划完成源码引入、契约、生命周期、只读工具、任务恢复、提示词基础与 UI/CLI。同阶段提交全部关键屏设计和真实 Agent 首屏，做到新包在独立目录运行、不依赖全局 Pi。旧平台全门禁仍保持可运行。
+按详细底座计划完成源码引入、契约、生命周期、只读工具、任务恢复、提示词基础与 UI/CLI。同阶段提交全部关键屏设计和真实 Agent 首屏，做到新包在独立目录运行、不依赖全局 Pi。实际修改复用代码时运行相关回归；旧平台全门禁及旧UI修复不作为新产品前置。
 
 ## P1-B / P2-C：统一命令与图形工作台基础
 
@@ -267,10 +267,10 @@
 
 E23/E24的实际支持矩阵纳入最终门禁，不把领域开发延至发行阶段才开始，也不用MCU或Linux通过代验。
 
-**Files:** `packages/workspace-service/src/migration/`、`apps/desktop/src/features/{migration,settings,toolbox}/`、`scripts/build-platform.ps1`、`scripts/test-platform.ps1`、`docs/IMPLEMENTATION.md`、`docs/product-completion-20261205.md`。
+**Files:** `packages/workspace-service/src/migration/`、`apps/desktop/src/features/{migration,settings}/`、`scripts/build-platform.ps1`、`scripts/test-platform.ps1`、`docs/IMPLEMENTATION.md`、`docs/product-completion-20261205.md`。
 
-- [ ] S11 映射保留的工程工具、模型直连、连接诊断和工作区数据。New API/CCS、模型反代、外部客户端接管及相关运营后台列为用户移出，记录不导入原因、源值位置及实际排除检查。
-- [ ] F12/S11对保留工具记录旧入口→编辑器/任务/设置新落点与原commandId，验真实指针/键盘/CLI、取消/错误/恢复，不增独立常驻中心或藏坏按钮。旧WPF仅维护必要阻断，不扩建完整新UI；新端保留能力及指定迁移/回滚通过后另行确认入口退役，原代码/配置/数据仍保留。
+- [ ] S11 核对Embit工程工具、模型直连、连接诊断和工作区数据的当前AP义务。旧启动器及其工具箱/UI、New API/CCS、模型反代、外部客户端接管与相关运营后台均列为用户移出，记录不导入原因、源值位置及实际排除检查。
+- [ ] F12/S11验证Embit编辑器/任务/设置中的当前能力及commandId，覆盖真实指针/键盘/CLI、取消/错误/恢复。旧入口只留历史映射，不能重新激活旧启动器功能；原代码/配置/数据仍保留。现存数据root bridge、owner/claim和精确回滚安全按当前AP验证，不附带旧UI维护要求。
 - [ ] 冻结配置迁移预览、源/目标摘要、备份/锁/原子应用、中断恢复/幂等/冲突拒绝/精确撤销，包含项目、模型、skills/MCP/提示词/知识库。
 - [ ] 验证隔离实际工作区迁移、工程与模型直连设置生效、范围内生产切换和回滚。留存旧包、配置和证据。
 - [ ] 全屏视觉一致性、宽窄/DPI/主题/键盘/真实指针和长任务压力；所有可见操作有实际服务与结果。
@@ -278,7 +278,7 @@ E23/E24的实际支持矩阵纳入最终门禁，不把领域开发延至发行�
 - [ ] CLI 同内核所有公开命令、JSON schema/退出码、无界面授权/恢复回归；UI/CLI 操作同一任务无重复副作用。
 - [ ] 构建包含自身依赖的独立发行包，记录源码/Pi/工具/配置/固件摘要、第三方许可/SBOM/签名或校验；源码目录不可见、global Pi 不可用仍能运行。
 - [ ] 按[GitHub发行专项](../specs/2026-12-05-github-distribution.md)建立公开Release安装器/免安装包及同版[安装指南](../../INSTALL.md)，真实下载并在干净Windows按步骤验证校验、标准账户单一安装会话内的必需依赖部署与一次受限UAC机器服务预置、自动返回原用户上下文继续安装、拒绝授权时无半安装、首启/模型配置、升级/回退、卸载默认保留数据；记录签名实际状态、错误包/坏链接/未来schema和活动任务阻断（S16/AP13.08–.10）。
-- [ ] 运行旧系统门禁及新平台 unit/contract/integration/UI/生产包验证，实际模型、STM32、ESP32 和迁移证据全部核对；最后更新实际桌面入口。
+- [ ] 运行新平台 unit/contract/integration/UI/生产包验证，实际模型、STM32、ESP32和范围内数据迁移证据全部核对；修改复用代码时补相应回归，不把旧UI全门禁列为发行条件。按明确授权更新Embit实际桌面入口。
 
 **验收:** AP10/AP11/AP12/AP13/AP20/AP22，并复核 AP01–AP33 无漏项。未完成项保持明确状态，不以阶段完成代替产品完成。
 
@@ -294,13 +294,13 @@ E23/E24的实际支持矩阵纳入最终门禁，不把领域开发延至发行�
 
 | 阶段 | 必须新增的验证 |
 |---|---|
-| R0 | 旧功能兼容、部署、数据权威与范围矩阵，逐行标 scopeClass，记录 New API/CCS 和反代退出及ChipDeck直连、工作区迁移责任（AP10.06） |
+| F01 / P0 | 仓库/输入基线、现存数据权威与范围矩阵，逐行标scopeClass；记录旧启动器、New API/CCS和反代退出，Embit直连与工作区数据安全按AP10.06继续验收 |
 | P0/P1 | 操作账本原子点/未知副作用、事件连续订阅、文档/设备/索引身份和撤权结构（AP02.05/06等） |
 | P2 | 并发预算预留、可信插件模型、即时撤权与实际取消（AP09.05、AP19.05/06） |
 | P3 | dirty buffers/Agent/CLI/构建一致性与三方冲突（AP03.04） |
 | P4 | lease fencing/多资源、DUT拓扑、睡眠恢复、测量误差区间（AP05.05/06、AP13.04、AP24.05） |
 | P5 | read-clear/FIFO安全读取、索引代际、会话/摘要资料撤权（AP07.05、AP15.05/06） |
-| P6 | ChipDeck工作区按 CutoverPlan 切换、保全切换后新增数据并回滚、验证更新来源（AP13.03、AP13.05、AP09.05、AP20.04）。AP10.03、AP10.05 用于核对外部客户端接管、网关切换与模型反代已退出。 |
+| P6 | Embit工作区按 CutoverPlan 切换、保全切换后新增数据并回滚、验证更新来源（AP13.03、AP13.05、AP09.05、AP20.04）。AP10.03、AP10.05 用于核对外部客户端接管、网关切换与模型反代已退出。 |
 
 每项实现后更新对应AP子项，不将“补了文档”标为软件测试通过。
 
@@ -332,7 +332,7 @@ P0/P1先定义全部必要身份与schema，不意味着所有后续能力已交
 
 - [ ] P0/P1 operations/contracts：intentDigest与requestDigest分层，先身份/结果读取授权查原账本；权限/凭据/revision变更后重发原请求仍返回原记录，未派发动作继续检查当前权利（AP02.05、AP19.06）。
 - [ ] P0/P1 sessions/events/UI/CLI：ConnectionState独立；同水位快照/分页包含当前操作、待批准与终态回执，操作settled与会话state分开。断开一个客户端、游标过期再恢复且无重复执行（AP02.06、AP12.04、AP22.02）。
-- [ ] P0/P1 Host Authority/owner/storage：固定跨根仲裁身份与存储域；F06交付受限机器协调helper及身份/恢复契约，直接构建隔离验证，不等待F13/S12/S16；F13将helper与全部必需运行依赖封入产品闭包，S16通过同一setup/bootstrap流程和可见UAC验证完整安装。应用未安装服务前不得执行；拒绝授权不留半安装。双根/受支持SID竞争16槽位、同DUT/工程和同卷预留，无法核对占用不接管；不同根不导入旧执行权（AP02.07、AP05.05、AP13.06）。
+- [ ] P0/P1 Host Authority/owner/storage：固定跨根仲裁身份与存储域；F06交付受限机器协调helper及身份/恢复契约，直接构建隔离验证，不等待F13/S12/S16；F13将helper与全部必需运行依赖封入产品闭包，S16通过同一setup/bootstrap流程和可见UAC验证完整安装。应用未安装服务前不得执行；拒绝授权不留半安装。双根/受支持SID核对同DUT/工程和同卷预留，无法核对占用不接管；不同根不导入旧执行权。产品默认4个活动子Agent，其余排队；并发可配置，支持上限须有验证证据，100仅为后续压力候选、不作为首发门禁。旧启动器16实例约束不再适用，也不换算为新平台固定runtime进程上限，准入按当前资源与任务契约（AP02.07、AP05.05、AP13.06）。
 - [ ] P3 changesets/recovery：replace后回执前崩溃为逐项unknown；核对用户后续编辑、显式retained、最终清单/resolution持久后解屏障，再构建实际最终版本（AP03.05）。
 - [ ] P0先记录输入保护兼容试验方案；P3 build/input-proof须交付Windows CMake与ESP-IDF生成头→封存→消费的认证成功正例，以及真实输入ABA/保护失败降级反例。未实现保护不能只用拒绝全部构建的测试结案（AP04.06/.07）。
 - [ ] P3-B simulation控制与快照：reset未知/旧revision仍能停止原claim；旧停止不影响恢复新claim。paused t=1、scheduled t=2可快照且可取消屏障；恢复paused、显式resume仅应用一次刺激（AP26.04/.05/.06、AP25.03）。

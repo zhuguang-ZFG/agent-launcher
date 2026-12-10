@@ -55,7 +55,7 @@ export function proposedOutput(path) {
 }
 
 function pathInput(name) {
-    const path = process.env[name];
+    const path = process.env[name] ?? process.env[name.replace(/^EMBIT_/, 'CHIPDECK_')];
     if (!path || !isAbsolute(path) || realpathSync.native(path) !== resolve(path)) {
         throw new Error(`${name} must identify an absolute physical preparation directory`);
     }
@@ -222,8 +222,8 @@ export async function buildSource(outputDirectory, { evidenceDirectory = `${outp
         throw new Error(`Run the platform build with pinned Windows x64 Node ${tools.node.version}`);
     }
     if (await streamDigest(process.execPath) !== tools.node.executableSha256) throw new Error('Build Node executable does not match the fixed archive');
-    const archives = pathInput('CHIPDECK_F03_TOOL_ARCHIVES');
-    const cache = pathInput('CHIPDECK_F03_NPM_CACHE');
+    const archives = pathInput('EMBIT_F03_TOOL_ARCHIVES');
+    const cache = pathInput('EMBIT_F03_NPM_CACHE');
     const system = process.env.SystemRoot;
     const tar = join(system, 'System32/tar.exe');
     const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), 'AgentLauncher-tests-F03-build-'));

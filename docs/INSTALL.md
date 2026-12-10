@@ -1,6 +1,6 @@
 # 安装、首次配置与升级
 
-**当前还没有可公开下载的 ChipDeck 正式安装包。** 2026-12-05 查询本仓库公开 GitHub Releases 列表返回空数组。仓库现有可运行代码是旧 .NET/WPF Agent Launcher 技术预览；新的 ChipDeck 工作台仍在重构阶段。对外产品名仅用 ChipDeck。
+**当前还没有可公开下载的 Embit 正式安装包。** 仓库现有旧 .NET/WPF Agent Launcher 技术预览与新的 Embit 工作台分别记录能力。用户于2026-12-08确认完整采用 **Embit**：CLI为 `embit`，安装器、快捷方式和新默认目录均用新名称。已有旧数据根只按兼容读取或显式迁移流程处理，不因改名静默移动真实数据。
 
 本页前半部分说明现在能做什么，后半部分规定未来 Release 的使用步骤。后半部分涉及的安装器、界面和命令尚未交付，不能据此认为已可下载运行。实际能力以所下载版本的 Release 说明为准。
 
@@ -32,9 +32,9 @@ powershell -NoProfile -File scripts/build.ps1
 .\artifacts\preview\Start-AgentLauncher.cmd
 ```
 
-源码构建不保证该提交所有功能已验收，查看[实现记录](IMPLEMENTATION.md)。不要把新平台的`chipdeck`、`platform:*`或`build-platform.ps1`设计入口当成当前已有安装命令。
+源码构建不保证该提交所有功能已验收，查看[实现记录](IMPLEMENTATION.md)。不要把新平台的`embit`、`platform:*`或`build-platform.ps1`设计入口当成当前已有安装命令。
 
-## 2. 正式 ChipDeck 发布后怎样下载
+## 2. 正式 Embit 发布后怎样下载
 
 以下步骤为待交付版本的使用约定。发布时维护者必须按真实安装界面核对本页并将它放进Release。
 
@@ -44,12 +44,12 @@ powershell -NoProfile -File scripts/build.ps1
 
 | 文件名模式 | 用法 |
 |---|---|
-| `ChipDeck-版本号-windows-x64-setup.exe` | 完整离线图形安装器，创建开始菜单入口与可选桌面快捷方式 |
-| `ChipDeck-版本号-windows-x64-bootstrap.exe` | 独立命令行安装器；支持官方在线固定版本和本地离线包，新机器无需先装ChipDeck |
-| `ChipDeck-版本号-windows-x64-portable.zip` | 免安装，完整解压后运行；数据仍保存在独立用户数据根 |
+| `Embit-版本号-windows-x64-setup.exe` | 完整离线图形安装器，创建开始菜单入口与可选桌面快捷方式 |
+| `Embit-版本号-windows-x64-bootstrap.exe` | 独立命令行安装器；支持官方在线固定版本和本地离线包，新机器无需先装Embit |
+| `Embit-版本号-windows-x64-portable.zip` | 免安装，完整解压后运行；数据仍保存在独立用户数据根 |
 | `SHA256SUMS.txt` | 对照下载文件的SHA-256 |
-| `chipdeck-release-版本号.json` | 查看来源提交、包身份、运行时、兼容性和签名信息 |
-| `chipdeck-release-版本号.sig` | 命令行安装器核验可信发布清单的签名；离线安装与JSON清单一起保存 |
+| `embit-release-版本号.json` | 查看来源提交、包身份、运行时、兼容性和签名信息 |
+| `embit-release-版本号.sig` | 命令行安装器核验可信发布清单的签名；离线安装与JSON清单一起保存 |
 | `INSTALL-版本号.md` | 与该版本一致的安装说明 |
 
 “版本号”是说明用占位文字，不是当前实际文件名。下载时以Release Assets里真实名称为准；不要从第三方网盘或评论中的未知安装器代替官方资产。
@@ -73,27 +73,27 @@ Get-AuthenticodeSignature -LiteralPath 'C:\Downloads\实际安装包文件名.ex
 
 ## 3. 安装器与便携版
 
-**图形安装器和bootstrap均为单一安装入口。** 安装包内置ChipDeck运行所需的Electron/Node/Pi与自包含Windows Host、机器协调组件及验证材料。用户无需先安装运行时、SDK或业务CLI，也不需要另开管理员终端执行预置命令。机器尚未预置时，用户启动安装器后由安装器展示机器变更范围，并通过Windows UAC请求一次受限的协调组件授权；仅签名的预置辅助进程以管理员权限运行，工作台、模型、工具和当前用户安装始终在原用户上下文中继续。授权完成后安装器自动返回并完成当前用户安装，不要求用户切换账户或重新启动安装流程。已预置机器不会重复请求授权。
+**图形安装器和bootstrap均为单一安装入口。** 安装包内置Embit运行所需的Tauri/固定WebView2、Node/Pi与自包含Windows Host、机器协调组件及验证材料。用户无需先安装运行时、SDK或业务CLI，也不需要另开管理员终端执行预置命令。机器尚未预置时，用户启动安装器后由安装器展示机器变更范围，并通过Windows UAC请求一次受限的协调组件授权；仅签名的预置辅助进程以管理员权限运行，工作台、模型、工具和当前用户安装始终在原用户上下文中继续。授权完成后安装器自动返回并完成当前用户安装，不要求用户切换账户或重新启动安装流程。已预置机器不会重复请求授权。
 
-若用户拒绝UAC、账户无法取得组织授权或组织策略禁止预置，安装器不留下半安装状态，并明确说明缺少的机器前提及操作ID。可由组织部署流程预置机器组件；普通用户无需自行下载、安装或修复产品运行依赖。驱动、WSL、编译器、Git、SDK、许可证和测量仪器属于可选任务能力，不阻止ChipDeck安装、启动、打开工程或查看帮助。
+若用户拒绝UAC、账户无法取得组织授权或组织策略禁止预置，安装器不留下半安装状态，并明确说明缺少的机器前提及操作ID。可由组织部署流程预置机器组件；普通用户无需自行下载、安装或修复产品运行依赖。驱动、WSL、编译器、Git、SDK、许可证和测量仪器属于可选任务能力，不阻止Embit安装、启动、打开工程或查看帮助。
 
 交互式安装在确实需要机器组件时，必须先说明范围再请求UAC授权；不得静默提权，也不得要求用户自行执行命令或创建目录。无TTY安装不得弹出UAC或等待隐藏输入，必须返回明确的管理员授权错误且不留下半安装状态。已有组件损坏或身份不符时，安装器保留原记录并提供同一安装流程可继续使用的受控修复入口，不能删除占用记录重新来过。此一键流程目前仍待交付。
 
 完整离线`setup.exe`应在下载并核对来源后，仅带这一个文件到断网机器即可使用：它内置全部应用内容、运行依赖、最小机器预置组件及各自内容清单/可信签名。机器已预置时直接完成当前用户安装；尚未预置时，同一安装流程在用户明确授权后运行受限管理员辅助进程，随后自动继续当前用户安装。不能要求用户另行下载依赖或再次运行安装器。上述过程不需要联网寻找外层Release JSON，也不要求旁边放置其他文件。外层Release清单用于核对最终下载文件；安装器内部用签名验证携带的内容。内部签名或文件校验失败时应停止，不能通过断网或缺外层清单跳过验证。此承诺需要真实单文件断网演练通过，目前仍待交付。
 
-默认应用程序目录为 `%LOCALAPPDATA%\Programs\ChipDeck`，默认用户数据为 `%LOCALAPPDATA%\ChipDeck`。只有机器协调组件使用受保护的固定ProgramData位置，不把用户应用、工程或模型移到那里。程序和数据分开，更新程序不能覆盖用户工程。可选CLI加入用户PATH时，安装器应明确显示该选择；不选也能从包目录运行CLI。准确按钮名称由发行前真实安装验收补齐。
+默认应用程序目录为 `%LOCALAPPDATA%\Programs\Embit`，默认用户数据为 `%LOCALAPPDATA%\Embit`。只有机器协调组件使用受保护的固定ProgramData位置，不把用户应用、工程或模型移到那里。程序和数据分开，更新程序不能覆盖用户工程。可选CLI加入用户PATH时，安装器应明确显示该选择；不选也能从包目录运行CLI。准确按钮名称由发行前真实安装验收补齐。
 
 图形安装器交付时应依次显示版本/来源、路径/选项、检查与计划、实际进度、结果。新安装默认不加用户PATH、不创建桌面快捷方式，开始菜单入口默认创建；用户可明确调整。计划页应列空间、数据保留与占用问题，返回修改不丢输入；安装失败提供错误码、操作ID和下一步。安装已提交、等待任务排空、需要重启和失败必须分别显示，不能看到进度100%就认定成功。取消可能需要等待当前提交完成，关闭窗口不等于后台已停止；安装器不会自动重启电脑、强杀其他任务或创建模型请求。
 
 GUI帮助应能离线打开包内同版`docs/INSTALL.md`对应内容，Release提供`INSTALL-版本号.md`。键盘操作、中文输入、高DPI和错误恢复也属于发行验收；本页现在没有伪造完成截图，正式发行必须补上实际按钮与截图。
 
-便携版目标流程：解压到独立、可访问目录，保留全部配套文件，运行包内 `ChipDeck.exe`；不要把EXE单独复制出来。便携版无需安装应用，但不免除机器前提。新电脑尚未预置时，便携程序提供同包setup/bootstrap的一键准备入口，按前述范围显示并请求受限UAC授权，完成机器组件后返回便携启动；用户无需自行安装运行依赖。拒绝授权或组织策略限制时只提供明确受阻诊断/帮助。便携版不意味着凭据可以直接跨机器复制，也不默认把用户资料保存在U盘。与安装版使用同一数据根时会绑定同一个后台所有者，不应启动两套互相竞争的数据写者。
+便携版目标流程：解压到独立、可访问目录，保留全部配套文件，运行包内 `Embit.exe`；不要把EXE单独复制出来。便携版无需安装应用，但不免除机器前提。新电脑尚未预置时，便携程序提供同包setup/bootstrap的一键准备入口，按前述范围显示并请求受限UAC授权，完成机器组件后返回便携启动；用户无需自行安装运行依赖。拒绝授权或组织策略限制时只提供明确受阻诊断/帮助。便携版不意味着凭据可以直接跨机器复制，也不默认把用户资料保存在U盘。与安装版使用同一数据根时会绑定同一个后台所有者，不应启动两套互相竞争的数据写者。
 
-新ChipDeck包应带齐运行所需Electron/Node/Pi与自包含Windows Host，普通用户无需预装Node、Pi、.NET SDK或业务CLI。编译器、Git、额外SDK、商业许可证、调试探针驱动、WSL/Linux执行器和测量仪器只影响对应的可选任务能力；缺少它们仍应能完成安装、打开工作台、查看帮助和打开工程，产品应清楚显示哪些能力可用。
+新Embit包应带齐运行所需Tauri/固定WebView2、Node/Pi与自包含Windows Host，普通用户无需预装Node、Pi、.NET SDK或业务CLI。编译器、Git、额外SDK、商业许可证、调试探针驱动、WSL/Linux执行器和测量仪器只影响对应的可选任务能力；缺少它们仍应能完成安装、打开工作台、查看帮助和打开工程，产品应清楚显示哪些能力可用。
 
 ### 3.1 命令行安装器（待交付）
 
-独立文件名为`ChipDeck-版本号-windows-x64-bootstrap.exe`。它负责当前用户安装、升级、修复和卸载，也在同一安装事务中协调受限的机器服务预置/升级；无需先运行工作台，也无需先安装`chipdeck`业务CLI、Node、.NET或PowerShell 7。交互启动时，必要的机器变更通过可见的Windows UAC授权完成；无TTY模式不弹窗，须使用组织提供的管理员执行上下文或返回明确受阻结果。首发只支持经Release声明的Windows x64版本，可从Windows PowerShell 5.1、cmd和无TTY脚本启动EXE，不要求修改PowerShell执行策略。macOS/Linux安装命令尚未承诺交付。
+独立文件名为`Embit-版本号-windows-x64-bootstrap.exe`。它负责当前用户安装、升级、修复和卸载，也在同一安装事务中协调受限的机器服务预置/升级；无需先运行工作台，也无需先安装`embit`业务CLI、Node、.NET或PowerShell 7。交互启动时，必要的机器变更通过可见的Windows UAC授权完成；无TTY模式不弹窗，须使用组织提供的管理员执行上下文或返回明确受阻结果。首发只支持经Release声明的Windows x64版本，可从Windows PowerShell 5.1、cmd和无TTY脚本启动EXE，不要求修改PowerShell执行策略。macOS/Linux安装命令尚未承诺交付。
 
 先从第2节的官方Release下载并保存bootstrap，核对同一版本清单/hash及真实签名状态后再运行。不要把网上脚本直接通过`irm | iex`或其他管道执行；不要用不明“免校验”参数。正式受信命令行安装需要有效的发布清单签名；只有文件hash但未建立信任时，不应把自动安装当作可用能力。
 
@@ -102,7 +102,7 @@ GUI帮助应能离线打开包内同版`docs/INSTALL.md`对应内容，Release�
 先查看帮助与安装器版本，这两条不联网、不创建用户数据目录：
 
 ```powershell
-$installerPath = '.\ChipDeck-<版本号>-windows-x64-bootstrap.exe'
+$installerPath = '.\Embit-<版本号>-windows-x64-bootstrap.exe'
 & $installerPath --help
 & $installerPath --version
 ```
@@ -114,7 +114,7 @@ $installerPath = '.\ChipDeck-<版本号>-windows-x64-bootstrap.exe'
 在线安装先生成计划。`official`只指本仓库受信发行渠道，版本必须明确；此步骤读取来源与条件，不执行安装、不停后台任务：
 
 ```powershell
-& $installerPath plan install --source official --target-version '<版本号>' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\ChipDeck" --data-dir "$env:LOCALAPPDATA\ChipDeck" --add-user-path false --desktop-shortcut false --json --progress none
+& $installerPath plan install --source official --target-version '<版本号>' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\Embit" --data-dir "$env:LOCALAPPDATA\Embit" --add-user-path false --desktop-shortcut false --json --progress none
 if ($LASTEXITCODE -ne 0) { throw '安装计划未就绪，请按错误信息处理' }
 ```
 
@@ -124,7 +124,7 @@ if ($LASTEXITCODE -ne 0) { throw '安装计划未就绪，请按错误信息处�
 & $installerPath apply --preview-id '<实际预览ID>' --preview-digest '<实际摘要>' --operation-id '<本次唯一ID>'
 ```
 
-plan可在固定的`%LOCALAPPDATA%\ChipDeck.Control\install-v1\`保存当前用户的有限预览与查找信息，供关窗、重开或重启后继续；该目录与选中的产品数据位置分开。plan不会创建目标程序/数据目录、预置机器服务或启动产品后台。固定位置检查确认机器协调服务尚未预置时，预览标记expectedAbsent，setup/bootstrap/portable的首次交互式apply在同一安装操作中展示机器计划、请求一次UAC授权，由受限helper预置后自动继续原用户安装或启动；不要求用户再找安装器或自行准备依赖。已安装应用若被直接启动且发现服务缺失，打开随包同版bootstrap继续这一流程，完成后返回本次启动。服务/目录/记录存在但身份、ACL、协议或权限不可核实时，预览保持受阻并提供同流程受控修复/诊断，不能创建私有authority；无TTY且未提供组织管理员执行上下文时不弹UAC、不产生安装变更。选择其他数据盘时仍使用同一安装记录定位原预览，不必改回默认路径。预览在有效期内且目标未变才可apply；只有明确执行后，安装服务才持久登记本次操作并开始创建目标。
+plan可在固定的`%LOCALAPPDATA%\Embit.Control\install-v1\`保存当前用户的有限预览与查找信息，供关窗、重开或重启后继续；该目录与选中的产品数据位置分开。plan不会创建目标程序/数据目录、预置机器服务或启动产品后台。固定位置检查确认机器协调服务尚未预置时，预览标记expectedAbsent，setup/bootstrap/portable的首次交互式apply在同一安装操作中展示机器计划、请求一次UAC授权，由受限helper预置后自动继续原用户安装或启动；不要求用户再找安装器或自行准备依赖。已安装应用若被直接启动且发现服务缺失，打开随包同版bootstrap继续这一流程，完成后返回本次启动。服务/目录/记录存在但身份、ACL、协议或权限不可核实时，预览保持受阻并提供同流程受控修复/诊断，不能创建私有authority；无TTY且未提供组织管理员执行上下文时不弹UAC、不产生安装变更。选择其他数据盘时仍使用同一安装记录定位原预览，不必改回默认路径。预览在有效期内且目标未变才可apply；只有明确执行后，安装服务才持久登记本次操作并开始创建目标。
 
 不要删除上述元数据“重置安装”。未完成操作可能仍需其中的定位引用；元数据损坏、权限变化或找不到原记录时，应按诊断恢复，不重新猜目录或重复安装。GUI与CLI必须查询同一安装状态，不能因目标目录还没出现就认定安装从未开始。
 
@@ -140,7 +140,7 @@ $installExitCode = $LASTEXITCODE
 命令行离线安装先在可联网机器保存同一Release的bootstrap、portable ZIP、release JSON和SIG，核对后完整搬到目标机。bootstrap在同一安装事务中处理必需运行依赖和机器组件，无需用户另行安装Node/.NET或执行预置命令；离线入口不会联网补文件。这与前述单文件GUI setup是不同的下载组合，不能只拿ZIP或省略CLI要求的清单。创建计划的命令为：
 
 ```powershell
-& $installerPath plan install --source offline --package '.\ChipDeck-<版本号>-windows-x64-portable.zip' --manifest '.\chipdeck-release-<版本号>.json' --manifest-signature '.\chipdeck-release-<版本号>.sig' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\ChipDeck" --data-dir "$env:LOCALAPPDATA\ChipDeck" --add-user-path false --desktop-shortcut false --json --progress none
+& $installerPath plan install --source offline --package '.\Embit-<版本号>-windows-x64-portable.zip' --manifest '.\embit-release-<版本号>.json' --manifest-signature '.\embit-release-<版本号>.sig' --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\Embit" --data-dir "$env:LOCALAPPDATA\Embit" --add-user-path false --desktop-shortcut false --json --progress none
 ```
 
 再按同样步骤审核并apply。版本、架构、签名或hash不一致时停止，不混合其他Release文件。在线模式的网络/代理问题可检查受支持的网络配置或改用完整离线包，不把代理密码写进命令参数。
@@ -181,16 +181,16 @@ Coordinator机器服务版本独立于每用户产品payload。若新版本需�
 卸载计划无需联网和下载新包，例如：
 
 ```powershell
-& $installerPath plan uninstall --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\ChipDeck" --data-dir "$env:LOCALAPPDATA\ChipDeck" --json --progress none
+& $installerPath plan uninstall --scope current-user --install-dir "$env:LOCALAPPDATA\Programs\Embit" --data-dir "$env:LOCALAPPDATA\Embit" --json --progress none
 ```
 
 核对本次返回的卸载范围后，再用其preview-id/digest和唯一operation-id执行apply；无人值守同样必须`--non-interactive --accept-plan`。卸载保留数据根、项目、备份及凭据引用，仅移除已确认属于本产品的安装内容；没有一键purge或强杀任务参数。程序目录包含数据、活动任务未排空或身份不明时，先解决具体冲突，不能用“强制”跳过。
 
-Windows“已安装的应用”中的 ChipDeck 卸载项会打开本产品受信维护入口，读取已登记安装ID并显示同一份卸载预览，不直接递归删除目录。安装目录部分移除后若操作中断，使用原卸载入口或同版bootstrap按原operation-id查询/继续，不能重装或换ID覆盖现场。便携版在应用菜单中选择“停止并移除本应用”，由随包bootstrap验证PackageManifest并移除产品文件；工程、备份、扩展和未知文件留在原目录，目录非空时只说明剩余内容，不整目录删除。不要在工作台仍运行时从资源管理器直接删除便携目录。
+Windows“已安装的应用”中的 Embit 卸载项会打开本产品受信维护入口，读取已登记安装ID并显示同一份卸载预览，不直接递归删除目录。安装目录部分移除后若操作中断，使用原卸载入口或同版bootstrap按原operation-id查询/继续，不能重装或换ID覆盖现场。便携版在应用菜单中选择“停止并移除本应用”，由随包bootstrap验证PackageManifest并移除产品文件；工程、备份、扩展和未知文件留在原目录，目录非空时只说明剩余内容，不整目录删除。不要在工作台仍运行时从资源管理器直接删除便携目录。
 
 ## 4. 第一次打开与模型配置
 
-首次打开先查看版本和数据位置，再选择新建工作区、预览旧启动器工作区迁移或恢复 ChipDeck 备份。旧启动器工作区位于 `%LOCALAPPDATA%\AgentLauncher` 时，先核对迁移预览，再按所列范围操作。New API 和 CCS 的配置及外部客户端绑定保留在原处。
+首次打开先查看版本和数据位置，再选择新建工作区、预览旧启动器工作区迁移或恢复 Embit 备份。旧启动器工作区位于 `%LOCALAPPDATA%\AgentLauncher` 时，先核对迁移预览，再按所列范围操作。New API 和 CCS 的配置及外部客户端绑定保留在原处。
 
 模型配置目标步骤：
 
@@ -200,13 +200,23 @@ Windows“已安装的应用”中的 ChipDeck 卸载项会打开本产品受信
 
 没有账号、离线或暂不希望付费时，可以先浏览工程、查看命令帮助和编辑配置草稿。工作台不应强制模型登录才能进入UI。详细参数、继承与能力说明见[模型配置规格](superpowers/specs/2026-12-05-model-configuration.md)；它描述待实现能力，实际按钮以对应发行版手册为准。
 
+### 4.1 纯终端首次使用（待交付）
+
+不打开图形工作台也应完成首次配置及Agent任务。安装/完整解压后在真实包目录运行`.\embit.cmd --help`、`.\embit.cmd --version`和`.\embit.cmd doctor`；它们使用同包固定Node/Pi/Host，无需用户另装Node、.NET SDK或全局Pi。未选择加入PATH也能这样使用；选择加入后可在其他目录调用`embit`。
+
+运行`.\embit.cmd setup`按终端向导选择数据根/工作区、协议/endpoint/model与预算，隐藏输入凭据，检查草稿并显式选择联网探测后发布/绑定。无账号或断网可跳过联网阶段保留草稿，继续帮助和本地工程画像；不能标为模型健康。首次工作区及配置写入需展示原服务预览并确认，不要求用户手写内部JSON/ID/digest。已有配置不重置、不导入全局Pi凭据。
+
+接着通过`project list`或`project inspect --path`发现工程，未登记时按提示预览并确认project.open；回执给出实际workspaceId/projectId。用`agent run`进入多轮终端，或通过UTF-8文本文件发起单次任务，再用返回operationId查询/取消；`agent sessions`列出可恢复会话。完整可替换模板、stdin/文件区别、JSON/退出码与恢复见[命令手册§5–8](CHIPDECK-COMMANDS.md#7-从下载到第一次终端任务)。源码开发和最终用户下载的路径分别按[发行专项§5.1](superpowers/specs/2026-12-05-github-distribution.md#51-开源agent式仓库与源码到发行的交付链)验收。
+
+无人值守不得等待GUI/隐藏输入。首配非秘密JSON与已有CredentialRef可由`setup --input-file`提供，新秘密仅由显式`--credential-stdin`的独占stdin输入；不得在argv/普通JSON/日志放密钥。输入模板由同版help提供，预览/批准仍按原服务逐动作执行；业务CLI不弹UAC，缺机器组件回同版bootstrap安装流程。上述均为交付要求，需由最终包在PowerShell 5.1/cmd/重定向环境实际验证，不能把说明或开发源码当成已可开箱使用。
+
 ## 5. 第一个工程与硬件
 
 先选择一个可分享的示例工程或自己的隔离副本，核对芯片完整型号、板卡修订、SDK和工具链。第一步只做识别与文件浏览；缺依赖时查看说明和安装计划，再决定是否下载或安装。
 
 先运行构建并检查本次产物/诊断，再按需要仿真、调试、烧录或测量。板卡、探针、串口和仪器必须显式绑定，不能默认选第一个设备。烧录、擦除、复位、改变供电或总线刺激要查看目标与作用范围；编译成功不证明板上运行已验证，仿真也不代替实板时序和电气测量。
 
-当前没有已验收ChipDeck包，因此本页不提供虚构的“点击后必定成功”示例截图。S16发布前必须把一个真实无板示例和实际受支持硬件组合的步骤/结果链接加入Release。
+当前没有已验收Embit包，因此本页不提供虚构的“点击后必定成功”示例截图。S16发布前必须把一个真实无板示例和实际受支持硬件组合的步骤/结果链接加入Release。
 
 ## 6. 升级、工作区迁移与回退
 
@@ -216,7 +226,7 @@ Windows“已安装的应用”中的 ChipDeck 卸载项会打开本产品受信
 
 升级到新版本后核对版本、数据根、项目、会话、记忆与直连模型配置，先用无副作用任务验证。工作区导入、旧启动器 Host 接入或备份恢复从预览开始，在隔离目录验证并确认具体目标后再执行。预览标明跳过的旧网关、CCS 配置和原值位置。
 
-普通用户产品升级不能直接改写`ChipDeck.Coordinator.v1`的SCM配置或机器payload。若兼容检查要求更新Coordinator，bootstrap在同一升级流程中展示service-upgrade计划并请求一次受限UAC授权，完成受控交接后自动继续原用户升级；升级失败时保留旧服务、authority身份和claims。对应安装器能力尚未在发行版提供时，保持旧产品激活版本并报告受阻，不要求用户手工运行`authority`命令或覆盖服务文件。
+普通用户产品升级不能直接改写`Embit.Coordinator.v1`的SCM配置或机器payload。若兼容检查要求更新Coordinator，bootstrap在同一升级流程中展示service-upgrade计划并请求一次受限UAC授权，完成受控交接后自动继续原用户升级；升级失败时保留旧服务、authority身份和claims。对应安装器能力尚未在发行版提供时，保持旧产品激活版本并报告受阻，不要求用户手工运行`authority`命令或覆盖服务文件。
 
 回退程序和回退数据是两件事。旧程序不能读新schema时，不能强行启动、删除版本字段或清空数据；应保留新根，用匹配备份恢复到隔离根再核对。升级后的新会话与文件要另行保留，恢复旧备份可能不包含它们。换电脑或Windows用户后，旧DPAPI凭据可能无法解密，需要重新绑定账号。
 
@@ -228,14 +238,14 @@ Windows“已安装的应用”中的 ChipDeck 卸载项会打开本产品受信
 
 首次文件删除前取消卸载可恢复本安装准入；已有文件移除时会显示待恢复和残留范围，按原操作继续。便携目录已被外部删除时，可用同版bootstrap按原installation-id核对并结算安装登记，目录缺失本身不代表卸载成功。
 
-### 显式清除本机 ChipDeck 数据
+### 显式清除本机 Embit 数据
 
 卸载本身不清除数据。工作台可用时，从设置的数据管理页创建DataErasePlan；工作台已卸载或无法启动时，可保存同版官方bootstrap，从维护入口对精确数据根创建同一计划。首版计划清除所选根的全部受管数据，按数据域显示物理路径、扩展/凭据项和预计容量，并列出保留的用户工程、备份、未知文件、其他用户数据及机器Coordinator。共享凭据只解除本根引用。核对完整清单后，在交互终端或设置页再次确认不可逆范围，沿原operation-id apply。无TTY、目录身份变化、活动/未知任务或未完成恢复时拒绝擦除。分项中断沿原操作恢复，不会把删除范围扩展到后来出现的文件。
 
 命令行计划只预览，不删除：
 
 ```powershell
-& $installerPath plan erase-data --scope current-user --data-root "$env:LOCALAPPDATA\ChipDeck" --json --progress none
+& $installerPath plan erase-data --scope current-user --data-root "$env:LOCALAPPDATA\Embit" --json --progress none
 ```
 
 审核实际预览后，在有TTY的同一维护入口按提示确认并apply。此操作不是卸载选项，也没有`uninstall --purge`。本机擦除不删除外部备份、版本库或云端副本，也不承诺SSD或备份介质的取证级安全擦除。
@@ -251,7 +261,7 @@ Windows“已安装的应用”中的 ChipDeck 卸载项会打开本产品受信
 | Releases没有Assets或只看到Source code | 当前可能还没有发行包；不要把源码ZIP当程序。旧预览按第1节或等待正式发布 |
 | Actions附件过期/无权限 | 登录并确认run和保留期；附件不可得时从源码构建，不猜下载URL |
 | SHA-256不一致、缺DLL或Host | 停止启动，完整重下同一版本；不要混搭其他版本文件 |
-| 旧预览提示缺.NET | 安装.NET 8 Desktop Runtime x64；它与未来ChipDeck自包含Host不同 |
+| 旧预览提示缺.NET | 安装.NET 8 Desktop Runtime x64；它与未来Embit自包含Host不同 |
 | 未签名、未知发布者或组织拦截 | 对照官方Release签名说明和hash，按组织政策处理；不要关闭防护 |
 | MachineProvisioningRequired、电脑未准备好 | 使用安装器内受控管理员授权继续同一安装流程；若UAC被拒绝或组织策略限制，交由组织部署流程处理。不要手动安装依赖、创建目录或修改ACL |
 | 机器组件存在但身份不符、服务未就绪或恢复待核对 | 保留原记录及操作ID，用只读诊断核对；由setup/bootstrap启动同一受控repair入口，展示修复范围并在需要时请求受限UAC授权；用户不手工执行authority repair，不删除旧claim或重新建立空authority |

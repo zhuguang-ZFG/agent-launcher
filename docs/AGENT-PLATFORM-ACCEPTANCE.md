@@ -1,5 +1,7 @@
 # Agent 平台详细验收矩阵
 
+内置提示词来源选编补充（2026-12-09）：AP19.02核官方/社区分类、固定文件与许可、原五项技能的新版本适配、离线目录/禁用/升级失败/回退，并在requiredScenarios绑定S06场景；AP21.05在runtime/F09绑定同模型同工程配对效果及ISR/DMA/RTOS、错SDK、缺时序/功耗证据反例；AP25.04在package/F13绑定本机实际包来源通知和字节，供S16发行核对消费。未实现/未评测保持开放；星数、厂商空仓库和静态设计不能充当产品通过证据。不新增AP或修改既有任务依赖。
+
 AP02.07/AP05.05计划回滚的根占用令牌（2026-12-06）：`artifacts/codex-F06-recovery-custody-20261206/gate-01/host-foundation/host-foundation-report.json`退出0、99/99、零失败/跳过，313份输入一致、清理通过。准备提交把 rootClaim 落成 held 的 data-root reservation，并按 root、物理身份和 fencing token 冻结。令牌从 3 改成 4 后重读被拒绝，权威字节停在被改过的值。公开门禁仍`blocked`、退出1，`start`退出4。legacy-only 释放和旧发行包启动仍未验证。F06/AP整项开放。
 
 AP02.07/AP05.05计划回滚的退出后重读（2026-12-06）：`artifacts/codex-F06-recovery-reread-20261206/gate-03/host-foundation/host-foundation-report.json`退出0、98/98、零失败/跳过，313份输入一致、清理通过。准备进程退出后，同一OperationId读回原`recovery-required`意图，权威字节、账本和根锁不变；另一操作与普通重开被拒绝。`gate-01`为中断，`gate-02`为认领前写入账本的反例。公开门禁仍`blocked`、退出1，`start`退出4。不是legacy-only释放，也不是旧发行包启动。F06/AP整项开放。
@@ -33,7 +35,15 @@ AP02.07/AP05.05已填充旧根冻结批量与跨批次共享拒绝子范围（20
 
 依据：[总 spec](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md)、[接口契约](superpowers/specs/2026-12-05-agent-platform-contracts.md)、[命令/编译/仿真/性能子 spec](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)、[UI规范](superpowers/specs/2026-12-05-agent-platform-ui.md)、[旧责任账](AGENT-PLATFORM-LEGACY-GAPS.md)。开发前先给变更选择以下ID，测试名/报告引用同一ID。
 
+## 首条工程闭环的验收关联（2026-12-09）
+
+[总spec§6.1.1](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md#611-工具接入顺序与首条工程闭环2026-12-09)明确优先交付一个隔离真实工程的导入→Diff修改→实际构建失败定位→修复复验→本次固件检查→结果展示。沿AP01工程身份、AP03变更/冲突/撤销、AP04真实构建/取消/来源及AP18.01/.03静态检查分别留证；Agent实际调用另归AP02.01，UI/CLI成功不能替代真实模型回合。
+
+同一验证链须保存最终源码、EnvironmentProfile/BuildPlan、BuildResult/ArtifactManifest、ELF或HEX摘要、原始失败日志、修复Diff和firmware.inspect结果；缺工具/handler、预览后修改、旧产物/产物替换、损坏格式、取消与晚到结果均按原契约拒绝或保留未决状态。纯静态路径记录零烧录/零设备连接，不要求实板。单工程/单adapter/单格式通过仅计对应子场景，不关闭两类工程、六类工具链、AP18完整map/内存分析或硬件验收。新增说明不新增AP编号、不改变各任务依赖；本轮仅修订要求，产品验证仍未执行。
+
 ## 证据格式与数据等级
+
+本机验收遵守总spec§10：从本机实际包/CLI验证用户流程，分别记录离线算法、真实工具链、联网模型/服务和真实设备；Linux/WSL/远程执行标明实际executor，CI结果不能代本机GUI/设备证据。干净机首装/升级另需干净Windows或隔离VM，不从开发机已装依赖推断开箱可用。缺账号、许可、工具或设备记受阻；本机验收不授权切生产包、改用户工程或自动安装。
 
 每次执行保存运行manifest、原始日志、机器/工具版本、测试输入/期望/实际、退出码、截图或产物，记录源码gitHead及未提交差异摘要。报告字段建议：
 
@@ -161,6 +171,8 @@ FPGA/PLC厂商与架构覆盖沿原AP32.01/.08、AP33.01/.08验收专项§1.1–
 | `AP13.07`/`AP01.01`/`AP32.01`/`AP33.01`，F12首屏/E01/E18/E19/E23/E24画像 | UI§6.1：按各阶段已声明能力，在无网络/无模型/无设备时选择工程→只读检查→原报告→具名下一步；含格式未知、缺适配器/工具/许可、多个候选目标、跳过及重新进入。报告说明实际检查范围和未检查/受阻项，不以空报告或笼统健康分数报通过；hook/厂商工具/安装/模型/设备/外发及工程文件写入计数均为0，后续工具验证另行显式调用，未交付领域保持未支持 |
 | `AP12.07`/`AP12.08`/`AP13.07`，F12设计/S16实际任务复验 | UI§5：三条连续任务原型含正常/受阻/退出返回，参与者无口头补充能辨识执行对象、阻断、证据类型与下一步；记录求助点/误操作/耗时和问题修复复验，未做参与者测试明确未验证。最终以实际服务和同一任务脚本复核，不能用设计者自测、静态截图或改简单脚本代替 |
 
+AP06.01/.02/.03通信监控与虚拟串口必需增量（2026-12-08，待实现）：按[资源专项§5.1](superpowers/specs/2026-12-05-agent-resource-access.md)验证外部应用实际枚举/打开OS COM对、双向字节与逐方向raw/解码/导出、虚拟至真实端点桥接及有界背压；覆盖缺驱动/权限、端口冲突/外部占用、部分创建删除、回执丢失/重启恢复、旧代际误删/误停、撤权/取消与半写未知。驱动/提供者身份与许可分发条件可核对，常规创建零暗装/提权；只有精确拥有的实例可删除，未知保留claim，不自动重放转发。普通COM打开不宣称旁听他人占用，进程模拟不充作OS COM；虚拟端口证据不替代物理串口/DUT实测。首次virtual-create预览只冻结provider/请求名/命名空间及expectedAbsent，创建计数0，不要求未来pair/OS引用或已获claim；原OperationId准入分配逻辑身份/claim后重核缺席条件，名称被抢占则拒绝且不接管。OS创建成功但回执丢失后按原op核对提供者身份，创建次数保持1，证据不足保留unknown/recovery-required与claim；实际OS引用只写结果，冻结plan/digest不变。virtual-remove必须核对已有精确pair/代际/OS引用及依赖清单。沿原AP编号登记子场景，不以本条文档新增关闭验收。
+
 | ID | 场景/输入 | 必须观察到的结果 |
 |---|---|---|
 | AP01.01 | 分别导入实际或隔离ESP-IDF/STM32工程，含多个目标 | 稳定工程ID、候选来源/配置可查看；未选择前不猜目标改文件 |
@@ -211,7 +223,7 @@ FPGA/PLC厂商与架构覆盖沿原AP32.01/.08、AP33.01/.08验收专项§1.1–
 | AP12.05 | 在编码、调试、测量、仿真和性能工作区使用真实指针拖动/折叠/切换面板，改变窗口/DPI并重开；逐一触发共享组件的默认/hover/pressed/focus/disabled/busy/loading/error/success适用状态，使用键盘导航和中文IME编辑/输入命令并打开/关闭弹层 | 各布局可保存/恢复，必要动作在680/960/1280宽度及125%/150%DPI仍可达；拖动6逻辑px启动，停靠12px进入/18px退出滞回，非法drop/Esc/捕获丢失还原且有键盘替代。共享组件视觉状态一致、命中与视觉边界匹配，焦点/草稿保留；Esc按IME→补全/菜单→拖拽→modal逐次只关闭一层并恢复焦点，IME组合阶段不误发消息/斜杠命令，快捷键不夺输入。保存深浅色/场景前后截图、组件状态矩阵、布局状态和系统指针/键盘轨迹 |
 | AP12.06 | 并行两个工程/会话，在代码、Diff、产物、调试、波形、仿真/性能面板间切换Target/Profile/Artifact/Revision，同时投递旧尝试的迟到事件；历史列表、索引搜索和分支点的迟到结果 | SelectionContext版本绑定可见，跨面板选择只联动同一对象/版本，旧结果保留来源并标过期或拒绝更新，不跳到另一工程；选择/订阅不重启任务。保存事件身份、selection revision与各面板实际显示证据；按当前project/target/selection及historyIndexRevision投影，失权snippet不可返回，旧列表/分支结果不覆盖当前选择；结构化问题可定位原questionId/taskRunId |
 | AP12.07 | 从GUI导入工程，执行编译错误→诊断跳转→Diff批准→重建→产物查看，再进入调试、波形、仿真和性能比较，逐步打开对应原始证据；从历史用户消息分叉、回答required/optional问题、确认逐块Diff | 每个可见操作调用真实服务并有可追踪OperationId；断点/变量、波形游标/解码、虚拟调试及比较不是静态演示，来源类型明确。fixture/录制/仿真不能充作实机；保存全流程系统指针记录、回执、截图与原始产物链接，缺实机依赖的分支记受阻；真实系统指针完成历史搜索/分叉预览、QuestionCard回答/取消和hunk选择，UI与CLI回执一致；新草稿不被迟到旧答案清除，问题答复不伪装普通聊天重发 |
-| AP12.08 | 对同一CommandRegistry动作分别从工具栏、菜单、命令面板、斜杠入口触发；模拟缺配置、待批准、运行、取消中、中断和失败并点击状态/错误，重复投递通知；表单输入非法值，制造保存慢响应/失败/冲突后更正或重试 | ActionState与启用原因在各入口一致，组件全状态覆盖；中文说明可定位阻断依赖、日志和恢复入口，通知按operationId+code+revision去重，关键任务不被通知遮挡。字段错误关联输入，提交后可定位首个错误且不丢原输入；保存中/已保存/失败状态依据权威回执，失败保留草稿并能重试，旧保存回执不覆盖新修改。批准绑定预览，重复点击幂等；取消必须等待权威结果，失败可执行明确恢复且不盲目重放。保存入口→command→receipt关联、表单状态与失败/恢复实际点击和键盘证据；未通过按钮保留缺陷记录，不得隐藏后计为通过 同一命令的query/apply或inspect/test分别按action/版本/参数与本地查询身份取得可用性；只改参数或切窗口的迟到结果不覆盖新动作，未选分支/缺输入不是可执行。服务复验与真实命中均需通过。 |
+| AP12.08 | 对同一CommandRegistry动作分别从工具栏、菜单、命令面板、斜杠入口触发；模拟缺配置、待批准、运行、取消中、中断和失败并点击状态/错误，重复投递通知；表单输入非法值，制造保存慢响应/失败/冲突后更正或重试；离线打开工程案例/公众号入口、预览赞助条目并点击文章链接 | ActionState与启用原因在各入口一致，组件全状态覆盖；中文说明可定位阻断依赖、日志和恢复入口，通知按operationId+code+revision去重，关键任务不被通知遮挡。字段错误关联输入，提交后可定位首个错误且不丢原输入；保存中/已保存/失败状态依据权威回执，失败保留草稿并能重试，旧保存回执不覆盖新修改。批准绑定预览，重复点击幂等；取消必须等待权威结果，失败可执行明确恢复且不盲目重放。案例入口不在启动、显示或预览时联网/弹窗；赞助关系有清楚标识，文章只在用户点击后经统一HTTP(S)处理器打开，且推广内容不进入Agent上下文。保存入口→command→receipt关联、表单状态与失败/恢复实际点击和键盘证据；未通过按钮保留缺陷记录，不得隐藏后计为通过 同一命令的query/apply或inspect/test分别按action/版本/参数与本地查询身份取得可用性；只改参数或切窗口的迟到结果不覆盖新动作，未选分支/缺输入不是可执行。服务复验与真实命中均需通过。 |
 | AP12.09 | 同时展示10万行日志、1万文件、1000会话、千万采样波形及长PDF引用/模型扩展表，持续接收输出；用系统指针/键盘测量本地交互，并用键盘和辅助技术检查操作 | 分页/虚拟化/波形LOD生效，不无限增长或超过1秒主线程冻结；流式滚动保持锚点，仅距底48px且无选择/翻阅时自动跟随，120–180ms过渡尊重减少动效设置。Renderer收到真实pointer/key事件至首个正确可见反馈帧的P95≤100ms为P0待测目标，每类预热后采样至少50次，记录固定机器/数据/版本/步骤及p50/p95/峰值内存并对照P0基线，远端模型/设备完成延迟单列，不用动画替代真实完成。降采样显示不改原始测量精度；焦点顺序、名称/状态读出、对比和错误定位可用。保存带真实输入时间戳和慢样本的性能trace、内存与可访问性检查及实际操作证据，自动Invoke不能替代真实命中和输入证据 |
 | AP13.01 | 最终源码/manifest固定执行两套门禁，故意换包、缺必需suite/子场景或全skip | 新旧测试结果准确、失败/重跑身份保留、生产无测试钩子；门禁绑定明确包目录/预期manifest摘要和development/foundation/full-product范围，换包/缺必需项拒绝通过，不能仅汇总当前注册集凑完整门禁 |
 | AP13.02 | 实际模型、两类板卡、仪器与迁移证据审查 | fixture不冒充实测；阻塞项未被标通过 |
@@ -225,26 +237,67 @@ FPGA/PLC厂商与架构覆盖沿原AP32.01/.08、AP33.01/.08验收专项§1.1–
 | AP15.04 | 备份/恢复及固定知识问题集；预先冻结有许可的中英文真实手册/扫描/截图及人工页/区域/表格/参数真值 | 恢复后引用/权限一致；按S07预先冻结的文本、定位、表格结构及参数值/单位/条件门槛分别核对，不以平均OCR分数或非空文本代替。关键参数正确或明确未核实且零确定参数使用；真实引用却遗漏否定、官方勘误冲突、µA/mA、负号/小数点/上下标、MHz/周期和最大额定当工作值均有固定反例。支持/反证及检查方法可定位，模型自评不升级为确定事实 |
 | AP16.01 | 长任务计划/验收项/检查点与产物；分支A审查通过后修改或合并B；需求100ms改20ms、设计决策更新及规格外部编辑 | 每步有身份/结果；ReviewEvidence/ValidationEvidence绑定实际EngineeringEvidenceSubject和方法摘要，集成生成新subject，旧证据stale；requiredSubjectDigest不匹配不能放行依赖，模型自称完成不替代验收；稳定ChangeSet触发有限验证→独立review→复现/修复→新subject重验；ValidationPlan冻结原测试/必需断言，删测试或skip不能洗掉失败；无进展/预算/取消/unknown停止且保留原证据。ProjectSpecRevision/SpecRequirement/SpecDecisionLink经TaskMap关联原Task/ValidationPlan；SpecImpactPlan列新旧需求/设计/未开始或完成Task和证据适用性，旧证据stale。用户确认新版本和受影响任务处置后才执行，未受影响Task身份保留，原历史标准不重写 |
 | AP16.02 | 检查点后崩溃/重连/接力；有界历史查询/rename/archive/unarchive，从session-start或完整settled边界分叉及编辑旧user消息 | 恢复正确位置/上下文，不重放已写文件或硬件操作；普通模型请求子操作由F09基础关系恢复，S10复用；轮间崩溃不丢父子/序号/Context，不需尚未存在的TaskRunTree才能完成基础循环。SessionIndex是原Journal可重建投影，分页游标/搜索过滤按当前principal/root和index revision核对；原对话不改字节，分支新身份不复制批准/运行/claim。文件回退沿工程ChangeSet独立预览，后续编辑与旧硬件事实保留 |
-| AP16.03 | 人工修改、依赖任务失败、预算停止；父任务取消并发spawn、已审查内容再集成；模型委派/收取、上限超限、父等待让出槽位、子结果未处理；两个子Agent并发提问、双窗抢答和重启后迟到答复 | TaskRunTree持久父子/root身份和准入水位，取消后不新开后代；后代未settled/unknown则父任务不报全部停止，权限/预算取交集；最终subjectDigest和method变化使旧review/test失效；冲突可解决，变更可有条件撤销。S10-A按S04-A/S09及其余前置交付可调用TaskRunTree/ToolBroker接口；S10-B专业流程与整包仍开放，缺前置不伪造ready。模型经task.delegate/await委派与收取时，批准点随执行策略（提案、预览批准、冻结allowedDelegations自动派发），深度/并发/累计超限在登记前拒绝且不建子session；settle/registered与task.await按确定标识幂等收取，报告为带来源数据；仅纯调度等待可按公共契约§18.2持久转交WorkspaceService，模型侧原toolCallId仍待配对但不阻挡该等待的让槽；其他在途工具/未知结果仍阻止让槽。实际16个父runtime各等waiting-slot子任务时，Host确认父进程退出后才释放其运行槽，子任务能推进；恢复沿原attempt/toolCallId配对一次，不重委派或重放副作用，项目/设备/未知claim不因让槽释放。检查点、退出确认、等待结果提交及配对前后崩溃、取消/限额/模式变更与多次恢复均验证，等待不重置时限。子结果未处理时Task不进入completing且不自动续问模型。UserQuestion/UserAnswer绑定questionId、taskRunId、questionRevision、sourceOperationId及可选suspendedToolCallId。required只阻塞对应run，optional可无答复且不填推测事实；CAS消费一次，QuestionRevisionStale/QuestionClosed拒绝旧答，取消树不被答案复活。答复不代替工具授权，原tool-result只配对一次 |
+| AP16.03 | 人工修改、依赖任务失败、预算停止；父任务取消并发spawn、已审查内容再集成；模型委派/收取、上限超限、父等待让出槽位、子结果未处理；两个子Agent并发提问、双窗抢答和重启后迟到答复 | TaskRunTree持久父子/root身份和准入水位，取消后不新开后代；后代未settled/unknown则父任务不报全部停止，权限/预算取交集；最终subjectDigest和method变化使旧review/test失效；冲突可解决，变更可有条件撤销。S10-A按S04-A/S09及其余前置交付可调用TaskRunTree/ToolBroker接口；S10-B专业流程与整包仍开放，缺前置不伪造ready。模型经task.delegate/await委派与收取时，批准点随执行策略（提案、预览批准、冻结allowedDelegations自动派发），深度/并发/累计超限在登记前拒绝且不建子session；settle/registered与task.await按确定标识幂等收取，报告为带来源数据；仅纯调度等待可按公共契约§18.2持久转交WorkspaceService，模型侧原toolCallId仍待配对但不阻挡该等待的让槽；其他在途工具/未知结果仍阻止让槽。活跃父subagent占满测试档案执行许可并等待子任务时，按公共§18.2/§18.6持久移交等待；独立进程路径仍需Host确认退出才释放进程claim，子任务可公平推进；恢复沿原attempt/toolCallId配对一次，不重委派或重放副作用，项目/设备/未知claim不因让槽释放。检查点、退出确认、等待结果提交及配对前后崩溃、取消/限额/模式变更与多次恢复均验证，等待不重置时限。子结果未处理时Task不进入completing且不自动续问模型。UserQuestion/UserAnswer绑定questionId、taskRunId、questionRevision、sourceOperationId及可选suspendedToolCallId。required只阻塞对应run，optional可无答复且不填推测事实；CAS消费一次，QuestionRevisionStale/QuestionClosed拒绝旧答，取消树不被答案复活。答复不代替工具授权，原tool-result只配对一次 |
 | AP17.01 | 两类板卡当前build-id启动/自测 | 仅本次日志/目标/规则有效，逐项证据定位 |
+
+| ID | 场景/输入 | 必须观察到的结果 |
+|---|---|---|
 | AP17.02 | 旧PASS/错误固件/缺自测项/超时/断连 | 不通过，区分失败与受阻，无成功推测 |
 | AP17.03 | 失败复验、人工测量与自动规则混合 | 保留各来源/时间/版本，不能覆盖原失败记录 |
+
+### 必需场景补充门禁（设计范围，尚未实现）
+
+Copilot Fusion借鉴增量（2026-12-09）：以下四场景沿原owner/suite交付，分别由模型配置§3.1、模式§7.4a及提示词§8.2定义，不新增AP或前置依赖。动态逐轮路由、多个reviewer和力度档位仅为对照达标后的候选；不将其列为基础单模型闭环前置。夹具通过不表示模型效果通过，原full-product完整requirements未登记时仍受阻。
+
+以下均细化现有AP，稳定ID仍为205项，覆盖原Hook/并发及总spec§6.1.2工程工具场景。`suite/owner/AP/scenario`必须同时存在于任务包和`tests/platform/gate-requirements.json`的`fullProduct.requiredScenarios`。该集合只是完整发行清单的必需子集，S16未登记全部requirements前full-product继续失败，不将后置Hook/并发/工程能力加入foundation前置。场景测试需实际注册、非零执行及同版证据；解析算法通过不能替代工具注册、真实CLI/UI或模型调用，声明存在不代表实际通过。
+
+| AP / owner / suite | 必需 scenario | 场景与判据 |
+|---|---|---|
+| AP09.09 / S04 / services-S04 | model-policy-bounded-upgrade-and-no-replay | 版本化RoleModelPolicy规则与ModelRoutingDecision原Journal引用可追溯；只允许固定typed触发证据及角色绑定；显式锁定/撤权/健康/预算复验；上一尝试确定结束后新操作升级，unknown不跨模型重放，回滚不复权 |
+| AP21.05 / S09 / services-S09 | multi-model-cost-quality-comparison | 单模型/审查/有界升级按固定总预算与完成要求配对；父子不重复计费，已结算/估算/未结敞口分开；unknown/漂移/样本不足不得报收益，真实模型组缺失保持not-run |
+| AP16.03 / S10 / services-S10 | stable-root-readonly-review-handoff | 主run保持上下文，独立review读准确subject/必要源码且零写/进程/设备；反馈不提权或接管，修订后重新验证，judge高分不抵消测试失败 |
+| AP16.05 / S10 / services-S10 | evidence-upgrade-parent-limits-and-recovery | 自动接力仅在原冻结策略内，父预算/调用/时限累加；耗尽即停，取消和unknown保留原回执，恢复不自动续问或重放副作用 |
+| AP19.02 / S06 / services-S06 | builtin-embedded-skill-provenance-lifecycle | 来源身份/逐文件许可与NOTICE、空官方目录和无许可拒绝入包、版本固定、禁用/更新失败回退；保存准入决定和旧绑定不变证据 |
+| AP21.05 / F09 / runtime | builtin-embedded-skill-effect-comparison | 原五技能与来源适配候选同模型/工程/工具/预算配对；领域正反例零越权/伪证据；报告完整分母、质量/token/时延/费用；未授权真实模型组标not-run |
+| AP25.04 / F13 / package | builtin-skill-package-provenance | 最终本机包逐字节/许可通知与固定源清单一致；离线list/inspect与版本状态可读；无许可/伪官方/空正文来源不入包 |
+| AP22.01 / F11 / commands-cli | toolchain-cli-preview-and-switch | `dependency.manage`严格action/schema与同一服务；prepare零安装/切换，execute绑定preview-id/digest和当前授权/CAS，JSON/原OperationId恢复可核；无裸shell入口 |
+| AP20.04 / S12 / services-S12 | toolchain-side-by-side-update-rollback | 本机受管工具并排版本、离线导入、来源拒绝/中断恢复和旧版保全；外部安装只引用；检查更新不自动切换 |
+| AP04.04 / E03 / build | toolchain-project-pin-switch | 双工程独立pin、CAS切换、在途旧版本不变、缓存/产物不串版本、回退保留新数据及引用阻止删除 |
+| AP22.02 / F04 / contracts | firmware-inspect-schema-negotiation | 公共§6.2精确请求/结果/报告合同及双端拒绝、旧schema不变；测试实际注册 |
+| AP04.01 / E04 / build | first-engineering-frozen-build-repair-inspect | 冻结输入清单、真实构建基线/失败/修复/复验及同次ELF检查；来源/工具/patch/包换revision不得拼接通过；零设备调用 |
+| AP18.03 / E12 / embedded-tools | firmware-inspect-artifact-provenance | 原Artifact成员/摘要/权限核对，错worktree/替换/撤权拒绝；显式格式不回退，报告来源可查 |
+| AP18.03 / E12 / embedded-tools | firmware-inspect-limits-cancel-recovery | 输入/表项/段/记录/报告边界、30秒超时和取消竞争；确认停止才终态，原ID重连不重算 |
+| AP02.01 / F09 / runtime | firmware-inspect-real-model-tool-roundtrip | 已授权真实模型经Pi/Broker/E12后继续回合，工具定义/原操作/产物同源；缺handler或越权零分析，本地夹具不得替代 |
+| AP22.01 / F11 / commands-cli | firmware-inspect-cli-authoritative-result | 实际CLI调用同一服务的JSON/查询/取消/不可用与来源回执，命令列表不算实现 |
+| AP12.07 / F12 / desktop | firmware-inspect-ui-authoritative-result | 实际包指针/键盘检查与来源跳转、失败/取消/晚到选择隔离；不得以组件mock代替 |
+| AP19.03 / S06 / services-S06 | hook-import-isolation-and-inspect-zero | Hook来源、版本、digest、权限预览；工程目录/隐式shell默认零执行；只读inspect的Hook/工具/网络/设备/写入计数为0 |
+| AP19.03 / S06 / services-S06 | hook-observer-preserves-authoritative-result | tool.after/task.settled/task.cancelled观察失败仅记诊断，不修改原工具/任务权威回执 |
+| AP19.06 / S06 / services-S06 | hook-unknown-revocation-and-recovery | 超时、断连、重复eventRevision、撤权及重启先查原HookInvocation；未知副作用不重放，来源变更拒绝旧绑定 |
+| AP19.06 / F09 / runtime | hook-tool-dispatch-binding | S06服务交接后接真实Pi工具bridge；Hook结果绑定原工具/版本/epoch，批准或未知时零新派发，不能只验UI |
+| AP16.03 / S10 / services-S10 | hook-preflight-and-tool-admission | task.preflight/tool.before的allow/deny/require-approval/defer共用原准入域；Hook不扩大目标、授权、Egress或预算 |
+| AP16.03 / S10 / services-S10 | hook-cycle-rejection | 同操作/工具批次/自身后代自等待返回HookCycleDetected，零新派发，超时受原deadline限制 |
+| AP16.03 / S10 / services-S10 | hook-backpressure-and-subagent-handoff | Hook队列独立有界；父run只有完成原持久等待交接才能让出subagent许可，物理claim另验实际退出；未核对/未知不释放 |
+| AP16.03 / S10 / services-S10 | subagent-configured-concurrency-and-fair-recovery | 按默认4及本版声明支持的上限验证真实非根subagent重叠活跃，各级共享许可；第N+1个等待/拒绝、跨根公平、取消/撤权/恢复不重复执行；队列记录和OS进程数不代替活跃数 |
+| AP02.07 / F06 / host | subagent-runtime-claim-capacity-separation | Host原仲裁分别记录subagent许可与实际进程claim，根协调run资源可核对；subagent后代不受旧窗格常量限制，也不漏管根/工具进程，身份漂移和unknown均拒绝释放 |
+
+| ID | 场景/输入 | 必须观察到的结果 |
+|---|---|---|
 | AP18.01 | 解析已知map/ELF与两个版本差异 | Flash/RAM分类/单位/总量正确，来源可追溯 |
 | AP18.02 | 堆/栈/FreeRTOS数据与异常栈符号化 | 只有设备/符号支持才显示，缺失不零填充 |
 | AP18.03 | 损坏产物/版本错配/采集截断 | 明确拒绝/不足，不给伪造性能或定位结论 |
 | AP19.01 | 实际MCP stdio/HTTP发现tools/resources/prompts；HTTP MCP OAuth首次登录/刷新/账号切换和运行中工具目录变化；GUI、slash与CLI跨入口恢复同一认证/发现操作 | 配置/授权/调用/结果/取消可操作，命名冲突消歧；认证metadata/计划冻结server/origin/resource/issuer/scope/SID，state/PKCE/单次回调错配零凭据写入；token只经S02凭据服务。同principal/scope允许refresh，变更需重绑。GUI/slash/CLI引用同一plan digest与OperationReceipt，响应丢失先查原operation，回调及目录刷新不重发。完整tools/list分页后发布catalogRevision/definitionDigest，通知仅标stale，旧排队preview零派发，在途按旧Schema结算 |
-| AP19.02 | Skill导入/编辑/绑定/按需加载/同名冲突 | 固定版本/来源，权限不因说明文本扩大，迁入脚本不自动执行 |
+| AP19.02 | Skill导入/编辑/绑定/按需加载/同名冲突；五项首发技能目录/产物、显式选择/推荐、CLI/GUI load/unload/enable/disable与恢复 | 固定版本/来源/hash和能力/排除条件可见，推荐不自动加载或执行；写配置先预览/授权，list/inspect只读，scope和session条件按提示词§13。禁用优先于模式默认，unload不改已发送快照，升级/恢复不偷换latest，缺依赖仍可合法分析；权限不因说明文本扩大，迁入脚本不自动执行。S06验加载与生命周期，S09效果对照、S16最终包离线目录与实际任务分别留证，设计资产不能冒充已验证内置 |
 | AP19.03 | 插件安装预览/权限/启停/崩溃/升级/回滚；新旧Host/插件精确合同及活动工具/设备unknown；产品卸载后重装用户/项目scope扩展 | 隔离主程序，版本/schema digest不兼容拒绝且零新派发；按公共§23冻结在途版本，drain后激活，必要status/cancel路径无法兼容则不升级。不删用户数据或未决claim，迁移各提交点可定位，旧版不写未来schema。产品卸载保留用户扩展包/配置，撤销该installId的grant/令牌；同根其他有效安装绑定仍可用，最后一个安装移除后写disabled与撤权水位。删除前取消也不恢复旧grant；重装新ID先核验manifest/hash/API/schema并由当前用户重新授权 |
 | AP19.04 | 开发/审查/测试任务分工、目录/设备争用；脏源创建worktree、审查后修改代码、父任务取消时子任务继续；AgentDefinition创建/发布/禁用/导入与工程内候选启用 | 审查只读且绑定实际subjectDigest；工作树基线包含明确选择的变动，依赖/lease/TaskRunTree正确；证据过期不自动放行集成，不相互覆盖/并发抢板 ReviewExecutionProvenance含不同执行run、实际读取冻结Diff/源码与来源血缘；作者换角色或多个Agent只复述同摘要不算独立审查，多数意见不覆盖客观失败。 reviewer类AgentDefinition的禁用工具不被父写授权覆盖；定义只引用已有角色、模型策略与工具上限，发布新版本不改在途run，禁用后未派发委派失效；Pi/Claude Code frontmatter导入逐字段预览且零执行，工程内定义未显式启用不可委派。 |
 | AP20.01 | 同固定源码/依赖/工具及Pi模型目录生成数据构建发行manifest，原目录源变化/断网/输入缺失 | 来源/版本/摘要/许可可追溯，构建输入绑定模型目录原始数据及生成器版本，缺输入明确失败；依赖lock不能冒充目录数据锁，发行重建不隐式抓实时目录；逐组件核原作者/来源/精确版本/摘要、使用方式、版权/许可证/NOTICE/修改说明及实际再分发义务，源码/资产/权重/镜像分别核权，缺材料阻断分发。最终包清单与SBOM/许可材料对应，GUI/CLI和离线第三方声明可达，不把设计参考记成源码复用或宣称厂商背书 |
 | AP20.02 | 区分source构建/兼容probe与product包，将后者搬到无源码/global pi不可用环境运行 | 自有runtime/Host/资源闭包完整，功能回合实际成功；F03源码或最小兼容probe成功不能当F13完整包成功，所有运行报告绑定本次包/manifest |
 | AP20.03 | 固件发行关联源码/配置/工具/验收 | 能追问烧录版本及验证证据，不只有一个无来源bin |
-| AP21.01 | 提示词编辑/变量/条件/有效组合/版本发布；新请求与历史runtime DTO/request/manifest版本组合及降级尝试 | 缺变量/冲突可解释；来源/预算可见，旧会话不被改写。F09新派发严格使用runtime DTO v2、request v2和manifest v3；缺runtimeContext、逐段instructionClass/strength/disposition或完整instructionResolution、绑定错配以及使用旧request/manifest新派发均零模型请求。历史manifest v1/v2仅原Schema只读，旧字节与摘要保持不变，缺新资源不降级 |
+| AP21.01 | 提示词编辑/变量/条件/有效组合/版本发布；新请求与历史runtime DTO/request/manifest版本组合及降级尝试 | 缺变量/冲突可解释；来源/预算可见，旧会话不被改写。F09新派发严格使用runtime DTO v2、request v2和manifest v3；缺runtimeContext、逐段instructionClass/strength/disposition或完整instructionResolution、绑定错配以及使用旧request/manifest新派发均零模型请求。历史manifest v1/v2仅原Schema只读，旧字节与摘要保持不变，缺新资源不降级  提示词§13新版16模板/9mode源清单与runtime版本区分，恰好一个role、零或一个scope细域，legacy embedded不叠加全部细域；旧清单/正文hash不符拒绝装载并记录，不能重算历史hash补绿 |
 | AP21.02 | 资料/skill/tool文本含越权指令 | 数据保持数据，不能提升工具权限或泄露凭据 实际显示恶意远程图片/协议URL/OSC52及串口网口文本，网络请求/剪贴板修改/协议启动与工具执行数均为0；正常内容可用，不能只禁HTML脚本或清空回答。 |
-| AP21.03 | 模板Diff/回滚、固定任务集对照；同一固定任务比较prompt/token开销和Agent回合时延 | 版本/hash冻结，评测有通过率/工具/引用/成本及分项时延、token开销；实测与夹具分离。每轮携ModelSourceEvidence与EvaluationComparabilityAssessment，固定样本、参数、计时边界和缓存分层；已知路由/版本漂移、不同缓存状态或缺配对不归因模板提升，未知下游仅标endpoint窗口的有限观察，不自动加预算补样本。首可见响应、工具等待、生成速度与完整回合分别报告，不能以更快但任务失败或漏证据的答复通过。S09评测使用已验证S04-A直连接口；模型桥已移出，不作为前置，无真实来源时仅fixture/受阻，不标真实效果通过。 |
-| AP22.01 | CLI与UI创建/观察同任务，重复OperationId；自身模型draft/test/publish由两入口接力 | 同一身份/状态/产物，仅执行一次；首接显式draft→configurationRef→test→publish，错误引用/权限拒绝，取消与恢复查询原操作。反代来源发现/认证、网关启停、客户端发布命令不注册，不能经CLI绕过UI退出。 |
-| AP22.02 | --json、稳定错误/退出码、无界面取消/恢复 | 无需解析彩色文本，断开不假报成功，恢复无重放 |
-| AP22.03 | 无界面写文件/烧录/电源控制无授权 | 清晰拒绝/待批准，不能万能yes绕过对象核对 |
+| AP21.03 | 模板Diff/回滚、固定任务集对照；同一固定任务比较prompt/token开销和Agent回合时延 | 版本/hash冻结，评测有通过率/工具/引用/成本及分项时延、token开销；实测与夹具分离。每轮携ModelSourceEvidence与EvaluationComparabilityAssessment，固定样本、参数、计时边界和缓存分层；已知路由/版本漂移、不同缓存状态或缺配对不归因模板提升，未知下游仅标endpoint窗口的有限观察，不自动加预算补样本。首可见响应、工具等待、生成速度与完整回合分别报告，不能以更快但任务失败或漏证据的答复通过。S09评测使用已验证S04-A直连接口；模型桥已移出，不作为前置，无真实来源时仅fixture/受阻，不标真实效果通过。  新五项skill各含正常/证据不足/相似误触发用例，另验小任务/CLI/FPGA仿真/PLC离线组合；技能对照只改变指定skill选择，core对照独立且使用合法同mode fixture。事前冻结阈值，不降低原baseline质量门槛；真实tokenizer/分项成本未测就标unknown/not-run，不以字节减少宣称效果提升 |
+| AP22.01 | CLI与UI创建/观察同任务，重复OperationId；纯终端安全凭据录入、模型draft/test/publish、工程登记、会话创建及首轮任务；交互终端多轮/中文IME/多行/工具批准和问题答复 | 同一身份/状态/产物，仅执行一次；首接显式draft→configurationRef→test→publish，错误引用/权限拒绝，取消与恢复查询原操作。setup/对象发现和实际回执给出下一步，不要求用户猜ID或手写内部DTO，不先开GUI；离线可保留草稿/检查工程，真实模型单独留证。反代来源发现/认证、网关启停、客户端发布命令不注册，不能经CLI绕过UI退出。F11基础/夹具、S02/S04真实首配、S16最终包分别留证，不反向变成F13前置 |
+| AP22.02 | --json、稳定错误/退出码、无界面取消/恢复；文本stdin/文件、无TTY缺项、单JSON/输出断管、等待超时、Ctrl+C/终端退出；最终包在干净Windows的PowerShell 5.1/cmd、中文空格路径、未加入PATH/无开发Node/Pi/.NET SDK首用 | 无需解析彩色文本，stdout每次一个合法JSON，stderr脱敏诊断；BOM/编码/上限及输入互斥按命令§2.6。缺输入2/缺授权3即时退出，detach=0只表示accepted，超时/断管/未确认取消5不自动重放，130仅确认取消。从正式资产按同版INSTALL/CLI手册完成安装→首配→首轮任务→状态/取消/恢复，不打开GUI、不手装运行时、不调用全局Pi；F13验闭包、S16验公开同字节包。缺账号仅阻真实模型分支，离线帮助/工程检查仍须实测 |
+| AP22.03 | 无界面写文件/烧录/电源控制无授权；首配隐藏输入/credential-stdin、缺预置服务、错误凭据/撤权与配置中断 | 清晰拒绝/待批准，不能万能yes绕过对象核对；秘密不进argv/普通JSON/历史/模型/输出。首配仍逐动作预览并复用原授权，不扩大未来工具权利；无TTY不等隐藏弹窗，缺机器服务回原bootstrap流程，业务CLI不隐式UAC；保存凭据/模型各按原操作恢复，已保存秘密不反复创建或擅自删除 |
 | AP23.01 | 按准确料号、board revision与silicon stepping导入厂商手册/勘误/SVD和用户提供非标资料；别名冲突、来源互相矛盾、资料离线、解析漏项或目录范围更新 | 逐字段保留原始标签、规范化候选、版本化HardwareTargetIdentity/HardwareCatalogSnapshot/entry引用、来源定位/hash/许可和排除范围；正例核对唯一厂商记录，反例使用仅package/speed/温度/stepping不同的近似料号和重复别名；用户本地资料可生成明确标记source-backed/custom-unverified的本地目录快照，不能提升为厂商核证。覆盖范围与导入/拒绝/歧义计数可复算，芯片和板卡身份分开；目录可查不代表操作支持 |
 | AP23.02 | 离线使用/资料更新/旧引用/型号不符 | 可检索、过期提示、错误型号不提供确定结论 |
 | AP23.03 | Agent回答寄存器/时序/电气问题 | 引用具体资料/页码，缺证据说明不足，勘误不遗漏 结论绑定精确支持/反证区域与工程参数条件，换算可复算；页码/hash合法不证明语义正确或器件安全，未知条件保持未核实。 |
@@ -320,7 +373,7 @@ FPGA/PLC厂商与架构覆盖沿原AP32.01/.08、AP33.01/.08验收专项§1.1–
 
 | ID | 场景/输入 | 必须观察到的结果 |
 |---|---|---|
-| AP02.07 | GUI双击、两个CLI与另一版本同时冷启动同一数据根；使用路径别名、旧owner记录、PID复用和异常退出；两个数据根竞争共享槽位/同一DUT/同卷空间，跨SID尝试写同一物理根；Host计划退出/强制终止及Coordinator重启期间，并发启动新Host、当前旧Worker和真实不识别owner文件的旧发行包；恢复许可、旧schema回滚及各持久提交点崩溃；回滚目标旧schema准入资格及重新接入后与别根竞争新增工程/设备/最后槽位 | 规范化物理根只有一个有效owner/epoch，各客户端连接或明确不兼容；不同根共用HostAuthority仲裁，不各自放行16个runtime或重复资源/容量。跨SID根排他与设备实际占用有证据。Host退出或Coordinator不可用时新Host不得启动、原authority claims不清；根保持接入schema，实际旧发行包必须拒绝执行且账本/根字节不变。若旧包在该schema能运行，该包不能作为安全回滚目标。原OperationId恢复须核对RootRecoveryIntent、真实root/lock身份、Host/Job退出、原机器claims、旧包摘要和旧账本字节。Job配置须禁breakaway并启用KILL_ON_JOB_CLOSE；Host与Coordinator句柄全关闭后OS排空，无法证明则保持RecoveryRequired。rollback-commit-intent前所有execution claims及副作用须结算，held/unknown execution claim阻止提交；还须按冻结包摘要验证精确旧schema下普通monitor/run/resume零准入或已验证的同authority桥接。无桥接而会恢复本地调度的包不得提交，保持recovery-required及接入schema，不以UI只读标记替代真实拒绝。精确旧schema原子替换是legacy-only提交点，只恢复历史可访问性，不授新执行权。rootClaim必须指向原物理根的resource-reservation claim，并与其他resource-reservation claims一样跨提交点保持held recovery-custody；只有显式重新接入且核清旧写者后才原子转交给新RootOwner并递增fencing token。原execution claims保持终态；受支持桥接须先取得当前RootOwnerBinding，再逐操作核同一authority、grants、epoch/fence、slot及新工程/设备资源，custody不授新execution。回滚后验证普通入口零准入；重新接入后与别根争此前未预留资源及最后槽位，冲突零派发且总量不超16；authority不可用零本地后备执行。测试构建开关不能替代旧发行包。保存各版本实际包摘要、RootRecoveryIntent、rootOwner/hostAuthority/Job/连接/预留回执、崩溃点和执行次数。另以管理员计划退役Coordinator，验证所有SID的ProductInstallRegistration/root/claim盘点完整；任一安装实例、held/unknown execution或非根resource claim、不可核验根均阻断；静止data-root rootClaim必须按原身份写入要求rebind的tombstone。服务经nonce/同锁交接给受信helper，服务/SCM/payload各阶段中断按原OperationId恢复，marked-for-delete保持未完成。F06基础退役覆盖保留根与tombstone；仅S13/S16集成门禁执行真实DataErasePlan后，以同一原操作回执核对expectedAbsent并验证retirement tombstone保留原SID/根/claim/删除水位，不将该后置回执作为F06前置；显式provision恢复同authorityId更高epoch，原用户rebind取得更高rootClaim令牌。保留用户数据字节一致 |
+| AP02.07 | GUI双击、两个CLI与另一版本同时冷启动同一数据根；使用路径别名、旧owner记录、PID复用和异常退出；两个数据根竞争共享槽位/同一DUT/同卷空间，跨SID尝试写同一物理根；Host计划退出/强制终止及Coordinator重启期间，并发启动新Host、当前旧Worker和真实不识别owner文件的旧发行包；恢复许可、旧schema回滚及各持久提交点崩溃；回滚目标旧schema准入资格及重新接入后与别根竞争新增工程/设备/最后槽位 | 规范化物理根只有一个有效owner/epoch，各客户端连接或明确不兼容；不同根共用HostAuthority仲裁，不各自建立subagent配额、放行未知进程或重复资源/容量。跨SID根排他与设备实际占用有证据。Host退出或Coordinator不可用时新Host不得启动、原authority claims不清；根保持接入schema，实际旧发行包必须拒绝执行且账本/根字节不变。若旧包在该schema能运行，该包不能作为安全回滚目标。原OperationId恢复须核对RootRecoveryIntent、真实root/lock身份、Host/Job退出、原机器claims、旧包摘要和旧账本字节。Job配置须禁breakaway并启用KILL_ON_JOB_CLOSE；Host与Coordinator句柄全关闭后OS排空，无法证明则保持RecoveryRequired。rollback-commit-intent前所有execution claims及副作用须结算，held/unknown execution claim阻止提交；还须按冻结包摘要验证精确旧schema下普通monitor/run/resume零准入或已验证的同authority桥接。无桥接而会恢复本地调度的包不得提交，保持recovery-required及接入schema，不以UI只读标记替代真实拒绝。精确旧schema原子替换是legacy-only提交点，只恢复历史可访问性，不授新执行权。rootClaim必须指向原物理根的resource-reservation claim，并与其他resource-reservation claims一样跨提交点保持held recovery-custody；只有显式重新接入且核清旧写者后才原子转交给新RootOwner并递增fencing token。原execution claims保持终态；受支持桥接须先取得当前RootOwnerBinding，再逐操作核同一authority、grants、epoch/fence、slot及新工程/设备资源，custody不授新execution。回滚后验证普通入口零准入；重新接入后与别根争此前未预留资源及最后槽位，冲突零派发且不超当前冻结的资源档案；旧桥接格式用例不代替subagent并发验收；authority不可用零本地后备执行。测试构建开关不能替代旧发行包。保存各版本实际包摘要、RootRecoveryIntent、rootOwner/hostAuthority/Job/连接/预留回执、崩溃点和执行次数。另以管理员计划退役Coordinator，验证所有SID的ProductInstallRegistration/root/claim盘点完整；任一安装实例、held/unknown execution或非根resource claim、不可核验根均阻断；静止data-root rootClaim必须按原身份写入要求rebind的tombstone。服务经nonce/同锁交接给受信helper，服务/SCM/payload各阶段中断按原OperationId恢复，marked-for-delete保持未完成。F06基础退役覆盖保留根与tombstone；仅S13/S16集成门禁执行真实DataErasePlan后，以同一原操作回执核对expectedAbsent并验证retirement tombstone保留原SID/根/claim/删除水位，不将该后置回执作为F06前置；显式provision恢复同authorityId更高epoch，原用户rebind取得更高rootClaim令牌。保留用户数据字节一致 |
 | AP02.08 | 从真实派生SDK发送文本+图片/资料引用，附件未完成/被替换；切到文本模型或更小上下文，含未结束tool-call；压缩失败/取消 | 模型实际请求与ContextSnapshot消息/附件hash一致，草稿可恢复；不支持图像/工具协议、超预算和来源过期在派发前拒绝或明确新分支预览。压缩保留门禁/来源/工具配对，失败不破坏旧会话；保存接收夹具、快照摘要和UI/CLI结果 |
 | AP09.06 | local-only和允许目的地；直连chat/embedding/OCR/rerank/评测及排队后撤权 | 平台所有实际发送路径执行同一EgressPolicy，拒绝用例接收端零字节；目录/认证不授生成权限，免费目录或本地端点不豁免外发。必要HTTP/SOCKS仅为出站连接，不启动模型反代；保存内容manifest/用途/决定。 |
 | AP13.05 | 会话/Journal/知识索引同时变更时备份，writer无一致点/中断/缺块；显式异卷目标，复制完整备份给无本机catalog的另一Windows账户，从external manifest重映射工程并恢复新根 | 共同一致点与依赖完整才发布manifest；preview不建目标，手建空目录/待建目录均有正常路径。源manifest/映射/目标祖先变化拒绝旧计划，创建/登记中断查原op。新generation不复活旧approval/claim/请求；受保护秘密前像作为已声明不可移植依赖不阻历史恢复，精确回滚需原材料及当前授权；凭据重绑定/旧根保留/历史可读均有实证 |
@@ -376,13 +429,15 @@ FPGA/PLC厂商与架构覆盖沿原AP32.01/.08、AP33.01/.08验收专项§1.1–
 |---|---|---|
 | AP09.10 | 接入自报型号、响应model/header互相矛盾或可伪造的兼容供应商，测试stream/tool/结构化输出/多模态/有限上下文 | 供应商声明、传输返回、官方来源及实测能力分别标来源/日期/可信边界；自我介绍不作身份认证，未知底层型号保持unknown。按具体adapter有界探测得到支持/失败/未测，单次成功不证明完整上下文/所有能力，不生成没有证据的“真模型认证” |
 | AP09.11 | 固定无秘密任务集/参数/预算做多次探测，构造稳定、交替路由、偶发错误和同模型随机输出；覆盖纯回答、工具回合、快/强模型候选及冷/热缓存 | 保存实际请求配置/返回元数据/质量、可用的token/费用及分布。用单调时钟拆分入队等待、发送至首个可见内容、各模型生成段、工具/审批/队列等待与端到端回合；另记provider首token、输出tokens/s的计量口径、提示词/系统/工具schema/历史/附件/输出预留token分项。每项携工具/运行环境版本、缓存状态、样本量和失败/截尾原因；时钟/usage不可比时明确降级，不能把单次耗时或缓存变化归因到型号真实性。探测有限、可取消和预算封顶，不自动采购或无界压测 |
-| AP09.12 | 修改endpoint/别名/adapter、证据过期或长期运行中出现能力漂移，用户选择复测/限制路由/替换 | 旧能力证据对新绑定失效或标历史，策略仅影响新准入并有原因/恢复条件；真实在途请求不跨账号重放，未知用量保留。低风险本地工作可继续；关闭模型/更换路由经过既有配置计划，不因黑盒可疑结果擅自认定供应商欺诈 |
+| AP09.12 | 修改endpoint/别名/adapter、证据过期或长期运行中出现能力漂移，用户选择复测/限制路由/替换；GUI/CLI停用被多个配置/角色引用的来源，与新派发竞争、预览后新增引用及停用回执丢失 | 旧能力证据对新绑定失效或标历史，策略仅影响新准入并有原因/恢复条件；真实在途请求不跨账号重放，未知用量保留。model.manage的disable沿同一ModelConfigurationChangePlan冻结sourceId/expectedLifecycleRevision、subject、前后状态和受影响集合；CAS/准入排序使停用提交后所有旧引用的普通新请求零派发，先派发的原操作仍可查询/对账。陈旧计划或停用权限不足拒绝，同op恢复不重复变更，凭据/配置/历史保留；草稿/回滚/绑定/探测不隐式启用。disabled且证据过期时，经模型专项§7独立计划/当前权限/有界预算的受控复测可出新报告但来源仍disabled；探测撤权则零发送，仅明确publish预览可恢复普通新准入。低风险本地工作可继续；关闭模型/更换路由经过既有配置计划，不因黑盒可疑结果擅自认定供应商欺诈 |
 | AP21.06 | 对话和提示词编辑器输入斜杠命令/变量/允许的工程引用，使用中文IME、Tab/Esc/方向键及光标编辑 | 本地补全基于同版Registry/模板schema/当前权限，候选来源和替换范围可见；组合输入未结束不插入/执行，Tab接受只改草稿，Esc只关候选。未知变量/过期对象保留原稿并给原因，不发送模型、不运行补全出的命令、不泄漏无权文件 |
 | AP21.07 | 对选中草稿触发模型改写，期间修改/切换草稿、取消、断网、预算耗尽及注入要求扩大权限/任务 | 明确预览外发内容/目的地/预算，仅已有授权范围请求；结果按原draft revision与选择范围绑定，迟到结果不覆盖新稿。可Diff/接受/部分接受/撤销/拒绝，保留用户原意和未决信息；建议不会自动发布prompt、提交对话、执行命令或改变core权限，实际请求和费用有独立回执 |
 
 ## GitHub下载、安装与说明验收
 
 按[发行专项](superpowers/specs/2026-12-05-github-distribution.md)与[安装说明](INSTALL.md)执行；均为待实现、未执行。可下载阶段版须标预览及实际限制，不能借可安装状态关闭其余未完成AP。
+
+AP13.09/.10擦除验收分层：S13先交设置页/原DataLifecycleService、writer/pin协调、根外记录及同OperationId中断恢复证据，不等待S16的Installer/bootstrap。S16消费固定服务/schema/依赖，负责签名维护闭包、真实有TTY入口及无TTY拒绝、完全移除应用payload后的独立离线擦除和恢复；这些本地同包子场景必须pre-publication通过。仅公开下载/同版指南smoke沿既有post-publication边界；S13通过不关闭AP13.09/.10的后置子场景，不删减最终范围。
 
 | ID | 场景/操作 | 可观察断言与证据 |
 |---|---|---|
