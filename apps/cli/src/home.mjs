@@ -36,7 +36,9 @@ export function setupSteps(ctx, root) {
         },
         {
             id: "model-config", state: model?.state === "available" ? "ready" : "missing",
-            detail: model?.state === "available" ? "模型配置服务可用" : `模型配置缺项：${model?.reason ?? "未登记"}`,
+            detail: model?.state === "available"
+                ? "模型配置本地只读（list/inspect/validate）可用；写入、探测、发布与绑定待 S04 接通"
+                : `模型配置缺项：${model?.reason ?? "未登记"}`,
         },
         {
             id: "credentials", state: "missing",
