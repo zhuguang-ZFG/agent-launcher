@@ -228,18 +228,18 @@ export async function createWorkbenchWorkspace(
         invalid("store and control are required");
     }
     const workspace = new WorkbenchWorkspace({ store, control, terminals, ledger, gate, mode, ownsStore, backup });
-    const session = await createWorkbenchSession(sessionOptions, workspace.backupSessionDirectory);
+    let session: WorkbenchAgentSession | undefined;
     try {
+        session = await createWorkbenchSession(sessionOptions, workspace.backupSessionDirectory);
         const snapshot = workspace.attach(session, attributes);
         return { workspace, session, snapshot };
     } catch (error) {
-        // The attach failure is authoritative; cleanup must not replace it.
-        try { session.dispose(); } catch { /* keep the original failure */ }
+        // Preserve the creation/attach failure while releasing every resource already acquired.
+        try { session?.dispose(); } catch { /* keep the original failure */ }
         try { workspace.close(); } catch { /* keep the original failure */ }
         throw error;
     }
 }
-
 /** F08 模型发送闸门：产品装配必须传入显式策略。 */
 export { createModelEgressGate } from "./model-egress.ts";
 export type { ModelEgressGate, ModelEgressGateOptions } from "./model-egress.ts";
