@@ -45,6 +45,7 @@ export function renderCatalog(io) {
         "用法：",
         "  embit [--json]",
         "  embit command <commandId> [--参数 值] [--json]",
+        "  embit <Pi 兼容参数> [--runtime-mode <模式> --runtime-domain <领域> --runtime-skill <技能>]",
         "  embit help [--command <commandId|别名>]",
         "  embit doctor",
         "  embit --version",
@@ -58,6 +59,7 @@ export function renderCatalog(io) {
     }
     lines.push("", "便捷入口：");
     for (const item of CONVENIENCES) lines.push(`  embit ${item.name.padEnd(10)} ${item.summary}`);
+    lines.push("", "未识别子命令/旗标透传给 Pi，同样收窄到只读运行时；产品选择用 --runtime-*，Pi 自己的 --mode（text/json/rpc）与 --skill 原样转发。");
     lines.push("", ...controlFlagLines());
     lines.push("", "退出码：0 成功；1 失败；2 参数/上下文无效；3 缺授权；4 依赖不可用；5 结果未知；130 已确认取消。");
     io.stdout.write(`${lines.join("\n")}\n`);
@@ -89,6 +91,7 @@ export function renderCommandHelp(io, idOrAlias) {
     if (command.preview === "write") {
         lines.push("", "写入规则：先 `--preview` 生成冻结预览（退出码 0），无预览执行返回退出码 3；执行必须携带 --preview-id 与 --preview-digest，不接受新参数覆盖冻结内容。");
     }
+    lines.push("", "未识别子命令/旗标透传给 Pi，同样收窄到只读运行时；产品选择用 --runtime-*，Pi 自己的 --mode（text/json/rpc）与 --skill 原样转发。");
     lines.push("", ...controlFlagLines());
     lines.push("", "查询类命令无需预览控制参数；诊断写入 stderr，stdout 只输出一份 JSON（--json）。");
     io.stdout.write(`${lines.join("\n")}\n`);
