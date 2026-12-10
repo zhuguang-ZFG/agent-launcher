@@ -9,10 +9,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
 import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
-import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding } from "../../../packages/contracts/src/index.ts";
+import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding, Uuid } from "../../../packages/contracts/src/index.ts";
 import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import type {
+    RootChildStop, RootDrainIntent, RootWriterReady, RootWriterStop,
+} from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import type { PiToolDefinition } from "../../../packages/agent-runtime/src/sdk.ts";
 import type { WorkbenchCompactionOptions } from "../../../packages/agent-runtime/src/pi-session.ts";
 import type { WorkbenchToolPolicy } from "../../../packages/agent-runtime/src/main.ts";
@@ -22,6 +25,8 @@ import type { SessionEventInput } from "../../../packages/workspace-service/src/
 import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
 import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 import { BudgetLedger } from "../../../packages/workspace-service/src/budgets/ledger.ts";
+import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
+import { workspaceRootOperationLedger } from "../../../packages/workspace-service/src/lifecycle/operation-ledger.ts";
 
 const workspaceRoot = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-session-"));
 const isolated = {
@@ -1700,6 +1705,187 @@ test("F08 failed Pi compaction keeps the last successful context as parent", { t
     assert.equal(ancestorId, firstSnapshot.id);
     const failedSummarySnapshot = storedSnapshot(snapshotDirectory, failedSummary.link.contextSnapshotRef);
     assert.notEqual(failedSummarySnapshot.id, firstSnapshot.id);
+});
+
+function durableStopControl(owner: RootOwnerBinding, workspaceClaimId: Uuid): BoundRootControl {
+    const childStop: RootChildStop = {
+        schemaVersion: 1,
+        state: "children-stopped",
+        stoppedProcessClaimIds: [],
+        unresolvedProcessClaimIds: [],
+        stoppedTerminalTargets: [],
+        unresolvedTerminalTargets: [],
+        processRecordError: null,
+    };
+    const writerStop: RootWriterStop = {
+        schemaVersion: 1,
+        state: "writer-stopped",
+        writerClaimId: workspaceClaimId,
+        parentExited: true,
+        exitCode: 0,
+        jobEmpty: true,
+        fenceError: null,
+        processRecordError: null,
+    };
+    const ready: RootWriterReady = { schemaVersion: 1, state: "writer-ready", writerClaimId: workspaceClaimId };
+    return {
+        owner: structuredClone(owner),
+        workspaceClaimId,
+        async dispatch(input: unknown) {
+            const { name, operationId } = input as { name: string; operationId: Uuid };
+            if (name === "root.beginDrain") {
+                // The Host has already persisted both durable receipts for this fixture, so the
+                // coordinator can prove a complete stop without pretending readiness.
+                const intent: RootDrainIntent = {
+                    schemaVersion: 1, owner: structuredClone(owner), operationId, workspaceClaimId,
+                    state: "draining", processClaimIds: [workspaceClaimId], terminalTargets: [], resourceClaimIds: [],
+                    childStop: structuredClone(childStop), writerStop: structuredClone(writerStop),
+                };
+                return structuredClone(intent);
+            }
+            if (name === "root.stopChildren") return structuredClone(childStop);
+            if (name === "root.readyWriter") return structuredClone(ready);
+            throw new ContractError("InvalidContract");
+        },
+        dispose(): void { /* in-memory fixture */ },
+    };
+}
+
+test("F09 a normal workspace stop restores the same Pi session on reopen", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            textResponse(response, requests.length === 1 ? "first answer" : "second answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-restart-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+    });
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => budgetLedger.close());
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const storeBinding = { rootId: owner.rootId, restoreGeneration: owner.restoreGeneration };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), storeBinding);
+    const operations = WorkspaceStore.create(join(agentDir, "operations.sqlite"), storeBinding);
+    t.after(() => {
+        try { store.close(); } catch { /* already closed */ }
+        try { operations.close(); } catch { /* already closed */ }
+    });
+    const sessionId = randomUUID();
+    const sessionDirectory = join(agentDir, "sessions");
+    const workspaceClaimId = randomUUID();
+    const first = await createWorkbenchWorkspace({
+        store,
+        control: durableStopControl(owner, workspaceClaimId),
+        ledger: workspaceRootOperationLedger(operations),
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory,
+        egress,
+        budget,
+    });
+    t.after(() => first.workspace.close());
+
+    const prompt = async (workspace: typeof first.workspace, text: string) => {
+        const operationId = randomUUID();
+        return workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "c".repeat(64),
+            },
+        });
+    };
+
+    await prompt(first.workspace, "first turn");
+    const sessionFile = readdirSync(sessionDirectory).find(name => name.endsWith(".jsonl"));
+    assert.ok(sessionFile, "the first Pi session must persist a session file");
+
+    const outcome = await first.workspace.stopRoot({
+        owner: structuredClone(owner),
+        workspaceClaimId,
+        operationId: randomUUID(),
+    });
+    assert.equal(outcome.complete, true);
+    assert.deepEqual(outcome.unresolved, []);
+    assert.equal(outcome.writerStop?.state, "writer-stopped");
+    first.workspace.close();
+
+    const second = await createWorkbenchWorkspace({
+        store,
+        control: durableStopControl(owner, workspaceClaimId),
+        ledger: workspaceRootOperationLedger(operations),
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionFile: join(sessionDirectory, sessionFile),
+        egress,
+        budget,
+    });
+    t.after(() => second.workspace.close());
+    await prompt(second.workspace, "second turn");
+    assert.equal(requests.length, 2);
+
+    const snapshotDirectory = join(sessionDirectory, "context", sessionId, "snapshots");
+    const snapshots = readdirSync(snapshotDirectory)
+        .filter(name => name.endsWith(".context.json"))
+        .map(name => storedSnapshot(snapshotDirectory, { id: name.slice(0, -".context.json".length) }));
+    assert.equal(snapshots.length, 2);
+    const child = snapshots.find(snapshot => snapshot.parentContextId !== undefined);
+    assert.ok(child, "the reopened request must descend from the persisted head");
+    const parent = snapshots.find(snapshot => snapshot.id === child.parentContextId);
+    assert.ok(parent, "the restored parent snapshot must be present");
+    assert.equal(parent.parentContextId, undefined, "the stopped session's root must remain the parent");
 });
 
 test("F09 restores the persisted context head after a process restart", { timeout: 120_000 }, async (t) => {
