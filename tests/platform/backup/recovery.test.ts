@@ -43,6 +43,22 @@ function now(): string {
     return new Date().toISOString();
 }
 
+interface ManifestEnvelopeBody {
+    checkpointSet: Array<{
+        writerId: string;
+        schemaVersion: number;
+        generation: number;
+        cursor: string;
+        journalCommitId?: string;
+        immutableFileRefs: Array<{ relativePath: string; hash: string; size: number }>;
+        dependencyRefs: unknown[];
+        flushAcknowledged: boolean;
+    }>;
+    files: Array<{ relativePath: string; hash: string; size: number }>;
+    manifestHash?: string;
+    [key: string]: unknown;
+}
+
 interface Fixture {
     directory: string;
     host: string;
@@ -774,7 +790,7 @@ test("F10 restore refuses an unknown writer instead of dropping its data", () =>
         const manifestPath = join(copy, "manifest.json");
         const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
             checksum: string;
-            payload: Record<string, any>;
+            payload: ManifestEnvelopeBody;
         };
         const bytes = Buffer.from("knowledge state that this Host cannot restore", "utf8");
         const hash = sha256(bytes);
@@ -810,6 +826,81 @@ test("F10 restore refuses an unknown writer instead of dropping its data", () =>
             (error: unknown) => error instanceof ContractError && error.code === "RestoreSchemaUnsupported",
         );
         assert.equal(pathExists(join(target, "workspace")), false, "preview must not create a partial target");
+    } finally {
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
+test("F10 restore refuses payload paths a known writer would drop", () => {
+    const f = fixture({ after() {} });
+    try {
+        const cases: Array<{
+            name: string;
+            expected: string;
+            mutate: (copy: string, payload: ManifestEnvelopeBody) => void;
+        }> = [
+            {
+                name: "unknown content path",
+                expected: "BackupIntegrityFailed",
+                mutate(copy, payload) {
+                    const checkpoint = payload.checkpointSet.find((candidate) => candidate.writerId === "content");
+                    assert.ok(checkpoint);
+                    const bytes = Buffer.from("journal bytes this Host does not materialize", "utf8");
+                    const hash = sha256(bytes);
+                    mkdirSync(join(copy, "writers", "content", "journal"), { recursive: true });
+                    writeFileSync(join(copy, "writers", "content", "journal", "extra.bin"), bytes);
+                    checkpoint.immutableFileRefs.push({
+                        relativePath: "journal/extra.bin", hash, size: bytes.byteLength,
+                    });
+                    payload.files.push({
+                        relativePath: "writers/content/journal/extra.bin", hash, size: bytes.byteLength,
+                    });
+                },
+            },
+            {
+                name: "missing content reference list",
+                expected: "BackupDependencyMissing",
+                mutate(_copy, payload) {
+                    const checkpoint = payload.checkpointSet.find((candidate) => candidate.writerId === "content");
+                    assert.ok(checkpoint);
+                    checkpoint.immutableFileRefs = checkpoint.immutableFileRefs
+                        .filter((ref) => ref.relativePath !== "references.json");
+                    payload.files = payload.files
+                        .filter((file) => file.relativePath !== "writers/content/references.json");
+                },
+            },
+        ];
+        for (const [index, variant] of cases.entries()) {
+            const copy = join(f.directory, `known-writer-${index}`);
+            cpSync(f.backupTarget, copy, { recursive: true });
+            const manifestPath = join(copy, "manifest.json");
+            const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+                checksum: string;
+                payload: ManifestEnvelopeBody;
+            };
+            variant.mutate(copy, envelope.payload);
+            const { manifestHash: _oldHash, ...body } = envelope.payload;
+            const manifestHash = sha256(canonicalize(body));
+            envelope.payload.manifestHash = manifestHash;
+            envelope.checksum = manifestHash;
+            writeFileSync(manifestPath, JSON.stringify(envelope));
+
+            const target = join(f.directory, `known-writer-target-${index}`);
+            mkdirSync(target);
+            assert.throws(
+                () => restoreService(f.host).preview({
+                    source: { kind: "external", manifestPath },
+                    target: { path: target },
+                    externalRefMapping: mapping(f),
+                }),
+                (error: unknown) => error instanceof ContractError && error.code === variant.expected,
+                variant.name,
+            );
+            assert.equal(pathExists(join(target, "workspace")), false, "preview must not create a partial target");
+        }
     } finally {
         f.sourceStore.close();
         f.contentStore.close();

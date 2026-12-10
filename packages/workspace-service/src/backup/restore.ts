@@ -35,6 +35,28 @@ const planExpiryMs = 30 * 60_000;
  * backup instead of publishing an incomplete root.
  */
 const restorableWriters = new Set(["workspace-store", "operation-journal", "content", "session-events", "pi-session"]);
+/**
+ * Every restorable writer has a closed payload namespace at schema 1. A path outside it is
+ * data this materializer would drop, so the manifest is rejected during preview rather than
+ * activated with a silently narrowed root.
+ */
+function checkpointRefAllowed(writerId: string, relativePath: string): boolean {
+    switch (writerId) {
+        case "workspace-store": return relativePath === "state.json";
+        case "operation-journal": return relativePath === "journal.json";
+        case "content": return relativePath === "references.json" || /^blobs\/[a-f0-9]{64}$/u.test(relativePath);
+        case "session-events": return /^sessions\/[^/]+\.json$/u.test(relativePath);
+        case "pi-session":
+            return relativePath.startsWith("pi/") && safeRelativePath(relativePath.slice("pi/".length));
+        default: return false;
+    }
+}
+
+const requiredCheckpointRefs: Record<string, readonly string[]> = {
+    "workspace-store": ["state.json"],
+    "operation-journal": ["journal.json"],
+    content: ["references.json"],
+};
 
 /** 恢复只看当前 Host 事实：新根、代、流 epoch 由 Host 分配，绝不沿用备份来源的。 */
 export interface RestoreHostFacts {
@@ -483,6 +505,21 @@ export class RestoreService {
                 throw new ContractError("RestoreSchemaUnsupported", `writer ${checkpoint.writerId} cannot be restored by this Host`);
             }
             writers.add(checkpoint.writerId);
+            const refPaths = new Set<string>();
+            for (const ref of checkpoint.immutableFileRefs) {
+                if (!checkpointRefAllowed(checkpoint.writerId, ref.relativePath)) {
+                    throw new ContractError("BackupIntegrityFailed", `writer ${checkpoint.writerId} has an unknown file path`);
+                }
+                if (refPaths.has(ref.relativePath)) {
+                    throw new ContractError("BackupIntegrityFailed", `writer ${checkpoint.writerId} repeats a file path`);
+                }
+                refPaths.add(ref.relativePath);
+            }
+            for (const required of requiredCheckpointRefs[checkpoint.writerId] ?? []) {
+                if (!refPaths.has(required)) {
+                    throw new ContractError("BackupDependencyMissing", `writer ${checkpoint.writerId} is missing ${required}`);
+                }
+            }
         }
         if (!writers.has("workspace-store")) {
             throw new ContractError("BackupDependencyMissing", "manifest has no workspace-store checkpoint");
