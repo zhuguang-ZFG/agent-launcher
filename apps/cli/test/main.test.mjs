@@ -437,6 +437,15 @@ test("CLI model.manage exposes local list/inspect/validate and keeps writes unav
     assert.match(result.data.note, /不代表模型可用/);
     assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "校验不得创建状态目录");
 
+    const { ModelConfigurationStore } = await import("../../../packages/model-router/src/config/store.ts");
+    const seeded = new ModelConfigurationStore({ directory: join(root, "state", "ModelConfiguration") }).saveDraft(modelDraftRequest());
+    const populated = await run(["command", "model.manage", "--action", "list", "--json"]);
+    assert.equal(populated.exitCode, 0, populated.stderr);
+    assert.equal(json(populated.stdout).data.items[0].id, seeded.id);
+    const inspected = await run(["command", "model.manage", "--action", "inspect", "--id", seeded.id, "--json"]);
+    assert.equal(inspected.exitCode, 0, inspected.stderr);
+    assert.equal(json(inspected.stdout).data.revision.digest, seeded.digest);
+
     const changeFile = join(root, "change.json");
     writeFileSync(changeFile, JSON.stringify({
         schemaVersion: 1,
