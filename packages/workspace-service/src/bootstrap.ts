@@ -6,6 +6,8 @@ import { bindWorkspaceOwner } from "./lifecycle/owner.ts";
 import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
 import { bindRootControl, type BoundRootControl, type RootDrainIntent } from "./lifecycle/root-drain.ts";
+import type { StopRootAndExitRequest } from "../../contracts/src/index.ts";
+import type { WorkbenchWorkspace } from "../../agent-runtime/src/workbench-workspace.ts";
 import { RootAdmissionGate } from "./lifecycle/shutdown.ts";
 import { workspaceRootOperationLedger } from "./lifecycle/operation-ledger.ts";
 
@@ -52,6 +54,7 @@ try {
     const reservedIds = new Set<string>();
     let terminal: BoundTerminal | undefined;
     let root: BoundRootControl | undefined;
+    let workspace: WorkbenchWorkspace | undefined;
     try {
         respond({ protocolVersion: 1, nonce, owner: binding, claimId, pid: process.pid });
         for (;;) {
@@ -88,6 +91,17 @@ try {
                     reservedIds.add(intent.operationId);
                     gate.close(intent.operationId);
                     result = { result: intent };
+                } else if (name === "root.stop") {
+                    if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    const operationId = validateContract("Uuid", (request as Record<string, unknown>).operationId);
+                    const stopRequest: StopRootAndExitRequest = validateContract(
+                        "StopRootAndExitRequest", (request as Record<string, unknown>).request);
+                    // The workspace owns the same store/control/gate/ledger as this process. Import it
+                    // lazily: agent-runtime depends on workspace-service, so a static import would cycle.
+                    workspace ??= new (await import("../../agent-runtime/src/workbench-workspace.ts")).WorkbenchWorkspace({
+                        store: sessions, control: root, ledger, gate, ownsStore: false,
+                    });
+                    result = { result: await workspace.stopRootAndExit(stopRequest, operationId) };
                 } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.readyWriter" || name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
@@ -100,6 +114,7 @@ try {
             respond(result);
         }
     } finally {
+        workspace?.close();
         root?.dispose();
         terminal?.dispose();
         sessions.close();
