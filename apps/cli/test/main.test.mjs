@@ -421,6 +421,7 @@ test("CLI model.manage exposes local list/inspect/validate and keeps writes unav
     assert.deepEqual(listed.data.items, []);
     assert.match(listed.data.directory, /ModelConfiguration$/);
     assert.equal(existsSync(join(root, "state", "ModelConfiguration", "model-configuration.json")), false);
+    assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "只读查询不得创建状态目录");
 
     const inputFile = join(root, "draft.json");
     writeFileSync(inputFile, JSON.stringify({
@@ -434,6 +435,7 @@ test("CLI model.manage exposes local list/inspect/validate and keeps writes unav
     assert.equal(result.data.validation.ok, true);
     assert.match(result.data.validation.executionSubject, /^[0-9a-f]{64}$/u);
     assert.match(result.data.note, /不代表模型可用/);
+    assert.equal(existsSync(join(root, "state", "ModelConfiguration")), false, "校验不得创建状态目录");
 
     const changeFile = join(root, "change.json");
     writeFileSync(changeFile, JSON.stringify({

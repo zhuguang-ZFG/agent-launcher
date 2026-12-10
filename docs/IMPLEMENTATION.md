@@ -3644,7 +3644,7 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 
 ## 2026-12-10 CLI model.manage 本地只读
 
-`embit command model.manage` 此前整体不可用。现按 CLI-first 顺序先接通本地只读面：`list`/`inspect`/`validate` 复用 `packages/model-router` 的同一个 `ModelConfigurationStore`，不复制第二套校验逻辑；状态落在 `<data-root>/ModelConfiguration/model-configuration.json`，只读动作不创建或改写文件。`validate` 接受受控 `ModelConfigurationDraftRequest` 输入，做零网络结构/引用校验并明确“通过不代表模型可用”。`effective`/`draft`/`test`/`publish`/`rollback`/`bind-role` 仍按动作返回不可用，不伪造预览、发布或探测回执。
+`embit command model.manage` 此前整体不可用。现按 CLI-first 顺序先接通本地只读面：`list`/`inspect`/`validate` 复用 `packages/model-router` 的同一个 `ModelConfigurationStore`，不复制第二套校验逻辑；状态落在 `<data-root>/ModelConfiguration/model-configuration.json`，store 只在首次持久化时创建目录，只读动作不创建目录或改写文件。`validate` 接受受控 `ModelConfigurationDraftRequest` 输入，做零网络结构/引用校验并明确“通过不代表模型可用”。`effective`/`draft`/`test`/`publish`/`rollback`/`bind-role` 仍按动作返回不可用，不伪造预览、发布或探测回执。
 
 打包路径：`scripts/build-cli-runtime.mjs` 把 `packages/model-router/src` 一并预编译到 `runtime/packages`，CLI 在源码树加载 TS、在打包产品加载编译副本，均指向同一实现。
 
