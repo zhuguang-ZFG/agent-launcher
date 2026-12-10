@@ -1,19 +1,35 @@
 import { randomUUID } from "node:crypto";
 import { ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
-    OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
+    ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "./events.ts";
 import type {
-    SessionAttributes, SessionEventInput, SessionHistoryPage, SessionHistoryQuery,
+    SessionAttributes, SessionEventInput, SessionHistoryAccess, SessionHistoryPage, SessionHistoryQuery,
 } from "./events.ts";
 
+export interface PromptStartInput {
+    sessionId: Uuid;
+    attemptId: Uuid;
+    operationId: Uuid;
+    prompt: string;
+    /** 本次 prompt 冻结的输入准入代际；缺省 0，真实 SessionService 总会提供。 */
+    admissionEpoch?: number;
+    /** 准入时冻结的模式绑定；运行中每个工具/模型请求重核，stale 立即停止旧轮。 */
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
+    emit: (event: SessionEventInput) => void;
+}
+
+export interface PromptCancelInput {
+    sessionId: Uuid;
+    attemptId: Uuid;
+    operationId: Uuid;
+}
+
 export interface PromptRuntime {
-    start(input: {
-        sessionId: Uuid; attemptId: Uuid; operationId: Uuid; prompt: string;
-        emit: (event: SessionEventInput) => void;
-    }): Promise<OperationReceipt>;
-    cancel(input: { sessionId: Uuid; attemptId: Uuid; operationId: Uuid }): Promise<OperationReceipt | undefined>;
+    start(input: PromptStartInput): Promise<OperationReceipt>;
+    cancel(input: PromptCancelInput): Promise<OperationReceipt | undefined>;
 }
 
 export interface PromptAdmission {
@@ -21,6 +37,43 @@ export interface PromptAdmission {
     operationId: Uuid;
     prompt: string;
     submission: SubmissionAssociation;
+    /** 提交方冻结的模式绑定；两者同时出现时，准入前必须与当前模式状态一致。 */
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
+}
+
+/** 当前会话模式投影；由模式服务提供，SessionService 只做准入比较，不复制模式状态。 */
+export interface SessionModeBinding {
+    readonly revision: number;
+    readonly bindingRef: ImmutableReference | null;
+}
+
+export type SessionModeResolver = (sessionId: Uuid) => SessionModeBinding;
+
+/**
+ * Compare one frozen mode binding with the current projection. The caller may be prompt
+ * admission or a mid-turn tool/model gate; both must reject a changed binding identically.
+ */
+export function requireCurrentMode(
+    mode: SessionModeResolver | undefined,
+    sessionId: Uuid,
+    reference: ImmutableReference,
+    revision: number,
+): void {
+    if (mode === undefined) {
+        throw new ContractError("ModeUnavailable", "no current mode projection is attached to this session service");
+    }
+    const frozen = validateContract("ImmutableReference", structuredClone(reference));
+    const current = mode(sessionId);
+    if (current === null || typeof current !== "object" ||
+        !Number.isSafeInteger(current.revision) || current.revision < 0) {
+        throw new ContractError("ModeUnavailable", "the current mode projection is malformed");
+    }
+    if (current.revision !== revision || current.bindingRef === null ||
+        current.bindingRef.id !== frozen.id || current.bindingRef.version !== frozen.version ||
+        current.bindingRef.digest !== frozen.digest) {
+        throw new ContractError("ModeBindingStale", "the submitted mode binding is not the current session mode");
+    }
 }
 
 /** 根准入 fence：关闭后不可撤销，shutdown 编排在第一个 await 前同步关闭它。 */
@@ -37,13 +90,16 @@ export class SessionService {
     readonly #store: SessionEventStore;
     readonly #runtime: PromptRuntime;
     readonly #fence: AdmissionFence | undefined;
+    readonly #mode: SessionModeResolver | undefined;
     readonly #active = new Map<Uuid, { operationId: Uuid; attemptId: Uuid }>();
     readonly #cancels = new Map<Uuid, Promise<OperationReceipt | undefined>>();
 
-    constructor(store: SessionEventStore, runtime: PromptRuntime, fence?: AdmissionFence) {
+    constructor(store: SessionEventStore, runtime: PromptRuntime, fence?: AdmissionFence, mode?: SessionModeResolver) {
         this.#store = store;
         this.#runtime = runtime;
         this.#fence = fence;
+        if (mode !== undefined && typeof mode !== "function") throw new ContractError("InvalidContract");
+        this.#mode = mode;
     }
 
     open(sessionId: Uuid, attributes?: SessionAttributes): SessionSnapshot {
@@ -57,8 +113,9 @@ export class SessionService {
     }
 
     /** 历史列表为只读投影：不恢复任务、不连接模型/设备，归档不清理工程与证据。 */
-    listSessions(query?: SessionHistoryQuery): SessionHistoryPage {
-        return this.#store.listHistory(query);
+    listSessions(access: SessionHistoryAccess, query: SessionHistoryQuery = {}): SessionHistoryPage {
+        if (access === undefined || access === null) throw new ContractError("OwnerIdentityMismatch");
+        return this.#store.listHistory(query, access);
     }
 
     renameSession(sessionId: Uuid, operationId: Uuid, expectedRevision: number, title: string): OperationReceipt {
@@ -69,6 +126,18 @@ export class SessionService {
     setSessionArchived(sessionId: Uuid, operationId: Uuid, expectedRevision: number, archived: boolean): OperationReceipt {
         this.#requireAdmission(operationId);
         return this.#store.setSessionArchived(sessionId, { operationId, expectedRevision, archived });
+    }
+
+    /** 提交方声明模式绑定时，必须在准入前与当前模式投影逐项一致；未声明则保留历史/非模式入口。 */
+    #requireCurrentMode(sessionId: Uuid, admission: PromptAdmission): void {
+        const reference = admission.modeBindingRef;
+        const revision = admission.modeRevision;
+        if (reference === undefined && revision === undefined) return;
+        if (reference === undefined || revision === undefined ||
+            !Number.isSafeInteger(revision) || revision < 0) {
+            throw new ContractError("InvalidContract", "mode admission requires both a binding reference and a non-negative revision");
+        }
+        requireCurrentMode(this.#mode, sessionId, reference, revision);
     }
 
     /** 关闭的根不再接受新操作；已提交的同 OperationId 仍只读重放原回执。 */
@@ -97,6 +166,7 @@ export class SessionService {
             return { receipt, resumed: true };
         }
         if (this.#store.receipt(operationId)) throw new ContractError("OperationConflict");
+        this.#requireCurrentMode(sessionId, admission);
         // 根准入关闭后只允许原操作只读回放，任何新 prompt/start 一律拒绝（在第一个 await 前同步判定）。
         if (this.#fence?.closed) throw new ContractError("ResourceBusy");
         const state = this.#store.inspect(sessionId);
@@ -117,6 +187,9 @@ export class SessionService {
         try {
             receipt = await this.#runtime.start({
                 sessionId, attemptId, operationId, prompt: admission.prompt,
+                admissionEpoch: state.admissionEpoch + 1,
+                ...(admission.modeBindingRef === undefined ? {} : { modeBindingRef: structuredClone(admission.modeBindingRef) }),
+                ...(admission.modeRevision === undefined ? {} : { modeRevision: admission.modeRevision }),
                 emit: event => { this.#store.append(sessionId, [event]); },
             });
         } catch {

@@ -158,6 +158,20 @@ internal static class NativeIdentity
         }
     }
 
+    internal static uint PipePeerProcessId(PipeStream pipe, bool serverSide)
+    {
+        ArgumentNullException.ThrowIfNull(pipe);
+        try
+        {
+            if (!pipe.IsConnected) throw new ContractError("HostAuthorityUnavailable", "The peer is not connected.");
+            return PeerPid(pipe.SafePipeHandle, serverSide);
+        }
+        catch (Exception error) when (error is Win32Exception or IOException or InvalidOperationException or OverflowException)
+        {
+            throw new ContractError("HostAuthorityUnavailable", "The pipe peer process ID could not be verified by the operating system.");
+        }
+    }
+
     private static uint PeerPid(SafePipeHandle pipe, bool serverSide)
     {
         uint pid;

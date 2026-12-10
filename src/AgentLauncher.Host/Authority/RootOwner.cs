@@ -15,6 +15,7 @@ internal sealed class RootOwner : IDisposable
     private byte[] ownerBytes;
     private readonly byte[] intentBytes;
     private readonly LegacyEnrollmentPermit? enrollment;
+    private readonly string lockIdentity;
     private bool published;
     private bool disposed;
     // Monotonic under the authority's admission lock, even before the descriptor can be replaced.
@@ -25,8 +26,10 @@ internal sealed class RootOwner : IDisposable
     private sealed record RootClaimIntent(int SchemaVersion, RootOwnerBinding Binding, string CoordinationStoreIdentity);
 
     private RootOwner(DirectoryLease directory, FileStream ownershipLock, OwnerDescriptor descriptor,
-        RootOwnerBinding binding, byte[] identityBytes, byte[] ownerBytes, byte[] intentBytes, LegacyEnrollmentPermit? enrollment)
+        RootOwnerBinding binding, byte[] identityBytes, byte[] ownerBytes, byte[] intentBytes, LegacyEnrollmentPermit? enrollment,
+        string lockIdentity)
     {
+        this.lockIdentity = lockIdentity;
         this.directory = directory;
         this.ownershipLock = ownershipLock;
         this.identityBytes = identityBytes;
@@ -41,6 +44,8 @@ internal sealed class RootOwner : IDisposable
     internal OwnerDescriptor Descriptor { get; private set; }
     internal RootOwnerBinding Binding { get; }
     internal string IdentityKey => directory.IdentityKey;
+    internal string RootPath => directory.Path;
+    internal string LockIdentity => lockIdentity;
 
     internal string PublishedOwnerDigest()
     {
@@ -59,6 +64,10 @@ internal sealed class RootOwner : IDisposable
         try
         {
             ownershipLock = directory.OpenExclusive(LockFile);
+            var ownershipIdentity = directory.GetOwnershipLockIdentity(ownershipLock, LockFile);
+            var lockIdentity = directory.VolumeIdentity + "|fileid128:" +
+                ownershipIdentity.Low.ToString("x16", System.Globalization.CultureInfo.InvariantCulture) +
+                ownershipIdentity.High.ToString("x16", System.Globalization.CultureInfo.InvariantCulture);
             var identity = directory.Read(IdentityFile);
             var owner = directory.Read(OwnerFile);
             if (identity is not null || owner is not null)
@@ -89,7 +98,8 @@ internal sealed class RootOwner : IDisposable
             beforeIntent();
             ownershipLock.Write(intentBytes);
             ownershipLock.Flush(true);
-            return new RootOwner(directory, ownershipLock, descriptor, binding, identityBytes, ownerBytes, intentBytes, enrollment);
+            return new RootOwner(directory, ownershipLock, descriptor, binding, identityBytes, ownerBytes, intentBytes, enrollment,
+                lockIdentity);
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {

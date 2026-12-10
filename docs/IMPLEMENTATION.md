@@ -1,5 +1,130 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-10 F07/F09 公开 stopRootAndExit 入口
+
+- `ShutdownCoordinator.stopAndExit(StopRootAndExitRequest, operationId)` 把公共契约的 `rootId`/`restoreGeneration` 绑定到已认证 `BoundRootControl.owner`，`workspaceClaimId` 与 owner 只取自控制管道；请求体不能自带或覆盖这些身份。root/restoreGeneration 不匹配时在关栅栏前抛 `OwnerIdentityMismatch`，非法请求或 operationId 抛 `InvalidContract`。
+- `WorkbenchWorkspace.stopRootAndExit` 暴露同一入口，`operationId` 由外层命令信封提供。成功路径复用既有协调器：先关准入栅栏，再停止/核对子进程与终端尾部，最后允许 Host 停 writer。
+- 验证：`workbench-workspace.test.ts` 7/7（外来 root、外来 generation 均不关栅栏，非法 root 拒绝，合法请求 `complete=true`）；`shutdown.test.ts` 24/24；组合 31/31；`tsc` 退出 0。
+- 限制：这只是传输中立的产品入口，`bootstrap`/桌面/CLI 尚未调用；没有新增 Host 命令、窗口关闭或托盘接线，不能宣称 `stopRootAndExit` 的产品 UI 面完成。
+
+## 2026-12-10 F08 tool-result 增量 child 快照
+
+- `ModelRequestBridge` 现在把每个成功工具结果按 `toolCallId` 封存为 `application/json` 内容引用，并调用 `ContextService.createChildSnapshot` 生成增量 child；child 继承父来源与 egress 决策、追加结果来源、生成新的 `messageManifestDigest`/快照摘要，并原子持久化到同一 `context/<sessionId>/snapshots` 目录。
+- 下一次模型请求的 `parentContextId` 指向该工具结果 child，而不是直接指向上一模型请求。child 身份由父快照、`toolCallId` 和结果摘要确定；同内容结果重试复用已封存引用，避免重复 artifact。
+- 记录失败不伪装工具失败：工具回执仍按实际结果落定，但桥锁存上下文错误，下一模型请求在分配/网络前失败。成功与失败工具结果都建 child；compaction 仍未接线。
+- 验证：`session.test.ts` 8/8（真实 Pi 断言 R1 无父、工具 child 持久化且 parent=R1、R2 parent=tool child）、`workbench-workspace.test.ts` 6/6、`context.test.ts` 5/5、`model-requests.test.ts` 7/7，组合 26/26；`tsc` 退出 0。
+- 限制：child 继承父 egress 决策用于本地血缘，不单独视为已授权发送；下一次发送仍由完整快照重新授权。压缩识别、崩溃窗口重放和产品 Host 入口未完成。
+
+## 2026-12-10 F08 失败工具结果 child
+
+- `ToolExecutionGate.setFailureRecorder` 在包装工具 `execute` 抛出时上报 `toolCallId` 与错误；`ModelRequestBridge.recordToolFailure` 复用成功结果的 `#recordToolOutcome` 持久化路径，把配对失败内容（`error.message`）按 `canonicalize` 序列化、封存为内容引用，并以当前快照为父创建 `kind="tool-result"` 的 child。
+- child 的 `snapshotId`/`piCheckpointRef` 由父快照、`toolCallId` 和失败内容摘要确定；来源引用指向封存的 JSON；写入失败只锁存上下文错误，不伪装工具失败。
+- 下一模型请求的父快照切换为该失败 child；父 prompt 按 Pi 的真实工具失败回执落定，不额外发送模型请求。
+- 验证：新增真实 Pi 回归 `F08 failed tool result becomes the next request's context parent`，自定义 `project.read` 抛 `PermissionDenied`。断言 prompt 失败、2 次模型请求均 settled、R2 child 的父为失败工具结果 child 且该 child 的父为 R1、来源引用含封存 JSON。临时关闭失败记录时用例失败（R2 直接续接 R1），恢复后通过。
+- `session.test.ts` 10/10、`tool-admission.test.ts` 12/12、`workbench-workspace.test.ts` 7/7，组合 30/30；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f08-failed-tool-child-runtime-20261210/gate-report.json`、`artifacts/f08-failed-tool-child-sessions-20261210/gate-report.json`。
+
+限制：失败 child 同样只继承父 egress 决策用于本地血缘，下一次发送仍由完整快照重新授权；产品 Host 入口未接。
+
+## 2026-12-10 F13 CLI 发行打包闭包（本机隔离产物）
+
+- `scripts/build-cli.ps1` 完整通过：按 `runtime/dependencies.json` 校验并解出 Node v24.14.0，离线构建 vendored Pi 1.7.0（bundle 89 文件、9.7 MiB），生成 `artifacts/cli-preview/chipdeck` 产品树。未改动 `apps/cli/bin/chipdeck.mjs`，未写 ProgramData/UAC/生产配置。
+- 构建内 smoke 全部通过：包内 `runtime/node.exe --version`、`chipdeck.cmd --version`、直接 `app/bin/chipdeck.mjs --version`、品牌化 Pi `--version`、`doctor --json`、`command command.help --json` 32 条命令、`extension.mcp --action list`；状态/agent/session 目录均为临时隔离目录。
+- 独立复核：`product-files.json` 记录 5 个文件，SHA-256 全部匹配；产品树 1176 文件 / 111,607,009 字节；包内 `node.exe` Authenticode `Valid`。`-Suite distribution` 再次 `state=passed`。
+- 限制：`chipdeck.cmd`/应用 JS 未签名，没有安装器、升级/卸载或干净 Windows 机器证据；本机产物不能替代 F13 发布签名与干净环境验收。
+
+## 2026-12-10 F09 运行中模式绑定失效闸门
+
+- `SessionService` 现在把准入时冻结的 `modeBindingRef`/`modeRevision` 经 `PromptStartInput` 交给 runtime；`WorkbenchAgentSession` 新增可选 `setModeGuard`。`WorkbenchWorkspace.attach` 与 `WorkbenchSessionHost` 在装配时用共享 `requireCurrentMode` 安装当前模式投影，避免准入后到工具/下一模型请求之间的窗口。
+- `pi-session.ts` 在每次 `tool_execution_start` 和每个 `ModelRequestBridge` 发送前复核绑定。失效时先锁住 per-turn `ToolExecutionGate`，所有尚未执行的工具体在触碰磁盘前抛出 `ModeBindingStale`；Pi 仍为每个调用写入配对的错误 tool result，桥在下一模型请求分配前再次拒绝。旧 prompt 只落定一次 `failed/ModeBindingStale`，释放 busy；后续合法绑定可正常准入。
+- 同时修正 `ModelRequestBridge.begin`/`finish` 的 attempt 身份不一致：此前 bridge 保存的是新建字面量，`finish(ActiveAttempt)` 身份判断失败，请求范围直到 dispose 才关闭；现在传入同一个 attempt 对象，每轮结束都会取消父范围并关闭内容库。
+- 新增回归：工具前失效（1 次 HTTP 请求、工具体 0 执行、tool result 失败/配对、settled 一次 failed、之后合法 prompt 可准入）和工具结果后失效（工具成功、下一模型请求 0 发送）。`session.test.ts` 8/8、`workbench-workspace.test.ts` 6/6、`input-admission` 7/7、`modes` 组合 20/20（runtime 9 + sessions 11）、`tsc` 退出 0。
+- 限制：已覆盖单/双边界与合法后续准入；多工具部分派发、待批准、存储失败、重连和未知副作用核对仍未逐项验证，F09 7a 未整体勾选。
+
+## 2026-12-10 F06/F07 bootstrap 绑定回归修复
+
+- 现象：`bindWorkspaceOwner` 把 `userSid` 传入 `WorkspaceStore` 绑定，但 `validateBinding` 只允许 `rootId`/`restoreGeneration`，任何 `bootstrap` 在初始 ACK 前以 `StateCorrupt` 退出；`tests/platform/host/root-drain.test.ts` 43 项中 26 项失败。
+- 修复：`StoreBinding` 的可选 `userSid` 现在参与校验（非空且 ≤256）；持久状态已有 SID 时必须与当前 owner 精确匹配，旧记录无 SID 仍可打开。`validateState` 不再要求整个绑定对象字节相等。
+- 验证：`node --test tests/platform/host/root-drain.test.ts` 43/43；`-Suite sessions` 11 项、`-Suite runtime` 12 项均 `state=passed`；`tsc` 退出 0。全量 `-Suite all` 已越过 host，停在缺少 `CHIPDECK_F03_TOOL_ARCHIVES` 等准备归档的兼容性检查，该段未验证。
+
+## 2026-12-10 F08→F09 模型发送闸门
+
+- 新增 `packages/agent-runtime/src/model-egress.ts`：把每个实际模型请求的冻结上下文摘要交给 `EgressPolicyEngine`，放行决策同步持久化后才分配子请求；SDK 调用前再用 `requireCurrent` 复核摘要、目的地、来源范围和策略 epoch。拒绝在分配前失败，复核失败留下 `failed` 子记录且不发送。
+- `ModelRequestBridge` 覆盖 `stream/streamSimple/complete/completeSimple`；`createWorkbenchWorkspace` 要求显式 `egress`，低层 `createWorkbenchSession` 保留可选测试 seam。
+- 真实 Pi 回归覆盖允许路径（2 决策/2 请求/2 `settled` 记录）、本地策略拒绝（0 新请求/0 记录/0 决策）和决策后撤权（1 条 `failed` 记录/0 新请求）；session 6/6、组合 70/70、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-f09-egress-20261210-final/`、`artifacts/f08-f09-egress-runtime-20261210-final/`。
+- 限制：决策已绑定持久化 `ContextSnapshot`；快照仍是每请求完整快照，不是 tool-result/compaction child 链；产品入口仍未接。
+
+## 2026-12-10 F08→F09 模型预算准入
+
+- 新增 `packages/agent-runtime/src/model-budget.ts`：把共享 `BudgetLedger` 包装成发送边界只需要的预留/结算/取消三个动作。`ModelRequestBridge` 在分配子请求后、任何网络发送前，用实际发送上下文估算输入 token，连同输出预留与安全边际做原子预留；预留失败保留 `failed` 子记录且零发送。
+- 流和 `complete` 的权威终态按 SDK 报告 usage 逐子请求结算；取消记 `cancelled`，缺失 usage 记 `usage-unknown`，两者都保留 held 成本，不把不确定性当成免费。`createWorkbenchWorkspace` 要求显式 `budget`，低层 `createWorkbenchSession` 保留可选测试 seam。
+- 真实 Pi 回归：R1/R2 各自结算 9/14 tokens、父总额 23；本地策略拒绝发生在预留前（0 子记录、0 预留）；决策后撤权保留 1 条 `usage-unknown` 且成本大于 0。session 6/6、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-budget-20261210/`、`artifacts/f08-budget-runtime-20261210/`。
+- 限制：接入 egress 后预留使用 `ContextSnapshot.tokenBudget`；无 egress 的低层 seam 仍按序列化上下文估算。产品入口仍未接。
+
+## 2026-12-10 F08 真实上下文快照绑定
+
+- `pi-session.ts` 在每次发送前把 Pi 消息映射为 F08 `ContextMessage`：文本按角色/工具调用配对，用户图片写入 per-session `ContentStore`，工具结果按 `toolCallId` 配对；`toolResult` 图片明确以 `CapabilityUnsupported` 拒绝，不静默丢弃。
+- `ContextService.prepare` 新增授权重载：先封存正文并算出 `messageManifestDigest`，再调用 egress 授权换取 `decisionId`，最后生成完整快照；`model-context.ts` 把快照原子写入 `context/<sessionId>/snapshots/<id>.context.json`，同 ID 不同字节报 `OperationConflict`。
+- `ModelRequestLink.contextSnapshotRef` 现在指向真实快照 ID/digest；egress 复核摘要取快照的 `messageManifestDigest`，预算预留取快照的 `tokenBudget`。真实 Pi 回归校验 R1/R2 快照与链接/决策一致、输入估算大于 0；session 6/6、组合回归 41/41、`-Suite context-egress` 3 项、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-context-snapshot-20261210/`、`artifacts/f08-context-snapshot-runtime-20261210/`。
+- 发送成功后桥记住该次冻结快照，下一次发送把 `parentContextId` 指向上一次；session.test 当时断言 R2.parentContextId=R1.id、R1 无 parent。session 6/6、`-Suite runtime` 12 项、`tsc` 退出 0。证据：`artifacts/f08-lineage-runtime-20261210/`。（2026-12-10 tool-result child 记录已把 R2 父改为工具结果 child，见上。）
+- 限制（当时）：每请求重建完整快照，血缘已接但尚未沿 tool-result/compaction 建增量 child 链（压缩识别未接线）；tool-result 增量 child 已由后续记录接通，compaction 仍未接线；产品入口仍未接。
+
+## 2026-12-10 F09 模式准入闸门
+
+- `SessionService` 新增可选 `SessionModeResolver`。prompt 同时携带 `modeRevision`/`modeBindingRef` 时，在追加 accepted 或启动 runtime 之前与当前模式投影比较；revision 或引用任一不一致抛 `ModeBindingStale`，没有 resolver 抛 `ModeUnavailable`，只带一半字段抛 `InvalidContract`。不带模式字段的入口保持原行为。
+- `WorkbenchSessionHost`、`WorkbenchWorkspace`、`createWorkbenchWorkspace` 把 resolver 与 prompt 模式字段透传；真实模式服务仍由调用方提供，未在本层复制模式状态。
+- 验证：`input-admission` 7/7；`-Suite sessions` 11 项、`-Suite runtime` 12 项均 `state=passed`；`tsc` 退出 0。证据：`artifacts/f09-mode-sessions-20261210/`、`artifacts/f09-mode-runtime-20261210/`。
+- 限制：产品 Host 尚未装配真实模式服务；调用方必须显式提供 resolver。
+
+## 2026-12-10 F09 应用层工作台装配
+
+- `packages/agent-runtime/src/main.ts` 新增 `createWorkbenchWorkspace`：调用者提供共享 `SessionEventStore`、认证 `BoundRootControl` 与 Pi 会话选项，工厂创建真实 `WorkbenchAgentSession`、构造 `WorkbenchWorkspace` 并附加，返回 `workspace/session/snapshot`；构造或附加失败时 dispose 会话并清理已构造 workspace（含 `ownsStore`），异常保持原样。
+- `tests/platform/runtime/session.test.ts` 新增真实 Pi 回归：文本→`project.read`→最终文本，`WorkbenchWorkspace` 持久化父回执，两个模型子请求同父、序号 `[1,2]`、`admissionEpoch=1` 且均 `settled`；session 6/6、组合回归 70/70、`-Suite runtime` 12 项、`-Suite sessions` 11 项、`tsc` 退出 0。证据：`artifacts/f09-workspace-assembly-20261210/`、`artifacts/f09-workspace-assembly-sessions-20261210/`。工厂尚未被 bootstrap/桌面/CLI 调用；传输中立的 `stopRootAndExit` 已接入 Workspace，仍无传输/UI 消费者；F08 外发和预算闸门见前两条。
+
+## 2026-12-10 F09 工作区根身份一致性
+
+- `SessionEventStore.belongsTo(binding)` 比较 `rootId`/`restoreGeneration`，并在账本持久了 `userSid` 时要求 SID 相同；旧账本没有 SID 时保持可打开，不因调用方提供 SID 而误拒。
+- `WorkbenchWorkspace` 构造在写会话或建协调器前核对共享账本与 `BoundRootControl.owner`，不一致抛 `OwnerIdentityMismatch`；`createWorkbenchWorkspace` 在创建 Pi 会话前做同一检查，避免先建运行时再因跨根失败。
+- 验证：新增 `F09 workspace refuses a root control from another owner before admitting a session`，覆盖异 root 与异 SID；临时移除构造检查时用例失败（未抛异常），恢复后通过。`workbench-workspace.test.ts` 8/8、`session.test.ts` 11/11；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-workspace-owner-runtime-20261210/gate-report.json`、`artifacts/f09-workspace-owner-sessions-20261210/gate-report.json`。
+- 限制：该检查保证账本与根控制同根，不代表 bootstrap/桌面/CLI 已装配工作区；产品入口仍未接。
+
+## 2026-12-10 F09 有效工具上限接线
+
+- `CreateWorkbenchSessionOptions.toolPolicy` 接受已冻结的 `ModeSelection` 与当前 `grants.toolIds`；`applyToolPolicy` 先调用 `evaluateToolCeiling`，再用 `validateSelectionForDefinition` 核对 definitionRef，只把“模式上限 ∩ grants ∩ 真实适配器”的交集注册给 Pi。
+- 没有 policy 时保持完整只读适配器（`project.inspect`/`project.read`）；交集为空时在创建 Pi 会话前抛 `PermissionDenied`，不静默放宽或注册未授权工具。
+- 验证：新增 `F09 tool policy registers only the granted mode tools`，ask + 仅授予 `project.inspect` 时 Pi 的活动工具恰为 `project.inspect`；全被模式上限拒绝时 `PermissionDenied`。临时绕过 policy 过滤时用例失败（实际注册了 `project.read`），恢复后通过。`session.test.ts` 12/12；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-policy-runtime-20261210/gate-report.json`、`artifacts/f09-tool-policy-sessions-20261210/gate-report.json`。
+- 限制：policy 在会话创建时冻结；后续 grants 撤销尚未逐次复核，产品 Host 也尚未提供该 policy。F09 3 仍未整体完成。
+
+## 2026-12-10 F06 用户根认领 CLI
+
+- 新增 `authority claim-root --operation-id <UUID> --root <绝对目录> --accept-root`：先拒绝未知/重复/缺失选项、非标准 UUID、缺失/相对/不存在的根与缺少显式同意（退出 2，不做发现或根写入）；随后 `AuthorityDiscovery.Observe`，仅当状态 `provisioned` 且 `AuthorityReady` 时以 2 秒超时构造 `CoordinatorClient.ClaimRootAsync`，由服务先持久化绑定、客户端再发布 `.chipdeck-root.json`/`.chipdeck-owner.json`/锁 intent，不写协调记录。成功只输出 schemaVersion 1、state `claimed`、operationId、owner、binding、预声明 `discoveryRecordDigest` 与 `authorityReady=true`/`executionAvailable=false`；发现结果必须绑定请求 operationId，claim 后记录已推进，因此该摘要明确只代表准入前快照。`ContractError` 只输出精确错误码并退出 4，无重试或回退。帮助文本说明只写用户根且不声明就绪/可执行。
+- 隔离验证：`--root-claim-checks` 5/5（12 组畸形参数均被拒且根未创建/未写入、不可用发现原样返回且根保持为空、`provisioned` 但未就绪的发现仍被拒绝、异 operationId 发现在服务准入前被拒、隔离认证管道成功准入后只发布 3 个用户根文件且服务记录已推进）；该套件与纯发现投影一并纳入完整 ownership 套件和 requiredTests；Host 测试构建 0 警告 0 错误。未对 live rev 8 服务或 ProgramData 运行该命令，未取得设备/生产证据。
+
+## 2026-12-10 F06 生命周期只读计划与盘点
+
+- `authority plan --action decommission` 现在只读打开固定原记录，经同一 `ValidatePrevious` 校验记录/锁身份与稳定复读，输出机器、provisioningId、authority/epoch、阶段、SCM/客户端策略、payload/配置摘要、全部根、资源/进程/volume/device claim、历史尝试、根准入与 RootRecoveryIntent；同时冻结原 revision、记录摘要和 payload 摘要，`authorityReady=false`、`executionAvailable=false`。
+- 计划不会把已有目录当作空环境：目录/服务/机器/策略/阶段或摘要不一致均阻塞。仍登记 RootOwner、held/unknown/running claim、历史尝试、RootAdmissionStarted 或 RootRecoveryIntent 逐项阻塞；`ProductInstallRegistration`/`RetentionPin` 已进入原记录的可选账本字段与生命周期盘点，活动/待定/未知安装登记与未决 pin 逐项阻塞，空账本不再伪装为“账本未实现”。退役 apply 的准入关闭、排空、SCM 退休与 tombstone 事务尚未交付，因此计划仍报告 `EvidenceIncomplete/decommission-apply`，保持只读且不可执行。
+- 预置交接在 rev8 前发布客户端可读的 `provisioning-manifest.json`：固定目录仅增加 Users 的 traverse-only ACE，manifest 自身使用 SYSTEM/所有者完全控制、service 与 Users 只读的保护 DACL；内容绑定 provisioning/operation/plan/authority/epoch、协调存储身份、SCM 策略、payload/manifest/配置摘要、发布时间、endpoint 和 client SIDs，并以 canonical body 摘要自校验。已有不同 manifest 字节、错误 ACL 或被篡改内容均 `RecoveryRequired`，不把 manifest 当作 live readiness 证据。
+- 普通用户发现从该 manifest 起步：先只读核对受保护 ACL/摘要，再以 SCM 报告的固定服务 PID 校验认证查询管道的服务端 PID，查询回复必须绑定同一 authority/epoch、存储身份、endpoint、服务 SID、进程 identity/boot 与 rev 8 回执；固定服务 DACL 仅新增 Authenticated Users 的 `QUERY_CONFIG|QUERY_STATUS|READ_CONTROL`，不授予启动/停止/删除/配置修改。任一 PID、镜像路径、阶段、摘要或 SID 不一致均不返回可连接证据。
+- 本切片只交付计划读取，不写退役 intent、不关闭准入、不移除 SCM、不清理 payload、不删除用户数据。隔离验证：`--provisioning-checks` 33/33（新增账本读取/非法状态拒绝、manifest 发布/客户端读取/篡改拒绝与记录盘点不变式）、`--discovery-checks` 5/5（含 manifest/SCM/PID/摘要绑定拒绝）、纯计划检查 11/11；非管理员执行 `authority plan --action decommission` 返回 blocked/退出 4，未对 live 服务或 ProgramData 写入。
+- `authority plan --action service-upgrade` 现在同样只读绑定原 provisioningId、authority/epoch、旧 payload/记录摘要，并要求目标 payload 摘要不同、Manifest 有效；活动进程/资源 claim 逐项阻塞，协议兼容范围与升级 apply（准入关闭、排空、handoff、旧 payload 回退）明确报告 `EvidenceIncomplete`，不把只读计划冒充可执行升级。
+- `authority plan --action repair` 仅在原记录处于 `intent-recorded`/`payload-staging-intent`/`payload-staged`/`scm-create-intent`/`service-configured` 且固定服务已停止时产生 reviewable 计划；`provisioned`/handoff 后或活服务写者均阻塞。`authority repair --plan ... --plan-digest ... --operation-id ... --accept-plan` 先重算规范计划摘要并校验 action/state/原 OperationId，再把 reviewable 计划的 revision/phase/record digest 作为期望快照传入 resume；resume 在重新取得原 ownership lock、读取原始记录字节后逐项比对，记录已推进或字节变化即 `RecoveryRequired`，不执行任何 staged 效果。计划内容被改但摘要未重签返回 `invalid-plan`；不新建操作、不重置 claim、不改原计划。另修正计划文件读取：`AuthorityLifecycleInventory` 的两个 nullable recovery 字段不再于序列化时省略，否则 `RespectRequiredConstructorParameters` 会拒绝合法 repair 计划；provision/repair 的 canonical JSON 往返摘要均已断言。隔离纯计划 11/11、`--provisioning-checks` 33/33；被阻塞或过期计划在执行前拒绝，CLI 缺计划/缺同意均退出 2。
+
+## 2026-12-10 F06 认证服务发现
+
+- 新增只读 `authority discover --operation-id <UUID>`：有受保护 manifest 时优先走普通用户路径，否则回退到原 `AuthorityStatus` 路径。manifest 路径仅在 SCM 固定服务 running/PID、查询管道服务端 PID、镜像路径、服务 SID 与回复的 descriptor/process/rev 8 摘要逐项一致后返回；`authorityReady=true`、`executionAvailable=false`，不启动服务、不写记录、不提权。
+- `AuthorityStatus.Observe` 新增内部验证回调，只在两项 `proof.VerifyStillValid()` 与实时查询均成功后触发；纯投影拒绝 descriptor 与进程 PID/boot/服务 SID 任一错配，未验证状态不泄露可连接证据。新增 5 项隔离投影回归并登记 foundation 门禁；manifest 回复新增 live descriptor/process，既有状态查询继续校验原记录摘要。
+- 本机非管理员执行对 live rev 8 服务只读 `discover`（无 manifest）仍回退 `HostAuthorityUnavailable/coordination-store`、退出 4，未改写固定存储或服务；`--coordinator-service-checks` 46/47，唯一失败仍是既有“固定服务实际 absent”前置检查，因 live 服务在位不适用。未运行 `claim-root`、未修改 ProgramData/SCM/用户根，PR 仍为 draft。
+
+## 2026-12-09 F06 服务端认证根准入
+
+- 新增 `root.admit` 管道命令与 `RootAdmissionRequest/Outcome`：服务端从已连接管道的实际 token 取得 `ProcessEvidence`，再按记录冻结的唯一 client SID（provisioned 阶段）或当前进程 SID（隔离阶段）绑定 peer；请求同时绑定 authorityId/epoch、RootOwner binding、根路径、物理根身份和锁身份。客户端 `AuthorityPipeClient.AdmitRootAsync` 复用既有的 nonce/服务身份校验。
+- `HostAuthority.AdmitRoot` 只用只读 `DirectoryLease` 重新打开根并核对 `PhysicalIdentity`，不创建、写入或修改用户根；随后在同一 authority 记录内追加 `RootOwnerBinding` 与 `resourceKind=data-root` 的 held `resource-reservation` claim，claim 使用当前记录最大 fencing token + 1。原记录原子发布后再次验证；相同 binding + 物理身份的重放返回原 receipt，不重写字节；同物理根的不同 binding 或同 ID 的不同物理根返回 `OperationConflict`。
+- 服务路径仅在 `provisioned` phase 且实际固定 Coordinator 服务 proof 通过时开放；服务端 `EnsureFixedProvisioningQueryServer` 注入 `rootAdmit`。隔离测试用 `EnsureRootAdmissionQueryServerForTest` 验证相同命令，但不把隔离夹具当作真实服务部署。
+- 新增用户侧 `CoordinatorClient.ClaimRootAsync`：在本进程 token 下用服务 descriptor 准备根 intent/lock，经认证查询管道调用 `root.admit`，仅在服务持久化绑定与 claim 后发布本地 `.chipdeck-root.json`/`.chipdeck-owner.json`，不写协调记录。隔离客户端用例验证服务记录含原 binding、canonical 物理身份与 token 1，根内文件恰好发布一次，且持久化 endpoint 仍是主 endpoint 而非查询端点。
+- 新增 `HostAuthority.AcquireProvisionedServiceForTest` 与固定服务重启分支：服务重启时只重新获取同一固定 store/lock，校验 rev 8 provisioned 记录、receipt、锁/存储/authority 绑定与 live service proof，保留原 authority ID/epoch、历史 process evidence 和 descriptor，并从记录恢复 `admittedRoots`、`resourceClaims`、`volumeReservations`、root drain/legacy 状态；不重写历史 receipt。隔离回归用服务 SID 的合成记录完成两次重开，验证重启前后字节稳定、已准入根可幂等重放、第二个根获得 token 2；若恢复出的 data-root claim 为 `unknown`，同一 binding 重放及同物理根新 binding 均返回 `OwnerRecoveryRequired`，且不重写记录；测试 seam 明确拒绝固定生产 store，生产路径仍要求 native service proof。
+- 本机隔离证据：`--root-admission-checks` 6/6（持久化 data-root claim 与 fencing token、重复/冲突拒绝、错误 peer SID/epoch/路径/身份拒绝、认证管道 round-trip 与重放稳定、客户端 ClaimRoot 经服务准入、服务未准入时不写记录且不提前发布 owner 文件）；`--provisioning-checks` 30/30（含 provisioned 重启恢复，以及 unknown data-root claim 在恢复证据核验前拒绝准入）。`--coordinator-service-checks` 41/42，唯一失败仍是既有的“固定服务/存储实际 absent”前置条件，因当前机器 live 服务在位而不适用；未停止或修改该服务。
+- 限制：客户端仍需由后续公开发现清单提供已认证的服务 descriptor；通用 Host 启动入口还没有装配 `CoordinatorClient`；隔离 provisioned 重启恢复已验证，但真实 SCM 服务重启/handoff、真实跨 SID 和真实服务调用未验证；`authorityReady=false`、executionAvailable=false 不变。未修改 ProgramData、SCM 服务、用户根或生产配置。
+
 ## 2026-12-07 F06 Host命令异常出口
 
 - 用户要求继续改进并指出异常处理覆盖问题。本轮核对Program、AuthorityStatus、首次记录创建、SCM启动和服务dispatcher后，确认命令Main缺少最外层普通异常出口；apply/resume/repair尚未接通属于独立恢复缺口。本轮只补命令出口，不宣称已实现完整恢复。
@@ -3224,3 +3349,103 @@ F07 8d 的 F05 侧缺口：`OperationDispatcher` 不消费 `RootAdmissionGate`�
 对已提交的 writer-stop/settlement（`e869be7`）批次在当前树复跑完整隔离 ownership 门禁：`artifacts/f07-8d-fence-005228/host-foundation-report.json` 退出 0、276/276 原生检查、零失败/跳过、`inputChanges` 0、清理通过；含契约 8d §5 六项 `F07 writer stop ...` requiredTests 全过。`fullHostSuitePassed=false`、`authorityReady=false` 为既有公开准入口径。
 
 限制：`ShutdownCoordinator` 与 owner/recovery 尚未在产品组装；`RootAdmissionGate` 已在 bootstrap 每根一实例组装并传入 `bindTerminal`，`root.beginDrain` 持久意图返回后同步关闭；`root.queryDrain` 确认原意图（ACK 丢失只核对、不重发 begin）同样闩锁本地栅栏，新终端写 `ResourceBusy` 且零 journal 行、零 Host 终端调用（root-first/terminal-first 与 drop-begin 三条 bootstrap 回归）。`SessionService.renameSession`/`setSessionArchived` 已消费栅栏：关闭后新操作抛 `ResourceBusy`，已提交的同 OperationId 仍只读重放原回执（1 项回归）。反向 OperationId 预留已实现 dispatcher 侧 `reserved` 探针：无本地记录时在首次写入前抛 `OperationConflict`（同 ID 不同请求摘要的既有冲突语义），`beforeAdmission` 等待期间观察到预留则按 `cancelBeforeDispatch` 取消，终端写在唯一事务内复核；新增 3 项回归覆盖入口拒绝、在途取消与已准入只读重放。Host `RootDrainIntent` 已在 bootstrap 接线：成功的 `root.beginDrain`/`root.queryDrain` 记录 operationId 并注入 dispatcher `reserved`，终端用该 id 写返回 `OperationConflict`（root-first/terminal-first 两条 bootstrap 回归）。bootstrap 在发出 `root.beginDrain` 前用 `OperationJournal.find` 拒绝与既有 F05 记录同 OperationId 的 drain（`OperationConflict`、零 Host 请求、不闩锁），新回归先以已终结的 `terminal.write` 记录制造冲突并验证随后新 ID 仍可 begin。公开 Host start、跨 SID、真实两根本地停止仍开放；生产配置与选中包未切换。
+
+## 2026-12-09：F07 存活 Host 认证根停止查询
+
+原 `98de9ed` 的 `RootDrainStatus.Observe` 直接打开固定协调存储，生产 ACL 只授予 Administrators、SYSTEM 与服务 SID，非管理员 app 只能被拒绝；其正向测试使用未受保护的 scratch，未覆盖真实 ACL。`629044f` 移除该直读路径：app 只从用户隔离存储读取 owner/claim/descriptor/process 用于定位，随后通过同用户只读命名管道向存活 owning Host 查询；查询服务使用 descriptor endpoint 的 `-Query` 派生端点，与 descriptor 上的 discovery 服务分离，仅接受 `root.queryStatus`，严格绑定原 owner、workspace claim、operation 并仅返回持久回执，不接受 describe、停止或写入命令。查询服务随 `WorkspaceBootstrap` 启动并由 `HostAuthority` 存活持有，writer 退出后仍可用；固定存储 ACL 未改动。CLI 缺少 `--coordination-store` 时返回 `unavailable`/`CoordinationStoreRequired`、退出 4；非法 ID 与 `--path` 仍退出 2。
+
+原生 `--root-drain-checks` 最终 22/22、零失败/跳过、退出 0，新增独立同用户非提权子进程从存活 Host 管道取得与原记录字节一致的 `writer-stopped` 回执；错误 owner/claim 均返回 `OperationConflict` 且记录字节不变；新增回归证明 descriptor 上的 discovery 服务仍可完成 `describe` 且与 `-Query` 只读查询同时存在，查询仍返回原回执。新增真实 CLI 正向检查：以 Host informational version `0.1.0-alpha.1+c994de3…` 建库，独立同用户非提权子进程执行 `authority root-drain status --operation-id <UUID> --coordination-store <目录>`，退出 0、返回原 writer 回执、记录字节不变。证据 `artifacts/f07-query-native-cli-20261209.json`、`artifacts/f07-query-native-cli-20261209.stderr`。完整 ownership 原生套件已包含该 root-drain 检查，CI `host-foundation` 会执行；此前 `c994de3` 的 8 项检查已全过。此前一次运行出现的 `WorkspaceBootstrap` 3 秒启动超时在重跑中未复现，保留为环境波动风险。限制：需要 owning Host 存活；Host 崩溃后的恢复读取、跨 SID、产品 `ShutdownCoordinator`/F09/F12 装配及 PR #47 合并仍开放；CI 结果以远端为准。
+
+F09 接线探针（2026-12-09）：`packages/workspace-service/src/bootstrap.ts` 已有 `RootAdmissionGate`、`BoundRootControl` 与 `SessionEventStore`，但没有 `SessionService`/`PromptRuntime`、`TerminalService`/durable tail sink、工作区 `OperationDispatcher` 上下文，也没有 `root.stop` 协议入口；`ShutdownCoordinator` 仍只在测试中构造，`shutdown.ts` 的 `service: SessionService` 为必需项。下一步必须先实现 `PromptRuntime` 适配与可审计的 ledger/tail 供给，不能用伪造的取消上下文或跳过 `service` 来宣称 `stopRootAndExit` 完成；在这些能力补齐前 F09 产品装配保持受阻。
+
+F09 PromptRuntime 适配（2026-12-09）：新增 `packages/agent-runtime/src/prompt-runtime.ts` 的 `createWorkbenchPromptRuntime`，把 `SessionService` 分配的 `attemptId` 与父 `operationId` 注入 Pi `prompt`；Pi 的模型/工具子操作由该父身份派生。适配器不把父 `settled` 事件写回会话，只缓存回执返回，父回执由 `SessionService.#settle` 唯一持久化。真实 Pi + loopback SSE 回归在 `tests/platform/runtime/session.test.ts` 覆盖成功与取消：`accepted.attemptId` 与模型/工具/终态事件一致，工具来源模型子操作按序号 1、最终文本按序号 2 派生，存储中恰好一条父 `settled` 且与返回回执一致；会话身份必须等于 `WorkbenchAgentSession.sessionId`，适配器拒绝错配。同 tick `submit → cancel` 回归先复现旧行为会发送 1 次首发模型请求；修复在 Pi `agent_start` 边界用本轮 `cancelRequested` 补发 abort，现 loopback 保持 0 请求且仍只持久化一条 cancelled 回执。该文件 5/5 通过；`node scripts/lib/platform-test.mjs --suite runtime --scope development --artifacts artifacts/f09-prompt-runtime-cancel-20261209` 状态 passed，10 个文件 77/77、零失败/跳过（证据 `artifacts/f09-prompt-runtime-cancel-20261209/gate-report.json`）。`npx tsc -p tsconfig.base.json --lib es2024` 通过；默认 `platform:typecheck` 仍因既有 `tests/platform/sessions/shutdown.test.ts` 的 `Promise.withResolvers` 在 ES2023 lib 下报错而未通过，本切片未修改该文件。F09 产品装配仍缺 terminal tail/ledger、工作区 dispatcher 与 `root.stop` 入口；此前探针中的 `PromptRuntime` 缺口已补齐，其余保持受阻。
+
+F07 根停止 F05 账本上下文（2026-12-09）：新增 `packages/workspace-service/src/lifecycle/operation-ledger.ts` 的 `workspaceRootOperationLedger`，把 `RootOperationLedger` 投影到真实 `WorkspaceStore`。`holds` 只读核对任意既有记录；`pending` 只返回非终态操作；`cancel` 对 prepared/authorized 记录执行 `OperationJournal.cancelBeforeDispatch`，对 dispatching 记录只追加一次 `cancellation requested`，对 effect-unknown 与已终态记录返回原回执且不伪造结算。`bootstrap` 的 `root.beginDrain` 冲突探针改用同一账本，保持“已有任意 F05 记录即拒绝”的既有字节行为。
+
+验证：新增 `tests/platform/operations/root-ledger.test.ts` 3/3，覆盖授权前取消、重开后原回执、dispatching 仅请求取消、effect-unknown 保持 pending、终态幂等与未知 ID 拒绝；`shutdown.test.ts` 新增真实 SQLite/Dispatcher 的协调器集成用例，22/22；`node --test tests/platform/operations/*.test.ts` 62/62；`node --test tests/platform/host/root-drain.test.ts` 43/43；`tsc -p tsconfig.base.json --lib es2024 --noEmit` 退出 0。平台 `--suite operations` 在 `operations-typescript` 处退出 1，仍仅因既有 `tests/platform/sessions/shutdown.test.ts` 的 `Promise.withResolvers` 在 ES2023 默认 lib 下报 TS2550；报告保留在 `artifacts/f07-root-ledger-20261209/gate-report.json`，不记为通过。
+
+限制：`bootstrap` 仍不拥有 `SessionService`/`PromptRuntime`、`TerminalService`/durable tail sink，也未暴露 `root.stop` 协议入口；`ShutdownCoordinator` 仍只在测试与可注入账本中组装。上述账本已可供后续产品装配消费，但本轮没有用伪造取消、空的运行时或伪造 tail 宣称 `stopRootAndExit` 可完成。（后续 2026-12-10 已由 `ShutdownCoordinator.stopAndExit`/`WorkbenchWorkspace.stopRootAndExit` 提供传输中立入口；bootstrap/UI 消费者仍未接。）
+
+F07 默认类型检查兼容（2026-12-09）：`tests/platform/sessions/shutdown.test.ts` 不再使用 ES2024 的 `Promise.withResolvers`，改为本地 `deferred<T>()` 辅助；测试语义与断言不变。`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`node --test tests/platform/sessions/shutdown.test.ts` 22/22；`powershell -NoProfile -File scripts/test-platform.ps1 -Suite operations -ArtifactDirectory artifacts/f07-es2023-operations-20261209` 退出 0，报告 `state=passed`、9 项检查、零失败。此前 TS2550 失败保留在 `artifacts/f07-root-ledger-20261209/gate-report.json` 作为历史，不再代表当前树。产品组装阻塞不变：仍需真实 `SessionService`/`PromptRuntime` 拥有者与可审计的 terminal tail durable sink，之后才暴露 `root.stop`。
+
+F07 终端尾部失败边界（2026-12-09）：`TerminalService.#pump` 不再静默吞掉输出源异常，而是保留失败；`drain()` 在干净 EOF 时正常返回，在输出源失败时抛原 `ContractError` 或 `ProviderInterrupted`。因此 `terminalTailWatermarks()` 不会在失败后提交部分快照、调用 `markExited()` 或继续停止 writer。新增 shutdown 回归：输出先产生一个 chunk 再抛错，断言 tail commit 为 0、`root.readyWriter` 未发送、writer 副作用为 0、终端未标 exited。验证：`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`node --test tests/platform/sessions/shutdown.test.ts tests/platform/terminals/service.test.ts` 26/26；`powershell -NoProfile -File scripts/test-platform.ps1 -Suite operations -ArtifactDirectory artifacts/f07-terminal-drain-failure-20261209b` 退出 0，`state=passed`、9 项检查。产品组装阻塞仍未因本修复关闭。
+
+F07 终端尾部持久化（2026-12-09）：`SessionEventStore` 升到 schema v3，新增 `terminal_tails`（root/generation/terminal/process claim 为键，快照与完整屏幕各带 SHA-256）；打开 v2 账本时在同一事务内补表并重读版本，其他版本仍拒绝。`commitTerminalTail()` 先核对 target 与 store binding、快照/屏幕同水位（`screenStateRef.digest == sha256(canonicalize(screen))`）再一次性写入；同一字节重放幂等，同 target 的不同尾部返回 `OperationConflict`，摘要或结构不符读取为 `StateCorrupt`。`TerminalService.tailSnapshot()` 在同一水位返回完整快照与 `ScreenState`；`terminalTailWatermarks()` 现在把屏幕一并交给持久化回调，新增 `workspaceTerminalTails(terminals, store)` 把最终尾部写入同一会话账本后才投影 exited 并返回水位。新增 `tests/platform/sessions/terminal-tail.test.ts` 4/4（重开读取、幂等、冲突、摘要损坏、v2 迁移），shutdown 真实 SQLite 集成 23/23。验证：`node --test tests/platform/sessions/*.test.ts tests/platform/operations/*.test.ts tests/platform/terminals/*.test.ts tests/platform/host/*.test.ts` 193/193；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`scripts/lib/platform-test.mjs` 的 sessions 必需/运行清单已登记 `terminal-tail.test.ts`，`powershell -NoProfile -File scripts/test-platform.ps1 -Suite sessions -ArtifactDirectory artifacts/f07-terminal-tail-20261209-registered` 退出 0，报告 `state=passed`、10 项检查。产品组装仍缺 `SessionService`/`PromptRuntime` 拥有者：`bootstrap` 不开启会话，`root.stop` 协议入口继续保持不可用；本轮没有用空运行时或伪造 tail 宣称 `stopRootAndExit` 已完成。
+
+全量开发门禁（2026-12-09）：`SessionSnapshot` 的跨运行时冻结摘要与 `6eded77` 新增的 `modeRevision` 不一致（旧值 `9fb236…`，实际 `7c92600a…`）。修正 `tests/AgentLauncher.Host.Protocol.Tests/ScenarioChecks.cs` 后 `contracts` 套件退出 0、Host 协议 136/136；以固定 Node/Electron 归档和离线 npm 缓存执行 `node scripts/lib/platform-test.mjs --suite all --scope development`，`artifacts/f07-all-gate-20261209b/gate-report.json` 为 `state=passed`、`exitCode=0`、76 项检查零失败，包含 `terminal-tail.test.ts`、`shutdown.test.ts` 与真实 SDK runtime 用例。`host`/`package` 未注册仍在 `missingSuites`；该 development 汇总不等于 foundation/full-product。
+
+F06 激活状态误删与恢复（2026-12-09）：为继续 3a，把 `C:\ProgramData\ChipDeck.Coordinator.v1` 上刻意保留的 operation `cecdc074…`、rev 8、PID 18928 预置误判为失败残留，提权删除服务与存储；原始证据已复制到 `artifacts/f06-payload-stage-20261209-fix4/e2e-elevated.pre-cleanup-20261209/`。用原 payload（manifest `e5464db7…`、payloadDigest `c1ff6fb6…`）重跑激活，得到 operation `66dd32c4…`、rev 8、PID 11320、proof 6/6、health `fixed-service-running-identity-verified`，证据 `e2e-elevated-restored-20261209/summary.json`；payload 字节不变，原 operation 记录与 PID 不可恢复。随后 `platform-host-foundation.mjs --ownership` 在 `authority-status-readonly-absent` 退出 4（期望 0）：固定服务/存储在位时该 absent 断言不成立，门禁必须在 absent 状态运行。本轮未再删除；后续清理必须先核对 live receipt/claims 并取得明确授权。
+
+F06 已验证状态投影与 F07 受权历史（2026-12-09）：`AuthorityStatus.Observe` 的独立服务进程证明分支现通过 `VerifiedProvisioned` 返回 `authorityReady=true`、`executionAvailable=false`，其余路径仍为 false；新增纯投影回归并验证 `identity-unverified` 之外的健康值被拒。`SessionService.listSessions` 现要求 `SessionHistoryAccess{rootId,restoreGeneration,userSid,project,readableSessionIds}`，查询按当前根/工程/可读会话过滤，游标摘要绑定该访问上下文，跨根/工程返回 `OwnerIdentityMismatch`，换 SID/可读集后旧游标 `CursorExpired`；`terminals/reconnect.test.ts` 已登记进 sessions 套件及报告映射。验证：`node --test tests/platform/sessions/history.test.ts` 6/6；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`-Suite sessions` 11 文件 75/75、`state=passed`（`artifacts/flash-F07-20261209g`）；全量 `-Suite all -Scope development` 689/689、零失败、`state=passed`、退出 0（`artifacts/f07-all-gate-20261209g/gate-report.json`，242.84s，`host`/`package` 仍未注册）。提交 `d5ecdc7`、`663d25b`。
+
+限制：本机 live rev 8 服务在位，`--coordinator-service-checks` 的新投影用例通过，但同次运行的 native absent 前置用例按设计失败（未停服务、未改 `C:\ProgramData`）；非管理员只读 `authority status` 对固定存储在 `coordination-store` 返回 `access-denied`，因此 live `Observe` 的正向路径仍未在提权只读条件下复核。`executionAvailable` 仍为 false，服务侧 root 准入命令未实现；不得把本轮状态投影或历史访问扩展当作 root 执行准入已完成。
+
+F06 live writer 共享冲突修复（2026-12-09）：`InspectProvisioningCore` 对 lock 的只读打开在 live writer 持有时不再耗尽重试后返回泛化恢复错误；`DirectoryLease.RetainReadOnlyFile(..., writerActive: true)` 对 win32 32/33 返回 `OwnerWriterActive`，其余读取仍保持原语义，没有放松或移除 lock。`AuthorityStatus.Observe` 仅在该码上回退：无锁读取稳定记录并验证 `provisioned` 阶段、回执及当前 SCM 服务 PID 后，仍由 `CoordinatorServiceProcessProof` 认证 live writer 进程/受保护 payload，再以第二次无锁读取比对 intent；只有该分支可投影 `authorityReady=true`、`executionAvailable=false`。隔离 writer 持真实 lock 的回归 `F06 provisioning status reads a stable record while the service writer holds the lock` 通过（`OwnerWriterActive`、记录摘要与进程证据稳定）；`--provisioning-checks` 28/28。`--coordinator-service-checks` 41 项中仍仅 native absent 前置用例因 live 服务在位失败，未停服务、未改 `C:\ProgramData`。限制：提权 live `Observe` 正向路径仍未复核；未部署新服务二进制，服务侧 root 准入命令与 F12/F13 部署也未实现。
+
+F06 写入器故障就绪拦截（2026-12-09）：`PublishProvisioning` 在一次 rename 后失败会把 writer 标记为 faulted，但磁盘上可能已经留下 rev 8；仅凭回执、进程证明和稳定记录仍可能把该状态误报为 ready。新增 `provisioning.queryStatus` 只读命名管道协议：固定服务在 `CompleteFixedCoordinatorServiceHandoff` 后、且仅在通过 `VerifyFixedCoordinatorServiceCore`（retained lock、record、live process 与 faulted 状态）后启动 `-Query` 端点；端点 DACL 仅授予服务 SID 与冻结的 `ClientSids[0]`，客户端仍通过服务进程证据与 pipe peer 认证服务端。`AuthorityStatus.Observe` 现在要求该 live writer 返回 `ready=true`，且 operation/phase/revision/record digest 与目标记录完全一致；查询前后各重新验证一次服务进程证明，旧回执本身不再能把状态投影为 ready。隔离 writer 持真实 lock 的回归 `F06 provisioning status round-trips through the live writer query while it holds the lock` 通过：查询返回 `intent-recorded`/rev 1/原 digest/非 ready；随后置位 writer `faulted`，查询返回 `OwnerRecoveryRequired`，不再以磁盘记录作答。`--provisioning-checks` 28/28；Host tests build 0 warnings/0 errors；`--coordinator-service-checks` 42 项中仍仅 native absent 前置用例因 live 服务在位失败，未停服务、未改 `C:\ProgramData`。限制：跨 SID（服务 SID → 用户 SID）查询的 live ACL 路径未在本机非提权条件下执行；未部署新服务二进制，提权 live `Observe` 正向路径仍未复核，`executionAvailable` 保持 false。
+
+## 2026-12-10 F06 服务原地升级事务与退役清理
+
+在固定原记录与固定协调存储上接通 `service-upgrade` 与 `decommission` 的 apply/resume，所有副作用经 `IUpgradeEffects`/`IDecommissionEffects` 注入，测试不接触 live SCM、ProgramData 或用户数据。
+
+- 升级意图持久化于原 provisioning 记录：`intent-recorded`→`payload-staged`→`scm-configured`→`handoff-pending`→`new-started`→`committed`，回退为 `rollback-started`→`rolled-back`。目标 payload 按摘要暂存并核对目录身份/清单闭包；SCM 只改固定服务的 ImagePath；升级 manifest 在交接前发布，并由目标服务在同一记录上写 `new-started`/`committed`。
+- 失败回退：启动或健康绑定失败时停止目标服务，恢复原 manifest 与 SCM ImagePath，启动旧服务并通过认证查询确认后，由旧服务写 `rolled-back`。回退中途失败保留 `rollback-started`，同一操作可继续；`ContinueRollback` 对目标 payload 清理失败也保持可恢复，不再忽略。
+- 退役：`decommission` 在 `scm-retired` 阶段先清理被升级替换的旧 payload，再清理目标 payload，提交 tombstone 时同时清除 provisioning/upgrade intent；升级后的 SCM 删除与双 payload 删除均在同一操作下幂等。
+- 修复：`CoordinatorServiceRuntime.Activate` 在无升级意图时调用 `CompleteFixedUpgrade()` 会误抛恢复错误；现为显式 no-op，保证正常首次预置服务重启不受升级代码影响。新增回归 `F06 service activation commit is a no-op without an upgrade intent`。
+- 验证：固定 .NET 10 构建 0 警告/0 错误；`--provisioning-checks` **41/41**（成功提交、已完成 staging 的恢复不重放、staging 中断后重暂存、目标健康失败回退、退役双 payload 清理、无升级 no-op）；`--authority-plan-checks` **34/34**（含不兼容协议阻塞）。限制：本批全部为隔离夹具/fake effects，未执行真实管理员 token、SCM 重配、服务启动、ProgramData 写入或 live 升级；`executionAvailable` 保持 false。
+
+## 2026-12-10 F07/F09 多会话产品组装与根停止组合根
+
+新增 `packages/agent-runtime/src/workbench-workspace.ts`，把已交付的真实 `SessionService`、`RootAdmissionGate`、`TerminalService` 尾部持久化和 F05 `workspaceRootOperationLedger` 装成一个多会话语义所有者。每个附加的 Pi 代理通过同一路由获得自己的 `PromptRuntime`；`stopRoot()` 在第一个 `await` 前关闭共享栅栏，由 `ShutdownCoordinator` 逐会话取消、核对账本、提交通道尾部，最后才允许 Host 停止 writer。`SessionService` 的取消端口类型改为命名的 `SessionSettlementPort`，`PromptRuntime` 的输入改为具名 `PromptStartInput`/`PromptCancelInput`，不复制会话状态或另建账本。
+
+验证：新增 `tests/platform/runtime/workbench-workspace.test.ts` 5/5（双会话同时取消且各自恰好一次、终端尾部先持久化再 writer-ready、已持久 writer 回执无需 live ACK、缺失尾部保持 writer unresolved、stop 重放只读且不同 operation 不能复用栅栏、关闭幂等）；`node --test` 组合回归 38/38；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；运行平台 `-Suite runtime` 报告 `state=passed`、12 项检查零失败；`-Suite sessions` 报告 `state=passed`、11 项检查零失败。证据：`artifacts/f07-workspace-assembly-20261210/gate-report.json`、`artifacts/f07-workspace-assembly-20261210-sessions/gate-report.json`。
+
+限制：组合根尚未由 `bootstrap` 或桌面/CLI 入口实例化；`bootstrap` 仍没有 F09 `SessionService`/`PromptRuntime` 的会话附加协议和 `root.stop` 协议入口，因此本次不宣称产品 `stopRootAndExit` 已完成。没有运行真实模型、live SCM、UAC 或 ProgramData 写入；`executionAvailable` 保持 false。（后续 2026-12-10 已提供 `WorkbenchWorkspace.stopRootAndExit` 传输中立入口，传输/UI 消费者仍未接。）
+
+## 2026-12-10 F09 逐模型请求子操作与准入代际绑定
+
+`packages/agent-runtime/src/pi-session.ts` 在真实 Pi `ModelRuntime` 外包一层发送桥：每次 `stream`/`streamSimple`/`complete`/`completeSimple` 调用前，按当前 prompt 的父 OperationId、attempt、admission epoch 和实际 transcript 消息摘要，经 `ModelRequestLedger` 先持久分配子 OperationId、序号、ContextSnapshot/ModelBinding 引用与冻结摘要；发送后用流自身 `result()` 的权威终态结清，取消记为 `cancelled`，异常记为 `failed`；父 prompt 回执等待本轮全部子请求结清后才落定，关闭中的迟到发送直接拒绝。未进入 prompt 的内部调用直接透传，不替换流对象、不消费迭代器。`PromptStartInput` 增加可选 `admissionEpoch`，`SessionService` 以 `state.admissionEpoch + 1` 传入，`createWorkbenchPromptRuntime` 透传到 Pi 身份。
+
+验证：`node --test tests/platform/runtime/session.test.ts` 5/5；真实 Pi 文本→工具→最终回复产生 R1/R2 两条同父、序号 1/2、摘要不同且均 `settled` 的请求记录；取消场景第二条记录为 `cancelled`；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-model-requests-20261210-final/`、`artifacts/f09-model-requests-sessions-20261210-final/`。
+
+限制：本批只覆盖当前 Pi 模型发送入口与 F09 会话桥；模型流终止前仍由 SDK 决定 `result()`，若 SDK 不返回终态则记录保持未结清。产品入口和 `bootstrap` 会话附加仍未接；F08 外发/预算闸门见 2026-12-10 F08→F09 记录，未调用真实外部模型，`executionAvailable` 保持 false。
+
+## 2026-12-10 F09 工具执行边界模式复核
+
+`ToolExecutionGate` 增加同步 `currentGuard`。每个 prompt 在 reset 后绑定当前 attempt 的模式复核闭包；包装工具的 `assert()` 先读取本轮 latch，再在 `tool.execute` 紧前重新解析当前模式绑定。`tool_execution_start` 只作为 advisory 事件：订阅者在事件后推进 revision 时，执行边界仍抛 `ModeBindingStale` 并锁住后续工具体，Pi 生成配对的失败工具结果，父回执按失败落定，旧轮不会发出后续模型请求。
+
+验证：新增真实 Pi 回归 `F09 mode change after tool-start blocks the tool body`，仅在 `tool-start` 订阅回调内推进 revision；断言工具结果 `failed/ModeBindingStale`、工具内容不含 `hello world`、仅 1 次模型请求、父回执失败，随后新 revision 的合法 prompt 可准入。临时移除执行边界复核时该用例在旧行为上失败（工具结果 `succeeded`），恢复后通过。`session.test.ts` 9/9 + `workbench-workspace.test.ts` 7/7 组合 16/16；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-boundary-runtime-20261210/gate-report.json`、`artifacts/f09-tool-boundary-sessions-20261210/gate-report.json`。
+
+限制：该复核覆盖 Pi 包装工具入口；SDK 内部绕过 custom tool 的调用不在此闸门内。产品 Host 的模式服务与工具执行消费方仍未接，`executionAvailable` 保持 false。
+
+## 2026-12-10 F09 工具调用终态准入
+
+`ModelRequestBridge` 在每次模型 `result()` 的权威终态上记录工具调用帧：只接受 `stopReason=toolUse|stop`，遇 `aborted/error/length/pending/deferred`、`argumentsError`、缺失 id/name、非对象参数、重复 id 或超限帧时整帧丢弃；通过 `ToolCallAdmission` 校验后才把精确 `toolCallId` 集合交给当前 attempt。`ToolExecutionGate.assert(toolCallId)` 在模式复核之后、`tool.execute` 紧前要求该 ID 属于本次终态准入集合；未准入调用在触碰工具实现前拒绝，Pi 仍生成配对失败工具结果，下一模型请求正常继续。
+
+验证：新增真实 Pi 回归 `F09 tool bodies require the admitted final model response`。夹具让 bridge 首次读取 `result()` 时不带工具调用，Pi 第二次读取保留工具调用并执行；旧行为下工具实际读取 `hello world` 且结果 `succeeded`，修复后工具结果 `failed/ToolFailed`、内容不含 `hello world`、R2 正常发送。`session.test.ts` 10/10、`tool-admission.test.ts` 12/12、`workbench-workspace.test.ts` 7/7，组合 29/29；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-tool-admission-runtime-20261210/gate-report.json`、`artifacts/f09-tool-admission-sessions-20261210/gate-report.json`。
+
+限制：本批从 Pi 最终 assistant message 建立完整调用集合，不逐段保留 provider 流式参数；实际 Pi 在异常 EOF/截断流上执行工具的子进程夹具仍未补。SDK 内部绕过 custom tool wrapper 或嵌套工具调用不在准入集合内，产品 Host 入口仍未接。
+
+F09 OpenAI SSE 终止符（2026-12-10）：`ModelRequestBridge` 在把调用交给真实 Pi `stream/streamSimple` 前，对 `api="openai-completions"` 注入受控 `fetch`。包装后的响应体按 SSE 行解析，只有出现 `data: [DONE]` 才允许正常 EOF；缺失终止符时 `TransformStream.flush` 报错，Pi 将本次模型请求落为 `error`，不会把 `finish_reason=tool_calls` 当作可执行终态。真实 Pi loopback 回归只省略 `[DONE]`：旧实现下 `prompt` 正常返回（`assert.rejects` 失败），修复后 `prompt` 拒绝、只发出 1 次模型请求、0 个 `tool-start`、无工具结果，模型子记录结清为 `failed`。`session.test.ts` 13/13；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-terminal-runtime-20261210/gate-report.json`、`artifacts/f09-terminal-sessions-20261210/gate-report.json`。限制：只覆盖 OpenAI-compatible SSE；其他 provider 的终止协议未改，真实产品 Host/bootstrap 仍未接。
+
+F08 Pi 压缩 child（2026-12-10）：`createWorkbenchSession` 现以 Pi 默认阈值启用 compaction，并允许测试显式覆盖 `reserveTokens`/`keepRecentTokens`；`ModelRequestBridge.beginCompaction` 在摘要请求前冻结上一个成功快照，`compaction_end` 成功后由 `ContextService.createChildSnapshot` 生成 `kind="compaction"` child、封存摘要并继承来源，失败/取消则恢复旧快照而不是把失败摘要请求当作父。新增两个真实 Pi loopback 用例：溢出后摘要请求成功，第二次 prompt 的首个快照父为压缩 child，child 摘要内容与来源引用可读；摘要请求 500 时第二次 prompt 仍从最后一次成功快照续接（临时移除恢复逻辑时重试压缩错误地以失败摘要快照为父，用例失败）。`session.test.ts` 15/15、`workbench-workspace.test.ts` 8/8；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f08-compaction-runtime-20261210/gate-report.json`、`artifacts/f08-compaction-sessions-20261210/gate-report.json`。限制：压缩阈值仍由 Pi 设置控制，产品 Host/bootstrap 未暴露压缩命令或配置 UI；跨进程重启的 context head 恢复未实现。
+
+F09 取消/工具边界闸门（2026-12-10）：`ModelRequestBridge` 增加按 prompt 作用域的取消锁存，模型终态准入时读取真实取消状态而非硬编码 `false`；`cancel()` 在调用 SDK abort 前同步 `ToolExecutionGate.block`，后续任何工具体在触碰实现前以 `PermissionDenied` 拒绝，Pi 仍写入配对失败结果。新增真实 Pi 回归：`tool-start` 时取消，断言 1 次模型请求、无第二次推理、父回执 `cancelled`、工具结果不含 `hello world`。`session.test.ts` 16/16；`-Suite runtime` 12 项、`-Suite sessions` 11 项均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-cancel-fence-runtime-20261210/gate-report.json`、`artifacts/f09-cancel-fence-sessions-20261210/gate-report.json`。限制：该回归在当前 Pi abort 时序下不能单独区分锁存分支；取消与已派发副作用的未知结果核对仍按既有账本处理。
+
+F09 跨进程上下文头恢复（2026-12-10）：`WorkbenchAgentSessionOptions` 新增可选稳定 `sessionId`；重启时传入原 ID，`ModelRequestBridge.begin` 在首次发送前从 `context/<sessionId>/snapshots` 读取已持久化快照。恢复器按父子关系要求恰好一个叶节点（单一线性链），逐文件复核 `ContextSnapshot` 契约与摘要、拒绝缺失父节点/重复 ID/分叉历史，并用内容库读回叶快照的全部来源引用；任何不可读状态都在模型请求前以 `StateCorrupt` 拒绝，不猜测“最近”快照。真实 Pi 回归在同一会话目录重启（新会话用原 `sessionFile` 与固定 ID）：第一轮快照为根，第二轮请求快照的父恰为第一轮根；临时关闭恢复时第二轮快照没有父，回归失败。`session.test.ts` 17/17、`context.test.ts` 6/6；`-Suite runtime` 12 文件、`-Suite context-egress` 3 文件、`-Suite sessions` 11 文件均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-context-restart-runtime-20261210/gate-report.json`、`artifacts/f09-context-restart-egress-20261210/gate-report.json`、`artifacts/f09-context-restart-sessions-20261210/gate-report.json`。限制：产品 Host/bootstrap/CLI 尚未传入稳定会话 ID，也未实例化该恢复路径；分叉历史按 S10 前 fail-closed 处理；Pi 会话文件本身仍未注册为 F10 备份检查点。
+
+F10 Pi 会话文件检查点写者（2026-12-10）：新增 `packages/agent-runtime/src/checkpoint.ts` 的 `PiSessionCheckpointWriter`，按 `CheckpointWriter` 契约在同步屏障内遍历真实 `sessionDirectory`，把会话 transcript、模型请求账本、上下文快照与封存块纳入 `pi/` 命名空间；`.tmp-*`/`.lock` 不进入备份，transcript 只导出最后一个换行前的完整记录，零字节 transcript 跳过；符号链接、非普通文件、深度/文件数超限、读取失败均以 `BackupCheckpointUnavailable` 失败关闭。`piSessionRelativePath` 拒绝目录外路径。新增 `tests/platform/backup/pi-session.test.ts`：真实目录布局下校验清单排序/摘要/大小、部分行被裁剪（临时改回整文件导出时该断言失败）、临时/锁文件排除、上下文快照与 blob 纳入、缺失目录拒绝；纳入 `-Suite data-lifecycle`。容量 11/11、恢复 12/12、Pi 写者 2/2 均通过，`state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f10-pi-checkpoint-20261210/gate-report.json`。限制：产品备份装配尚未实例化该 writer；真实磁盘写满路径仍未执行；恢复端尚未消费 `pi/` 文件。
+
+F07 可控 runtime 的失败与未知收尾（2026-12-10）：`input-admission.test.ts` 新增两个可控 runtime 用例：`failed` 终态只落定一条 `settled`，会话回到 `idle` 并开放新准入代际，同操作重放返回原失败回执且不重启 runtime；`interrupted` 非终态保持 `phase=interrupted`/`inputAccepting=false`，新 prompt 以 `ResourceBusy` 拒绝，`cancel` 对已释放的活动尝试返回 `OperationConflict`，同操作重放不产生第二次启动。测试明确该场景不使用真实 Pi，SDK 停止后续推理仍由 F09 真实 Pi 用例覆盖。文件 9/9；`-Suite sessions` 11 文件 `state=passed`、`tsc` 退出 0；证据：`artifacts/platform-check-20261210-084306-074-e0703b96823c454480931855d12cef9c/gate-report.json`。限制：公共语义要求 `settled` 回执必须终态，`interrupted` 非终态回执无法经现有事件持久化；断线重放仍返回最后持久化的 `accepted`，只能依赖会话 `phase` 区分未知。待批准事件的同轮收尾仍未单独覆盖。
+
+F09 并行工具批次边界（2026-12-10）：真实 Pi 回归让首个模型响应返回两个 `project.read` 调用，并在第一条 `tool-result` 后把模式 revision 推进到 2。观测到 Pi 在首个结果事件前已派发整个并行批次，两个已准入工具体都完成且各自产出 `hello world`；随后下一模型请求在发送前被 `ModeBindingStale` 拒绝，父 prompt 仅落定一次 `failed`，新 revision 可重新准入。因此 `F09 7a` 的“未派发工具”边界按准入集合与执行边界区分：并行批次中已开始执行的调用不会被结果后的模式变化回溯取消，尚未通过工具执行闸门的调用仍会被拒绝。`session.test.ts` 18/18；`-Suite runtime` 12 文件 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-parallel-batch-runtime-20261210/gate-report.json`。限制：该用例不覆盖单/多工具的中途存储失败、待批准和重连核对；这些仍使 F09 7a 未整体勾选。
+
+F10 Pi 会话文件恢复（2026-12-10）：`RestoreService` 现在消费 `pi-session` 检查点：逐个复核 `pi/` 引用摘要/大小，把备份命名空间剥离后原子写入目标根 `sessions/`，并记录到原恢复操作的 artifacts 以支持中断续跑；未知/越界引用以 `BackupIntegrityFailed` 拒绝，字节变化以 `SourceChanged` 拒绝。备份夹具加入真实 transcript 与 context 快照，恢复后逐字节核对 `sessions/abc.jsonl` 和 `sessions/context/<sessionId>/s.context.json`；临时注释掉物化调用时首个恢复用例以 ENOENT 失败。恢复 12/12、容量 11/11、Pi 写者 2/2，`-Suite data-lifecycle` `state=passed`；`tsc` 退出 0。证据：`artifacts/f10-pi-restore-20261210/gate-report.json`。限制：产品备份装配仍未注册该 writer；真实磁盘写满未执行；恢复后的 `sessions/` 尚未由产品会话服务自动接管。
+
+F09 正常停止后恢复原会话（2026-12-10）：真实 `WorkbenchWorkspace` 回归先以固定 `sessionId` 创建 Pi 会话并完成第一轮 prompt，再调用 `stopRoot` 走真实 `ShutdownCoordinator`（测试 Host 控制管道返回已持久化的 children/writer 回执），断言 `complete=true`、`unresolved=[]`、`writer-stopped`；随后用原 `sessionFile` 与同一 `sessionId` 重新装配 workspace，第二轮 prompt 的上下文快照父恰为停止前的根快照，模型请求数 2。`session.test.ts` 19/19；`-Suite runtime` 12 文件 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-stop-restart-runtime-20261210/gate-report.json`。限制：测试控制管道预置了持久 writer 回执，未覆盖真实 Host 停止进程/Job 的时序；产品 bootstrap 仍未实例化该组合根。
+
+F10 未知 writer 拒绝恢复（2026-12-10）：`RestoreService` 预览阶段现在把 manifest 的 writer 限定为当前可物化的 `workspace-store`/`operation-journal`/`content`/`session-events`/`pi-session`；出现其他 writer 时整份备份以 `RestoreSchemaUnsupported` 拒绝，不再激活一个静默丢失该 writer 数据的新根。回归用真实备份复制件注入 `knowledge` writer 与 `writers/knowledge/state.bin`，重算 manifest 摘要后预览；临时移除检查时 `assert.throws` 失败（旧行为接受并准备恢复）。恢复 13/13、容量 11/11、Pi 写者 2/2，`-Suite data-lifecycle` `state=passed`；`tsc` 退出 0。证据：`artifacts/f10-unknown-writer-20261210/gate-report.json`。限制：新增可物化 writer 时必须同步扩展该集合；产品 Host/bootstrap 仍未调用统一检查点装配。
+
+F10 统一 P1 检查点装配（2026-12-10）：`packages/agent-runtime/src/checkpoint.ts` 新增 `createWorkbenchCheckpointRegistry`，在同一同步屏障内注册 `workspace-store`/`operation-journal`/`content`/`session-events`/`pi-session` 五个 writer；Pi writer 直接绑定调用方传入的真实 `piSessionDirectory`。恢复夹具改用该工厂生成备份，恢复后仍逐字节核对 transcript 与 context 快照；临时移除 Pi 注册时首个恢复用例以 `ENOENT sessions/abc.jsonl` 失败（旧装配遗漏）；恢复后 15/15，并拒绝 workspace/events 属于不同根的装配（`OwnerIdentityMismatch`）。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 15/15、pi-session 2/2）、`tsc` 退出 0；证据：`artifacts/platform-check-20261210-085030-460-53aba979f3434877b57383ebbd6fb626/gate-report.json`。限制：产品 Host/bootstrap 仍未实例化该工厂，产品入口调用与真实磁盘写满仍未验证。
+
+F10 已知 writer 载荷路径拒绝（2026-12-10）：恢复预览进一步校验每个可物化 writer 的 schema 1 载荷命名空间：`workspace-store` 仅 `state.json`、`operation-journal` 仅 `journal.json`、`content` 仅 `references.json`/`blobs/<sha256>`、`session-events` 仅 `sessions/<id>.json`、`pi-session` 仅安全的 `pi/...`；未知路径、重复路径及必需引用缺失（`state.json`/`journal.json`/`references.json`）在预览阶段分别以 `BackupIntegrityFailed`/`BackupDependencyMissing` 拒绝，不激活会静默丢弃文件的新根。回归在真实备份复制件中注入未被物化的 `writers/content/journal/extra.bin`，并单独移除 `references.json` 引用；两条断言在临时关闭检查时失败（旧行为接受并准备恢复），恢复后 14/14。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 14/14、pi-session 2/2）；证据：`artifacts/platform-check-20261210-083420-242-01ed01b9780e40d882f5a6aa8b87536c/gate-report.json`。

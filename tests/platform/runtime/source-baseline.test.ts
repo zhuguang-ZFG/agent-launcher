@@ -170,10 +170,10 @@ test('AP13.01 foundation refuses source artifacts, wrong package bytes, and miss
     writeFileSync(join(pkg, 'payload'), 'synthetic');
     const manifest = JSON.stringify({ schemaVersion: 1, phase: 'product', files: [{ path: 'payload', sha256: sha256('synthetic') }] });
     writeFileSync(join(pkg, 'package-manifest.json'), manifest);
-    run('wrong-digest', '0'.repeat(64), /manifest SHA-256 mismatch/);
+    run('wrong-digest', '0'.repeat(64), /PRODUCT_PACKAGE_MANIFEST_DIGEST/);
     run('missing-suites', sha256(manifest), /Required suites are not registered/);
     writeFileSync(join(pkg, 'payload'), 'replaced');
-    run('wrong-payload', sha256(manifest), /payload differs from its manifest/);
+    run('wrong-payload', sha256(manifest), /PRODUCT_PACKAGE_PAYLOAD/);
 });
 
 test('AP13.01 preserves the zero executed successes in a real all-skipped test report', (t) => {

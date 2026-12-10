@@ -18,6 +18,7 @@ import { SessionEventStore } from "../../../packages/workspace-service/src/event
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
 import { OperationJournal } from "../../../packages/workspace-service/src/operations/journal.ts";
 import { CheckpointRegistry } from "../../../packages/workspace-service/src/backup/checkpoint.ts";
+import { createWorkbenchCheckpointRegistry } from "../../../packages/agent-runtime/src/checkpoint.ts";
 import {
     ContentLibraryCheckpointWriter, OperationJournalCheckpointWriter, SessionEventsCheckpointWriter,
     WorkspaceStoreCheckpointWriter,
@@ -42,6 +43,22 @@ function now(): string {
     return new Date().toISOString();
 }
 
+interface ManifestEnvelopeBody {
+    checkpointSet: Array<{
+        writerId: string;
+        schemaVersion: number;
+        generation: number;
+        cursor: string;
+        journalCommitId?: string;
+        immutableFileRefs: Array<{ relativePath: string; hash: string; size: number }>;
+        dependencyRefs: unknown[];
+        flushAcknowledged: boolean;
+    }>;
+    files: Array<{ relativePath: string; hash: string; size: number }>;
+    manifestHash?: string;
+    [key: string]: unknown;
+}
+
 interface Fixture {
     directory: string;
     host: string;
@@ -63,6 +80,7 @@ interface Fixture {
     credentialId: string;
     scopeRootId: string;
     sourceRootId: string;
+    piSessionFiles: Array<{ relativePath: string; bytes: Buffer }>;
 }
 
 const sourceRootId = uuid(20);
@@ -140,11 +158,16 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
     writeFileSync(externalOne, "external reference one");
     writeFileSync(externalTwo, "external reference two");
 
-    const registry = new CheckpointRegistry();
-    registry.register(new WorkspaceStoreCheckpointWriter(sourceStore));
-    registry.register(new OperationJournalCheckpointWriter(sourceStore));
-    registry.register(new ContentLibraryCheckpointWriter(contentStore));
-    registry.register(new SessionEventsCheckpointWriter(eventStore));
+    const piSessions = join(sourceRoot, "sessions");
+    mkdirSync(join(piSessions, "context", sessionId), { recursive: true });
+    const piSessionFiles = [
+        { relativePath: "abc.jsonl", bytes: Buffer.from('{"type":"session"}\n{"type":"message"}\n', "utf8") },
+        { relativePath: `context/${sessionId}/s.context.json`, bytes: Buffer.from('{"schemaVersion":1}\n', "utf8") },
+    ];
+    for (const file of piSessionFiles) writeFileSync(join(piSessions, ...file.relativePath.split("/")), file.bytes);
+    const registry = createWorkbenchCheckpointRegistry({
+        workspace: sourceStore, content: contentStore, events: eventStore, piSessionDirectory: piSessions,
+    });
     const backupTarget = join(directory, "backups");
     const service = new BackupService({
         sourceRootIdentity, registry, stateDirectory: host,
@@ -179,7 +202,7 @@ function fixture(t: { after: (fn: () => void) => void }): Fixture {
         contentRef, contentBytes, sessionId, sourceEpoch, operationId,
         backupTarget, backupReceipt, backupId: backupReceipt.backupId,
         externalRefs: [{ id: externalRefOne, path: externalOne }, { id: externalRefTwo, path: externalTwo }],
-        credentialId, scopeRootId: sourceRootId, sourceRootId,
+        credentialId, scopeRootId: sourceRootId, sourceRootId, piSessionFiles,
     };
 }
 
@@ -305,6 +328,11 @@ test("F10 empty target becomes a new root with settled journal, new epochs and r
         const rootRegistry = new FileRootRegistry(f.host);
         assert.deepEqual(rootRegistry.find(plan.newRootId), receipt.newRootIdentity);
         assert.equal(rootRegistry.find(f.sourceRootId), undefined);
+
+        for (const file of f.piSessionFiles) {
+            assert.deepEqual(readFileSync(join(target, "sessions", ...file.relativePath.split("/"))), file.bytes,
+                `restored Pi session ${file.relativePath} must round-trip the checkpoint bytes`);
+        }
 
         assert.deepEqual(receipt.externalRefs.map(ref => ref.state), ["relocated", "unresolved"]);
         assert.equal(receipt.externalRefs[0].targetPath, f.externalRefs[0].path);
@@ -751,6 +779,153 @@ test("F10 restore refuses a different Host authority epoch and does not seize th
     }
 });
 
+test("F10 canonical backup assembly rejects stores from different roots", () => {
+    const f = fixture({ after() {} });
+    let other: SessionEventStore | undefined;
+    try {
+        other = SessionEventStore.create(join(f.directory, "other-events.sqlite"), {
+            rootId: uuid(901), restoreGeneration: uuid(902),
+        });
+        assert.throws(() => createWorkbenchCheckpointRegistry({
+            workspace: f.sourceStore, content: f.contentStore, events: other!,
+            piSessionDirectory: join(f.sourceRoot, "sessions"),
+        }), { code: "OwnerIdentityMismatch" });
+    } finally {
+        other?.close();
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
+test("F10 restore refuses an unknown writer instead of dropping its data", () => {
+    const f = fixture({ after() {} });
+    try {
+        const copy = join(f.directory, "foreign-writer-backup");
+        cpSync(f.backupTarget, copy, { recursive: true });
+        const manifestPath = join(copy, "manifest.json");
+        const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+            checksum: string;
+            payload: ManifestEnvelopeBody;
+        };
+        const bytes = Buffer.from("knowledge state that this Host cannot restore", "utf8");
+        const hash = sha256(bytes);
+        mkdirSync(join(copy, "writers", "knowledge"), { recursive: true });
+        writeFileSync(join(copy, "writers", "knowledge", "state.bin"), bytes);
+        envelope.payload.checkpointSet.push({
+            writerId: "knowledge",
+            schemaVersion: 1,
+            generation: 1,
+            cursor: "knowledge-cursor",
+            journalCommitId: hash,
+            immutableFileRefs: [{ relativePath: "state.bin", hash, size: bytes.byteLength }],
+            dependencyRefs: [],
+            flushAcknowledged: true,
+        });
+        envelope.payload.files.push({
+            relativePath: "writers/knowledge/state.bin", hash, size: bytes.byteLength,
+        });
+        const { manifestHash: _oldHash, ...body } = envelope.payload;
+        const manifestHash = sha256(canonicalize(body));
+        envelope.payload.manifestHash = manifestHash;
+        envelope.checksum = manifestHash;
+        writeFileSync(manifestPath, JSON.stringify(envelope));
+
+        const target = join(f.directory, "foreign-writer-target");
+        mkdirSync(target);
+        assert.throws(
+            () => restoreService(f.host).preview({
+                source: { kind: "external", manifestPath },
+                target: { path: target },
+                externalRefMapping: mapping(f),
+            }),
+            (error: unknown) => error instanceof ContractError && error.code === "RestoreSchemaUnsupported",
+        );
+        assert.equal(pathExists(join(target, "workspace")), false, "preview must not create a partial target");
+    } finally {
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
+test("F10 restore refuses payload paths a known writer would drop", () => {
+    const f = fixture({ after() {} });
+    try {
+        const cases: Array<{
+            name: string;
+            expected: string;
+            mutate: (copy: string, payload: ManifestEnvelopeBody) => void;
+        }> = [
+            {
+                name: "unknown content path",
+                expected: "BackupIntegrityFailed",
+                mutate(copy, payload) {
+                    const checkpoint = payload.checkpointSet.find((candidate) => candidate.writerId === "content");
+                    assert.ok(checkpoint);
+                    const bytes = Buffer.from("journal bytes this Host does not materialize", "utf8");
+                    const hash = sha256(bytes);
+                    mkdirSync(join(copy, "writers", "content", "journal"), { recursive: true });
+                    writeFileSync(join(copy, "writers", "content", "journal", "extra.bin"), bytes);
+                    checkpoint.immutableFileRefs.push({
+                        relativePath: "journal/extra.bin", hash, size: bytes.byteLength,
+                    });
+                    payload.files.push({
+                        relativePath: "writers/content/journal/extra.bin", hash, size: bytes.byteLength,
+                    });
+                },
+            },
+            {
+                name: "missing content reference list",
+                expected: "BackupDependencyMissing",
+                mutate(_copy, payload) {
+                    const checkpoint = payload.checkpointSet.find((candidate) => candidate.writerId === "content");
+                    assert.ok(checkpoint);
+                    checkpoint.immutableFileRefs = checkpoint.immutableFileRefs
+                        .filter((ref) => ref.relativePath !== "references.json");
+                    payload.files = payload.files
+                        .filter((file) => file.relativePath !== "writers/content/references.json");
+                },
+            },
+        ];
+        for (const [index, variant] of cases.entries()) {
+            const copy = join(f.directory, `known-writer-${index}`);
+            cpSync(f.backupTarget, copy, { recursive: true });
+            const manifestPath = join(copy, "manifest.json");
+            const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+                checksum: string;
+                payload: ManifestEnvelopeBody;
+            };
+            variant.mutate(copy, envelope.payload);
+            const { manifestHash: _oldHash, ...body } = envelope.payload;
+            const manifestHash = sha256(canonicalize(body));
+            envelope.payload.manifestHash = manifestHash;
+            envelope.checksum = manifestHash;
+            writeFileSync(manifestPath, JSON.stringify(envelope));
+
+            const target = join(f.directory, `known-writer-target-${index}`);
+            mkdirSync(target);
+            assert.throws(
+                () => restoreService(f.host).preview({
+                    source: { kind: "external", manifestPath },
+                    target: { path: target },
+                    externalRefMapping: mapping(f),
+                }),
+                (error: unknown) => error instanceof ContractError && error.code === variant.expected,
+                variant.name,
+            );
+            assert.equal(pathExists(join(target, "workspace")), false, "preview must not create a partial target");
+        }
+    } finally {
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
 test("F10 restore plans remember the source locator and target identity for diagnostics", () => {
     const f = fixture({ after() {} });
     try {
@@ -765,7 +940,7 @@ test("F10 restore plans remember the source locator and target identity for diag
         assert.equal(plan.sourceSnapshot.backupId, f.backupId);
         assert.equal(plan.sourceSnapshot.manifestPathIdentity.canonicalPath,
             realpathSync.native(join(f.backupTarget, "manifest.json")));
-        assert.equal(plan.sourceSnapshot.files.length, 5);
+        assert.equal(plan.sourceSnapshot.files.length, 5 + f.piSessionFiles.length);
         assert.equal(plan.sourceSnapshot.scope.rootId, f.scopeRootId);
         assert.ok(plan.sourceSnapshot.fileManifestDigest.length === 64);
         assert.equal(plan.targetIdentity.kind, "empty-directory");

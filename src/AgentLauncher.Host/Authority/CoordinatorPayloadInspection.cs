@@ -7,7 +7,7 @@ namespace AgentLauncher.Host.Authority;
 
 internal sealed record PayloadObservation(string State, string? PayloadDigest, string? ManifestDigest,
     string PayloadDirectory, string ManifestPath, string TrustKind, int FileCount, long TotalBytes,
-    string? Error, string Detail);
+    string? Error, string Detail, int ProtocolVersion = 0, int ResourceNamespaceVersion = 0);
 
 internal static class CoordinatorPayloadInspection
 {
@@ -392,7 +392,8 @@ internal static class CoordinatorPayloadInspection
     private static InspectionException Incomplete(string code, string detail) => new(code, detail, true);
     private static PayloadObservation Result(string state, string directory, string manifest, string? payloadDigest = null,
         string? manifestDigest = null, string trustKind = Trust, int fileCount = 0, long totalBytes = 0, string? error = null, string detail = "") =>
-        new(state, payloadDigest, manifestDigest, directory, manifest, trustKind, fileCount, totalBytes, error, detail);
+        new(state, payloadDigest, manifestDigest, directory, manifest, trustKind, fileCount, totalBytes, error, detail,
+            state == "Observed" ? 1 : 0, state == "Observed" ? 1 : 0);
 
     private sealed record Entry(string Path, long Length, string Sha256);
     private sealed record RuntimeTargetAsset(string Library, string Path, string Rid, string AssetType);

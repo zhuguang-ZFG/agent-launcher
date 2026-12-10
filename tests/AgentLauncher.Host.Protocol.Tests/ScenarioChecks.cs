@@ -323,7 +323,7 @@ internal static class ScenarioChecks
     {
         Require(registry.SchemaDigest("CommandEnvelope") == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
             "Command envelope manifest digest differs");
-        Require(registry.SchemaDigest("SessionSnapshot") == "9fb23698de10f58fc93f49968a055ca0cdc7f90b11a9ea38f24b8dd482d37cd2",
+        Require(registry.SchemaDigest("SessionSnapshot") == "7c92600a6287a9a2241fd225a17ba56ca08cb3aadacb684d75cec38ff85ad18f",
             "Session snapshot manifest digest differs");
         Require(registry.SchemaDigest("CommandAvailabilityRequest") == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
             "Command availability request manifest digest differs");

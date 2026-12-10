@@ -84,6 +84,36 @@ test("AP02.06 a slow subscriber disconnects with a recovery cursor instead of gr
     resumed.close();
 });
 
+test("AP02.06 one client expiring does not disturb another live subscriber", (t) => {
+    const store = setup(t);
+    const sessionId = randomUUID();
+    store.createSession(sessionId);
+    store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
+    const early = store.serve(sessionId);
+    const attemptId = randomUUID();
+    const slow = store.subscribe(sessionId, early.cursor, 1);
+    const healthy = store.subscribe(sessionId, early.cursor);
+
+    store.append(sessionId, [
+        { kind: "state", attemptId, payload: { revision: 2, phase: "running" } },
+        { kind: "state", attemptId, payload: { revision: 3, phase: "running" } },
+    ]);
+    assert.equal(slow.status, "expired");
+    assert.equal(healthy.status, "live");
+    assert.deepEqual(slow.poll().map(event => event.sequence), [2]);
+    assert.deepEqual(healthy.poll().map(event => event.sequence), [2, 3]);
+    assert.equal(slow.recoveryCursor.sequence, 2);
+
+    const resumed = store.subscribe(sessionId, slow.recoveryCursor);
+    assert.deepEqual(resumed.poll().map(event => event.sequence), [3]);
+    store.append(sessionId, [{ kind: "state", attemptId, payload: { revision: 4, phase: "running" } }]);
+    assert.deepEqual(healthy.poll().map(event => event.sequence), [4]);
+    assert.deepEqual(resumed.poll().map(event => event.sequence), [4]);
+    slow.close();
+    healthy.close();
+    resumed.close();
+});
+
 test("AP02.06 replay is contiguous, byte-bounded and never yields a gap to the receiver", (t) => {
     const store = setup(t);
     const sessionId = randomUUID();

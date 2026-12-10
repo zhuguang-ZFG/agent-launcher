@@ -2,15 +2,36 @@
 // 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
 
 import { ContractError } from "../../contracts/src/index.ts";
+import type { ModeSelection, SessionSnapshot } from "../../contracts/src/index.ts";
+import type { SessionEventStore, SessionAttributes } from "../../workspace-service/src/events.ts";
+import type { RootOperationLedger, RootAdmissionGate } from "../../workspace-service/src/lifecycle/shutdown.ts";
+import type { BoundRootControl } from "../../workspace-service/src/lifecycle/root-drain.ts";
+import type { TerminalService } from "../../workspace-service/src/terminals/service.ts";
+import type { SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
+import { evaluateToolCeiling, modeDefinition, validateSelectionForDefinition } from "./modes.ts";
+import type { ModelEgressGate } from "./model-egress.ts";
+import type { ModelBudgetGate } from "./model-budget.ts";
+import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
 import { readTool } from "./tools/read.ts";
+import { WorkbenchWorkspace } from "./workbench-workspace.ts";
+import type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
+
+export interface WorkbenchToolPolicy {
+    /** Mode selection frozen for this session. */
+    selection: ModeSelection;
+    /** Current grants; the registered set is allowlist ∩ grants ∩ adapter. */
+    grants: { toolIds: string[] };
+}
 
 export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessionOptions, "customTools"> {
     /** 可选显式工具集；只允许 project.inspect/project.read，缺省由本模块构建。 */
     customTools?: PiToolDefinition[];
+    /** Optional F09 effective-tool policy; absent keeps the full read-only adapter set. */
+    toolPolicy?: WorkbenchToolPolicy;
 }
 
 const allowedToolNames = new Set(["project.inspect", "project.read"]);
@@ -124,13 +145,117 @@ function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
     return value;
 }
 
+/** Register only the intersection of the read-only adapter, the mode ceiling and current grants. */
+function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy): PiToolDefinition[] {
+    if (policy === null || typeof policy !== "object" || Array.isArray(policy)) invalid("toolPolicy is required");
+    const ceiling = evaluateToolCeiling({
+        selection: policy.selection,
+        grants: policy.grants,
+        adapterTools: tools.map(tool => tool.name),
+    });
+    const definition = modeDefinition(policy.selection.workMode);
+    if (definition === undefined) {
+        throw new ContractError("ModeUnavailable", `work mode ${policy.selection.workMode} has no implemented definition`);
+    }
+    validateSelectionForDefinition(policy.selection, definition);
+    const allowed = new Set(ceiling.allowed);
+    const effective = tools.filter(tool => allowed.has(tool.name));
+    if (effective.length === 0) {
+        throw new ContractError("PermissionDenied", "the mode and grants admit none of the explicit read-only tools");
+    }
+    return effective;
+}
+
+/** F09 PromptRuntime 适配；父 settled 回执由 SessionService 持久化。 */
+export { createWorkbenchPromptRuntime };
+
 /** 创建固定 vendor SDK 的只读工作台会话；路径/模型/资源验证由适配器统一执行。 */
 export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions): Promise<WorkbenchAgentSession> {
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench session options are required");
     }
-    const customTools = options.customTools === undefined
+    const { customTools: requestedTools, toolPolicy, ...sessionOptions } = options;
+    const customTools = requestedTools === undefined
         ? createProjectTools(options.projectRoot)
-        : validateExplicitTools(options.customTools);
-    return createWorkbenchAgentSession({ ...options, customTools });
+        : validateExplicitTools(requestedTools);
+    const effectiveTools = toolPolicy === undefined ? customTools : applyToolPolicy(customTools, toolPolicy);
+    return createWorkbenchAgentSession({ ...sessionOptions, customTools: effectiveTools });
 }
+
+export interface CreateWorkbenchWorkspaceOptions extends CreateWorkbenchSessionOptions {
+    /** Durable session event ledger shared with the workspace. Caller owns it unless ownsStore is true. */
+    store: SessionEventStore;
+    /** Authenticated F06 root control for the same root as the ledger binding. */
+    control: BoundRootControl;
+    /** F08 send gate; the product assembly requires an explicit policy decision per model request. */
+    egress: ModelEgressGate;
+    /** F08 shared budget gate; required so one token pool admits every attached session. */
+    budget: ModelBudgetGate;
+    terminals?: TerminalService;
+    ledger?: RootOperationLedger;
+    gate?: RootAdmissionGate;
+    /** Optional current mode projection; prompts with a mode binding are checked before admission. */
+    mode?: SessionModeResolver;
+    attributes?: SessionAttributes;
+    /** Close the caller-provided store with the workspace. */
+    ownsStore?: boolean;
+}
+
+export interface CreatedWorkbenchWorkspace {
+    workspace: WorkbenchWorkspace;
+    session: WorkbenchAgentSession;
+    snapshot: SessionSnapshot;
+}
+
+/**
+ * F07/F09 app-layer assembly: create the real Pi agent, attach it to the root's shared
+ * session ledger/fence, and return the one workspace owner. A failed attach disposes the
+ * agent and any workspace state instead of leaving a half-attached runtime.
+ */
+export async function createWorkbenchWorkspace(
+    options: CreateWorkbenchWorkspaceOptions,
+): Promise<CreatedWorkbenchWorkspace> {
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        invalid("workbench workspace options are required");
+    }
+    const { store, control, terminals, ledger, gate, mode, attributes, ownsStore, ...sessionOptions } = options;
+    if (store === null || typeof store !== "object" || Array.isArray(store) ||
+        control === null || typeof control !== "object" || Array.isArray(control)) {
+        invalid("store and control are required");
+    }
+    if (!store.belongsTo(control.owner)) {
+        throw new ContractError("OwnerIdentityMismatch", "the session ledger and root control belong to different roots");
+    }
+    const session = await createWorkbenchSession(sessionOptions);
+    let workspace: WorkbenchWorkspace | undefined;
+    try {
+        workspace = new WorkbenchWorkspace({
+            store,
+            control,
+            ...(terminals === undefined ? {} : { terminals }),
+            ...(ledger === undefined ? {} : { ledger }),
+            ...(gate === undefined ? {} : { gate }),
+            ...(mode === undefined ? {} : { mode }),
+            ...(ownsStore === undefined ? {} : { ownsStore }),
+        });
+        const snapshot = workspace.attach(session, attributes);
+        return { workspace, session, snapshot };
+    } catch (error) {
+        // The attach/construction failure is authoritative; cleanup must not replace it.
+        try { session.dispose(); } catch { /* keep the original failure */ }
+        try { workspace?.close(); } catch { /* keep the original failure */ }
+        throw error;
+    }
+}
+
+/** F08 模型发送闸门：产品装配必须传入显式策略。 */
+export { createModelEgressGate } from "./model-egress.ts";
+export type { ModelEgressGate, ModelEgressGateOptions } from "./model-egress.ts";
+
+/** F08 模型预算闸门：每个子请求先预留、再按权威终态结算。 */
+export { createModelBudgetGate } from "./model-budget.ts";
+export type { ModelBudgetGate, ModelBudgetGateOptions, ModelBudgetLedger } from "./model-budget.ts";
+
+/** F07/F09 多会话产品组装：共享根栅栏、逐会话 Pi 代理与根停止编排。 */
+export { WorkbenchWorkspace };
+export type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions };

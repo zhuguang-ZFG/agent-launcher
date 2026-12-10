@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
@@ -56,7 +57,110 @@ internal static class AuthorityProvisioningChecks
             evidence["recordDigest"] = Hash(bytes);
         });
 
+        Check("F06 lifecycle inventory reads the provisioned record without mutation", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var bytes = WriteSyntheticProvisionedRecord(fixture);
+            var before = Directory.EnumerateFileSystemEntries(fixture.Directory).Order(StringComparer.Ordinal).ToArray();
+            var inventory = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var after = Directory.EnumerateFileSystemEntries(fixture.Directory).Order(StringComparer.Ordinal).ToArray();
+            Require(inventory.Phase == "provisioned" && inventory.Revision == 8 &&
+                inventory.ProvisioningId.Length > 0 && inventory.OperationId == fixture.OperationId &&
+                inventory.PlanDigest == fixture.Plan.PlanDigest &&
+                inventory.PayloadDigest is { } payloadDigest && IsDigest(payloadDigest) &&
+                inventory.ServiceConfigurationDigest is { } configurationDigest && IsDigest(configurationDigest) &&
+                inventory.RecordDigest == Hash(bytes),
+                "The lifecycle inventory did not reproduce the provisioned record bindings.");
+            Require(inventory.MachineName == fixture.Plan.Plan.Machine.MachineName &&
+                inventory.MachineGuid == fixture.Plan.Plan.Machine.MachineGuid &&
+                inventory.ServiceSid == AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName) &&
+                inventory.ClientSids.SequenceEqual(fixture.Plan.Plan.Policy.ClientSids),
+                "The lifecycle inventory lost the frozen machine, service or client policy.");
+            Require(before.SequenceEqual(after, StringComparer.Ordinal) &&
+                File.ReadAllBytes(Path.Combine(fixture.Directory, RecordFile)).SequenceEqual(bytes),
+                "Reading lifecycle inventory changed the record or created another file.");
+            evidence["inventory"] = inventory;
+            evidence["recordDigest"] = inventory.RecordDigest;
+        });
+
+        Check("F06 lifecycle inventory reads durable install and retention ledgers", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var bytes = WriteSyntheticProvisionedRecord(fixture);
+            var installOperation = Guid.NewGuid().ToString("D");
+            var registration = new ProductInstallRegistration("install-fixture", NativeIdentity.Current().UserSid,
+                "managed", "volume|fileid128:install", [new("root-1", "generation-1")], "1.0.0",
+                Hash("package manifest"), "pending", installOperation);
+            var pin = new RetentionPin("pin-fixture", "artifact-1", "evidence", "owner-1", ["artifact-2"],
+                "2026-12-07T00:00:00.000Z", "artifact-2-committed");
+            var node = JsonNode.Parse(bytes)!;
+            node["productInstallRegistrations"] = JsonSerializer.SerializeToNode(new[] { registration }, AuthorityJson.Options);
+            node["retentionPins"] = JsonSerializer.SerializeToNode(new[] { pin }, AuthorityJson.Options);
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            var inventory = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var readInstall = inventory.ProductInstalls.Single();
+            var readPin = inventory.RetentionPins.Single();
+            Require(readInstall.InstallId == registration.InstallId && readInstall.OwnerSid == registration.OwnerSid &&
+                    readInstall.InstallKind == registration.InstallKind &&
+                    readInstall.InstallRootIdentity == registration.InstallRootIdentity &&
+                    readInstall.DataRootBindings.SequenceEqual([new LifecycleDataRootBinding("root-1", "generation-1")]) &&
+                    readInstall.ProductVersion == registration.ProductVersion &&
+                    readInstall.PackageManifestDigest == registration.PackageManifestDigest &&
+                    readInstall.InstallState == registration.InstallState &&
+                    readInstall.PendingOperationId == registration.PendingOperationId &&
+                    readPin.Id == pin.Id && readPin.ArtifactOrGenerationId == pin.ArtifactOrGenerationId &&
+                    readPin.Reason == pin.Reason && readPin.OwnerRef == pin.OwnerRef &&
+                    readPin.DependencyRefs.SequenceEqual(pin.DependencyRefs) && readPin.CreatedAt == pin.CreatedAt &&
+                    readPin.ReleaseCondition == pin.ReleaseCondition,
+                "The lifecycle inventory lost durable install or retention records.");
+            node["productInstallRegistrations"]![0]!["installState"] = "bogus";
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            ExpectCode(() => HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion), "RecoveryRequired");
+            evidence["installs"] = inventory.ProductInstalls.Length;
+            evidence["pins"] = inventory.RetentionPins.Length;
+            evidence["invalidStateRefused"] = true;
+        });
+
+        Check("F06 provisioning manifest is client-readable, stable and tamper-evident", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var recordBytes = WriteSyntheticProvisionedRecord(fixture);
+            var recordNode = JsonNode.Parse(recordBytes)!;
+            var intent = AuthorityJson.Read<MachineProvisioningIntent>(Encoding.UTF8.GetBytes(
+                recordNode["machineProvisioningIntent"]?.ToJsonString() ??
+                throw new InvalidOperationException("The synthetic intent is absent.")));
+            var endpoint = "ChipDeck-Authority-" + Hash("synthetic endpoint");
+            var body = ProvisioningManifestContract.Create(intent, endpoint);
+            var expectedInstallRoot = Path.Combine(intent.FrozenPlan.CoordinationStore.Path!, "bin",
+                intent.ProvisionedReceipt!.PayloadDigest);
+            Require(body.InstallRoot == expectedInstallRoot &&
+                body.InstallRoot != intent.FrozenPlan.TargetPayload.PayloadDirectory &&
+                body.InstallRoot == Path.Combine(Path.GetDirectoryName(fixture.Directory)!, "coordinator", "bin",
+                    intent.ProvisionedReceipt.PayloadDigest),
+                "The manifest install root did not name the deployed payload directory.");
+            var manifestBytes = ProvisioningManifestContract.Bytes(body);
+            using var lease = DirectoryLease.Open(fixture.Directory);
+            var manifestOwner = new SecurityIdentifier(NativeIdentity.Current().UserSid);
+            lease.PublishManifest(manifestBytes, manifestOwner);
+            lease.PublishManifest(manifestBytes, manifestOwner);
+            var published = lease.ReadManifest(manifestOwner) ?? throw new InvalidOperationException("The manifest is absent.");
+            var manifest = ProvisioningManifestContract.Read(published);
+            var clientRead = ProvisioningManifestContract.ReadForClient(
+                Path.Combine(fixture.Directory, DirectoryLease.ManifestFile), manifestOwner);
+            Require(AuthorityJson.Bytes(manifest.Body).SequenceEqual(AuthorityJson.Bytes(body)) &&
+                AuthorityJson.Bytes(clientRead.Body).SequenceEqual(AuthorityJson.Bytes(body)) &&
+                published.SequenceEqual(manifestBytes),
+                "The published manifest did not reproduce the frozen operation or was not client-readable.");
+            var tampered = published.ToArray();
+            tampered[^2] ^= 1;
+            File.WriteAllBytes(Path.Combine(fixture.Directory, DirectoryLease.ManifestFile), tampered);
+            ExpectCode(() => ProvisioningManifestContract.Read(lease.ReadManifest(manifestOwner)!), "RecoveryRequired");
+            evidence["manifest"] = manifest.Body;
+            evidence["tamperRefused"] = true;
+        });
+
         Check("F06 provisioning rejects changed requests and blocks root and resource admission", evidence =>
+
         {
             using var fixture = CreateFixture(run, registry);
             var intent = fixture.Authority.PrepareProvisioning(fixture.Plan, fixture.OperationId);
@@ -303,6 +407,92 @@ internal static class AuthorityProvisioningChecks
             evidence["tamperedFinalReceiptBindingsRefused"] = variants.Select(variant => variant.Name).ToArray();
         });
 
+        Check("F06 provisioned service restart preserves authority and admitted root fences", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            var original = WriteSyntheticProvisionedRecord(fixture);
+            var originalNode = JsonNode.Parse(original)!;
+            var authorityId = originalNode["descriptor"]!["authorityId"]!.GetValue<string>();
+            var authorityEpoch = originalNode["descriptor"]!["authorityEpoch"]!.GetValue<string>();
+            var recordedProcess = originalNode["process"]!.ToJsonString();
+            fixture.Authority.Dispose();
+
+            var firstRootPath = NewDirectory(run, "restart-root");
+            using var firstRoot = DirectoryLease.Open(firstRootPath);
+            RootAdmissionRequest request;
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                Require(restarted.Descriptor.AuthorityId == authorityId && restarted.Descriptor.AuthorityEpoch == authorityEpoch,
+                    "Restart replaced the original authority identity.");
+                Require(Record(fixture.Directory).SequenceEqual(original), "Restart rewrote the provisioned record before admitting a root.");
+                request = RootRequest(restarted, firstRoot);
+                var admitted = restarted.AdmitRoot(request, NativeIdentity.Current());
+                Require(admitted.Owner == request.Owner && admitted.RecordDigest.Length == 64,
+                    "Restarted service did not admit a root through the original authority.");
+                var record = JsonNode.Parse(Record(fixture.Directory))!;
+                Require(record["process"]!.ToJsonString() == recordedProcess,
+                    "Root admission rewrote the historical service process evidence.");
+                var claims = record["resourceClaims"]!.AsArray().Where(node => node!["resourceKind"]!.GetValue<string>() == "data-root").ToArray();
+                Require(claims.Length == 1 && claims[0]!["fencingToken"]!.GetValue<long>() == 1,
+                    "Root admission did not persist the first data-root fencing token.");
+            }
+
+            var admittedRecord = Record(fixture.Directory);
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                Require(Record(fixture.Directory).SequenceEqual(admittedRecord),
+                    "Restart with an admitted root rewrote the stored record.");
+                var replay = restarted.AdmitRoot(request, NativeIdentity.Current());
+                Require(replay.Owner == request.Owner && Record(fixture.Directory).SequenceEqual(admittedRecord),
+                    "Restart lost the admitted root or rewrote its idempotent receipt.");
+                var secondRootPath = NewDirectory(run, "restart-root-second");
+                using var secondRoot = DirectoryLease.Open(secondRootPath);
+                var second = restarted.AdmitRoot(RootRequest(restarted, secondRoot), NativeIdentity.Current());
+                var record = JsonNode.Parse(Record(fixture.Directory))!;
+                var claims = record["resourceClaims"]!.AsArray().Where(node => node!["resourceKind"]!.GetValue<string>() == "data-root")!
+                    .Select(node => node!["fencingToken"]!.GetValue<long>()).OrderBy(value => value).ToArray();
+                Require(claims.SequenceEqual([1L, 2L]) && second.Owner.RootClaimId.Length > 0,
+                    "Restart lost the monotonic data-root fence or reused a token.");
+                Require(record["process"]!.ToJsonString() == recordedProcess && record["roots"]!.AsArray().Count == 2,
+                    "Restart admission changed the historical process or root inventory.");
+            }
+            evidence["restarts"] = 1;
+            evidence["rootAdmissions"] = 2;
+            evidence["fencingTokens"] = new[] { 1L, 2L };
+            evidence["authorityIdentityStable"] = true;
+        });
+
+        Check("F06 restart refuses admission while a data-root claim is unknown", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            fixture.Authority.Dispose();
+            var rootPath = NewDirectory(run, "unknown-root");
+            using var root = DirectoryLease.Open(rootPath);
+            RootAdmissionRequest request;
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                request = RootRequest(restarted, root);
+                restarted.AdmitRoot(request, NativeIdentity.Current());
+            }
+            var node = JsonNode.Parse(Record(fixture.Directory))!;
+            var claim = node["resourceClaims"]!.AsArray().Single(value => value!["resourceKind"]!.GetValue<string>() == "data-root")!;
+            claim["state"] = "unknown";
+            File.WriteAllBytes(Path.Combine(fixture.Directory, RecordFile), Encoding.UTF8.GetBytes(node.ToJsonString()));
+            using (var restarted = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                var before = Record(fixture.Directory);
+                ExpectCode(() => restarted.AdmitRoot(request, NativeIdentity.Current()), "OwnerRecoveryRequired");
+                var other = RootRequest(restarted, root);
+                ExpectCode(() => restarted.AdmitRoot(other, NativeIdentity.Current()), "OwnerRecoveryRequired");
+                Require(Record(fixture.Directory).SequenceEqual(before),
+                    "A refused unknown-claim admission rewrote the authority record.");
+            }
+            evidence["unknownReplayRefusal"] = "OwnerRecoveryRequired";
+            evidence["unknownPhysicalRefusal"] = "OwnerRecoveryRequired";
+            evidence["recordStable"] = true;
+        });
+
         Check("F06 provisioning inspection rejects deleted or replaced coordination lock identities", evidence =>
         {
             foreach (var replace in new[] { false, true })
@@ -520,6 +710,19 @@ internal static class AuthorityProvisioningChecks
                 operationId, checkpoint.PlanDigest, exit).Dispose());
             AssertRecord(coordinator, bytes);
             child.Exit();
+            var reviewed = HostAuthority.InspectProvisioning(coordinator, registry, ProductVersion, operationId,
+                checkpoint.PlanDigest);
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision + 1, reviewed.Phase, Hash(bytes))).Dispose());
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision, reviewed.Phase, Hash("stale record bytes"))).Dispose());
+            ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
+                operationId, checkpoint.PlanDigest, exit,
+                new AuthorityResumeExpectation(reviewed.Revision,
+                    reviewed.Phase == "intent-recorded" ? "payload-staged" : "intent-recorded", Hash(bytes))).Dispose());
+            AssertRecord(coordinator, bytes);
             ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
                 operationId, Hash("another plan"), exit).Dispose());
             ExpectRefusal(() => HostAuthority.ResumeProvisioningForTest(coordinator, registry, ProductVersion,
@@ -541,6 +744,7 @@ internal static class AuthorityProvisioningChecks
                 handoffOperation, handoffCheckpoint.PlanDigest, handoffExit).Dispose());
             AssertRecord(handoffCoordinator, handoffBytes);
             evidence["liveWriterRefused"] = true;
+            evidence["staleReviewedSnapshotRefused"] = 3;
             evidence["changedPlanAndOperationRefused"] = 2;
             evidence["postHandoffRefused"] = true;
             Require(settled.SequenceEqual(Record(coordinator)), "A refused resume rewrote the original record.");
@@ -603,6 +807,289 @@ internal static class AuthorityProvisioningChecks
             evidence["machineStateTouched"] = false;
         });
 
+        Check("F06 decommission apply retires the fixed service, payload and SCM into a tombstone", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var lifecycle = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = DecommissionPlan(fixture, lifecycle);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingDecommissionEffects();
+            var result = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest,
+                registry, ProductVersion, effects, () => { });
+            Require(result.State == "retired" && result.Phase == "committed" && result.ExitCode == 0 &&
+                effects.Stops == 1 && effects.ServiceDeletes == 1 && effects.PayloadDeletes == 1,
+                "Decommission did not complete the ordered stop/delete/payload/commit transaction.");
+            var target = HostAuthority.ReadDecommission(fixture.Directory, operation, registry, ProductVersion);
+            Require(target is { CoordinationKind: "retired", Provisioning: null } && target.Intent.Phase == "committed" &&
+                target.Intent.PayloadState == "removed" && target.Intent.ScmState == "removed" &&
+                target.Intent.OriginalRevision == lifecycle.Revision &&
+                target.Intent.OriginalRecordDigest == lifecycle.RecordDigest,
+                "The committed retirement tombstone lost its original record or effect states.");
+            var status = AuthorityDecommissionApply.Status(operation, target!);
+            Require(status.State == "retired" && status.ExitCode == 0 && status.CurrentHealth == "retired" &&
+                status.Blockers.IsEmpty && !status.AuthorityReady && !status.ExecutionAvailable,
+                "The committed retirement status was not a closed, non-authoritative tombstone.");
+            evidence["phases"] = new[] { "intent-recorded", "scm-retiring", "scm-retired", "payload-removed", "committed" };
+            evidence["effects"] = new { effects.Stops, effects.ServiceDeletes, effects.PayloadDeletes };
+        });
+
+        Check("F06 decommission resume continues a failed SCM retirement without replaying intent", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var lifecycle = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = DecommissionPlan(fixture, lifecycle);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var failing = new RecordingDecommissionEffects { FailServiceDelete = true };
+            var failed = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest,
+                registry, ProductVersion, failing, () => { });
+            Require(failed.State == "RecoveryRequired" && failed.Phase == "scm-retiring" &&
+                failed.Error == "service-delete-failed",
+                "A failed SCM delete did not stop at the persisted retiring phase.");
+            var partial = HostAuthority.ReadDecommission(fixture.Directory, operation, registry, ProductVersion);
+            Require(partial is { Intent.Phase: "scm-retiring" } && partial.Intent.Revision == 2,
+                "The failed retirement did not persist its exact resumable phase.");
+            var partialStatus = AuthorityDecommissionApply.Status(operation, partial!);
+            Require(partialStatus.State == "RecoveryRequired" && partialStatus.ExitCode == 4 &&
+                partialStatus.CurrentHealth == "retirement-incomplete",
+                "An unfinished retirement was not reported as recoverable.");
+            var resumed = AuthorityDecommissionApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest,
+                registry, ProductVersion, new RecordingDecommissionEffects(), () => { });
+            Require(resumed.State == "retired" && resumed.Phase == "committed",
+                "Resume did not continue the persisted decommission intent.");
+            evidence["failedPhase"] = failed.Phase;
+            evidence["resumedPhase"] = resumed.Phase;
+        });
+
+        Check("F06 service activation commit is a no-op without an upgrade intent", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var before = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            fixture.Authority.Dispose();
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.CompleteFixedUpgrade();
+                service.CompleteFixedUpgrade();
+            }
+            var after = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(after.RecordDigest == before.RecordDigest && after.PayloadDigest == before.PayloadDigest &&
+                HostAuthority.ReadUpgrade(fixture.Directory, before.OperationId, registry, ProductVersion) is null,
+                "An activation without an upgrade intent changed the provisioning record.");
+            evidence["upgradeIntent"] = "absent";
+        });
+
+        Check("F06 service upgrade commits the target payload through the fixed service handoff", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects { OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload };
+            var started = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(started.State == "started" && started.Phase == "handoff-pending" && started.Revision == 4 &&
+                effects.Stops == 1 && effects.Stages == 1 && effects.Configures == 1 && effects.Starts == 1 &&
+                effects.HealthChecks == 1 && effects.LastConfiguredImage == targetImage,
+                "The upgrade did not stage and hand off the exact target payload once: " +
+                started.State + "/" + started.Phase + "/" + started.Error + " detail=" + started.Detail + " effects=" +
+                effects.Stops + "," + effects.Stages + "," + effects.Configures + "," + effects.Starts + "," + effects.HealthChecks);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var upgraded = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(upgraded.Intent.Phase == "committed" && upgraded.Intent.Revision == 6 &&
+                upgraded.Intent.TargetPayloadDigest == targetPayload && upgraded.Intent.TargetImagePath == targetImage &&
+                upgraded.Intent.BinDirectoryIdentity == "fixture-bin-file-id" &&
+                upgraded.Intent.TargetDirectoryIdentity == "fixture-upgrade-target-file-id" &&
+                upgraded.Intent.ServiceProcess == upgraded.Provisioning.ProvisionedReceipt!.ServiceProcess,
+                "The service-owned commit lost its target or live process binding.");
+            var committed = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(committed.PayloadDigest == targetPayload && committed.ImagePath == targetImage &&
+                committed.ServiceConfigurationDigest == upgraded.Intent.TargetServiceConfigurationDigest &&
+                committed.OperationId == original.OperationId && committed.RecordDigest == upgraded.RecordDigest,
+                "The upgraded lifecycle inventory did not report the effective target payload and image.");
+            var manifest = File.ReadAllText(Path.Combine(fixture.Directory, "provisioning-manifest.json"));
+            Require(manifest.Contains(targetPayload, StringComparison.Ordinal) && !manifest.Contains(original.PayloadDigest!, StringComparison.Ordinal),
+                "The upgrade did not replace the client manifest with the target payload.");
+            evidence["phases"] = new[] { "intent-recorded", "payload-staged", "scm-configured", "handoff-pending", "new-started", "committed" };
+            evidence["targetPayload"] = targetPayload;
+            evidence["effects"] = new { effects.Stops, effects.Stages, effects.Configures, effects.Starts, effects.HealthChecks };
+        });
+
+        Check("F06 service upgrade resume continues a staged payload without replaying staging", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var interrupted = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload, FailConfigure = true,
+            };
+            var failed = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, interrupted, () => { });
+            Require(failed.State == "RecoveryRequired" && interrupted.Stages == 1 && interrupted.Configures == 1,
+                "A configuration interruption did not stop after the staged payload was published.");
+            var staged = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(staged.Intent.Phase == "payload-staged" && staged.Intent.Revision == 2 &&
+                staged.Intent.TargetDirectoryIdentity == "fixture-upgrade-target-file-id",
+                "The interrupted upgrade did not persist its staged closure.");
+            var resumedEffects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload,
+            };
+            var resumed = AuthorityUpgradeApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest, registry,
+                ProductVersion, resumedEffects, () => { });
+            Require(resumed.State == "started" && resumed.Phase == "handoff-pending" &&
+                resumedEffects.Stops == 1 && resumedEffects.Stages == 0 && resumedEffects.Configures == 1 &&
+                resumedEffects.LastConfiguredImage == targetImage,
+                "Resume replayed payload staging instead of continuing the persisted closure: " +
+                resumed.State + "/" + resumed.Phase + "/" + resumed.Error + " detail=" + resumed.Detail + " effects=" +
+                resumedEffects.Stops + "," + resumedEffects.Stages + "," + resumedEffects.Configures);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var committed = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(committed.Intent.Phase == "committed" && committed.Intent.Revision == 6,
+                "The resumed upgrade did not reach the service-owned commit.");
+            evidence["interruptedPhase"] = staged.Intent.Phase;
+            evidence["resumedStageEffects"] = resumedEffects.Stages;
+            evidence["resumedPhase"] = committed.Intent.Phase;
+        });
+
+        Check("F06 service upgrade resume restages an interrupted staging phase", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            using (var interrupted = HostAuthority.ResumeUpgradeForTest(fixture.Directory, plan, operation,
+                plan.PlanDigest, registry, ProductVersion, () => { }))
+            {
+                var staging = interrupted.BeginUpgradeTargetStaging(interrupted.Upgrade!);
+                Require(staging.Phase == "payload-staged" && staging.Revision == 2 &&
+                    staging.TargetDirectoryIdentity.Length == 0,
+                    "The interrupted staging fixture did not persist an unbound payload phase.");
+            }
+            var persisted = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(persisted.Intent.Phase == "payload-staged" && persisted.Intent.TargetDirectoryIdentity.Length == 0,
+                "The interrupted staging phase did not survive the writer exit.");
+            var effects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload,
+            };
+            var resumed = AuthorityUpgradeApply.ResumeForTest(fixture.Directory, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(resumed.State == "started" && resumed.Phase == "handoff-pending" &&
+                effects.Stages == 1 && effects.Configures == 1 && effects.LastConfiguredImage == targetImage,
+                "Resume did not re-stage an incomplete payload phase: " + resumed.State + "/" + resumed.Phase + "/" +
+                resumed.Error + " detail=" + resumed.Detail + " effects=" + effects.Stages + "," +
+                effects.Configures + "," + effects.LastConfiguredImage);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var committed = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(committed.Intent.Phase == "committed" && committed.Intent.Revision == 6,
+                "The restaged upgrade did not reach the service-owned commit.");
+            evidence["persistedPhase"] = persisted.Intent.Phase;
+            evidence["restageEffects"] = effects.Stages;
+            evidence["resumedPhase"] = committed.Intent.Phase;
+        });
+
+        Check("F06 service upgrade rolls back to the original payload when target health fails", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects
+            {
+                OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload, FailTargetHealth = true,
+            };
+            var rolled = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(rolled.State == "rolled-back" && rolled.Phase == "rolled-back" &&
+                effects.Stops == 2 && effects.Configures == 2 && effects.Starts == 2 && effects.HealthChecks == 2 &&
+                effects.LastConfiguredImage == original.ImagePath,
+                "A target health failure did not restore the original service configuration: " +
+                rolled.State + "/" + rolled.Phase + "/" + rolled.Error + " detail=" + rolled.Detail + " effects=" +
+                effects.Stops + "," + effects.Configures + "," + effects.Starts + "," + effects.HealthChecks);
+            var rollback = HostAuthority.ReadUpgrade(fixture.Directory, operation, registry, ProductVersion)!;
+            Require(rollback.Intent.Phase == "rollback-started" && rollback.Intent.Revision == 7 &&
+                rollback.Intent.ServiceProcess is null && rollback.Intent.RollbackServiceProcess is null,
+                "Rollback was not persisted before the original service supplied its process proof.");
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                var completed = service.CompleteUpgradeRollbackFromServiceForTest(original.ImagePath!);
+                Require(completed.Phase == "rolled-back" && completed.Revision == 8 &&
+                    completed.RollbackServiceProcess == service.Process,
+                    "The restored service did not commit the rollback phase.");
+            }
+            var restored = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(restored.PayloadDigest == original.PayloadDigest &&
+                restored.ServiceConfigurationDigest == original.ServiceConfigurationDigest &&
+                restored.ImagePath == original.ImagePath,
+                "Rollback did not restore the effective original payload and image.");
+            evidence["failedTargetImage"] = targetImage;
+            evidence["restoredImage"] = restored.ImagePath;
+            evidence["effects"] = new { effects.Stops, effects.Configures, effects.Starts, effects.HealthChecks };
+        });
+
+        Check("F06 decommission after an upgrade removes both target and superseded payloads", evidence =>
+        {
+            using var fixture = CreateFixture(run, registry);
+            WriteSyntheticProvisionedRecord(fixture);
+            var original = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            var plan = UpgradePlan(fixture, original, out var targetPayload, out var targetImage);
+            var operation = Guid.NewGuid().ToString("D");
+            fixture.Authority.Dispose();
+            var effects = new RecordingUpgradeEffects { OriginalPayload = original.PayloadDigest!, TargetPayload = targetPayload };
+            var started = AuthorityUpgradeApply.ApplyForTest(fixture.Directory, plan, operation, plan.PlanDigest, registry,
+                ProductVersion, effects, () => { });
+            Require(started.State == "started", "The prerequisite upgrade did not start: " +
+                started.State + "/" + started.Phase + "/" + started.Error);
+            using (var service = HostAuthority.AcquireProvisionedServiceForTest(fixture.Directory, registry, ProductVersion))
+            {
+                service.AdvanceFixedUpgradeFromServiceForTest(targetImage);
+                service.CompleteFixedUpgrade();
+            }
+            var upgraded = HostAuthority.ReadLifecycleInventory(fixture.Directory, registry, ProductVersion);
+            Require(upgraded.PayloadDigest == targetPayload, "The prerequisite upgrade did not commit.");
+            var decommissionPlan = DecommissionPlan(fixture, upgraded);
+            var retirement = Guid.NewGuid().ToString("D");
+            var retiredEffects = new RecordingDecommissionEffects();
+            var retired = AuthorityDecommissionApply.ApplyForTest(fixture.Directory, decommissionPlan, retirement,
+                decommissionPlan.PlanDigest, registry, ProductVersion, retiredEffects, () => { });
+            Require(retired.State == "retired" && retired.Phase == "committed" && retiredEffects.PayloadDeletes == 2,
+                "Decommission did not remove the upgraded target and the superseded payload: " +
+                retired.State + "/" + retired.Phase + "/" + retired.Error + " detail=" + retired.Detail +
+                " deletes=" + retiredEffects.PayloadDeletes + " serviceDeletes=" + retiredEffects.ServiceDeletes);
+            var tombstone = HostAuthority.ReadDecommission(fixture.Directory, retirement, registry, ProductVersion)!;
+            Require(tombstone.Intent.PayloadDigest == targetPayload &&
+                tombstone.Intent.PreviousPayloadDigest == original.PayloadDigest,
+                "The retirement tombstone lost the superseded payload identity.");
+            evidence["removedPayloads"] = new[] { tombstone.Intent.PreviousPayloadDigest, tombstone.Intent.PayloadDigest };
+            evidence["payloadDeletes"] = retiredEffects.PayloadDeletes;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
@@ -663,6 +1150,15 @@ internal static class AuthorityProvisioningChecks
             return 1;
         }
     }
+
+    private static RootAdmissionRequest RootRequest(HostAuthority authority, DirectoryLease root) =>
+        new(new RootOwnerBinding(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"), NativeIdentity.Current().UserSid, authority.Descriptor.AuthorityId,
+            authority.Descriptor.AuthorityEpoch, Guid.NewGuid().ToString("D")),
+            root.Path, root.IdentityKey, SyntheticLockIdentity(), Guid.NewGuid().ToString("D"));
+
+    private static string SyntheticLockIdentity() =>
+        @"\\?\volume{" + Guid.NewGuid().ToString("D").ToLowerInvariant() + @"}\|fileid128:" + Hash("synthetic root lock")[..32];
 
     private static Fixture CreateFixture(string parent, ContractRegistry registry)
     {
@@ -766,6 +1262,12 @@ internal static class AuthorityProvisioningChecks
     private static bool IsNonce(string? value) => value is not null &&
         (Guid.TryParseExact(value, "D", out var nonce) && nonce != Guid.Empty || IsDigest(value));
     private static void Require(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static void ExpectCode(Action action, string code)
+    {
+        try { action(); }
+        catch (ContractError error) when (error.Code == code) { return; }
+        throw new InvalidOperationException("Expected authority contract refusal " + code + ".");
+    }
     private static void ExpectRefusal(Action action)
     {
         try { action(); }
@@ -797,6 +1299,137 @@ internal static class AuthorityProvisioningChecks
             (exists || existingParent.StartsWith(scratch + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)), "Child path escapes scratch.");
         return actual;
     }
+    private static AuthorityPlanResult DecommissionPlan(Fixture fixture, AuthorityLifecycleInventory lifecycle)
+    {
+        var store = new FixedCoordinationStore.PlanObservation("present", fixture.Directory, [], null,
+            lifecycle.StoreIdentity, null, null, null);
+        var service = new ServiceObservation("stopped")
+        {
+            ServiceName = lifecycle.ServiceName, AccountName = lifecycle.AccountName,
+            ImagePath = lifecycle.ImagePath, CurrentState = 1,
+        };
+        var result = AuthorityPlanning.Create("decommission",
+            new(lifecycle.MachineName, lifecycle.MachineGuid), lifecycle.ClientSids[0], store, service,
+            fixture.Plan.Plan.TargetPayload, lifecycle);
+        Require(result.Plan.State == "reviewable" && result.Plan.Blockers.IsEmpty,
+            "The synthetic decommission plan was not reviewable.");
+        return result;
+    }
+
+    private static AuthorityPlanResult UpgradePlan(Fixture fixture, AuthorityLifecycleInventory lifecycle,
+        out string targetPayload, out string targetImage)
+    {
+        targetPayload = Hash("upgrade target payload");
+        var target = new PayloadObservation("Observed", targetPayload, Hash("upgrade target manifest"),
+            Path.Combine(fixture.Directory, "upgrade-payload"),
+            Path.Combine(fixture.Directory, "upgrade-payload", "payload-manifest.json"), "admin-reviewed-digest",
+            3, 2048, null, "Synthetic content-addressed upgrade target.", lifecycle.ProtocolVersion,
+            (int)lifecycle.ResourceNamespaceVersion);
+        var store = new FixedCoordinationStore.PlanObservation("present", fixture.Directory, [], null,
+            lifecycle.StoreIdentity, null, null, null);
+        var service = new ServiceObservation("running")
+        {
+            ServiceName = lifecycle.ServiceName, AccountName = lifecycle.AccountName,
+            ImagePath = lifecycle.ImagePath, CurrentState = 4,
+        };
+        var result = AuthorityPlanning.Create("service-upgrade",
+            new(lifecycle.MachineName, lifecycle.MachineGuid), lifecycle.ClientSids[0], store, service, target, lifecycle);
+        Require(result.Plan.State == "reviewable" && result.Plan.Blockers.IsEmpty,
+            "The synthetic service-upgrade plan was not reviewable: " +
+            string.Join(",", result.Plan.Blockers.Select(blocker => blocker.Subject)));
+        targetImage = ProvisioningManifestContract.ImagePath(fixture.Directory, targetPayload);
+        Require(result.Plan.Policy.ImagePath == targetImage, "The frozen upgrade image path does not bind the target payload.");
+        return result;
+    }
+
+    private sealed class RecordingUpgradeEffects : IUpgradeEffects
+    {
+        internal string OriginalPayload = "";
+        internal string TargetPayload = "";
+        internal int Stops;
+        internal int Stages;
+        internal int Configures;
+        internal int Starts;
+        internal int HealthChecks;
+        internal int Deletes;
+        internal bool FailConfigure;
+        internal bool FailTargetHealth;
+        internal string? LastConfiguredImage;
+
+        public UpgradeEffectResult StopService(string payloadDigest)
+        {
+            Stops++;
+            return UpgradeEffectResult.Ok("stopped");
+        }
+
+        public UpgradeEffectResult StagePayload(UpgradeIntent intent,
+            out ProvisioningPayloadStager.UpgradePayloadStage? stage)
+        {
+            Stages++;
+            stage = new("fixture-bin-file-id", "fixture-upgrade-target-file-id", intent.TargetManifestDigest,
+                intent.FileCount, intent.TotalBytes);
+            return UpgradeEffectResult.Ok("staged");
+        }
+
+        public UpgradeEffectResult ConfigureService(string storePath, string payloadDigest, string imagePath)
+        {
+            Configures++;
+            LastConfiguredImage = imagePath;
+            if (FailConfigure) throw new IOException("synthetic configuration interruption");
+            return UpgradeEffectResult.Ok("configured");
+        }
+
+        public UpgradeEffectResult StartService()
+        {
+            Starts++;
+            return UpgradeEffectResult.Ok("started");
+        }
+
+        public UpgradeEffectResult VerifyHealth(string operationId, string expectedPayloadDigest)
+        {
+            HealthChecks++;
+            return FailTargetHealth && expectedPayloadDigest == TargetPayload
+                ? UpgradeEffectResult.Failed("unhealthy", "target-health-failed")
+                : UpgradeEffectResult.Ok("running");
+        }
+
+        public UpgradeEffectResult DeletePayload(string storePath, string payloadDigest, string binIdentity,
+            string targetIdentity)
+        {
+            Deletes++;
+            return UpgradeEffectResult.Ok("removed");
+        }
+    }
+
+    private sealed class RecordingDecommissionEffects : IDecommissionEffects
+    {
+        internal int Stops;
+        internal int ServiceDeletes;
+        internal int PayloadDeletes;
+        internal bool FailServiceDelete;
+
+        public DecommissionEffectResult StopService(string payloadDigest)
+        {
+            Stops++;
+            return DecommissionEffectResult.Ok("stopped");
+        }
+
+        public DecommissionEffectResult DeleteService(string payloadDigest)
+        {
+            ServiceDeletes++;
+            return FailServiceDelete
+                ? DecommissionEffectResult.Failed("service-delete-failed", "service-delete-failed")
+                : DecommissionEffectResult.Ok("removed");
+        }
+
+        public DecommissionEffectResult DeletePayload(string storePath, string payloadDigest, string binIdentity,
+            string targetIdentity)
+        {
+            PayloadDeletes++;
+            return DecommissionEffectResult.Ok("removed");
+        }
+    }
+
     private static void WaitUntil(Func<bool> completed, string message)
     {
         var watch = Stopwatch.StartNew();

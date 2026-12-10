@@ -66,6 +66,15 @@ const requiredTests = [
     'F06 authority status rejects noncanonical operation IDs before native observation',
     'F06 authority status refuses interleaved fixed resource changes before reporting absence',
     'F06 authority status observes native absent fixed resources without writes',
+    'F06 service discovery exposes only verified descriptor and process evidence',
+    'F06 service discovery withholds every descriptor until status is verified',
+    'F06 service discovery rejects mismatched descriptor and process evidence',
+    'F06 service discovery rejects a noncanonical operation ID',
+    'F06 root claim rejects malformed options before discovery or root mutation',
+    'F06 root claim refuses unavailable discovery without touching the root',
+    'F06 root claim does not treat a provisioned state as ready discovery',
+    'F06 root claim publishes only after isolated service admission',
+    'F06 root claim rejects discovery for another operation before touching the root',
     'F06 first provisioning publish contains intent and never an isolated empty authority',
     'F06 first provisioning writer rejects root and resource admission without publication',
     'F06 first provisioning invalid frozen input leaves no lock or authority record',
@@ -218,6 +227,12 @@ const requiredOwnershipTests = [
     'F06 authority plan blocks missing target closure and non-provision actions',
     'F06 authority plan rejects arbitrary actions and unverified caller identities',
     'F06 authority plan digest binds every frozen precondition and policy',
+    'F06 decommission plan freezes the original record and blocks on live inventory',
+    'F06 decommission plan refuses an unreadable original record without inventing inventory',
+    'F06 repair plan continues only a stopped original provisioning phase',
+    'F06 repair apply refuses a plan that does not bind the original operation',
+    'F06 service-upgrade plan binds old and target payload without claiming apply',
+    'F06 lifecycle inventory reads the provisioned record without mutation',
     'F06 provisioning intent stays in original authority record and is idempotent',
     'F06 provisioning rejects changed requests and blocks root and resource admission',
     'F06 provisioning refuses prior root admission and held resources without rewriting',
@@ -285,6 +300,7 @@ const requiredOwnershipTests = [
     'F07 writer stop refuses foreign tuples without mutation',
     'F07 writer stop recovery refuses an invalid persisted writer stop unchanged',
     'F07 writer stop authenticated transport rejects altered tuples without mutation',
+    'F07 stopped bootstrap writer leaves the durable receipt to surviving Host inspection',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');
@@ -443,6 +459,55 @@ try {
             return value;
         });
     run('authority-status-invalid-operation', hostSdk, [host, 'authority', 'status', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('authority-discover-readonly-absent', hostSdk,
+        [host, 'authority', 'discover', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
+            const value = JSON.parse(text);
+            if (value.state !== 'not-provisioned' || value.authority !== null || value.server !== null ||
+                value.authorityReady !== false || value.executionAvailable !== false)
+                throw new Error('authority discover published service evidence without a verified live service');
+            return value;
+        }, 4);
+    run('authority-discover-invalid-operation', hostSdk, [host, 'authority', 'discover', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('authority-discover-reject-path', hostSdk, [host, 'authority', 'discover', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);
+    const claimRoot = join(stage, 'claim-root');
+    mkdirSync(claimRoot);
+    run('claim-root-reject-unknown', hostSdk, [host, 'authority', 'claim-root', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--root', claimRoot, '--accept-root', '--path', scratch], hostStage,
+        () => null, 2);
+    run('claim-root-invalid-operation', hostSdk, [host, 'authority', 'claim-root', '--operation-id', 'invalid',
+        '--root', claimRoot, '--accept-root'], hostStage, () => null, 2);
+    run('claim-root-relative-root', hostSdk, [host, 'authority', 'claim-root', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--root', 'relative-root', '--accept-root'], hostStage,
+        () => null, 2);
+    run('claim-root-missing-root', hostSdk, [host, 'authority', 'claim-root', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--accept-root'], hostStage, () => null, 2);
+    run('claim-root-consent-required', hostSdk, [host, 'authority', 'claim-root', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--root', claimRoot], hostStage, () => null, 2);
+    run('claim-root-refuse-unavailable-discovery', hostSdk, [host, 'authority', 'claim-root', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--root', claimRoot, '--accept-root'], hostStage, text => {
+            const value = JSON.parse(text);
+            if (value.authorityReady !== false || value.executionAvailable !== false ||
+                value.authority !== null || value.server !== null || readdirSync(claimRoot).length !== 0)
+                throw new Error('claim-root did not refuse unavailable discovery without touching the root');
+            return value;
+        }, 4);
+    run('authority-repair-missing-plan', hostSdk, [host, 'authority', 'repair', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--plan-digest', 'a'.repeat(64), '--accept-plan'], hostStage, () => null, 2);
+    run('authority-repair-missing-consent', hostSdk, [host, 'authority', 'repair', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--plan', join(stage, 'missing-repair-plan.json'),
+        '--plan-digest', 'a'.repeat(64)], hostStage, () => null, 2);
+    run('root-drain-status-readonly-absent', hostSdk,
+        [host, 'authority', 'root-drain', 'status', '--operation-id', '680ea654-c404-44d5-a9e3-aed3c8ccf6fb'], hostStage, text => {
+            const value = JSON.parse(text);
+            if (!['unavailable', 'absent'].includes(value.state) || value.writerStop !== null || value.childStop !== null)
+                throw new Error('root-drain status returned a receipt for an operation it did not durable own');
+            return value;
+        }, 4);
+    run('root-drain-status-invalid-operation', hostSdk,
+        [host, 'authority', 'root-drain', 'status', '--operation-id', 'invalid'], hostStage, () => null, 2);
+    run('root-drain-status-reject-path', hostSdk, [host, 'authority', 'root-drain', 'status', '--operation-id',
+        '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);
     run('authority-service-reject-path', hostSdk, [host, 'authority', 'serve', '--path', scratch], hostStage, () => null, 2);
     run('authority-status-reject-path', hostSdk, [host, 'authority', 'status', '--operation-id',
         '680ea654-c404-44d5-a9e3-aed3c8ccf6fb', '--path', scratch], hostStage, () => null, 2);

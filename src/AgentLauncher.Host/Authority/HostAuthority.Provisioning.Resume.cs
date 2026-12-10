@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using AgentLauncher.Host.Protocol;
 
 namespace AgentLauncher.Host.Authority;
@@ -9,7 +10,7 @@ internal sealed partial class HostAuthority
     // match. Starting the fixed service is deliberately not replayed here: the
     // original created-handle custody no longer exists after a process exit.
     internal static HostAuthority ResumeFixedProvisioning(ContractRegistry registry, string productVersion,
-        string operationId, string planDigest)
+        string operationId, string planDigest, AuthorityResumeExpectation? reviewed = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
@@ -19,7 +20,7 @@ internal sealed partial class HostAuthority
         try
         {
             directory = FixedCoordinationStore.OpenVerified();
-            var authority = ResumeCore(directory, registry, productVersion, operationId, planDigest, administrator,
+            var authority = ResumeCore(directory, registry, productVersion, operationId, planDigest, reviewed, administrator,
                 intent => RequireOriginalProvisionerExited(intent, administrator), fixedStore: true);
             directory = null;
             administrator = null; // Custody of the retained admin proof moves to the resumed writer.
@@ -37,7 +38,8 @@ internal sealed partial class HostAuthority
     // the administrator token and proves the original writer is gone; it never
     // reaches the fixed store or the production SCM writer.
     internal static HostAuthority ResumeProvisioningForTest(string coordinationDirectory, ContractRegistry registry,
-        string productVersion, string operationId, string planDigest, NativeIdentity.ExitWitness originalExit)
+        string productVersion, string operationId, string planDigest, NativeIdentity.ExitWitness originalExit,
+        AuthorityResumeExpectation? reviewed = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(originalExit);
@@ -47,7 +49,7 @@ internal sealed partial class HostAuthority
         try
         {
             directory = DirectoryLease.Open(coordinationDirectory);
-            var authority = ResumeCore(directory, registry, productVersion, operationId, planDigest, null,
+            var authority = ResumeCore(directory, registry, productVersion, operationId, planDigest, reviewed, null,
                 intent => originalExit.RequireExited(intent.ProvisionerProcess), fixedStore: false);
             directory = null;
             return authority;
@@ -60,7 +62,8 @@ internal sealed partial class HostAuthority
     }
 
     private static HostAuthority ResumeCore(DirectoryLease directory, ContractRegistry registry, string productVersion,
-        string operationId, string planDigest, ProvisioningAdministratorProof? administrator,
+        string operationId, string planDigest, AuthorityResumeExpectation? reviewed,
+        ProvisioningAdministratorProof? administrator,
         Action<MachineProvisioningIntent> verifyOriginalExited, bool fixedStore)
     {
         FileStream? ownership = null;
@@ -78,6 +81,11 @@ internal sealed partial class HostAuthority
                 record.CoordinationKind != "provisioning" || record.LockIdentity != lockIdentity.Key ||
                 intent.LockIdentity != lockIdentity.Key || intent.StoreIdentity != directory.IdentityKey ||
                 record.Process != intent.ProvisionerProcess) throw Recovery();
+            if (reviewed is not null &&
+                (intent.Revision != reviewed.Revision || intent.Phase != reviewed.Phase ||
+                    !string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), reviewed.RecordDigest,
+                        StringComparison.Ordinal)))
+                throw Recovery();
             if (fixedStore && !StringComparer.OrdinalIgnoreCase.Equals(directory.Path, FixedCoordinationStore.ResolvePath()))
                 throw Recovery();
             var process = NativeIdentity.Current();

@@ -52,6 +52,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
             await ExchangeAsync(channel, claim, nonce).WaitAsync(deadline).ConfigureAwait(false);
             afterAcknowledged?.Invoke();
             authority.ConfirmWorkspaceStartup(claim);
+            authority.EnsureReadOnlyQueryServer();
             return new(claim, channel, runtime);
         }
         catch (Exception error)

@@ -20,6 +20,7 @@ internal sealed class DirectoryLease : IDisposable
     private const uint WriteThrough = 0x00000002;
     private const uint OpenExisting = 1;
     private const uint CreateNew = 2;
+    internal const string ManifestFile = "provisioning-manifest.json";
     private readonly object gate = new();
     private readonly SafeFileHandle directory;
     private readonly string requestedPath;
@@ -125,7 +126,16 @@ internal sealed class DirectoryLease : IDisposable
     // retained payload parent. Callers compare IdentityKey with the original
     // stage receipt; this method never creates, replaces or re-ACLs an object.
     internal DirectoryLease ReopenPayloadChild(string leafName, SecurityIdentifier? fallbackServiceSid = null,
-        SecurityIdentifier? fallbackOwnerSid = null)
+        SecurityIdentifier? fallbackOwnerSid = null) =>
+        ReopenPayloadChildCore(leafName, fallbackServiceSid, fallbackOwnerSid, missingAllowed: false) ??
+        throw Recovery("The existing payload child is absent.");
+
+    internal DirectoryLease? TryReopenPayloadChild(string leafName, SecurityIdentifier? fallbackServiceSid = null,
+        SecurityIdentifier? fallbackOwnerSid = null) =>
+        ReopenPayloadChildCore(leafName, fallbackServiceSid, fallbackOwnerSid, missingAllowed: true);
+
+    private DirectoryLease? ReopenPayloadChildCore(string leafName, SecurityIdentifier? fallbackServiceSid,
+        SecurityIdentifier? fallbackOwnerSid, bool missingAllowed)
     {
         lock (gate)
         {
@@ -143,7 +153,8 @@ internal sealed class DirectoryLease : IDisposable
             try
             {
                 const uint access = 0x001200A0; // READ_CONTROL | READ_ATTRIBUTES | TRAVERSE | SYNCHRONIZE
-                child = OpenRelative(leafName, access, 1, OpenExisting, 0, false, directoryFile: true)!;
+                child = OpenRelative(leafName, access, 1, OpenExisting, 0, missingAllowed, directoryFile: true);
+                if (child is null) return null;
                 var id = DirectoryIdentity(child);
                 var physical = FinalPath(child, 1);
                 RequireSupportedVolume(child);
@@ -165,6 +176,98 @@ internal sealed class DirectoryLease : IDisposable
             }
             finally { child?.Dispose(); }
         }
+    }
+
+    // Deletes exactly one digest leaf under the fixed bin. Every child is opened
+    // relative to its verified parent handle, reparse points are refused, and
+    // the persisted target identity must match before any object is touched.
+    internal void DeletePayloadChild(string leafName, string expectedIdentityKey)
+    {
+        lock (gate)
+        {
+            if (disposed || planObservation || !fixedPath || payloadServiceSid is null || payloadOwnerSid is null)
+                throw Recovery("A retained fixed bin lease is required to retire a payload.");
+            if (!IsDigestLeaf(leafName) || !StringComparer.OrdinalIgnoreCase.Equals(Path,
+                System.IO.Path.Combine(FixedCoordinationStore.ResolvePath(), "bin")))
+                throw Recovery("Only a digest payload under the fixed bin may be retired.");
+            VerifyCore();
+            {
+                using var child = OpenRelative(leafName, DeleteAccess | 0x001200A0, 7, OpenExisting, 0, false,
+                    directoryFile: true) ?? throw Recovery("The installed payload directory is absent.");
+                var id = DirectoryIdentity(child);
+                var actual = VolumeIdentity + "|fileid128:" + id.Low.ToString("x16", CultureInfo.InvariantCulture) +
+                    id.High.ToString("x16", CultureInfo.InvariantCulture);
+                if (actual != expectedIdentityKey) throw Recovery("The installed payload directory identity changed.");
+                DeleteTree(child);
+            }
+            if (OpenRelative(leafName, 0x001000A0, 7, OpenExisting, 0, true, directoryFile: true) is { } probe)
+            {
+                probe.Dispose();
+                throw Recovery("The installed payload directory still exists after retirement.");
+            }
+            VerifyCore();
+        }
+    }
+
+    private static void DeleteTree(SafeFileHandle directoryHandle)
+    {
+        const int fileIdBothDirectoryInformation = 37;
+        const int statusNoMoreFiles = unchecked((int)0x80000006);
+        const int statusBufferOverflow = unchecked((int)0x80000005);
+        const uint bufferSize = 64 * 1024;
+        var buffer = Marshal.AllocHGlobal(checked((int)bufferSize));
+        try
+        {
+            var restart = true;
+            while (true)
+            {
+                var status = NtQueryDirectoryFile(directoryHandle, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out _,
+                    buffer, bufferSize, fileIdBothDirectoryInformation, false, IntPtr.Zero, restart);
+                restart = false;
+                if (status == statusNoMoreFiles) break;
+                if (status < 0 && status != statusBufferOverflow)
+                    throw Recovery("Payload directory enumeration failed.");
+                var offset = 0L;
+                while (true)
+                {
+                    var next = Marshal.ReadInt32(buffer, checked((int)offset));
+                    var attributes = Marshal.ReadInt32(buffer, checked((int)offset + 56));
+                    var nameLength = Marshal.ReadInt32(buffer, checked((int)offset + 60));
+                    var name = Marshal.PtrToStringUni(IntPtr.Add(buffer, checked((int)offset + 104)), nameLength / 2);
+                    if (name is null || name is "." or "..") throw Recovery("Payload enumeration returned an invalid name.");
+                    if ((attributes & 0x400) != 0 || name.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0 ||
+                        name.Contains('\\') || name.Contains('/')) throw Recovery("Payload contains a reparse or invalid entry.");
+                    if ((attributes & 0x10) != 0)
+                    {
+                        using var child = OpenRelativeAt(directoryHandle, name, DeleteAccess | 0x001200A0, 7,
+                            OpenExisting, 0, false, directoryFile: true) ?? throw Recovery("A payload subdirectory vanished.");
+                        DeleteTree(child);
+                    }
+                    else
+                    {
+                        using var file = OpenRelativeAt(directoryHandle, name, DeleteAccess | 0x00000100, 7,
+                            OpenExisting, 0, false) ?? throw Recovery("A payload file vanished.");
+                        MarkDelete(file);
+                    }
+                    if (next == 0) break;
+                    offset += next;
+                }
+            }
+            MarkDelete(directoryHandle);
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
+    }
+
+    private static void MarkDelete(SafeFileHandle handle)
+    {
+        var disposition = Marshal.AllocHGlobal(sizeof(int));
+        try
+        {
+            Marshal.WriteInt32(disposition, 1);
+            if (!SetFileInformationByHandle(handle, 4, disposition, sizeof(int)))
+                throw Recovery("A payload object could not be marked for deletion.");
+        }
+        finally { Marshal.FreeHGlobal(disposition); }
     }
 
     internal DirectoryLease CreateExpectedAbsentPayloadSubdirectory(string leafName)
@@ -535,13 +638,13 @@ internal sealed class DirectoryLease : IDisposable
         }
     }
 
-    internal FileStream RetainReadOnlyFile(string name)
+    internal FileStream RetainReadOnlyFile(string name, bool writerActive = false)
     {
         lock (gate)
         {
             VerifyCore();
             ValidateName(name);
-            var handle = OpenRelative(name, GenericRead, 1, OpenExisting, 0, false)!;
+            var handle = OpenRelative(name, GenericRead, 1, OpenExisting, 0, false, busyCode: writerActive ? "OwnerWriterActive" : null)!;
             try
             {
                 _ = ValidateFile(handle, name);
@@ -670,7 +773,147 @@ internal sealed class DirectoryLease : IDisposable
         }
     }
 
-    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false)
+    // The provisioning manifest is the only client-readable object in the
+    // coordination store. It is a static locator; readiness still requires the
+    // authenticated record and live service proof.
+    internal byte[]? ReadManifest(SecurityIdentifier? owner = null)
+    {
+        lock (gate)
+        {
+            try
+            {
+                return ReadManifestCore(owner);
+            }
+            catch (Exception error) when (error is not OutOfMemoryException and not ContractError)
+            {
+                throw Recovery("The provisioning manifest could not be read safely.");
+            }
+        }
+    }
+
+    internal void PublishManifest(byte[] bytes, SecurityIdentifier? owner = null) =>
+        PublishManifestCore(bytes, owner, replace: false);
+
+    // Rollback replaces the target locator with the frozen original manifest only
+    // after the existing publication parses as a complete, tamper-evident manifest.
+    internal void ReplaceManifest(byte[] bytes, SecurityIdentifier? owner = null) =>
+        PublishManifestCore(bytes, owner, replace: true);
+
+    private void PublishManifestCore(byte[] bytes, SecurityIdentifier? owner, bool replace)
+    {
+        lock (gate)
+        {
+            if (planObservation) throw Recovery("A plan observation lease cannot publish the manifest.");
+            if (bytes is null || bytes.Length > AuthorityJson.MaxBytes)
+                throw Recovery("The provisioning manifest exceeds its publication bound.");
+            try
+            {
+                var existing = ReadManifestCore(owner);
+                if (existing is not null)
+                {
+                    if (existing.AsSpan().SequenceEqual(bytes)) return;
+                    if (!replace) throw Recovery("The published provisioning manifest differs from the frozen operation.");
+                    _ = ProvisioningManifestContract.Read(existing);
+                }
+                VerifyCore();
+                owner ??= ProvisioningStoreCreator.ReadDescriptor(directory).Owner ??
+                    throw Recovery("The coordination store owner is unavailable.");
+                var serviceSid = new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName));
+                var descriptor = ProvisioningStoreCreator.BuildManifestDescriptor(owner, serviceSid);
+                var temporaryName = ".chipdeck-manifest-" + Guid.NewGuid().ToString("N") + ".tmp";
+                SafeFileHandle? temporary = null;
+                FileStream? stream = null;
+                var renamed = false;
+                try
+                {
+                    temporary = ProvisioningStoreCreator.CreatePayloadFileRelative(directory, temporaryName, descriptor,
+                        deleteAccess: true);
+                    var identity = ValidateManifestFile(temporary, temporaryName, owner);
+                    stream = new FileStream(temporary, FileAccess.ReadWrite, 4096, false);
+                    stream.Write(bytes);
+                    stream.Flush(true);
+                    VerifyCore();
+                    if (ValidateManifestFile(temporary, temporaryName, owner) != identity)
+                        throw Recovery("The temporary provisioning manifest identity changed.");
+                    RenameRelative(temporary, ManifestFile, replace);
+                    renamed = true;
+                    stream.Flush(true);
+                    if (ValidateManifestFile(temporary, ManifestFile, owner) != identity)
+                        throw Recovery("The published provisioning manifest identity changed.");
+                    VerifyCore();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    if (!renamed && temporary is { IsClosed: false, IsInvalid: false })
+                    {
+                        var disposition = Marshal.AllocHGlobal(sizeof(int));
+                        try
+                        {
+                            Marshal.WriteInt32(disposition, 1);
+                            _ = SetFileInformationByHandle(temporary, 4, disposition, sizeof(int));
+                        }
+                        finally { Marshal.FreeHGlobal(disposition); }
+                    }
+                    throw;
+                }
+                finally
+                {
+                    try { stream?.Dispose(); }
+                    finally { temporary?.Dispose(); }
+                }
+            }
+            catch (ContractError) { throw; }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                throw Recovery("Provisioning manifest publication failed (" + error.GetType().Name + ").");
+            }
+        }
+    }
+
+    private byte[]? ReadManifestCore(SecurityIdentifier? owner)
+    {
+        VerifyCore();
+        using var handle = OpenRelative(ManifestFile, GenericRead, 5, OpenExisting, 0, true);
+        if (handle is null) { VerifyCore(); return null; }
+        var original = ValidateManifestFile(handle, ManifestFile, owner);
+        using var stream = new FileStream(handle, FileAccess.Read, 4096, false);
+        if (stream.Length > AuthorityJson.MaxBytes) throw Recovery("The provisioning manifest exceeds its read bound.");
+        var bytes = new byte[checked((int)stream.Length)];
+        var offset = 0;
+        while (offset < bytes.Length)
+        {
+            var count = stream.Read(bytes, offset, bytes.Length - offset);
+            if (count == 0) throw Recovery("The provisioning manifest ended during its read.");
+            offset += count;
+        }
+        if (ValidateManifestFile(handle, ManifestFile, owner) != original || stream.ReadByte() != -1)
+            throw Recovery("The provisioning manifest changed during its read.");
+        VerifyCore();
+        return bytes;
+    }
+
+    private FileIdentity ValidateManifestFile(SafeFileHandle handle, string name, SecurityIdentifier? expectedOwner)
+    {
+        Check(GetFileInformationByHandle(handle, out var info));
+        if ((info.Attributes & (0x10u | 0x400u)) != 0 || info.Links != 1 || GetFileType(handle) != 1)
+            throw Recovery("The provisioning manifest must be a regular, non-reparse, single-link file.");
+        var actual = FinalPath(handle, 1);
+        if (!actual.Equals(volumePath.TrimEnd('\\') + "\\" + name, StringComparison.OrdinalIgnoreCase))
+            throw Recovery("The provisioning manifest is outside the retained directory or has another name.");
+        var id = Identity(handle);
+        if (id.Volume != identity.Volume) throw Recovery("The provisioning manifest is on another volume.");
+        expectedOwner ??= ProvisioningStoreCreator.ReadDescriptor(directory).Owner ??
+            throw Recovery("The coordination store owner is unavailable.");
+        ProvisioningStoreCreator.VerifyManifestDescriptor(ProvisioningStoreCreator.ReadDescriptor(handle), expectedOwner,
+            new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)));
+        return id;
+    }
+
+    private SafeFileHandle? OpenRelative(string name, uint access, uint share, uint disposition, uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null) =>
+        OpenRelativeAt(directory, name, access, share, disposition, options, missingAllowed, exclusive, directoryFile, busyCode);
+
+    private static SafeFileHandle? OpenRelativeAt(SafeFileHandle parent, string name, uint access, uint share, uint disposition,
+        uint options, bool missingAllowed, bool exclusive = false, bool directoryFile = false, string? busyCode = null)
     {
         // A leaf-only UNICODE_STRING plus RootDirectory prevents an alias/ancestor
         // retarget between validation and CreateFile from redirecting the operation.
@@ -679,9 +922,9 @@ internal sealed class DirectoryLease : IDisposable
         var retained = false;
         try
         {
-            directory.DangerousAddRef(ref retained);
+            parent.DangerousAddRef(ref retained);
             Marshal.StructureToPtr(new UnicodeString { Length = checked((ushort)(name.Length * 2)), MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = text }, unicode, false);
-            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = directory.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(), RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40 };
             // A publication renames its exclusively held temporary onto this name, so a
             // concurrent non-exclusive open can transiently see a Windows sharing violation
             // or lock violation until the publisher closes its handle. Retry those, like any
@@ -702,12 +945,14 @@ internal sealed class DirectoryLease : IDisposable
                     Thread.Sleep(5);
                     continue;
                 }
+                if (!exclusive && error is 32 or 33 && busyCode is not null)
+                    throw new ContractError(busyCode, "The ownership file is held by a live writer.");
                 throw Recovery("The relative metadata file could not be opened (" + error.ToString(CultureInfo.InvariantCulture) + ").");
             }
         }
         finally
         {
-            if (retained) directory.DangerousRelease();
+            if (retained) parent.DangerousRelease();
             Marshal.FreeHGlobal(unicode);
             Marshal.FreeHGlobal(text);
         }
@@ -903,6 +1148,11 @@ internal sealed class DirectoryLease : IDisposable
     [DllImport("ntdll.dll")]
     private static extern int NtCreateFile(out SafeFileHandle file, uint access, ref ObjectAttributes attributes, out IoStatusBlock ioStatus,
         IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options, IntPtr eaBuffer, uint eaLength);
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryDirectoryFile(SafeFileHandle file, IntPtr eventHandle, IntPtr apcRoutine, IntPtr apcContext,
+        out IoStatusBlock ioStatus, IntPtr fileInformation, uint length, int informationClass,
+        [MarshalAs(UnmanagedType.U1)] bool returnSingleEntry, IntPtr fileName,
+        [MarshalAs(UnmanagedType.U1)] bool restartScan);
     [DllImport("ntdll.dll")]
     private static extern uint RtlNtStatusToDosError(int status);
     [DllImport("ntdll.dll")]

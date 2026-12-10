@@ -113,6 +113,26 @@ internal static class AuthorityStatusChecks
             }
             evidence["historicalReceiptCases"] = 3;
         });
+        Check("F06 verified provisioned status is authority-ready without execution", evidence =>
+        {
+            var original = SyntheticIntent("provisioned", receipt: true);
+            var observed = AuthorityStatus.Create(OperationId, PresentStore(),
+                ConfiguredService(original) with { State = "running", CurrentState = 4, ProcessId = 123 }, original);
+            Require(observed.State == "unavailable" && observed.Provisioning?.Phase == "provisioned" &&
+                observed.ProvisionedReceipt is not null && observed.CurrentHealth == "identity-unverified" &&
+                !observed.AuthorityReady && !observed.ExecutionAvailable,
+                "The historical receipt did not start closed pending service-process proof.");
+            var verified = AuthorityStatus.VerifiedProvisioned(observed);
+            Require(verified.State == "provisioned" && verified.CurrentHealth == "running-identity-verified" &&
+                verified.AuthorityReady && !verified.ExecutionAvailable && verified.Blockers.IsEmpty && verified.Error is null,
+                "Verified service-process proof did not enable authority-only admission.");
+            var rejected = false;
+            try { AuthorityStatus.VerifiedProvisioned(observed with { CurrentHealth = "not-provisioned" }); }
+            catch (ContractError error) { rejected = error.Code == "InvalidContract"; }
+            Require(rejected, "Unverified health was projected into authority readiness.");
+            evidence["result"] = verified;
+            evidence["rejectedHealth"] = "not-provisioned";
+        });
         Check("F06 authority status reports configured progress and rejects changed SCM policy", evidence =>
         {
             var original = SyntheticIntent("service-configured");

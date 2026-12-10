@@ -7,14 +7,34 @@ import { pathToFileURL } from "node:url";
 import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../contracts/src/index.ts";
 import { reduceSession } from "../../contracts/src/session.ts";
 import type {
-    EventCursor, JsonValue, OperationReceipt, SessionEvent, SessionSnapshot, SnapshotPageReference, Uuid,
+    EventCursor, JsonValue, OperationReceipt, ProjectRootBinding, SessionEvent, SessionSnapshot, SnapshotPageReference,
+    TerminalSnapshot, TerminalTarget, Uuid,
 } from "../../contracts/src/index.ts";
 import type { StoreBinding } from "./operations/types.ts";
+import { screenFormatVersion } from "./terminals/screen.ts";
+import type { ScreenState } from "./terminals/screen.ts";
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 const segmentCapacity = 64;
 const defaultPageSize = 64;
 const artifactKind = 1;
+const terminalTailTable = `CREATE TABLE terminal_tails (
+    root_id TEXT NOT NULL,
+    restore_generation TEXT NOT NULL,
+    terminal_id TEXT NOT NULL,
+    terminal_generation INTEGER NOT NULL,
+    process_claim_id TEXT NOT NULL,
+    snapshot TEXT NOT NULL,
+    snapshot_checksum TEXT NOT NULL,
+    screen TEXT NOT NULL,
+    screen_checksum TEXT NOT NULL,
+    PRIMARY KEY (root_id, restore_generation, terminal_id, terminal_generation, process_claim_id)
+) STRICT;`;
+
+export interface TerminalTailRecord {
+    snapshot: TerminalSnapshot;
+    screen: ScreenState;
+}
 
 const schema = `CREATE TABLE meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -85,7 +105,8 @@ CREATE TABLE session_messages (
 CREATE TABLE index_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     revision INTEGER NOT NULL
-) STRICT`;
+) STRICT;
+${terminalTailTable}`;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 const envelopeFields = ["protocolVersion", "eventId", "streamId", "streamEpoch", "sessionId", "sequence", "timestampUtc"] as const;
@@ -106,6 +127,16 @@ export interface SessionHistoryQuery {
     includeArchived?: boolean;
     cursor?: string;
     limit?: number;
+}
+
+/** 当前调用者的历史读取上下文；由 F12/F05 在认证 SID 与根绑定后提供。 */
+export interface SessionHistoryAccess {
+    rootId: Uuid;
+    restoreGeneration: Uuid;
+    userSid: string;
+    project: ProjectRootBinding;
+    /** 当前 principal 可读的会话集合；空集合表示无读取权。 */
+    readableSessionIds: readonly Uuid[];
 }
 
 export interface SessionIndexEntry {
@@ -277,6 +308,13 @@ export class SessionEventStore {
 
     get isClosed(): boolean { return this.#closed; }
 
+    /** True when this ledger was opened for the same physical root tuple. */
+    belongsTo(binding: StoreBinding): boolean {
+        return binding.rootId === this.#binding.rootId &&
+            binding.restoreGeneration === this.#binding.restoreGeneration &&
+            (this.#binding.userSid === undefined || binding.userSid === this.#binding.userSid);
+    }
+
     static create(path: string, binding: StoreBinding): SessionEventStore {
         return SessionEventStore.#start(path, binding, true);
     }
@@ -299,8 +337,15 @@ export class SessionEventStore {
                 database.prepare("INSERT INTO index_meta VALUES (1, 0)").run();
             }
             const meta = database.prepare("SELECT schema_version, root_id, restore_generation FROM meta LIMIT 2").all();
-            corrupt(meta.length === 1 && meta[0].schema_version === schemaVersion &&
-                meta[0].root_id === binding.rootId && meta[0].restore_generation === binding.restoreGeneration);
+            corrupt(meta.length === 1 && meta[0].root_id === binding.rootId && meta[0].restore_generation === binding.restoreGeneration);
+            const storedVersion = Number(meta[0].schema_version);
+            corrupt(storedVersion === 2 || storedVersion === schemaVersion);
+            if (storedVersion === 2) {
+                database.exec(terminalTailTable);
+                database.prepare("UPDATE meta SET schema_version = ? WHERE id = 1").run(schemaVersion);
+            }
+            const migrated = database.prepare("SELECT schema_version FROM meta WHERE id = 1").get();
+            corrupt(migrated !== undefined && Number(migrated.schema_version) === schemaVersion);
             database.exec("COMMIT");
             return new SessionEventStore(database, structuredClone(binding));
         } catch (error) {
@@ -497,9 +542,26 @@ export class SessionEventStore {
         return Number(row!.revision);
     }
 
+    #checkedHistoryAccess(access: SessionHistoryAccess, query: SessionHistoryQuery): SessionHistoryAccess {
+        if (access.rootId !== this.#binding.rootId || access.restoreGeneration !== this.#binding.restoreGeneration)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (typeof access.userSid !== "string" || access.userSid.length < 1 || access.userSid.length > 256)
+            throw new ContractError("InvalidContract");
+        if (this.#binding.userSid === undefined || access.userSid !== this.#binding.userSid)
+            throw new ContractError("OwnerIdentityMismatch");
+        const project = validateContract("ProjectRootBinding", access.project);
+        if (query.projectId !== undefined && query.projectId !== project.projectId)
+            throw new ContractError("OwnerIdentityMismatch");
+        if (!Array.isArray(access.readableSessionIds) || access.readableSessionIds.length > 4096)
+            throw new ContractError("InvalidContract");
+        for (const sessionId of access.readableSessionIds) validateContract("Uuid", sessionId);
+        return { ...access, project, readableSessionIds: [...new Set(access.readableSessionIds)].sort() };
+    }
+
     /** 历史索引只读分页：过滤器与排序水位绑定不透明游标，索引变化即 CursorExpired。 */
-    listHistory(query: SessionHistoryQuery = {}): SessionHistoryPage {
+    listHistory(query: SessionHistoryQuery = {}, access?: SessionHistoryAccess): SessionHistoryPage {
         this.#requireOpen();
+        const scope = access === undefined ? undefined : this.#checkedHistoryAccess(access, query);
         const limit = query.limit ?? 32;
         if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64) throw new RangeError("Invalid history limit");
         if (query.projectId !== undefined) validateContract("Uuid", query.projectId);
@@ -510,10 +572,15 @@ export class SessionEventStore {
         if (query.updatedAfter !== undefined) validateContract("UtcTimestamp", query.updatedAfter);
         if (query.updatedBefore !== undefined) validateContract("UtcTimestamp", query.updatedBefore);
         if (query.includeArchived !== undefined && typeof query.includeArchived !== "boolean") throw new ContractError("InvalidContract");
+        const projectId = scope?.project.projectId ?? query.projectId;
         const filterDigest = sha256(canonicalize({
-            projectId: query.projectId ?? null, targetId: query.targetId ?? null,
+            projectId: projectId ?? null, targetId: query.targetId ?? null,
             text: query.text ?? null, updatedAfter: query.updatedAfter ?? null, updatedBefore: query.updatedBefore ?? null,
             includeArchived: query.includeArchived === true,
+            access: scope === undefined ? null : {
+                rootId: scope.rootId, restoreGeneration: scope.restoreGeneration, userSid: scope.userSid,
+                projectId: scope.project.projectId, readableSessionIds: scope.readableSessionIds,
+            },
         }));
         const historyIndexRevision = this.historyIndexRevision();
         let cursor: HistoryCursor | undefined;
@@ -526,8 +593,15 @@ export class SessionEventStore {
         }
         const conditions: string[] = [];
         const parameters: Array<string | number> = [];
-        if (query.projectId !== undefined) { conditions.push("i.project_id = ?"); parameters.push(query.projectId); }
+        if (projectId !== undefined) { conditions.push("i.project_id = ?"); parameters.push(projectId); }
         if (query.targetId !== undefined) { conditions.push("i.target_id = ?"); parameters.push(query.targetId); }
+        if (scope !== undefined) {
+            if (scope.readableSessionIds.length === 0) conditions.push("0");
+            else {
+                conditions.push(`i.session_id IN (${scope.readableSessionIds.map(() => "?").join(", ")})`);
+                parameters.push(...scope.readableSessionIds);
+            }
+        }
         if (query.updatedAfter !== undefined) { conditions.push("i.updated_at >= ?"); parameters.push(query.updatedAfter); }
         if (query.updatedBefore !== undefined) { conditions.push("i.updated_at <= ?"); parameters.push(query.updatedBefore); }
         if (query.includeArchived !== true) conditions.push("i.archived_at IS NULL");
@@ -809,6 +883,68 @@ export class SessionEventStore {
         this.#requireOpen();
         const row = this.#db.prepare("SELECT session_id, content_digest FROM submissions WHERE operation_id = ?").get(operationId);
         return row === undefined ? undefined : { sessionId: row.session_id as string, contentDigest: row.content_digest as string };
+    }
+
+    /**
+     * 根停止前冻结最终终端尾部：屏幕与快照同水位、带摘要，一次写入后不可改写。
+     * 同一字节重放幂等；同一 target 的不同内容必须以 OperationConflict 拒绝。
+     */
+    commitTerminalTail(target: TerminalTarget, record: TerminalTailRecord): void {
+        this.#requireOpen();
+        const value = validateContract("TerminalTarget", target);
+        if (value.rootId !== this.#binding.rootId || value.restoreGeneration !== this.#binding.restoreGeneration) {
+            throw new ContractError("TerminalTargetStale");
+        }
+        const snapshot = validateContract("TerminalSnapshot", structuredClone(record.snapshot));
+        if (canonicalize(snapshot.target) !== canonicalize(value)) throw new ContractError("TerminalTargetStale");
+        const screen = structuredClone(record.screen);
+        if (screen === null || typeof screen !== "object" || Array.isArray(screen) ||
+            screen.formatVersion !== screenFormatVersion || screen.cols !== snapshot.cols || screen.rows !== snapshot.rows) {
+            throw new ContractError("InvalidContract");
+        }
+        const screenPayload = canonicalize(screen);
+        if (snapshot.screenStateRef.id !== value.terminalId || snapshot.screenStateRef.digest !== sha256(screenPayload)) {
+            throw new ContractError("StateCorrupt");
+        }
+        const snapshotPayload = canonicalize(snapshot);
+        this.#write(store => {
+            const existing = store.prepare("SELECT snapshot, snapshot_checksum, screen, screen_checksum FROM terminal_tails " +
+                "WHERE root_id = ? AND restore_generation = ? AND terminal_id = ? AND terminal_generation = ? AND process_claim_id = ?")
+                .get(value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId);
+            if (existing !== undefined) {
+                corrupt(sha256(existing.snapshot as string) === existing.snapshot_checksum &&
+                    sha256(existing.screen as string) === existing.screen_checksum);
+                if (existing.snapshot === snapshotPayload && existing.screen === screenPayload) return;
+                throw new ContractError("OperationConflict");
+            }
+            store.prepare("INSERT INTO terminal_tails VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+                value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId,
+                snapshotPayload, sha256(snapshotPayload), screenPayload, sha256(screenPayload));
+        });
+    }
+
+    /** 只读取回根停止时冻结的终端尾部；缺失返回 undefined，摘要或结构不符为 StateCorrupt。 */
+    readTerminalTail(target: TerminalTarget): TerminalTailRecord | undefined {
+        this.#requireOpen();
+        const value = validateContract("TerminalTarget", target);
+        if (value.rootId !== this.#binding.rootId || value.restoreGeneration !== this.#binding.restoreGeneration) return undefined;
+        const row = this.#db.prepare("SELECT snapshot, snapshot_checksum, screen, screen_checksum FROM terminal_tails " +
+            "WHERE root_id = ? AND restore_generation = ? AND terminal_id = ? AND terminal_generation = ? AND process_claim_id = ?")
+            .get(value.rootId, value.restoreGeneration, value.terminalId, value.terminalGeneration, value.processClaimId);
+        if (row === undefined) return undefined;
+        corrupt(sha256(row.snapshot as string) === row.snapshot_checksum &&
+            sha256(row.screen as string) === row.screen_checksum);
+        let snapshot: TerminalSnapshot;
+        let screen: ScreenState;
+        try {
+            snapshot = validateContract("TerminalSnapshot", JSON.parse(row.snapshot as string));
+            screen = JSON.parse(row.screen as string) as ScreenState;
+        } catch {
+            throw new ContractError("StateCorrupt");
+        }
+        corrupt(canonicalize(snapshot.target) === canonicalize(value) &&
+            snapshot.screenStateRef.id === value.terminalId && snapshot.screenStateRef.digest === sha256(canonicalize(screen)));
+        return { snapshot, screen };
     }
 
     #stream(sessionId: Uuid): Record<string, unknown> | undefined {

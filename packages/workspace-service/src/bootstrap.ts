@@ -7,7 +7,7 @@ import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
 import { bindRootControl, type BoundRootControl, type RootDrainIntent } from "./lifecycle/root-drain.ts";
 import { RootAdmissionGate } from "./lifecycle/shutdown.ts";
-import { OperationJournal } from "./operations/journal.ts";
+import { workspaceRootOperationLedger } from "./lifecycle/operation-ledger.ts";
 
 const header = Buffer.alloc(4);
 
@@ -47,6 +47,7 @@ function respond(value: unknown): void {
 
 try {
     const { binding, nonce, claimId, store, sessions } = bindWorkspaceOwner(readFrame(65_536));
+    const ledger = workspaceRootOperationLedger(store);
     const gate = new RootAdmissionGate();
     const reservedIds = new Set<string>();
     let terminal: BoundTerminal | undefined;
@@ -76,7 +77,7 @@ try {
                     // any Host exchange and without fencing a drain that never began.
                     if (name === "root.beginDrain") {
                         const operationId = validateContract("Uuid", (request as Record<string, unknown>).operationId);
-                        if (OperationJournal.find(store.read(), operationId) ||
+                        if (ledger.holds(operationId) ||
                             sessions.submission(operationId) !== undefined || sessions.receipt(operationId) !== undefined) {
                             throw new ContractError("OperationConflict");
                         }

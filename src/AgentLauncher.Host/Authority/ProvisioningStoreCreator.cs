@@ -53,7 +53,7 @@ internal static class ProvisioningStoreCreator
         SecurityIdentifier owner, SecurityIdentifier group)
     {
         if (!IsServiceSid(coordinatorSid)) throw Recovery("A fixed virtual service SID is required.");
-        var dacl = new RawAcl(GenericAcl.AclRevision, 6);
+        var dacl = new RawAcl(GenericAcl.AclRevision, 7);
         var inherited = AceFlags.ObjectInherit | AceFlags.ContainerInherit;
         Add(Administrators, FullControl, inherited);
         Add(System, FullControl, inherited);
@@ -61,6 +61,9 @@ internal static class ProvisioningStoreCreator
         Add(coordinatorSid, GenericReadExecute | ReadControl | Synchronize, inherited);
         Add(coordinatorSid, TraverseAndMetadata | WriteRecords, AceFlags.None);
         Add(coordinatorSid, WriteFile, AceFlags.ObjectInherit | AceFlags.InheritOnly);
+        // Ordinary clients may traverse to the client-readable provisioning
+        // manifest. This grants no listing, record read or mutation.
+        Add(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), 0x00100020, AceFlags.None);
         return new RawSecurityDescriptor(ControlFlags.SelfRelative | ControlFlags.DiscretionaryAclPresent |
             ControlFlags.DiscretionaryAclProtected, owner, group, null, dacl);
 
@@ -76,6 +79,59 @@ internal static class ProvisioningStoreCreator
 
     internal static RawSecurityDescriptor BuildPayloadFileDescriptor(SecurityIdentifier coordinatorSid, SecurityIdentifier? owner = null) =>
         BuildPayloadDescriptor(coordinatorSid, owner ?? Administrators);
+
+    // The provisioning manifest is a static locator, not readiness evidence.
+    // Protected SYSTEM/owner full control, service read and ordinary-user read
+    // (never write/delete) let unprivileged clients find the fixed service while
+    // keeping the record itself inaccessible.
+    internal static RawSecurityDescriptor BuildManifestDescriptor(SecurityIdentifier owner, SecurityIdentifier serviceSid)
+    {
+        if (!IsServiceSid(serviceSid)) throw Recovery("A fixed virtual service SID is required.");
+        const uint readExecute = 0x001200A9; // FILE_GENERIC_READ | FILE_GENERIC_EXECUTE
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var acl = new RawAcl(GenericAcl.AclRevision, 4);
+        acl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            unchecked((int)FullControl), System, false, null));
+        if (owner != System)
+            acl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+                unchecked((int)FullControl), owner, false, null));
+        acl.InsertAce(acl.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            unchecked((int)readExecute), serviceSid, false, null));
+        acl.InsertAce(acl.Count, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed,
+            unchecked((int)readExecute), users, false, null));
+        return new RawSecurityDescriptor(ControlFlags.SelfRelative | ControlFlags.DiscretionaryAclPresent |
+            ControlFlags.DiscretionaryAclProtected, owner, owner, null, acl);
+    }
+
+    internal static void VerifyManifestDescriptor(RawSecurityDescriptor descriptor, SecurityIdentifier expectedOwner,
+        SecurityIdentifier serviceSid)
+    {
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+        var expectedCount = expectedOwner == System ? 3 : 4;
+        if (!IsServiceSid(serviceSid) || descriptor.Owner != expectedOwner || descriptor.Group != expectedOwner ||
+            descriptor.DiscretionaryAcl is not { } acl || acl.Count != expectedCount ||
+            (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0)
+            throw Recovery("The provisioning manifest requires a protected owner/SYSTEM descriptor with service and user read.");
+        var system = false;
+        var owner = false;
+        var service = false;
+        var user = false;
+        foreach (GenericAce genericAce in acl)
+        {
+            if (genericAce is not CommonAce { IsCallback: false } ace || ace.AceQualifier != AceQualifier.AccessAllowed ||
+                ace.AceFlags != AceFlags.None)
+                throw Recovery("The provisioning manifest contains an unsupported or inheritable access rule.");
+            var sid = ace.SecurityIdentifier;
+            var rights = unchecked((uint)ace.AccessMask);
+            if (sid == System && !system && rights == 0x001F01FF) system = true;
+            else if (sid == expectedOwner && !owner && rights == 0x001F01FF) owner = true;
+            else if (sid == serviceSid && !service && rights == 0x001200A9) service = true;
+            else if (sid == users && !user && rights == 0x001200A9) user = true;
+            else throw Recovery("The provisioning manifest grants access beyond SYSTEM/owner full control and service/user read.");
+        }
+        if (!system || expectedOwner != System && !owner || !service || !user)
+            throw Recovery("The provisioning manifest descriptor is missing a required principal.");
+    }
 
     private static RawSecurityDescriptor BuildPayloadDescriptor(SecurityIdentifier coordinatorSid, SecurityIdentifier owner)
     {
@@ -176,7 +232,8 @@ internal static class ProvisioningStoreCreator
         }
     }
 
-    internal static SafeFileHandle CreatePayloadFileRelative(SafeFileHandle parent, string name, RawSecurityDescriptor descriptor)
+    internal static SafeFileHandle CreatePayloadFileRelative(SafeFileHandle parent, string name, RawSecurityDescriptor descriptor,
+        bool deleteAccess = false)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 240 || name is "." or ".." || name.EndsWith('.') || name.EndsWith(' ') ||
             name.Contains('/') || name.Contains('\\') || name.Contains(':') || name.Contains('\0'))
@@ -195,7 +252,7 @@ internal static class ProvisioningStoreCreator
                 MaximumLength = checked((ushort)((name.Length + 1) * 2)), Buffer = text }, unicode, false);
             var attributes = new ObjectAttributes { Length = Marshal.SizeOf<ObjectAttributes>(),
                 RootDirectory = parent.DangerousGetHandle(), ObjectName = unicode, Attributes = 0x40, SecurityDescriptor = security };
-            const uint access = 0x40020080 | 0x00100000; // GENERIC_WRITE | READ_CONTROL | READ_ATTRIBUTES | SYNCHRONIZE
+            var access = 0x40020080u | 0x00100000u | (deleteAccess ? 0x00010000u : 0u); // GENERIC_WRITE | READ_CONTROL | READ_ATTRIBUTES | SYNCHRONIZE[ | DELETE]
             const uint shareRead = 0x00000001;
             const uint options = 0x00000040 | 0x00000020 | 0x00200000; // NON_DIRECTORY | SYNCHRONOUS | OPEN_REPARSE_POINT
             var status = NtCreateFile(out var file, access, ref attributes, out var io, IntPtr.Zero, 0, shareRead,
@@ -252,6 +309,8 @@ internal static class ProvisioningStoreCreator
         var coordinatorReadSeen = false;
         var coordinatorDirectorySeen = false;
         var coordinatorFileSeen = false;
+        var usersSeen = false;
+        var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
         foreach (GenericAce genericAce in acl)
         {
             if (genericAce is not CommonAce { IsCallback: false } ace || ace.AceQualifier != AceQualifier.AccessAllowed)
@@ -264,6 +323,13 @@ internal static class ProvisioningStoreCreator
                     throw Recovery("Administrator and SYSTEM access must be inherited full control.");
                 if (sid == Administrators) adminSeen = true;
                 if (sid == System) systemSeen = true;
+                continue;
+            }
+            if (sid == users)
+            {
+                if (rights != 0x00100020 || ace.AceFlags != AceFlags.None || usersSeen)
+                    throw Recovery("Ordinary-user access must be traverse-only and non-inheritable.");
+                usersSeen = true;
                 continue;
             }
             if (sid != coordinatorSid) throw Recovery("An unapproved principal has access to the coordination directory.");
@@ -291,7 +357,8 @@ internal static class ProvisioningStoreCreator
             }
             else throw Recovery("The service access inheritance is invalid.");
         }
-        if (!IsServiceSid(coordinatorSid) || !adminSeen || !systemSeen || !coordinatorReadSeen || !coordinatorDirectorySeen || !coordinatorFileSeen)
+        if (!IsServiceSid(coordinatorSid) || !adminSeen || !systemSeen || !coordinatorReadSeen ||
+            !coordinatorDirectorySeen || !coordinatorFileSeen || !usersSeen)
             throw Recovery("The required protected directory principals are missing.");
     }
 

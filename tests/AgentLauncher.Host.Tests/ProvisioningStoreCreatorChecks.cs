@@ -28,9 +28,14 @@ internal static class ProvisioningStoreCreatorChecks
                 (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0,
                 "The production descriptor does not fix administrator owner/group and a protected DACL.");
             var rules = descriptor.DiscretionaryAcl!.Cast<CommonAce>().ToArray();
-            Require(rules.Length == 5 && rules.All(ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
-                (ace.SecurityIdentifier == Administrators || ace.SecurityIdentifier == SystemSid || ace.SecurityIdentifier == ServiceSid)),
+            var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+            Require(rules.Length == 6 && rules.All(ace => ace.AceQualifier == AceQualifier.AccessAllowed &&
+                (ace.SecurityIdentifier == Administrators || ace.SecurityIdentifier == SystemSid ||
+                 ace.SecurityIdentifier == ServiceSid || ace.SecurityIdentifier == users)),
                 "The production descriptor contains an unexpected writer or entry.");
+            Require(rules.Count(ace => ace.SecurityIdentifier == users && ace.AceFlags == AceFlags.None &&
+                unchecked((uint)ace.AccessMask) == 0x00100020) == 1,
+                "The production descriptor does not grant exactly one traverse-only user ACE.");
             Require(rules.Where(ace => ace.SecurityIdentifier == ServiceSid && (ace.AceFlags & AceFlags.InheritOnly) == 0)
                 .All(ace => (unchecked((uint)ace.AccessMask) & 0x000D0000) == 0),
                 "The service receives DELETE, WRITE_DAC, or WRITE_OWNER on the trust anchor.");

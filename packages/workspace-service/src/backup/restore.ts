@@ -29,6 +29,34 @@ import type { BackupCatalog, BackupManifest, ManifestFileEntry, PathIdentity } f
 
 const defaultProbe = new FsVolumeProbe();
 const planExpiryMs = 30 * 60_000;
+/**
+ * A manifest may contain writers this Host cannot materialize (for example a newer knowledge
+ * writer). Activating the rest would silently drop that data, so restore refuses the whole
+ * backup instead of publishing an incomplete root.
+ */
+const restorableWriters = new Set(["workspace-store", "operation-journal", "content", "session-events", "pi-session"]);
+/**
+ * Every restorable writer has a closed payload namespace at schema 1. A path outside it is
+ * data this materializer would drop, so the manifest is rejected during preview rather than
+ * activated with a silently narrowed root.
+ */
+function checkpointRefAllowed(writerId: string, relativePath: string): boolean {
+    switch (writerId) {
+        case "workspace-store": return relativePath === "state.json";
+        case "operation-journal": return relativePath === "journal.json";
+        case "content": return relativePath === "references.json" || /^blobs\/[a-f0-9]{64}$/u.test(relativePath);
+        case "session-events": return /^sessions\/[^/]+\.json$/u.test(relativePath);
+        case "pi-session":
+            return relativePath.startsWith("pi/") && safeRelativePath(relativePath.slice("pi/".length));
+        default: return false;
+    }
+}
+
+const requiredCheckpointRefs: Record<string, readonly string[]> = {
+    "workspace-store": ["state.json"],
+    "operation-journal": ["journal.json"],
+    content: ["references.json"],
+};
 
 /** 恢复只看当前 Host 事实：新根、代、流 epoch 由 Host 分配，绝不沿用备份来源的。 */
 export interface RestoreHostFacts {
@@ -381,6 +409,7 @@ export class RestoreService {
             this.#options.fault?.("after-store-write");
             this.#materializeContent(plan, record, manifest);
             record.replayedSessions = this.#materializeEvents(plan, record, manifest);
+            this.#materializePiSessions(plan, record, manifest);
             this.#advance(record, "verify");
             this.#options.fault?.("after-event-replay");
         }
@@ -472,7 +501,25 @@ export class RestoreService {
                 throw new ContractError("RestoreSchemaUnsupported", `writer ${checkpoint.writerId} needs a newer Host`);
             }
             if (writers.has(checkpoint.writerId)) throw new ContractError("BackupIntegrityFailed", "duplicate writer checkpoint");
+            if (!restorableWriters.has(checkpoint.writerId)) {
+                throw new ContractError("RestoreSchemaUnsupported", `writer ${checkpoint.writerId} cannot be restored by this Host`);
+            }
             writers.add(checkpoint.writerId);
+            const refPaths = new Set<string>();
+            for (const ref of checkpoint.immutableFileRefs) {
+                if (!checkpointRefAllowed(checkpoint.writerId, ref.relativePath)) {
+                    throw new ContractError("BackupIntegrityFailed", `writer ${checkpoint.writerId} has an unknown file path`);
+                }
+                if (refPaths.has(ref.relativePath)) {
+                    throw new ContractError("BackupIntegrityFailed", `writer ${checkpoint.writerId} repeats a file path`);
+                }
+                refPaths.add(ref.relativePath);
+            }
+            for (const required of requiredCheckpointRefs[checkpoint.writerId] ?? []) {
+                if (!refPaths.has(required)) {
+                    throw new ContractError("BackupDependencyMissing", `writer ${checkpoint.writerId} is missing ${required}`);
+                }
+            }
         }
         if (!writers.has("workspace-store")) {
             throw new ContractError("BackupDependencyMissing", "manifest has no workspace-store checkpoint");
@@ -830,6 +877,29 @@ export class RestoreService {
         }, verify);
         this.#persistRecord(record);
         return replayed.length;
+    }
+
+    #materializePiSessions(plan: RestorePlan, record: RestoreOperationRecord, manifest: BackupManifest): void {
+        const checkpoint = manifest.checkpointSet.find(candidate => candidate.writerId === "pi-session");
+        if (!checkpoint) return;
+        for (const ref of checkpoint.immutableFileRefs) {
+            // The Pi writer owns only its `pi/` namespace. On restore the namespace is a backup
+            // container, not a directory under the data root: strip it so a future session store
+            // rooted at `<dataRoot>/sessions` finds the exact bytes it checkpointed.
+            if (!ref.relativePath.startsWith("pi/") || ref.relativePath.length === 3) {
+                throw new ContractError("BackupIntegrityFailed", "Pi session checkpoint contains an unknown path");
+            }
+            const relativePath = ref.relativePath.slice("pi/".length);
+            if (!safeRelativePath(relativePath)) {
+                throw new ContractError("BackupIntegrityFailed", "Pi session checkpoint path is unsafe");
+            }
+            const bytes = manifestBytes(this.#manifestPath(plan), `writers/pi-session/${ref.relativePath}`);
+            if (sha256(bytes) !== ref.hash || bytes.byteLength !== ref.size) {
+                throw new ContractError("SourceChanged", "Pi session checkpoint changed");
+            }
+            this.#writeArtifact(plan, record, `sessions/${relativePath}`, bytes);
+        }
+        this.#persistRecord(record);
     }
 
     #materializeMapping(plan: RestorePlan, record: RestoreOperationRecord, manifest: BackupManifest): void {
