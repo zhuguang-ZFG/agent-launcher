@@ -35,6 +35,46 @@ export function defaultContext() {
     };
 }
 
+// 恢复入口的选择参数；与 agent run 同名，词法在进入命令注册表解析前剥离。
+const RESUME_SELECTION_FLAGS = new Map([["mode", "mode"], ["domain", "domain"], ["skill", "skill"]]);
+// 透传把 argv 交给 Pi，而 Pi 自己占用 --mode（text/json/rpc）与 --skill（技能文件）；
+// 产品选择改用 --runtime-* 前缀，避免劫持 Pi 的兼容参数。
+const PASSTHROUGH_SELECTION_FLAGS = new Map([
+    ["runtime-mode", "mode"], ["runtime-domain", "domain"], ["runtime-skill", "skill"],
+]);
+
+/** 抽出产品运行时选择参数；其余 token 原样保留给命令解析器或 Pi。 */
+function takeRuntimeSelection(argv, declared) {
+    const selection = { skills: [] };
+    const rest = [];
+    for (let index = 0; index < argv.length; index++) {
+        const token = String(argv[index]);
+        let name = token.startsWith("--") ? token.slice(2) : undefined;
+        let inlineValue;
+        if (name !== undefined) {
+            const eq = name.indexOf("=");
+            if (eq >= 0) {
+                inlineValue = name.slice(eq + 1);
+                name = name.slice(0, eq);
+            }
+        }
+        const field = name === undefined ? undefined : declared.get(name);
+        if (field === undefined) {
+            rest.push(token);
+            continue;
+        }
+        const value = inlineValue ?? argv[++index];
+        if (value === undefined || String(value).startsWith("--")) {
+            throw new ChipdeckError("InvalidInput", `参数 --${name} 缺少值`);
+        }
+        if (field === "skill") selection.skills.push(String(value));
+        else if (selection[field] !== undefined) {
+            throw new ChipdeckError("InvalidInput", `重复参数 --${name}；保留原稿并只传一次`);
+        } else selection[field] = String(value);
+    }
+    return { rest, selection };
+}
+
 export async function main(argv, ctx = defaultContext()) {
     try {
         validateRegistry();
@@ -146,7 +186,9 @@ async function runCommand(rest, ctx, session) {
     if (!idOrAlias) throw new ChipdeckError("InvalidInput", "缺少 commandId；用法 embit command <commandId> [--参数 值] [--json]");
     const command = findCommand(idOrAlias);
     if (!command) throw new ChipdeckError("UnknownCommand", `命令不存在：「${idOrAlias}」；用 embit help 查看规范 ID 与别名`);
-    const parsed = parseFlags([...flagArgs, ...(json ? ["--json"] : [])], command);
+    // session.resume 的产品选择参数在本命令内解析，避免污染通用参数表的重复值规则。
+    const resumeSelection = command.id === "session.resume" ? takeRuntimeSelection(flagArgs, RESUME_SELECTION_FLAGS) : undefined;
+    const parsed = parseFlags([...(resumeSelection ? resumeSelection.rest : flagArgs), ...(json ? ["--json"] : [])], command);
     const { values, flags } = parsed;
     assertSessionFlags(new Map([...session.values, ...values]), new Set([...session.flags, ...flags]));
     const action = values.get("action");
@@ -181,7 +223,7 @@ async function runCommand(rest, ctx, session) {
         case "extension.mcp": return await runMcp(values, flags, ctx, json, action);
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
-        case "session.resume": return await runResume(root, values, flags, ctx, json, rootIdentity);
+        case "session.resume": return await runResume(root, values, flags, ctx, json, rootIdentity, resumeSelection?.selection);
         case "task.status":
             return emitTaskStatus(root, { operation: values.get("operation"), task: values.get("task") }, ctx, json, "task.status");
         case "task.cancel":
@@ -398,11 +440,14 @@ function runPlugin(values, ctx, json, action) {
     return EXIT.OK;
 }
 
-async function runResume(root, values, flags, ctx, json, rootIdentity) {
+async function runResume(root, values, flags, ctx, json, rootIdentity, selection = {}) {
     const sessionId = values.get("session");
     if (!sessionId) throw new ChipdeckError("InvalidInput", "session.resume 需要 --session");
     const session = findSession(ctx.env, sessionId);
     const data = { ...session, note: "不重放未知工具；沿原会话继续" };
+    // 显式选择在两种输出模式下都校验；默认档案只在真正打开会话时解析。
+    const hasSelection = selection.mode !== undefined || selection.domain !== undefined || (selection.skills?.length ?? 0) > 0;
+    const profile = hasSelection || (ctx.stdinIsTTY && !json) ? resolveRuntimeProfile(selection, ctx.env) : undefined;
     if (json || !ctx.stdinIsTTY) {
         emit(ctx, json,
             queryResult({ commandId: "session.resume", action: "resume", data }),
@@ -410,10 +455,11 @@ async function runResume(root, values, flags, ctx, json, rootIdentity) {
                 json ? "" : "当前非交互终端：只返回核对结果，未打开会话。"].filter(Boolean));
         return EXIT.OK;
     }
+    // 选择非法或运行时资源缺失时零冻结：档案已在写恢复提交前解析。
     const operationId = values.has("operation-id") ? assertUuid(values.get("operation-id"), "--operation-id") : newOperationId();
     saveSubmission(root, rootIdentity, operationId, { commandId: "session.resume", sessionId });
     ctx.stderr.write(`提交恢复ID：${operationId}\n`);
-    const result = await runRuntimeInherit(ctx, ["--session", session.file]);
+    const result = await runRuntimeInherit(ctx, ["--session", session.file], profile);
     if (result.signal) throw new ChipdeckError("ResultUnknown", `恢复会话被信号中断（${result.signal}）；会话文件未丢失，先核对再继续`);
     if (result.status !== 0) throw new ChipdeckError("OperationFailed", `Pi 恢复会话退出码 ${result.status}`);
     return EXIT.OK;
@@ -462,7 +508,10 @@ async function runAgent(rest, ctx, session) {
     if (action === "status") return await runAgentStatus(flagArgs, ctx, session);
     if (action === "cancel") return await runAgentCancel(flagArgs, ctx, session);
     refuseSessionControls(session, ctx);
-    if (action === "resume") return await runResume(session.root, parseAgentResume(flagArgs), new Set(), ctx, flagArgs.includes("--json"), "rootless");
+    if (action === "resume") {
+        const selected = takeRuntimeSelection(flagArgs, RESUME_SELECTION_FLAGS);
+        return await runResume(session.root, parseAgentResume(selected.rest), new Set(), ctx, flagArgs.includes("--json"), "rootless", selected.selection);
+    }
     if (action === "sessions") return runAgentSessions(flagArgs, ctx);
     throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/status/cancel`);
 }
@@ -754,15 +803,15 @@ async function passthrough(argv, ctx) {
     if (!piAvailable(ctx.env)) {
         throw new ChipdeckError("CapabilityUnavailable", `Pi 运行时未构建或缺失：${piBundlePath()}；先运行 scripts/build-cli.ps1，或使用 embit help 查看命令目录`);
     }
-    const result = await runRuntimeInherit(ctx, argv);
+    const selected = takeRuntimeSelection(argv, PASSTHROUGH_SELECTION_FLAGS);
+    const result = await runRuntimeInherit(ctx, selected.rest, resolveRuntimeProfile(selected.selection, ctx.env));
     if (result.signal) return EXIT.UNKNOWN;
     return result.status ?? EXIT.FAILED;
 }
 
-// 交互式入口（恢复会话、未识别参数透传）同样走产品运行时档案：默认 ask + 只读工具 + 随包提示词/技能。
-// 这里没有选择参数可解，故固定默认档案；需要其他模式请用 agent run --mode。
-function runRuntimeInherit(ctx, args) {
-    const profile = resolveRuntimeProfile({}, ctx.env);
+// 交互式入口（恢复会话、未识别参数透传）同样走产品运行时档案：只读工具 + 随包提示词/技能。
+// 恢复入口接受 --mode/--domain/--skill；透传接受 --runtime-*，其余 argv 保持 Pi 语义。
+function runRuntimeInherit(ctx, args, profile) {
     return runPiInherit(ctx, [...runtimeArguments(profile), ...args],
         runtimeEnvironment(profile, piEnv(ctx.env), ctx.cwd));
 }

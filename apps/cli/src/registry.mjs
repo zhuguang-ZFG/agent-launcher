@@ -80,7 +80,10 @@ export const COMMANDS = [
     {
         id: "session.resume", aliases: ["resume"],
         summary: "检查会话兼容性与权限并恢复；不重放未知工具",
-        params: [S("session", REQ, "会话 ID；沿 Pi 会话存储校验")],
+        params: [S("session", REQ, "会话 ID；沿 Pi 会话存储校验"),
+            S("mode", OPT, "运行时模式；默认 ask（与 agent run 同名）"),
+            S("domain", OPT, "随包领域模板；可省略"),
+            S("skill", OPT, "随包技能；可重复，最多 5 个（与 agent run 同名）")],
         availability: LOCAL,
     },
     {

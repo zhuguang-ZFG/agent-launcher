@@ -98,6 +98,14 @@ foreach($rel in @('embit.cmd','chipdeck.cmd','runtime/node.exe','runtime/product
 $runtime=Join-Path $product 'runtime'
 $jitiSource=Join-Path $root 'vendor/pi/node_modules/jiti'
 if(-not (Test-Path -LiteralPath $jitiSource)){throw 'Missing vendor/pi/node_modules/jiti: the Pi bundle always loads extensions through jiti'}
+# Pi 的 bundled Node 构建把 jiti 留作 external（scripts/build-coding-agent-bundle.mjs 的
+# lazyJitiPlugin），扩展装载由 dist/bundle/chunks/jiti-static-loader 通过 require("jiti") 完成；
+# 因此 jiti 不是可选项。按 Pi 的依赖锁核对版本，避免带入不匹配的装载器。
+$jitiVersion=(Get-Content -LiteralPath (Join-Path $jitiSource 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
+# Windows PowerShell 5.1 的 ConvertFrom-Json 不能处理该锁文件的重复键，改用 Node 读取。
+$lockedJitiVersion=(& node -e "process.stdout.write(require(process.argv[1]).packages['node_modules/jiti'].version)" (Join-Path $root 'vendor/pi/package-lock.json'))
+if($LASTEXITCODE -ne 0){throw 'Failed to read vendor/pi/package-lock.json'}
+if(-not $lockedJitiVersion -or $jitiVersion -ne $lockedJitiVersion){throw "jiti version mismatch: installed [$jitiVersion] != Pi lock [$lockedJitiVersion]"}
 $runtimeAssets=@(
     @{Source='packages/prompt-system/resources/modes-v2'; Destination='prompts/modes-v2'; Label='prompt bundle modes-v2'},
     @{Source='docs/assets/chipdeck/skills'; Destination='skills'; Label='bundled skills'},
@@ -125,8 +133,15 @@ if(Test-Path -LiteralPath $nodeModules){Remove-Item -LiteralPath $nodeModules -R
 New-Item -ItemType Directory -Path $nodeModules -Force | Out-Null
 Copy-Item -LiteralPath $jitiSource -Destination (Join-Path $nodeModules 'jiti') -Recurse
 
-foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packages/package.json','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json','node_modules/jiti/package.json')){
+foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packages/package.json','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+# jiti 是扩展装载的硬依赖：逐文件纳入 product-files.json，缺失或被替换都能在核对时暴露。
+$jitiRoot=Join-Path $nodeModules 'jiti'
+$jitiPrefixLength=$jitiRoot.Length+1
+foreach($file in Get-ChildItem -LiteralPath $jitiRoot -Recurse -File){
+    $rel='node_modules/jiti/'+$file.FullName.Substring($jitiPrefixLength).Replace('\','/')
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 [IO.File]::WriteAllText((Join-Path $product 'product-files.json'),($productFiles | ConvertTo-Json -Depth 5),$utf8)
 
@@ -182,6 +197,9 @@ try{
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: compiled runtime extension does not load as native ESM'}
     $jitiPackagePath=Join-Path $product 'node_modules/jiti/package.json'
     if(-not (Test-Path -LiteralPath $jitiPackagePath)){throw "Smoke failed: runtime payload missing $jitiPackagePath"}
+    # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
+    & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
     Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=32 mcp=ok product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding

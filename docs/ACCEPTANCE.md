@@ -515,4 +515,5 @@ H08渠道调度补充：新导入保留渠道身份、负优先级、原始零�
 - C13：模型请求的系统提示必须来自冻结 modes-v2 组合（核心、角色、运行时上下文、工具声明与显式技能），不出现上游 Pi 默认提示；请求只声明 `project.inspect`/`project.read`。即使 Pi 内置工具开启，扩展也在会话开始时收窄活动工具集。
 - C13：只读工具限定在项目根真实路径内；选中技能原文进入提示且摘要与随包清单一致。
 - C13：发行目录包含预编译的 `runtime/packages/**/*.js` 扩展、runtime 资产与 jiti（不携带 TypeScript 源码），构建冒烟以原生 ESM 装载扩展核对后 `agent run` 可复现以上行为。
-- C13：`session.resume`、`agent resume` 与未识别参数透传同样以默认 ask 档案启动（禁用隐式发现、只读工具、随包提示词/技能），不落回 Pi 默认入口。
+- C13：`session.resume`、`agent resume` 接受 `--mode`/`--domain`/可重复 `--skill`（默认 ask），未识别参数透传接受 `--runtime-mode`/`--runtime-domain`/`--runtime-skill` 并原样保留 Pi 自己的 `--mode`（text/json/rpc）与 `--skill`；两条入口都禁用隐式发现、只读工具、随包提示词/技能，不落回 Pi 默认入口。
+- C13：jiti 是 Pi bundled Node 装载器的 external 硬依赖（`jiti-static-loader` 执行 `require("jiti")`）；发行构建按 `vendor/pi/package-lock.json` 校验版本并把 jiti 逐文件写入 `product-files.json`。
