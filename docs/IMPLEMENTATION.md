@@ -3635,3 +3635,9 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 模型配置此前只有 provider 适配器，`model.manage` 虽注册但无配置契约、存储与执行器。本次按模型配置专项 §2/§4 落地本地核心：`packages/contracts/src/models.ts` 新增 `ModelProtocol`、`ModelSetting`（inherit/omit/explicit）、provider/identity/parameter 草稿、`ModelConfigurationRevision`（providerRef/model/parametersRef/previousRef/executionSubject/digest）及校验/分页 DTO；新增 `packages/model-router/src/config/schema.ts`（严格键校验、秘密字段拒绝、端点与引用格式、数值范围、执行主体摘要——排除显示名/别名/状态/`capabilityRef`）与 `config/store.ts`（不可变 provider/参数记录、配置 revision、`expectedRevision` CAS、原子校验和持久化、list/inspect/validate/saveDraft）。发布、回滚、角色绑定与探测未实现：publish 需要能力证据与 F10 单写者，CLI 执行器仍待 F11 typed bridge 接入 `model.manage`，因此该命令继续标记 unavailable，不提供假回执。
 
 验证：新增 `tests/platform/model-router/configuration.test.ts` 5/5（显示名重命名保持 executionSubject、参数改动改变主体、未知字段/秘密/端点/范围拒绝、引用复用、`PreviewStale` 冲突、`StateCorrupt`、分页）；既有 protocols/roundtrip/tool-admission 24/24；`npm run platform:typecheck` 退出 0。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
+
+## 2026-12-10 CLI doctor 随包技能校验
+
+`embit doctor` 此前只检查 Node、品牌、Pi 运行时、状态目录与代理目录，随包技能清单即使缺失或被篡改也不会暴露。现新增第 6 项 `bundled-skills`：清单存在时逐项核对 `bytes`/`sha256`，异常项按 `id[manifest-mismatch]` 等列出并判为未通过；源码树没有 `runtime/product.json` 时如实说明“未组装随包运行时”并通过；随包产品（存在 `runtime/product.json`）缺清单则未通过。
+
+验证：应用 CLI 测试 15/15（新增 1 项覆盖篡改清单与缺清单两种失败）；`scripts/build-cli.ps1` 重建冒烟通过；打包产物 `doctor --json` 实测 6 项全通过，`bundled-skills` 指向 `runtime/skills/manifest.json`。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
