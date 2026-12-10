@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { canonicalize, ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
 import type { ContentRef, ContextSnapshot } from "../../../packages/contracts/src/index.ts";
 import { ContextService } from "../../../packages/agent-runtime/src/context/prepare.ts";
+import { persistContextSnapshot, restoreContextSnapshotHead } from "../../../packages/agent-runtime/src/model-context.ts";
 import { ContentStore } from "../../../packages/workspace-service/src/content/store.ts";
 import type { ContentRecord, ContentStoreOptions } from "../../../packages/workspace-service/src/content/store.ts";
 
@@ -328,6 +329,41 @@ test("AP02.08 child snapshots inherit sources; compaction failure keeps the old 
     });
     validateContract("ContextSnapshot", cleanSession);
     assert.ok(cleanSession.sourceRefs.every(ref => ref.digest !== image.digest));
+});
+
+test("AP02.08 restoring a context head refuses a branched snapshot history", (t) => {
+    const { directory, create } = setup(t);
+    const store = create("content");
+    const service = new ContextService(store);
+    const sessionId = randomUUID();
+    const parent = service.prepare({
+        snapshotId: randomUUID(),
+        sessionId,
+        sessionRevision: 2,
+        piCheckpointRef: randomUUID(),
+        modelCapability: visionCapability,
+        messages: [{ role: "user" as const, text: "root context" }],
+        egressDecisionId: randomUUID(),
+    });
+    const resultRef = store.put(Buffer.from("tool result", "utf8"),
+        { mimeType: "text/plain", sourceId: randomUUID(), sourceRevision: "1" });
+    const left = service.createChildSnapshot(parent, {
+        kind: "tool-result", snapshotId: randomUUID(), piCheckpointRef: randomUUID(),
+        toolCallId: "left", resultRef,
+    });
+    const right = service.createChildSnapshot(parent, {
+        kind: "tool-result", snapshotId: randomUUID(), piCheckpointRef: randomUUID(),
+        toolCallId: "right", resultRef,
+    });
+    const snapshots = join(directory, "snapshots");
+    for (const snapshot of [parent, left, right]) persistContextSnapshot(snapshots, snapshot);
+
+    assert.throws(() => restoreContextSnapshotHead(snapshots, sessionId, store), { code: "StateCorrupt" });
+
+    rmSync(join(snapshots, `${right.id}.context.json`));
+    const restored = restoreContextSnapshotHead(snapshots, sessionId, store);
+    assert.equal(restored?.id, left.id);
+    assert.equal(restored?.parentContextId, parent.id);
 });
 
 test("AP02.08 a crash mid-import retains bytes and never exposes a sendable reference", (t) => {

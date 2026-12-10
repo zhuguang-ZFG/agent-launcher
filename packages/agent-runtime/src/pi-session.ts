@@ -20,7 +20,7 @@ import { ContentStore } from "../../workspace-service/src/content/store.ts";
 import type { ContentRecord } from "../../workspace-service/src/content/store.ts";
 import { ContextService } from "./context/prepare.ts";
 import { digestValue, sha256Hex } from "./context/manifest.ts";
-import { freezeModelContext, persistContextSnapshot } from "./model-context.ts";
+import { freezeModelContext, persistContextSnapshot, restoreContextSnapshotHead } from "./model-context.ts";
 import { loadPiSdk } from "./sdk.ts";
 import type { PiAgentMessage, PiAgentSession, PiResourceLoader, PiSessionEvent, PiToolDefinition } from "./sdk.ts";
 import { boundAssistantText, realProjectRoot } from "./tools/read.ts";
@@ -114,6 +114,11 @@ function withOpenAiTerminalGuard(model: unknown, options: unknown): unknown {
 }
 
 export interface WorkbenchAgentSessionOptions {
+    /**
+     * Stable F07 identity. A restart must pass the original id so the persisted context head
+     * (stored under context/<sessionId>) belongs to this session; omitted creates a new id.
+     */
+    sessionId?: Uuid;
     /** 物理项目根；工具只能读其真实路径以内。 */
     projectRoot: string;
     /** 显式隔离的 agent 目录（模型配置、认证、会话），不得位于项目根内。 */
@@ -485,7 +490,6 @@ class ModelRequestBridge {
         this.#closing = false;
         this.#settled.clear();
         this.#reserved.clear();
-        this.#lastSnapshot = this.#contextHead;
         this.#compactionParent = undefined;
         this.#cancelled = false;
         this.#admittedToolCalls = undefined;
@@ -497,13 +501,23 @@ class ModelRequestBridge {
                     ? ContentStore.open(contentDirectory)
                     : ContentStore.create(contentDirectory);
                 this.#contextService = new ContextService(this.#content);
+                if (this.#contextHead === undefined) {
+                    this.#contextHead = restoreContextSnapshotHead(
+                        join(contentDirectory, "snapshots"), sessionId, this.#content,
+                    );
+                }
             } catch (error) {
+                try { this.#content?.close(); } catch { /* keep the restore failure */ }
+                this.#content = undefined;
+                this.#contextService = undefined;
+                this.#contextHead = undefined;
                 this.#ledger = undefined;
                 this.#attempt = undefined;
                 this.#sessionId = undefined;
                 throw error;
             }
         }
+        this.#lastSnapshot = this.#contextHead;
     }
 
     /** 等待本轮所有模型流给出权威终态并结清，再关闭父范围。 */
@@ -962,7 +976,7 @@ class ModelRequestBridge {
 }
 
 class WorkbenchFacade implements WorkbenchAgentSession {
-    readonly sessionId: Uuid = randomUUID();
+    readonly sessionId: Uuid;
     readonly #session: PiAgentSession;
     readonly #modelRequests: ModelRequestBridge;
     readonly #toolGate: ToolExecutionGate;
@@ -974,8 +988,9 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     #busy = false;
     #disposed = false;
 
-    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge, toolGate: ToolExecutionGate) {
+    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge, toolGate: ToolExecutionGate, sessionId: Uuid) {
         this.#session = session;
+        this.sessionId = sessionId;
         this.#modelRequests = modelRequests;
         this.#toolGate = toolGate;
         this.#unsubscribe = session.subscribe((event: PiSessionEvent) => this.#handle(event));
@@ -1376,6 +1391,7 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         invalid("workbench session options are required");
     }
     const projectRoot = realProjectRoot(options.projectRoot);
+    const sessionId = options.sessionId === undefined ? randomUUID() : validateContract("Uuid", options.sessionId);
     if (options.modelRuntime === null || typeof options.modelRuntime !== "object" || Array.isArray(options.modelRuntime)) {
         invalid("modelRuntime is required");
     }
@@ -1487,5 +1503,5 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         }
         throw new ContractError("RuntimeUnavailable", "the Pi session discovered extensions instead of launching empty");
     }
-    return new WorkbenchFacade(created.session, modelRequests, toolGate);
+    return new WorkbenchFacade(created.session, modelRequests, toolGate, sessionId);
 }

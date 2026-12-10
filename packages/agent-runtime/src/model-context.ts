@@ -3,7 +3,7 @@
 // 快照身份由父 prompt + 请求序号确定；同一身份只接受相同字节，重试不产生第二个快照。
 
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalize, ContractError, validateContract } from "../../contracts/src/index.ts";
 import type { ContextSnapshot, Sha256, Uuid } from "../../contracts/src/index.ts";
@@ -185,6 +185,85 @@ export function persistContextSnapshot(directory: string, snapshot: ContextSnaps
     const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`;
     writeFileSync(temporary, body, { encoding: "utf8", flag: "wx", mode: 0o600 });
     renameSync(temporary, path);
+}
+
+/**
+ * Load the one persisted context head for a session. The snapshot history must be a linear
+ * chain: malformed files, a missing parent, or a branch fail closed instead of guessing which
+ * context a restarted process may reuse. Source references are verified against the sealed
+ * content store so a restored head never points at unreadable bytes.
+ */
+export function restoreContextSnapshotHead(
+    directory: string,
+    sessionId: Uuid,
+    store?: ContentStore,
+): ContextSnapshot | undefined {
+    if (typeof directory !== "string" || directory.length === 0) {
+        throw new ContractError("InvalidInput", "context snapshot directory is required");
+    }
+    let names: string[];
+    try {
+        names = readdirSync(directory);
+    } catch (error) {
+        if ((error as { code?: unknown }).code === "ENOENT") return undefined;
+        throw new ContractError("StorageUnavailable", "the context snapshot directory is unreadable");
+    }
+    const snapshots: ContextSnapshot[] = [];
+    for (const name of names.sort()) {
+        if (!name.endsWith(".context.json")) continue;
+        let text: string;
+        try {
+            text = readFileSync(join(directory, name), "utf8");
+        } catch {
+            throw new ContractError("StateCorrupt", "a context snapshot disappeared while restoring");
+        }
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(text);
+        } catch {
+            throw new ContractError("StateCorrupt", "a context snapshot is not valid JSON");
+        }
+        let snapshot: ContextSnapshot;
+        try {
+            snapshot = validateContract("ContextSnapshot", parsed);
+        } catch {
+            throw new ContractError("StateCorrupt", "a context snapshot does not satisfy the contract");
+        }
+        const { digest, ...fields } = snapshot;
+        if (digestValue(fields) !== digest || snapshot.sessionId !== sessionId ||
+            name !== `${snapshot.id}.context.json`) {
+            throw new ContractError("StateCorrupt", "a context snapshot does not match its identity");
+        }
+        snapshots.push(snapshot);
+    }
+    if (snapshots.length === 0) return undefined;
+    const ids = new Set(snapshots.map(snapshot => snapshot.id));
+    if (ids.size !== snapshots.length) {
+        throw new ContractError("StateCorrupt", "duplicate context snapshot identity");
+    }
+    const parents = new Set<string>();
+    for (const snapshot of snapshots) {
+        if (snapshot.parentContextId === undefined) continue;
+        if (!ids.has(snapshot.parentContextId)) {
+            throw new ContractError("StateCorrupt", "a context snapshot references a missing parent");
+        }
+        parents.add(snapshot.parentContextId);
+    }
+    const leaves = snapshots.filter(snapshot => !parents.has(snapshot.id));
+    if (leaves.length !== 1) {
+        throw new ContractError("StateCorrupt", "the context snapshot history is not a single chain");
+    }
+    const head = leaves[0];
+    if (store !== undefined) {
+        for (const ref of head.sourceRefs) {
+            try {
+                store.get(ref);
+            } catch {
+                throw new ContractError("StateCorrupt", "the restored context references unreadable content");
+            }
+        }
+    }
+    return structuredClone(head);
 }
 
 /** 冻结一次真实发送的上下文；授权回调收到内容摘要，返回已持久化的 egress decisionId。 */

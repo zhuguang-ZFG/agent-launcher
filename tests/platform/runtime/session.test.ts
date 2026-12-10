@@ -1604,6 +1604,87 @@ test("F08 failed Pi compaction keeps the last successful context as parent", { t
     assert.notEqual(failedSummarySnapshot.id, firstSnapshot.id);
 });
 
+test("F09 restores the persisted context head after a process restart", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            textResponse(response, requests.length === 1 ? "first answer" : "second answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "context-restart-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+    });
+    const sessionId = randomUUID();
+    const sessionDirectory = join(agentDir, "sessions");
+    const first = await createWorkbenchSession({
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory,
+        egress,
+    });
+    t.after(() => first.dispose());
+    await first.prompt("first turn");
+    const sessionFile = readdirSync(sessionDirectory).find(name => name.endsWith(".jsonl"));
+    assert.ok(sessionFile, "the first Pi session must persist a session file");
+    first.dispose();
+
+    const second = await createWorkbenchSession({
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionFile: join(sessionDirectory, sessionFile),
+        egress,
+    });
+    t.after(() => second.dispose());
+    await second.prompt("second turn");
+    assert.equal(requests.length, 2);
+
+    const snapshotDirectory = join(sessionDirectory, "context", sessionId, "snapshots");
+    const snapshots = readdirSync(snapshotDirectory)
+        .filter(name => name.endsWith(".context.json"))
+        .map(name => storedSnapshot(snapshotDirectory, { id: name.slice(0, -".context.json".length) }));
+    assert.equal(snapshots.length, 2);
+    assert.ok(snapshots.every(snapshot => snapshot.sessionId === sessionId));
+    const child = snapshots.find(snapshot => snapshot.parentContextId !== undefined);
+    assert.ok(child, "the restarted request must descend from the persisted head");
+    const parent = snapshots.find(snapshot => snapshot.id === child.parentContextId);
+    assert.ok(parent, "the restored parent snapshot must be present");
+    assert.equal(parent.parentContextId, undefined, "the restored head must be the original root");
+});
+
 test("F09 cancellation at tool-start blocks the tool body and the next model request", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
     const server = createServer((request, response) => {
