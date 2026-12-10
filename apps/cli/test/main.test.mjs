@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { main } from "../src/main.mjs";
@@ -174,6 +175,44 @@ test("CLI27 skills list/inspect/load use fixed versions from the isolated agent 
 
     const mismatched = await run(["command", "extension.skill", "--action", "load", "--id", "embedded-review", "--version", "9.9.9", "--json"]);
     assert.equal(mismatched.exitCode, 2);
+});
+
+test("CLI27 bundled skills are visible and integrity-checked from the runtime manifest", async (t) => {
+    const { root, run } = fixture(t);
+    const runtime = join(root, "runtime");
+    const bundledDir = join(runtime, "skills", "bundled-demo");
+    mkdirSync(bundledDir, { recursive: true });
+    const skillFile = join(bundledDir, "SKILL.md");
+    const text = "---\nname: bundled-demo\ndescription: 随包演示\n---\n随包正文\n";
+    writeFileSync(skillFile, text, "utf-8");
+    const bytes = readFileSync(skillFile);
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(runtime, "skills", "manifest.json"), JSON.stringify({
+        skills: [{ id: "chipdeck.bundled-demo", name: "bundled-demo", title: "随包演示", version: "1.0.0-design", path: "bundled-demo/SKILL.md", sha256, bytes: bytes.byteLength }],
+    }), "utf-8");
+    const env = { EMBIT_CLI_RUNTIME_ROOT: runtime };
+
+    const list = await run(["command", "extension.skill", "--action", "list", "--json"], env);
+    assert.equal(list.exitCode, 0);
+    const data = json(list.stdout).data;
+    assert.equal(data.bundledRoot, join(runtime, "skills"));
+    const skill = data.skills.find((entry) => entry.id === "chipdeck.bundled-demo");
+    assert.equal(skill.source, "bundled");
+    assert.equal(skill.version, "1.0.0-design");
+
+    const inspect = await run(["command", "extension.skill", "--action", "inspect", "--id", "chipdeck.bundled-demo", "--version", "1.0.0-design", "--json"], env);
+    assert.equal(inspect.exitCode, 0);
+    assert.equal(json(inspect.stdout).data.description, "随包演示");
+
+    const load = await run(["command", "extension.skill", "--action", "load", "--id", "chipdeck.bundled-demo", "--version", "1.0.0-design", "--json"], env);
+    assert.equal(load.exitCode, 0);
+    assert.match(json(load.stdout).data.content, /随包正文/);
+
+    writeFileSync(skillFile, `${text}篡改`, "utf-8");
+    const tampered = await run(["command", "extension.skill", "--action", "load", "--id", "chipdeck.bundled-demo", "--version", "1.0.0-design", "--json"], env);
+    assert.equal(tampered.exitCode, 4);
+    assert.equal(json(tampered.stdout).error.code, "CapabilityUnsupported");
+    assert.match(json(tampered.stdout).error.message, /与清单不一致/);
 });
 
 test("CLI27 plugins list/inspect read Pi settings without executing toggles", async (t) => {
