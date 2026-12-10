@@ -1,7 +1,7 @@
 // 持久任务簿：accepted/running/终态记录、单写锁与进程树取消。
 // 记录先于执行落盘；终态一次写入后不可覆盖；取消只在核验进程退出后写 cancelled。
 
-import { closeSync, mkdirSync, openSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readdirSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { ChipdeckError } from "./errors.mjs";
@@ -9,6 +9,7 @@ import { readJson, writeJsonAtomic } from "./state.mjs";
 
 const TERMINAL_STATES = new Set(["succeeded", "failed", "cancelled", "unknown"]);
 const ALL_STATES = new Set(["accepted", "running", ...TERMINAL_STATES]);
+const TASK_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const TASK_LOCK_STALE_MS = 30_000;
 
@@ -43,7 +44,37 @@ export function readTaskRecord(root, operationId) {
     if (!record || record.schemaVersion !== 1 || record.operationId !== operationId || !ALL_STATES.has(record.state)) {
         throw new ChipdeckError("OperationFailed", `任务记录结构不受支持：${taskRecordPath(root, operationId)}；保留原文件并人工核对`);
     }
+    if (record.taskId !== undefined && (typeof record.taskId !== "string" || !TASK_ID_PATTERN.test(record.taskId))) {
+        throw new ChipdeckError("OperationFailed", `任务记录的任务 ID 无效：${taskRecordPath(root, operationId)}；保留原文件并人工核对`);
+    }
     return record;
+}
+
+// 任务 ID 是 CLI 任务的稳定身份，operationId 只是提交/幂等身份。
+// 旧记录没有 taskId 时仍可按 operationId 查询；按任务 ID 查询只命中带 taskId 的记录。
+export function findTaskRecordByTaskId(root, taskId) {
+    const directory = taskDirectory(root);
+    let entries;
+    try {
+        entries = readdirSync(directory, { withFileTypes: true });
+    } catch (error) {
+        if (error.code === "ENOENT") return undefined;
+        throw new ChipdeckError("OperationFailed", `读取任务目录失败（${error.code ?? "unknown"}）：${directory}`);
+    }
+    for (const entry of entries) {
+        if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+        const operationId = entry.name.slice(0, -".json".length);
+        let candidate;
+        try {
+            candidate = readJson(taskRecordPath(root, operationId), "任务记录");
+        } catch {
+            // 无关记录的损坏不阻塞按任务 ID 查询；命中目标时 readTaskRecord 会如实报错。
+            continue;
+        }
+        if (!candidate || candidate.taskId !== taskId) continue;
+        return readTaskRecord(root, operationId);
+    }
+    return undefined;
 }
 
 export async function withTaskLock(root, operationId, fn) {
@@ -104,6 +135,7 @@ export async function createTaskRecord(root, operationId, base) {
         const record = {
             schemaVersion: 1,
             operationId,
+            taskId: globalThis.crypto.randomUUID(),
             state: "accepted",
             createdAt: timestamp,
             updatedAt: timestamp,
