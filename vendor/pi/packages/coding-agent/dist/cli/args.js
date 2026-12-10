@@ -179,6 +179,9 @@ export function parseArgs(args) {
                 });
             }
         }
+        else if (arg === "--stdin-raw") {
+            result.stdinRaw = true;
+        }
         else if (arg === "--print" || arg === "-p") {
             result.print = true;
             const next = args[i + 1];
@@ -340,6 +343,7 @@ ${chalk.bold("Options:")}
   --append-system-prompt <text>  Append text or file contents to the system prompt (can be used multiple times)
   --mode <mode>                  Output mode: text (default), json, or rpc
   --print, -p                    Non-interactive mode: process prompt and exit
+  --stdin-raw                    Use piped stdin bytes verbatim as the prompt (no trim)
   --continue, -c                 Continue the most recent session for the current directory
   --resume, -r                   Pick a session to resume
   --session <path|id>            Open a session by file path or full/partial ID

@@ -4,9 +4,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { spawn, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
-import { fixture } from "./harness.ts";
+import { fixture, repository } from "./harness.ts";
+import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
+import { waitForExit } from "../../../apps/cli/src/task-store.mjs";
 
 function receiptOf(stdout: string) {
     return JSON.parse(stdout) as { error?: { code: string; message: string }; state?: string; operationId?: string; data?: Record<string, unknown> };
@@ -87,7 +91,7 @@ test("AP25.02 agent run treats input files as text while command input files sta
     assert.equal(text.status, 0);
     const effects = sideEffects();
     assert.equal(effects.length, 1);
-    assert.deepEqual(effects[0].argv, ["--print"]);
+    assert.deepEqual(effects[0].argv, ["--print", "--stdin-raw"]);
     assert.equal(effects[0].stdin, JSON.stringify({ schemaVersion: 1, requestType: "SystemBuildRequest", request: {} }));
 
     const plain = join(root, "plain.txt");
@@ -107,8 +111,118 @@ test("AP25.02 prompts larger than the Windows argv limit travel through stdin", 
     assert.equal(receiptOf(result.stdout).state, "completed");
     const effects = sideEffects();
     assert.equal(effects.length, 1);
-    assert.deepEqual(effects[0].argv, ["--print"], "the prompt must not travel through argv");
+    assert.deepEqual(effects[0].argv, ["--print", "--stdin-raw"], "the prompt must not travel through argv");
     assert.equal(effects[0].stdin, prompt);
+});
+
+test("AP25.02 leading whitespace and the final newline reach Pi without trimming", (t) => {
+    const { run, fakeBundle, sideEffects } = fixture(t);
+    const prompt = "  /literal-command\nthis must stay a user message\n";
+
+    const result = run(["agent", "run", "--json"], { input: prompt, env: { EMBIT_PI_BUNDLE: fakeBundle() } });
+    assert.equal(result.status, 0, result.stdout);
+    assert.equal(sideEffects().length, 1);
+    assert.deepEqual(sideEffects()[0].argv, ["--print", "--stdin-raw"]);
+    assert.equal(sideEffects()[0].stdin, prompt);
+});
+
+test("AP25.02 the pinned Pi runtime preserves raw prompt bytes and its default trimming", async (t) => {
+    const { root, runAsync, write, env } = fixture(t);
+    const requests: Array<{ path: string; body: string }> = [];
+    const server = createServer((request, response) => {
+        let body = "";
+        request.setEncoding("utf8");
+        request.on("data", (chunk: string) => { body += chunk; });
+        request.on("end", () => {
+            requests.push({ path: request.url ?? "", body });
+            response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+            const chunks = [
+                { id: "probe", object: "chat.completion.chunk", created: 1, model: "mock-model",
+                    choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }] },
+                { id: "probe", object: "chat.completion.chunk", created: 1, model: "mock-model",
+                    choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } },
+            ];
+            for (const chunk of chunks) response.write(`data: ${JSON.stringify(chunk)}\n\n`);
+            response.end("data: [DONE]\n\n");
+        });
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+    });
+    t.after(() => new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+        server.closeAllConnections();
+    }));
+    const address = server.address();
+    if (!address || typeof address === "string") assert.fail("local model server did not bind a TCP port");
+    write("agent/models.json", JSON.stringify({ providers: { mock: {
+        baseUrl: `http://127.0.0.1:${address.port}/v1`, api: "openai-completions", apiKey: "test-key",
+        models: [{ id: "mock-model", name: "Mock Model", contextWindow: 8192, maxTokens: 256 }],
+    } } }));
+    write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
+    const bundle = join(repository, "vendor", "pi", "packages", "coding-agent", "dist", "bundle", "cli.js");
+    const childEnv = { ...env, EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+        NO_PROXY: "127.0.0.1,localhost" };
+    const prompt = "  /literal-command\r\n中文必须保持原样\n";
+    function promptAt(index: number) {
+        assert.match(requests[index].path, /\/v1\/chat\/completions$/);
+        const body = JSON.parse(requests[index].body) as {
+            messages: Array<{ role: string; content: string | Array<{ type: string; text: string }> }>;
+        };
+        const users = body.messages.filter((message) => message.role === "user");
+        assert.equal(users.length, 1, "the model request must carry exactly one user prompt");
+        const content = users[0].content;
+        if (typeof content === "string") return content;
+        assert.ok(content.every((block) => block.type === "text"));
+        return content.map((block) => block.text).join("");
+    }
+
+    // The same pinned bundle must still trim ordinary Pi stdin without the opt-in flag.
+    const directEnv = piEnv(childEnv);
+    delete directEnv.NODE_TEST_CONTEXT;
+    const direct = spawn(process.execPath, [bundle, "--print", "--no-session", "--no-tools",
+        "--provider", "mock", "--model", "mock-model"], {
+        cwd: root, env: directEnv, stdio: ["pipe", "pipe", "pipe"], timeout: 30_000, killSignal: "SIGKILL", windowsHide: true,
+    });
+    let directStderr = "";
+    direct.stdout.resume();
+    direct.stderr.setEncoding("utf8").on("data", (chunk: string) => { directStderr += chunk; });
+    const directExit = new Promise<number | null>((resolve, reject) => {
+        direct.once("error", reject);
+        direct.once("close", (code) => resolve(code));
+    });
+    direct.stdin.on("error", () => { /* process close settles failed input */ });
+    direct.stdin.end(prompt, "utf8");
+    assert.equal(await directExit, 0, directStderr);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(Buffer.from(promptAt(0)), Buffer.from(prompt.trim()));
+
+    const operationId = "7eec06a2-41c6-4652-985b-4dfebedee362";
+    const result = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], { input: prompt, env: childEnv });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(receiptOf(result.stdout).state, "completed");
+    assert.equal(dataOf(result.stdout).promptDigest, `sha256:${createHash("sha256").update(prompt).digest("hex")}`);
+    assert.equal(requests.length, 2, "each invocation must issue one model request");
+    assert.deepEqual(Buffer.from(promptAt(1)), Buffer.from(prompt));
+});
+
+test("AP25.02 async fixture timeout cancels its own durable task before cleanup", async (t) => {
+    const { runAsync, run, fakeBundle, sideEffects, env } = fixture(t);
+    const operationId = "f3b93b5d-feb2-43f0-bb8d-95c67351dd75";
+    const startLog = env.FAKE_PI_SIDE_EFFECT!;
+    await assert.rejects(runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input: "bounded fixture timeout",
+        startup: { timeoutMs: 20_000, ready: () => existsSync(startLog) && readFileSync(startLog, "utf8").endsWith("\n") },
+        timeoutMs: 2_000,
+        env: { EMBIT_PI_BUNDLE: fakeBundle({ sleepMs: 30_000 }) },
+    }), /timed out after 2000ms/);
+    const effects = sideEffects();
+    assert.equal(effects.length, 1, "the running Pi fixture must have started before timeout");
+    assert.equal(await waitForExit(effects[0].pid, 5_000), true, "the isolated Pi process must exit on cleanup");
+    const status = run(["agent", "status", "--operation", operationId, "--json"]);
+    assert.equal(status.status, 0);
+    assert.equal(receiptOf(status.stdout).state, "cancelled");
 });
 
 test("AP25.02 stdin prompts are read once, detach persists accepted, and invalid operation ids never start a run", (t) => {
@@ -116,7 +230,7 @@ test("AP25.02 stdin prompts are read once, detach persists accepted, and invalid
 
     const stdinRun = run(["agent", "run", "--json"], { input: "来自标准输入的提示", env: { EMBIT_PI_BUNDLE: fakeBundle() } });
     assert.equal(stdinRun.status, 0);
-    assert.deepEqual(sideEffects()[0].argv, ["--print"]);
+    assert.deepEqual(sideEffects()[0].argv, ["--print", "--stdin-raw"]);
     assert.equal(sideEffects()[0].stdin, "来自标准输入的提示");
 
     const detachId = "3f2a7c58-6b1d-4e90-8a7c-5d4b3e2f1a09";

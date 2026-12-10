@@ -3588,3 +3588,11 @@ F10 未知 writer 拒绝恢复（2026-12-10）：`RestoreService` 预览阶段�
 F10 统一 P1 检查点装配（2026-12-10）：`packages/agent-runtime/src/checkpoint.ts` 新增 `createWorkbenchCheckpointRegistry`，在同一同步屏障内注册 `workspace-store`/`operation-journal`/`content`/`session-events`/`pi-session` 五个 writer；Pi writer 直接绑定调用方传入的真实 `piSessionDirectory`。恢复夹具改用该工厂生成备份，恢复后仍逐字节核对 transcript 与 context 快照；临时移除 Pi 注册时首个恢复用例以 `ENOENT sessions/abc.jsonl` 失败（旧装配遗漏）；恢复后 15/15，并拒绝 workspace/events 属于不同根的装配（`OwnerIdentityMismatch`）。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 15/15、pi-session 2/2）、`tsc` 退出 0；证据：`artifacts/platform-check-20261210-085030-460-53aba979f3434877b57383ebbd6fb626/gate-report.json`。限制：产品 Host/bootstrap 仍未实例化该工厂，产品入口调用与真实磁盘写满仍未验证。
 
 F10 已知 writer 载荷路径拒绝（2026-12-10）：恢复预览进一步校验每个可物化 writer 的 schema 1 载荷命名空间：`workspace-store` 仅 `state.json`、`operation-journal` 仅 `journal.json`、`content` 仅 `references.json`/`blobs/<sha256>`、`session-events` 仅 `sessions/<id>.json`、`pi-session` 仅安全的 `pi/...`；未知路径、重复路径及必需引用缺失（`state.json`/`journal.json`/`references.json`）在预览阶段分别以 `BackupIntegrityFailed`/`BackupDependencyMissing` 拒绝，不激活会静默丢弃文件的新根。回归在真实备份复制件中注入未被物化的 `writers/content/journal/extra.bin`，并单独移除 `references.json` 引用；两条断言在临时关闭检查时失败（旧行为接受并准备恢复），恢复后 14/14。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 14/14、pi-session 2/2）；证据：`artifacts/platform-check-20261210-083420-242-01ed01b9780e40d882f5a6aa8b87536c/gate-report.json`。
+
+## 2026-12-10：AP25.02 固定 Pi 提示原样传输
+
+Embit `agent run` 校验冻结输入摘要后，以 `--stdin-raw` 将提示送入 Pi 的 stdin，既避开 Windows 命令行长度限制，也保留前导空格与末尾换行。普通 Pi 调用仍按上游行为 trim。固定 Pi v1.7.0 源码、校验摘要和依赖锁不变；构建只在验证后的暂存副本中应用补丁，发行目录记录适配器与输入/输出摘要，详见 [Pi 补丁账本](../runtime/PI-PATCHES.md)。
+
+真实 Pi 回归以本地模型端点捕获请求：普通 Pi 输入由 45 字节缩至 42 字节，Embit 保留前导空格、斜杠文本、CRLF、中文和末尾 LF 的全部 45 字节，回执摘要匹配。禁用原样模式的对照在字节断言处失败。CLI 超时测试复核任务取消和隔离 Pi 进程退出；门禁夹具仅补齐真实模块导入，未改门禁断言。
+
+本地证据：CLI 定向 21/21、门禁报告/源码固定/包校验/运行时固定 49/49；合入主线后 shutdown 24/24。`scripts/build-cli.ps1` 在 `artifacts/ap25-pi-build-2R6Uxd` 离线构建与冒烟通过；使用同一产物的 Node、CLI 和 Pi 再启本地模型端点，验证 8 个清单文件及上述输入边界。未部署包、未调用真实外部模型。测试增量经用户审阅批准；`task_verify` 未取得操作员基线，未执行已配置检查。PR #45 合并须核对最新头提交的 CI。

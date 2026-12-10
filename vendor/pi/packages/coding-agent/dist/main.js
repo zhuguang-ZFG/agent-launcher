@@ -54,7 +54,7 @@ const EXTENSION_LOAD_FAILURE_HINT = `Hint: Start without extensions using "${APP
  * Read all content from piped stdin.
  * Returns undefined if stdin is a TTY (interactive terminal).
  */
-async function readPipedStdin() {
+async function readPipedStdin(raw = false) {
     // If stdin is a TTY, we're running interactively - don't read stdin
     if (process.stdin.isTTY) {
         return undefined;
@@ -66,7 +66,7 @@ async function readPipedStdin() {
             data += chunk;
         });
         process.stdin.on("end", () => {
-            resolve(data.trim() || undefined);
+            resolve(raw ? (data || undefined) : (data.trim() || undefined));
         });
         process.stdin.resume();
     });
@@ -816,7 +816,7 @@ export async function main(cliArgs, options) {
     // Read piped stdin content (if any) - skip for RPC mode which uses stdin for JSON-RPC
     let stdinContent;
     if (appMode !== "rpc") {
-        stdinContent = await readPipedStdin();
+        stdinContent = await readPipedStdin(parsed.stdinRaw);
         if (stdinContent !== undefined && appMode === "interactive") {
             appMode = "print";
         }

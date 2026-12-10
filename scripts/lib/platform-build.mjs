@@ -4,7 +4,7 @@ import { createReadStream, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { preparePiModelData } from '../prepare-pi-model-data.mjs';
+import { preparePiRuntime } from '../prepare-pi-runtime.mjs';
 import { resolveBuiltPiSdk } from './pi-source.mjs';
 
 const root = realpathSync.native(fileURLToPath(new URL('../../', import.meta.url)));
@@ -230,7 +230,7 @@ export async function buildSource(outputDirectory, { evidenceDirectory = `${outp
     let stagedOutput;
     try {
         const pi = join(scratch, 'pi');
-        const generated = await preparePiModelData(root, catalogLock, pi);
+        const generated = await preparePiRuntime(root, catalogLock, pi);
         const { piRoot, licenses, outputs, ...catalogIdentity } = generated;
         const configs = ['user.npmrc', 'global.npmrc'].map(name => join(scratch, name));
         for (const config of configs) writeFileSync(config, '', { flag: 'wx' });

@@ -106,8 +106,9 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
 } = {}) {
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'AgentLauncher-tests-gate-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    for (const path of [entry, build, 'scripts/lib/pi-source.mjs',
-        'scripts/prepare-pi-model-data.mjs', 'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json']) {
+    for (const path of [entry, build, 'scripts/lib/pi-source.mjs', 'scripts/lib/product-package.mjs',
+        'scripts/prepare-pi-model-data.mjs', 'scripts/prepare-pi-runtime.mjs',
+        'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json']) {
         const output = join(root, path);
         mkdirSync(dirname(output), { recursive: true });
         copyFileSync(join(repository, path), output);

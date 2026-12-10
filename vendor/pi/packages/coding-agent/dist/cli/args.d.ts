@@ -32,6 +32,8 @@ export interface Args {
     noExtensions?: boolean;
     noMcp?: boolean;
     print?: boolean;
+    /** Keep piped stdin bytes verbatim instead of trimming them. */
+    stdinRaw?: boolean;
     export?: string;
     noSkills?: boolean;
     skills?: string[];

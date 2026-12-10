@@ -117,7 +117,7 @@ async function finalize(patch) {
 }
 
 try {
-    child = spawn(process.execPath, [piBundlePath(process.env), "--print"], {
+    child = spawn(process.execPath, [piBundlePath(process.env), "--print", "--stdin-raw"], {
         cwd: process.cwd(),
         env: piEnv(process.env),
         stdio: ["pipe", stdoutFd, stderrFd],

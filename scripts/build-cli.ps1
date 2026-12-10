@@ -10,11 +10,16 @@ param(
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $artifactDirectory=[IO.Path]::GetFullPath($ArtifactDirectory)
-$vendor=Join-Path $root 'vendor/pi'
+$stagingParent=Join-Path $artifactDirectory 'staging'
+New-Item -ItemType Directory -Path $stagingParent -Force | Out-Null
+$vendor=Join-Path $stagingParent ('pi-'+[guid]::NewGuid().ToString('N'))
 if(-not$CacheDirectory){$CacheDirectory=Join-Path $root 'artifacts/npm-cache-pi'}
 $productInfo=Get-Content -LiteralPath (Join-Path $root 'runtime/product.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $deps=Get-Content -LiteralPath (Join-Path $root 'runtime/dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $productVersion=$productInfo.version
+try{
+& node (Join-Path $root 'scripts/prepare-pi-runtime.mjs') --input-manifest (Join-Path $root 'runtime/pi-model-data.lock.json') --output-directory $vendor
+if($LASTEXITCODE -ne 0){throw 'Pinned Pi runtime preparation failed'}
 # The lockfile pins every version; the cache only avoids repeat downloads. Workspaces are
 # limited to the build:offline chain so unrelated apps/examples never enter node_modules.
 $workspaces=@('packages/telemetry','packages/schema','packages/chord','packages/tui','packages/codemode','packages/mcp','packages/ai','packages/durable','packages/env','packages/agent','packages/coding-agent')
@@ -24,18 +29,6 @@ foreach($w in $workspaces){$workspaceArgs+='-w';$workspaceArgs+=$w}
 if(-not(Test-Path -LiteralPath (Join-Path $vendor 'node_modules/.package-lock.json'))){
     Push-Location $vendor
     try{& npm ci --prefer-offline --cache $CacheDirectory --ignore-scripts --no-audit --no-fund @workspaceArgs;if($LASTEXITCODE -ne 0){throw 'npm ci failed'}}finally{Pop-Location}
-}
-# Provider data is generated output, not vendored source: hydrate it offline from the pinned
-# models.all.json snapshot and require every recorded output to match its locked SHA-256.
-$modelDataLock=Get-Content -LiteralPath (Join-Path $root 'runtime/pi-model-data.lock.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$aiRoot=Join-Path $vendor 'packages/ai'
-& node (Join-Path $aiRoot 'scripts/hydrate-model-catalog.ts') (Join-Path $root 'vendor/pi-model-data/models.all.json')
-if($LASTEXITCODE -ne 0){throw 'Model data hydration failed'}
-foreach($output in $modelDataLock.outputs){
-    $outputPath=Join-Path $aiRoot $output.path
-    if(-not(Test-Path -LiteralPath $outputPath)){throw "Model data output missing: $($output.path)"}
-    $outputHash=(Get-FileHash -LiteralPath $outputPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    if($outputHash -ne $output.sha256){throw "Model data hash mismatch: $($output.path)"}
 }
 Push-Location $vendor
 try{& npm run build:offline;if($LASTEXITCODE -ne 0){throw 'Pi build:offline failed'}}finally{Pop-Location}
@@ -91,10 +84,11 @@ Copy-Item -Path (Join-Path $vendor 'packages/coding-agent/dist/*') -Destination 
 if(-not(Test-Path -LiteralPath (Join-Path $product 'dist/bundle/cli.js'))){throw 'dist/bundle/cli.js missing after assembly'}
 Copy-Item -LiteralPath $stagedNode -Destination (Join-Path $product 'runtime/node.exe')
 Copy-Item -LiteralPath (Join-Path $root 'runtime/product.json') -Destination (Join-Path $product 'runtime/product.json')
+Copy-Item -LiteralPath (Join-Path $vendor 'pi-runtime-patches.json') -Destination (Join-Path $product 'runtime/pi-runtime-patches.json')
 $shim="@echo off`r`n`"%~dp0runtime\node.exe`" `"%~dp0app\bin\embit.mjs`" %*`r`n"
 foreach($entryName in @('embit.cmd','chipdeck.cmd')){[IO.File]::WriteAllText((Join-Path $product $entryName),$shim,$utf8)}
 $productFiles=[ordered]@{schemaVersion=1;name='embit';version=$productVersion;files=[ordered]@{}}
-foreach($rel in @('embit.cmd','chipdeck.cmd','runtime/node.exe','runtime/product.json','app/bin/embit.mjs','app/bin/chipdeck.mjs','dist/bundle/cli.js')){
+foreach($rel in @('embit.cmd','chipdeck.cmd','runtime/node.exe','runtime/product.json','runtime/pi-runtime-patches.json','app/bin/embit.mjs','app/bin/chipdeck.mjs','dist/bundle/cli.js')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 [IO.File]::WriteAllText((Join-Path $product 'product-files.json'),($productFiles | ConvertTo-Json -Depth 5),$utf8)
@@ -150,4 +144,7 @@ try{
     $env:EMBIT_PI_BUNDLE=$previousBundle
     $env:CHIPDECK_PI_BUNDLE=$previousLegacyBundle
     $env:PI_PACKAGE_DIR=$previousPackage
+}
+}finally{
+    if(Test-Path -LiteralPath $vendor){Remove-Item -LiteralPath $vendor -Recurse -Force}
 }
