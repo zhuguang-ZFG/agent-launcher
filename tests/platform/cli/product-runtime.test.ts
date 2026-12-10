@@ -174,17 +174,20 @@ test("session resume and unknown arguments inherit the product runtime profile",
 
     const resumed = await runInProcess(childEnv, root, ["command", "session.resume", "--session", sessionId], { stdinIsTTY: true });
     assert.equal(resumed.status, 0, `${resumed.stdout}\n${resumed.stderr}`);
+    const aliased = await runInProcess(childEnv, root, ["agent", "resume", "--session", sessionId], { stdinIsTTY: true });
+    assert.equal(aliased.status, 0, `${aliased.stdout}\n${aliased.stderr}`);
     const passed = await runInProcess(childEnv, root, ["--print", "hi"], { stdinIsTTY: true });
     assert.equal(passed.status, 0, `${passed.stdout}\n${passed.stderr}`);
 
     const calls = readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
         argv: string[]; profile: string | null;
     });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
     const prefix = ["--no-builtin-tools", "--no-extensions", "--no-skills", "--no-prompt-templates",
         "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
     assert.deepEqual(calls[0].argv, [...prefix, "--session", sessionFile]);
-    assert.deepEqual(calls[1].argv, [...prefix, "--print", "hi"]);
+    assert.deepEqual(calls[1].argv, [...prefix, "--session", sessionFile]);
+    assert.deepEqual(calls[2].argv, [...prefix, "--print", "hi"]);
     const profile = JSON.parse(calls[0].profile ?? "null") as { workMode: string; projectRoot: string; domain: unknown; skills: unknown[] };
     assert.equal(profile.workMode, "ask");
     assert.equal(profile.projectRoot, root);
