@@ -14,10 +14,12 @@ import type { StoreBinding } from "./operations/types.ts";
 import { screenFormatVersion } from "./terminals/screen.ts";
 import type { ScreenState } from "./terminals/screen.ts";
 
-const schemaVersion = 3;
+const schemaVersion = 4;
 const segmentCapacity = 64;
 const defaultPageSize = 64;
 const artifactKind = 1;
+/** 快照与任务树分页共用同一 artifacts 种类；消费方读取时按摘要校验。 */
+export { artifactKind as sessionArtifactKind };
 const terminalTailTable = `CREATE TABLE terminal_tails (
     root_id TEXT NOT NULL,
     restore_generation TEXT NOT NULL,
@@ -29,6 +31,12 @@ const terminalTailTable = `CREATE TABLE terminal_tails (
     screen TEXT NOT NULL,
     screen_checksum TEXT NOT NULL,
     PRIMARY KEY (root_id, restore_generation, terminal_id, terminal_generation, process_claim_id)
+) STRICT;`;
+const taskTreeTable = `CREATE TABLE task_trees (
+    tree_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    checksum TEXT NOT NULL
 ) STRICT;`;
 
 export interface TerminalTailRecord {
@@ -106,7 +114,8 @@ CREATE TABLE index_meta (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     revision INTEGER NOT NULL
 ) STRICT;
-${terminalTailTable}`;
+${terminalTailTable}
+${taskTreeTable}`;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 const envelopeFields = ["protocolVersion", "eventId", "streamId", "streamEpoch", "sessionId", "sequence", "timestampUtc"] as const;
@@ -215,6 +224,13 @@ function corrupt(condition: unknown): asserts condition {
     if (!condition) throw new ContractError("StateCorrupt");
 }
 
+/** 迁移只补缺失的表；模拟旧版账本或部分升级的账本都不应因此拒绝打开。 */
+function ensureTable(database: DatabaseSync, name: string, ddl: string): void {
+    if (database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) === undefined) {
+        database.exec(ddl);
+    }
+}
+
 function sqlError(error: unknown): ContractError {
     if (error instanceof ContractError) return error;
     const errcode = typeof error === "object" && error && "errcode" in error ? error.errcode : undefined;
@@ -232,6 +248,19 @@ function snapshotOf(row: Record<string, unknown>): SessionSnapshot {
     corrupt(typeof row.snapshot === "string" && typeof row.snapshot_checksum === "string" &&
         sha256(row.snapshot) === row.snapshot_checksum);
     return JSON.parse(row.snapshot as string) as SessionSnapshot;
+}
+
+function taskTreeValue(row: Record<string, unknown>): JsonValue {
+    corrupt(typeof row.payload === "string" && typeof row.checksum === "string" && sha256(row.payload) === row.checksum);
+    let value: unknown;
+    try {
+        value = JSON.parse(row.payload as string);
+    } catch {
+        throw new ContractError("StateCorrupt");
+    }
+    corrupt(value !== null && typeof value === "object" && !Array.isArray(value) &&
+        (value as Record<string, unknown>).revision === Number(row.revision));
+    return value as JsonValue;
 }
 
 function receiptOfEvent(event: SessionEvent): { operationId: Uuid; receipt: OperationReceipt } | undefined {
@@ -344,9 +373,10 @@ export class SessionEventStore {
             const meta = database.prepare("SELECT schema_version, root_id, restore_generation FROM meta LIMIT 2").all();
             corrupt(meta.length === 1 && meta[0].root_id === binding.rootId && meta[0].restore_generation === binding.restoreGeneration);
             const storedVersion = Number(meta[0].schema_version);
-            corrupt(storedVersion === 2 || storedVersion === schemaVersion);
-            if (storedVersion === 2) {
-                database.exec(terminalTailTable);
+            corrupt(storedVersion === 2 || storedVersion === 3 || storedVersion === schemaVersion);
+            if (storedVersion === 2) ensureTable(database, "terminal_tails", terminalTailTable);
+            if (storedVersion === 2 || storedVersion === 3) {
+                ensureTable(database, "task_trees", taskTreeTable);
                 database.prepare("UPDATE meta SET schema_version = ? WHERE id = 1").run(schemaVersion);
             }
             const migrated = database.prepare("SELECT schema_version FROM meta WHERE id = 1").get();
@@ -950,6 +980,51 @@ export class SessionEventStore {
         corrupt(canonicalize(snapshot.target) === canonicalize(value) &&
             snapshot.screenStateRef.id === value.terminalId && snapshot.screenStateRef.digest === sha256(canonicalize(screen)));
         return { snapshot, screen };
+    }
+
+    /** 读取持久化的任务树；缺失返回 undefined，摘要或 revision 不符为 StateCorrupt。 */
+    readTaskTree(treeId: Uuid): JsonValue | undefined {
+        this.#requireOpen();
+        validateContract("Uuid", treeId);
+        const row = this.#db.prepare("SELECT revision, payload, checksum FROM task_trees WHERE tree_id = ?").get(treeId);
+        return row === undefined ? undefined : taskTreeValue(row);
+    }
+
+    /**
+     * 在单个写事务里读取-修改任务树：并发登记不丢节点，回调抛错时整笔回滚。
+     * 回调返回 undefined 表示放弃写入；任何实际写入必须推进 revision，否则 InvalidContract。
+     */
+    updateTaskTree(treeId: Uuid, update: (current: JsonValue | undefined) => JsonValue | undefined): JsonValue | undefined {
+        validateContract("Uuid", treeId);
+        return this.#write(store => {
+            const row = store.prepare("SELECT revision, payload, checksum FROM task_trees WHERE tree_id = ?").get(treeId);
+            const current = row === undefined ? undefined : taskTreeValue(row);
+            const next = update(current);
+            if (next === undefined) return undefined;
+            if (next === null || typeof next !== "object" || Array.isArray(next)) throw new ContractError("InvalidContract");
+            const revision = (next as Record<string, unknown>).revision;
+            if (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) {
+                throw new ContractError("InvalidContract");
+            }
+            if (current !== undefined && revision <= ((current as Record<string, unknown>).revision as number)) {
+                throw new ContractError("InvalidContract");
+            }
+            const text = canonicalize(next);
+            store.prepare("INSERT INTO task_trees (tree_id, revision, payload, checksum) VALUES (?, ?, ?, ?) " +
+                "ON CONFLICT(tree_id) DO UPDATE SET revision = excluded.revision, payload = excluded.payload, checksum = excluded.checksum")
+                .run(treeId, revision, text, sha256(text));
+            return next;
+        });
+    }
+
+    /** 冻结任务树后续页；与快照分页共用 artifacts 与 page()，摘要必须匹配内容。 */
+    freezeTaskPage(ref: Uuid, digest: string, payload: string): void {
+        validateContract("Uuid", ref);
+        validateContract("Sha256", digest);
+        if (typeof payload !== "string" || sha256(payload) !== digest) throw new ContractError("InvalidContract");
+        this.#write(store => {
+            store.prepare("INSERT INTO artifacts VALUES (?, ?, ?, ?)").run(ref, digest, artifactKind, payload);
+        });
     }
 
     #stream(sessionId: Uuid): Record<string, unknown> | undefined {

@@ -62,6 +62,9 @@ const suites = new Map([
         'tests/platform/terminals/service.test.ts',
         'tests/platform/terminals/input.test.ts',
     ]],
+    ['orchestration', [
+        'tests/platform/orchestration/run-tree.test.ts',
+    ]],
     ['context-egress', [
         'tests/platform/runtime/context.test.ts',
         'tests/platform/egress/dispatch.test.ts',
@@ -347,6 +350,20 @@ try {
         }
         report.sessions = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'sessions');
+    }
+    if (values.suite === 'orchestration' || values.suite === 'all') {
+        for (const file of suites.get('orchestration')) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required orchestration test missing: ${file}`);
+        }
+        for (const [file, tap] of [
+            ['tests/platform/orchestration/run-tree.test.ts', 'orchestration-run-tree.tap'],
+        ]) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: 'Task run tree registration, paging and cancellation', timeout: 180_000 });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report.orchestration = { state: 'passed' };
+        report.pending = report.pending.filter(({ suite }) => suite !== 'orchestration');
     }
     if (values.suite === 'context-egress' || values.suite === 'all') {
         for (const file of suites.get('context-egress')) {
