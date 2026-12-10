@@ -62,9 +62,13 @@ function matching(left: unknown, right: unknown): boolean {
 }
 
 function validateBinding(value: unknown): asserts value is StoreBinding {
-    const binding = object(value, ["rootId", "restoreGeneration"]);
+    const binding = object(value, ["rootId", "restoreGeneration"], ["userSid"]);
     validateContract("Uuid", binding.rootId);
     validateContract("Uuid", binding.restoreGeneration);
+    if (binding.userSid !== undefined &&
+        !(typeof binding.userSid === "string" && binding.userSid.length >= 1 && binding.userSid.length <= 256)) {
+        throw new ContractError("InvalidContract");
+    }
 }
 
 function validateOperation(value: unknown): asserts value is OperationRecord {
@@ -179,7 +183,8 @@ function validateState(value: unknown, binding: StoreBinding): asserts value is 
     if (typeof state.schemaVersion === "number" && state.schemaVersion > schemaVersion) throw new ContractError("RestoreSchemaUnsupported");
     requireStore(state.schemaVersion === schemaVersion);
     validateBinding(state.binding);
-    requireStore(matching(state.binding, binding));
+    requireStore(state.binding.rootId === binding.rootId && state.binding.restoreGeneration === binding.restoreGeneration);
+    if (state.binding.userSid !== undefined) requireStore(state.binding.userSid === binding.userSid);
 
     const operations = new Map<string, OperationRecord>();
     for (const operation of entries(state.operations)) {

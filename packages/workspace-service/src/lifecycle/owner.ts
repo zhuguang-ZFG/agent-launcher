@@ -55,7 +55,7 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
     if (expectedPid !== process.pid) throw new ContractError("OwnerIdentityMismatch");
     const binding = validateContract("RootOwnerBinding", owner);
     const id = validateContract("Uuid", claimId);
-    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };
+    const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, userSid: binding.userSid };
     const ledger = join(rootPath, workspaceLedgerFile);
     const store = create ? WorkspaceStore.create(ledger, storeBinding) : WorkspaceStore.open(ledger, storeBinding);
     let sessions: SessionEventStore | undefined;

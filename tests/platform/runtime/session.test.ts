@@ -1,14 +1,32 @@
 // F09 真实 Pi SDK 回合：本地 OpenAI 兼容接收器，文本→工具→工具结果→最终文本与取消。
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after } from "node:test";
-import { ContractError } from "../../../packages/contracts/src/index.ts";
+import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
+import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding, Uuid } from "../../../packages/contracts/src/index.ts";
+import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
+import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
+import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import type {
+    RootChildStop, RootDrainIntent, RootWriterReady, RootWriterStop,
+} from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import type { PiToolDefinition } from "../../../packages/agent-runtime/src/sdk.ts";
+import type { WorkbenchCompactionOptions } from "../../../packages/agent-runtime/src/pi-session.ts";
+import type { WorkbenchToolPolicy } from "../../../packages/agent-runtime/src/main.ts";
+import { modeDefinition } from "../../../packages/agent-runtime/src/modes.ts";
+import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import type { SessionEventInput } from "../../../packages/workspace-service/src/events.ts";
+import { deriveModelChildOperationId } from "../../../packages/workspace-service/src/runtime-events.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
+import { BudgetLedger } from "../../../packages/workspace-service/src/budgets/ledger.ts";
+import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
+import { workspaceRootOperationLedger } from "../../../packages/workspace-service/src/lifecycle/operation-ledger.ts";
 
 const workspaceRoot = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-session-"));
 const isolated = {
@@ -39,7 +57,11 @@ after(() => {
     rmSync(workspaceRoot, { recursive: true, force: true });
 });
 
-const { createWorkbenchSession } = await import("../../../packages/agent-runtime/src/main.ts");
+// Pi resolves its agent paths at module load; isolate HOME/PI_CODING_AGENT_DIR before importing it.
+const {
+    createModelBudgetGate, createModelEgressGate, createWorkbenchPromptRuntime, createWorkbenchSession,
+    createWorkbenchWorkspace,
+} = await import("../../../packages/agent-runtime/src/main.ts");
 const { createWorkbenchResourceLoader } = await import("../../../packages/agent-runtime/src/resources.ts");
 const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts");
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>;
@@ -110,7 +132,35 @@ function sse(res: ServerResponse, payload: unknown): void {
 
 const chunkBase = { id: "chatcmpl-chipdeck", object: "chat.completion.chunk", created: 1, model: "test-model" };
 
-function toolCallResponse(res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string): void {
+interface ReportedUsage {
+    input: number;
+    output: number;
+}
+
+function reportUsage(res: ServerResponse, usage: ReportedUsage): void {
+    sse(res, {
+        ...chunkBase,
+        choices: [],
+        usage: {
+            prompt_tokens: usage.input,
+            completion_tokens: usage.output,
+            total_tokens: usage.input + usage.output,
+        },
+    });
+}
+
+function toolCallResponse(
+    res: ServerResponse, toolName: string, toolCallId: string, argumentsJson: string,
+    usage: ReportedUsage = { input: 7, output: 2 }, terminal = true,
+): void {
+    twoToolCallResponse(res, [{ toolName, toolCallId, argumentsJson }], usage, terminal);
+}
+
+function twoToolCallResponse(
+    res: ServerResponse,
+    calls: Array<{ toolName: string; toolCallId: string; argumentsJson: string }>,
+    usage: ReportedUsage = { input: 7, output: 2 }, terminal = true,
+): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, {
         ...chunkBase,
@@ -118,23 +168,32 @@ function toolCallResponse(res: ServerResponse, toolName: string, toolCallId: str
             index: 0,
             delta: {
                 role: "assistant",
-                tool_calls: [{ index: 0, id: toolCallId, type: "function", function: { name: toolName, arguments: argumentsJson } }],
+                tool_calls: calls.map((call, index) => ({
+                    index, id: call.toolCallId, type: "function",
+                    function: { name: call.toolName, arguments: call.argumentsJson },
+                })),
             },
             finish_reason: null,
         }],
     });
     sse(res, {
         ...chunkBase,
-        choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "" } }] }, finish_reason: "tool_calls" }],
+        choices: [{
+            index: 0,
+            delta: { tool_calls: calls.map((_call, index) => ({ index, function: { arguments: "" } })) },
+            finish_reason: "tool_calls",
+        }],
     });
-    res.write("data: [DONE]\n\n");
+    reportUsage(res, usage);
+    if (terminal) res.write("data: [DONE]\n\n");
     res.end();
 }
 
-function textResponse(res: ServerResponse, text: string): void {
+function textResponse(res: ServerResponse, text: string, usage: ReportedUsage = { input: 11, output: 3 }): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
     sse(res, { ...chunkBase, choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }] });
     sse(res, { ...chunkBase, choices: [{ index: 0, delta: { content: "" }, finish_reason: "stop" }] });
+    reportUsage(res, usage);
     res.write("data: [DONE]\n\n");
     res.end();
 }
@@ -161,7 +220,13 @@ async function createRuntime(agentDir: string, port: number): Promise<{ sdk: PiS
     return { sdk, modelRuntime, model };
 }
 
-async function startRun(port: number, name: string): Promise<CapturedRun> {
+async function startRun(
+    port: number,
+    name: string,
+    transformModelRuntime?: (runtime: ModelRuntimeLike) => ModelRuntimeLike,
+    toolPolicy?: WorkbenchToolPolicy,
+    compaction?: WorkbenchCompactionOptions,
+): Promise<CapturedRun> {
     const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
     const projectRoot = join(caseRoot, "project");
     const agentDir = join(caseRoot, "agent");
@@ -172,12 +237,125 @@ async function startRun(port: number, name: string): Promise<CapturedRun> {
     const session = await createWorkbenchSession({
         projectRoot,
         agentDir,
+        modelRuntime: transformModelRuntime?.(modelRuntime) ?? modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "sessions"),
+        ...(toolPolicy === undefined ? {} : { toolPolicy }),
+        ...(compaction === undefined ? {} : { compaction }),
+    });
+    return { requests: [], urls: [], session, loader, projectRoot, agentDir };
+}
+
+async function startWorkspaceRun(
+    port: number, name: string, customTools?: PiToolDefinition[], compaction?: WorkbenchCompactionOptions,
+) {
+    const caseRoot = mkdtempSync(join(workspaceRoot, `${name}-`));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const decisions: EgressDecision[] = [];
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => decisions.push(decision),
+    });
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), {
+        rootId: owner.rootId,
+        restoreGeneration: owner.restoreGeneration,
+    });
+    const control: BoundRootControl = {
+        owner,
+        workspaceClaimId: randomUUID(),
+        dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        dispose: () => {},
+    };
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
+    const created = await createWorkbenchWorkspace({
+        projectRoot,
+        agentDir,
         modelRuntime,
         model,
         resourceLoader: loader,
         sessionDirectory: join(agentDir, "sessions"),
+        egress,
+        budget,
+        store,
+        control,
+        ...(customTools === undefined ? {} : { customTools }),
+        ...(compaction === undefined ? {} : { compaction }),
     });
-    return { requests: [], urls: [], session, loader, projectRoot, agentDir };
+    return { caseRoot, projectRoot, agentDir, created, store, budgetLedger, decisions };
+}
+
+/**
+ * Expose the tool-call list only on the second `result()` read. The request bridge reads first;
+ * Pi's agent loop reads second and therefore attempts a call the bridge never admitted.
+ */
+function hideToolCallsFromFirstResult(runtime: ModelRuntimeLike): ModelRuntimeLike {
+    return new Proxy(runtime, {
+        get(target, property, receiver) {
+            if (property !== "stream" && property !== "streamSimple") return Reflect.get(target, property, receiver);
+            const stream = Reflect.get(target, property, target) as (...args: unknown[]) => unknown;
+            return (...args: unknown[]) => {
+                const actual = stream.apply(target, args);
+                if (actual === null || typeof actual !== "object") return actual;
+                let reads = 0;
+                return new Proxy(actual, {
+                    get(streamTarget, streamProperty, streamReceiver) {
+                        if (streamProperty === "result") {
+                            const result = Reflect.get(streamTarget, streamProperty, streamTarget) as (...args: unknown[]) => unknown;
+                            return async (...resultArgs: unknown[]) => {
+                                const message = await result.apply(streamTarget, resultArgs) as Record<string, unknown>;
+                                reads++;
+                                if (reads > 1) return message;
+                                const content = Array.isArray(message.content) ? message.content : [];
+                                return {
+                                    ...message,
+                                    content: content.filter(block =>
+                                        block === null || typeof block !== "object" || Reflect.get(block, "type") !== "toolCall"),
+                                    stopReason: "stop",
+                                };
+                            };
+                        }
+                        const value = Reflect.get(streamTarget, streamProperty, streamReceiver);
+                        return typeof value === "function" ? value.bind(streamTarget) : value;
+                    },
+                });
+            };
+        },
+    });
 }
 
 interface ModelToolSourceShape {
@@ -195,13 +373,13 @@ interface MappedToolStart {
 interface MappedToolResult {
     kind: "tool-result";
     operationId: string;
-    payload: { toolCallId: string; source: ModelToolSourceShape; receipt: { state: string; operationId: string } };
+    payload: { toolCallId: string; source: ModelToolSourceShape; receipt: { state: string; operationId: string; error?: { code: string } } };
 }
 
 interface MappedSettled {
     kind: "settled";
     operationId: string;
-    payload: { receipt: { state: string; operationId: string } };
+    payload: { receipt: { state: string; operationId: string; error?: { code: string } } };
 }
 
 interface MappedText {
@@ -211,6 +389,33 @@ interface MappedText {
 
 function eventsOfKind(events: SessionEventInput[], kind: SessionEventInput["kind"]): SessionEventInput[] {
     return events.filter(event => event.kind === kind);
+}
+
+interface StoredModelRequest {
+    link: ModelRequestLink;
+    settlement: { state: string } | null;
+}
+
+function storedModelRequests(directory: string): StoredModelRequest[] {
+    return readdirSync(directory)
+        .filter(name => name.endsWith(".model-request.json"))
+        .map(name => {
+            const raw: unknown = JSON.parse(readFileSync(join(directory, name), "utf8"));
+            if (raw === null || typeof raw !== "object") throw new Error("invalid model request record");
+            const link = validateContract("ModelRequestLink", Reflect.get(raw, "link"));
+            const settlementRaw = Reflect.get(raw, "settlement");
+            if (settlementRaw === null) return { link, settlement: null };
+            if (typeof settlementRaw !== "object") throw new Error("invalid model request settlement");
+            const state = Reflect.get(settlementRaw, "state");
+            if (typeof state !== "string") throw new Error("invalid model request settlement state");
+            return { link, settlement: { state } };
+        })
+        .sort((left, right) => left.link.requestOrdinal - right.link.requestOrdinal);
+}
+
+function storedSnapshot(directory: string, ref: { id: string }): ContextSnapshot {
+    const raw: unknown = JSON.parse(readFileSync(join(directory, `${ref.id}.context.json`), "utf8"));
+    return validateContract("ContextSnapshot", raw);
 }
 
 function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string): Promise<T> {
@@ -261,7 +466,13 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
         }
     });
 
-    const finalText = await run.session.prompt("read hello.txt");
+    const parentOperationId = randomUUID();
+    const attemptId = randomUUID();
+    const finalText = await run.session.prompt("read hello.txt", {
+        attemptId,
+        operationId: parentOperationId,
+        admissionEpoch: 11,
+    });
     assert.equal(finalText, "final answer");
     assert.equal(run.session.getLastAssistantText(), "final answer");
     assert.deepEqual(run.session.getActiveToolNames().sort(), ["project.inspect", "project.read"]);
@@ -303,7 +514,19 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.equal(results[0].payload.receipt.state, "succeeded");
     assert.equal(settled[0].payload.receipt.state, "succeeded");
     assert.equal(settled[0].payload.receipt.operationId, settled[0].operationId);
+    assert.equal(settled[0].operationId, parentOperationId);
     assert.ok(texts.some(event => event.payload.text === "final answer"));
+
+    // F09 6a：两次模型发送各自先落盘一个子操作，同父、序号递增、摘要不同且均结清。
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [parentOperationId, parentOperationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.attemptId), [attemptId, attemptId]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [11, 11]);
+    assert.equal(modelRequests[1].link.previousModelOperationId, modelRequests[0].link.operationId);
+    assert.notEqual(modelRequests[0].link.requestDigest, modelRequests[1].link.requestDigest);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
 
     const messages = run.session.getMessages();
     assert.ok(messages.some(message => message.role === "toolResult" && message.toolCallId === "call_1"));
@@ -323,6 +546,374 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.equal(existsSync(join(run.projectRoot, ".pi")), false);
     assert.equal(existsSync(join(run.agentDir, "AGENTS.md")), false);
     assert.deepEqual(readdirSync(run.projectRoot), ["hello.txt"]);
+});
+
+test("F09 tool bodies require the admitted final model response", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_unadmitted", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "the rejected call was reported");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "tool-admission", hideToolCallsFromFirstResult);
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+    const text = await run.session.prompt("read hello.txt", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+    });
+    assert.equal(text, "the rejected call was reported");
+    assert.equal(requests.length, 2, "the paired tool error must allow the next model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_unadmitted");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ToolFailed");
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_unadmitted");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u,
+        "a tool call missing from the admitted final response must not read project content");
+});
+
+test("F09 tool policy registers only the granted mode tools", { timeout: 120_000 }, async (t) => {
+    const server = createServer((_request, response) => {
+        response.statusCode = 500;
+        response.end("no model request is expected");
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const definition = modeDefinition("ask");
+    assert.ok(definition);
+    const policy: WorkbenchToolPolicy = {
+        selection: {
+            workMode: "ask",
+            executionPolicy: "suggest",
+            environment: { kind: "single", target: { kind: "local" } },
+            definitionRef: definition.definitionRef,
+        },
+        grants: { toolIds: ["project.inspect"] },
+    };
+    const run = await startRun(port, "tool-policy", undefined, policy);
+    t.after(() => run.session.dispose());
+    assert.deepEqual(run.session.getActiveToolNames(), ["project.inspect"],
+        "the granted intersection must exclude project.read before Pi starts");
+
+    await assert.rejects(
+        startRun(port, "tool-policy-empty", undefined, { ...policy, grants: { toolIds: ["shell"] } }),
+        (error: unknown) => error instanceof ContractError && error.code === "PermissionDenied",
+    );
+});
+
+test("F09 stale mode binding blocks undispatched tools and the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    let currentRevision = 1;
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                // The binding becomes stale while the first model response is in flight.
+                currentRevision = 2;
+                toolCallResponse(response, "project.read", "call_stale", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "stale-mode");
+    t.after(() => run.session.dispose());
+    assert.equal(typeof run.session.setModeGuard, "function");
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision || binding.bindingRef.id !== bindingRef.id ||
+            binding.bindingRef.version !== bindingRef.version || binding.bindingRef.digest !== bindingRef.digest) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed during the turn");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    // The stale check runs before the first tool body and again before any follow-up model send.
+    assert.equal(requests.length, 1);
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_stale");
+    assert.equal(starts[0].payload.status, "blocked");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ModeBindingStale");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_stale");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u);
+
+    // The stale turn releases busyship: a prompt bound to the new current revision is admitted
+    // and the per-turn tool latch no longer blocks it.
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2);
+});
+
+test("F09 mode change after tool-start blocks the tool body", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_start_race", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-start-race");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed before the tool body");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    let advanced = false;
+    run.session.subscribe(event => {
+        events.push(event);
+        // The start event has already passed the advisory check; advance only here so the
+        // synchronous execution-boundary check is the sole thing that can reject the body.
+        if (event.kind === "tool-start" && !advanced) {
+            advanced = true;
+            currentRevision = 2;
+        }
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(advanced, true);
+    assert.equal(requests.length, 1, "the stale turn must not start a follow-up model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(starts.length, 1);
+    assert.equal(starts[0].payload.toolCallId, "call_start_race");
+    assert.equal(starts[0].payload.status, "running");
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "failed");
+    assert.equal(results[0].payload.receipt.error?.code, "ModeBindingStale");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_start_race");
+    assert.doesNotMatch(JSON.stringify(toolMessage?.content), /hello world/u,
+        "the stale tool body must not read project content");
+
+    // The blocked turn releases busyship; the now-current revision admits a legal prompt.
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2);
+});
+
+test("F09 already-dispatched parallel tools finish before the stale binding blocks the next request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                twoToolCallResponse(response, [
+                    { toolName: "project.read", toolCallId: "call_first", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                    { toolName: "project.read", toolCallId: "call_second", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                ]);
+            } else {
+                textResponse(response, "must not be requested");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-partial-batch");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed during the batch");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    let advanced = false;
+    run.session.subscribe(event => {
+        events.push(event);
+        // The first body has already completed. Invalidate before Pi can execute the second
+        // call so this exercises a genuinely partial batch, not two pre-execution blocks.
+        if (!advanced && event.kind === "tool-result" &&
+            (event.payload as { toolCallId?: string }).toolCallId === "call_first") {
+            advanced = true;
+            currentRevision = 2;
+        }
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt twice", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(advanced, true);
+    assert.equal(requests.length, 1, "the stale batch must not start a follow-up model request");
+
+    const starts = eventsOfKind(events, "tool-start") as unknown as MappedToolStart[];
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.deepEqual(starts.map(start => start.payload.toolCallId), ["call_first", "call_second"]);
+    assert.deepEqual(starts.map(start => start.payload.status), ["running", "running"]);
+    assert.deepEqual(results.map(result => result.payload.toolCallId), ["call_first", "call_second"]);
+    assert.deepEqual(results.map(result => result.payload.receipt.state), ["succeeded", "succeeded"],
+        "Pi dispatches a parallel batch before the first result event; both admitted bodies may finish");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+
+    const toolMessages = run.session.getMessages().filter(message => message.role === "toolResult");
+    assert.equal(toolMessages.length, 2);
+    assert.match(JSON.stringify(toolMessages[0]?.content), /hello world/u);
+    assert.match(JSON.stringify(toolMessages[1]?.content), /hello world/u);
+
+    const nextText = await run.session.prompt("continue with the new mode", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        modeBindingRef: bindingRef,
+        modeRevision: 2,
+    });
+    assert.equal(nextText, "must not be requested");
+    assert.equal(requests.length, 2, "the partial batch releases busyship for the new revision");
+});
+
+test("F09 mode change after a tool result blocks the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_between", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "the follow-up request must not be sent");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "mode-between");
+    t.after(() => run.session.dispose());
+
+    const bindingRef = { id: randomUUID(), version: "1", digest: "a".repeat(64) };
+    let currentRevision = 1;
+    run.session.setModeGuard?.(binding => {
+        if (binding.revision !== currentRevision) {
+            throw new ContractError("ModeBindingStale", "the mode binding changed before the next model request");
+        }
+    });
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => {
+        events.push(event);
+        // The tool has completed; invalidate the turn before Pi asks the model again.
+        if (event.kind === "tool-result") currentRevision = 2;
+    });
+
+    let failure: unknown;
+    try {
+        await run.session.prompt("read hello.txt", {
+            attemptId: randomUUID(),
+            operationId: randomUUID(),
+            modeBindingRef: bindingRef,
+            modeRevision: 1,
+        });
+    } catch (error) {
+        failure = error;
+    }
+    assert.equal(failure instanceof ContractError, true);
+    assert.equal((failure as ContractError).code, "ModeBindingStale");
+    assert.equal(requests.length, 1, "the stale check must stop the model request after the tool result");
+
+    const results = eventsOfKind(events, "tool-result") as unknown as MappedToolResult[];
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(results.length, 1);
+    assert.equal(results[0].payload.receipt.state, "succeeded");
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "failed");
+    assert.equal(settled[0].payload.receipt.error?.code, "ModeBindingStale");
+    const toolMessage = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.match(JSON.stringify(toolMessage?.content), /hello world/u);
 });
 
 test("real Pi cancel stops the next model request and settles cancelled", { timeout: 120_000 }, async (t) => {
@@ -367,5 +958,1054 @@ test("real Pi cancel stops the next model request and settles cancelled", { time
     const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
     assert.equal(settled.length, 1);
     assert.equal(settled[0].payload.receipt.state, "cancelled");
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "cancelled"]);
     run.session.dispose();
+});
+
+test("F09 SessionService supplies Pi identities and owns the parent settled receipt", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_session_service", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "bridge answer");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    // SessionService 的 durable 会话身份必须与 Pi 事件中的 sessionId 一致。
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const result = await service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    assert.equal(result.resumed, false);
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(result.receipt.operationId, operationId);
+    assert.equal(requests.length, 2);
+
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted, "the accepted event must carry SessionService's attempt identity");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false,
+        "the Pi bridge must not persist the parent settled receipt");
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.deepEqual(settled[0].payload.receipt, result.receipt);
+
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [operationId, operationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.attemptId), [accepted.attemptId, accepted.attemptId]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+
+    const text = events.find(event => event.kind === "text") as unknown as
+        (MappedText & { attemptId: string; operationId: string; payload: { parentPromptOperationId: string } }) | undefined;
+    assert.ok(text, "the second model request must emit text");
+    assert.equal(text.attemptId, accepted.attemptId);
+    assert.equal(text.payload.parentPromptOperationId, operationId);
+    assert.equal(text.operationId, deriveModelChildOperationId(operationId, 2));
+
+    const toolStart = events.find(event => event.kind === "tool-start") as unknown as
+        (MappedToolStart & { attemptId: string }) | undefined;
+    assert.ok(toolStart, "the first model request must start the tool operation");
+    assert.equal(toolStart.attemptId, accepted.attemptId);
+    assert.equal(toolStart.payload.source.parentPromptOperationId, operationId);
+    assert.equal(toolStart.payload.source.sourceModelOperationId, deriveModelChildOperationId(operationId, 1));
+    assert.notEqual(toolStart.operationId, operationId);
+    assert.deepEqual(store.receipt(operationId), result.receipt);
+});
+
+test("F09 SessionService cancellation persists Pi's settled receipt once", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    let secondSeenResolve: (() => void) | undefined;
+    const secondSeen = new Promise<void>(resolve => {
+        secondSeenResolve = resolve;
+    });
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_session_cancel", JSON.stringify({ path: "hello.txt" }));
+                return;
+            }
+            if (requests.length === 2) {
+                secondSeenResolve?.();
+                return;
+            }
+            textResponse(response, "late answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service-cancel");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const running = service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    await withTimeout(secondSeen, 60_000, "second model request");
+    assert.equal(requests.length, 2);
+    const cancelled = await withTimeout(service.cancel(sessionId, operationId), 30_000, "session cancel");
+    const submitted = await running;
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(submitted.receipt.state, "cancelled");
+    // 真实 Pi 没有“不会再有请求”的可等待信号；保留有界观察窗捕获迟发请求。
+    await new Promise(resolve => setTimeout(resolve, 500));
+    assert.equal(requests.length, 2, "cancellation must not start another model request");
+
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted);
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false,
+        "the Pi bridge must not persist the parent settled receipt");
+    assert.deepEqual(store.receipt(operationId), cancelled);
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "cancelled"]);
+});
+
+test("F09 same-tick cancel prevents the first model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            textResponse(response, "must not be sent");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "session-service-preflight-cancel");
+    t.after(() => run.session.dispose());
+
+    const store = SessionEventStore.create(join(run.agentDir, "sessions.sqlite"), {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+    });
+    t.after(() => store.close());
+    const piRuntime = createWorkbenchPromptRuntime(run.session);
+    const forwarded: SessionEventInput[] = [];
+    const service = new SessionService(store, {
+        start(input) {
+            return piRuntime.start({
+                ...input,
+                emit: event => {
+                    forwarded.push(event);
+                    input.emit(event);
+                },
+            });
+        },
+        cancel: input => piRuntime.cancel(input),
+    });
+    const sessionId = run.session.sessionId;
+    service.open(sessionId);
+    const afterOpen = service.snapshot(sessionId).cursor;
+    const operationId = randomUUID();
+    const running = service.submit({
+        sessionId,
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+    const cancelled = await withTimeout(service.cancel(sessionId, operationId), 30_000, "same-tick cancel");
+    const submitted = await running;
+
+    assert.equal(requests.length, 0, "a cancelled preflight must not send the first model request");
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(submitted.receipt.state, "cancelled");
+    const events = store.read(sessionId, afterOpen).events;
+    const accepted = events.find(event => event.kind === "accepted") as unknown as { attemptId: string } | undefined;
+    assert.ok(accepted);
+    const settled = events.filter(event => event.kind === "settled") as unknown as
+        Array<MappedSettled & { attemptId: string }>;
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].attemptId, accepted.attemptId);
+    assert.equal(settled[0].operationId, operationId);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    assert.equal(forwarded.some(event => event.kind === "settled"), false);
+    assert.deepEqual(store.receipt(operationId), cancelled);
+});
+
+test("F08 failed tool result becomes the next request's context parent", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_missing", JSON.stringify({ path: "missing.txt" }));
+            } else {
+                textResponse(response, "the missing file was reported");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const tools: PiToolDefinition[] = [
+        {
+            name: "project.inspect", label: "Inspect", description: "unused in this test",
+            parameters: { type: "object" }, execute: async () => ({ ok: true }),
+        },
+        {
+            name: "project.read", label: "Read", description: "fails for this test",
+            parameters: { type: "object" },
+            execute: async () => {
+                throw new ContractError("PermissionDenied", "the test read failed");
+            },
+        },
+    ];
+    const run = await startWorkspaceRun(port, "failed-tool-child", tools);
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+
+    const operationId = randomUUID();
+    const result = await run.created.workspace.prompt(run.created.session.sessionId, {
+        operationId,
+        prompt: "read missing.txt",
+        submission: {
+            sessionId: run.created.session.sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(requests.length, 2);
+
+    const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(modelRequests.length, 2);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", run.created.session.sessionId, "snapshots");
+    const snapshots = modelRequests.map(record => storedSnapshot(snapshotDirectory, record.link.contextSnapshotRef));
+    assert.notEqual(snapshots[1].parentContextId, snapshots[0].id,
+        "the next model send must descend from the failed tool-result child, not directly from R1");
+    const childId = snapshots[1].parentContextId;
+    if (childId === undefined) assert.fail("R2 must descend from a persisted failed-tool child");
+    const child = storedSnapshot(snapshotDirectory, { id: childId });
+    assert.equal(child.parentContextId, snapshots[0].id);
+    assert.equal(child.sessionId, snapshots[0].sessionId);
+    assert.ok(child.sourceRefs.length > snapshots[0].sourceRefs.length);
+    const lastSource = child.sourceRefs[child.sourceRefs.length - 1];
+    assert.equal(lastSource.mimeType, "application/json");
+    assert.equal(lastSource.sourceId, run.created.session.sessionId);
+    const toolMessage = run.created.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolMessage);
+    assert.equal(toolMessage?.toolCallId, "call_missing");
+});
+
+test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_workspace_assembly", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "workspace assembly answer");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const decisions: EgressDecision[] = [];
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => decisions.push(decision),
+    });
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-assembly-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), {
+        rootId: owner.rootId,
+        restoreGeneration: owner.restoreGeneration,
+    });
+    t.after(() => store.close());
+    const control: BoundRootControl = {
+        owner,
+        workspaceClaimId: randomUUID(),
+        dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        dispose: () => {},
+    };
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => budgetLedger.close());
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
+    const { workspace, session, snapshot } = await createWorkbenchWorkspace({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "sessions"),
+        egress,
+        budget,
+        store,
+        control,
+    });
+    t.after(() => workspace.close());
+
+    assert.equal(snapshot.sessionId, session.sessionId);
+    assert.deepEqual(workspace.sessionIds, [session.sessionId]);
+    const afterAttach = workspace.snapshot(session.sessionId).cursor;
+    const operationId = randomUUID();
+    const result = await workspace.prompt(session.sessionId, {
+        operationId,
+        prompt: "read hello.txt",
+        submission: {
+            sessionId: session.sessionId,
+            operationId,
+            draftId: randomUUID(),
+            draftRevision: 1,
+            submittedContentDigest: "a".repeat(64),
+        },
+    });
+
+    assert.equal(result.resumed, false);
+    assert.equal(result.receipt.state, "succeeded");
+    assert.equal(result.receipt.operationId, operationId);
+    assert.equal(requests.length, 2);
+    assert.deepEqual(store.receipt(operationId), result.receipt);
+    const state = store.inspect(session.sessionId);
+    assert.equal(state.phase, "idle");
+    assert.equal(state.inputAccepting, true);
+    const settled = store.read(session.sessionId, afterAttach).events.filter(event => event.kind === "settled");
+    assert.equal(settled.length, 1);
+    assert.equal((settled[0] as unknown as { operationId: string }).operationId, operationId);
+
+    const modelRequests = storedModelRequests(join(agentDir, "sessions"));
+    assert.deepEqual(modelRequests.map(record => record.link.parentPromptOperationId), [operationId, operationId]);
+    assert.deepEqual(modelRequests.map(record => record.link.requestOrdinal), [1, 2]);
+    assert.deepEqual(modelRequests.map(record => record.link.admissionEpoch), [1, 1]);
+    assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "settled"]);
+    const budgetSummary = budgetLedger.byParent(operationId);
+    assert.deepEqual(budgetSummary.children.map(child => child.requestOrdinal), [1, 2]);
+    assert.deepEqual(budgetSummary.children.map(child => child.state), ["settled", "settled"]);
+    assert.deepEqual(budgetSummary.children.map(child => child.cost), [9, 14],
+        "each model request settles its own reported usage");
+    assert.equal(budgetSummary.totalCost, 23);
+    const snapshotDirectory = join(agentDir, "sessions", "context", session.sessionId, "snapshots");
+    const snapshots = modelRequests.map(record => storedSnapshot(snapshotDirectory, record.link.contextSnapshotRef));
+    for (const [index, snapshot] of snapshots.entries()) {
+        assert.equal(snapshot.id, modelRequests[index].link.contextSnapshotRef.id);
+        assert.equal(snapshot.digest, modelRequests[index].link.contextSnapshotRef.digest);
+        assert.equal(snapshot.messageManifestDigest, decisions[index].manifestDigest,
+            "the egress decision is bound to the frozen message manifest");
+        assert.equal(snapshot.egressDecisionId, decisions[index].decisionId);
+        assert.equal(snapshot.tokenBudget.inputEstimate > 0, true);
+        assert.equal(snapshot.tokenBudget.reservedOutput, 2048);
+        assert.equal(snapshot.tokenBudget.safetyMargin, 512);
+    }
+    assert.notEqual(snapshots[0].digest, snapshots[1].digest);
+    assert.equal(snapshots[0].parentContextId, undefined);
+    assert.notEqual(snapshots[1].parentContextId, snapshots[0].id,
+        "the next model send descends from the tool-result child, not directly from R1");
+    const toolChildId = snapshots[1].parentContextId;
+    if (toolChildId === undefined) assert.fail("R2 must descend from a persisted tool-result child");
+    const toolChild = storedSnapshot(snapshotDirectory, { id: toolChildId });
+    assert.equal(toolChild.parentContextId, snapshots[0].id);
+    assert.equal(toolChild.sessionId, snapshots[0].sessionId);
+    assert.equal(toolChild.egressDecisionId, snapshots[0].egressDecisionId,
+        "the local tool-result child inherits R1's egress decision");
+    assert.notEqual(toolChild.piCheckpointRef, snapshots[0].piCheckpointRef);
+    assert.notEqual(toolChild.messageManifestDigest, snapshots[0].messageManifestDigest);
+    assert.ok(toolChild.sourceRefs.length > snapshots[0].sourceRefs.length,
+        "the tool result is sealed as a new source reference");
+    assert.equal(decisions.length, 2);
+    assert.equal(decisions.every(decision => decision.decision === "allowed" && decision.purpose === "chat"), true);
+    assert.notEqual(decisions[0].decisionId, decisions[1].decisionId);
+
+    // A policy that has not verified the local endpoint must deny before allocation or network.
+    workspace.close();
+    const deniedPolicy: EgressPolicy = { ...policy, mode: "local-only", destinations: [] };
+    const deniedDecisions: EgressDecision[] = [];
+    const deniedGate = createModelEgressGate({
+        engine: new EgressPolicyEngine(deniedPolicy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+        persist: decision => deniedDecisions.push(decision),
+    });
+    const deniedLedger = new BudgetLedger({
+        directory: join(agentDir, "denied-budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => deniedLedger.close());
+    const deniedBudget = createModelBudgetGate({ ledger: deniedLedger, reservedOutput: 100, safetyMargin: 10 });
+    const denied = await createWorkbenchSession({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "denied-sessions"),
+        egress: deniedGate,
+        budget: deniedBudget,
+    });
+    t.after(() => denied.dispose());
+    const deniedOperationId = randomUUID();
+    await assert.rejects(
+        denied.prompt("this request must be denied before the network", {
+            attemptId: randomUUID(),
+            operationId: deniedOperationId,
+            admissionEpoch: 1,
+        }),
+        (error: unknown) => error instanceof Error &&
+            error.message === "local-only policy admits only verified local inference endpoints",
+    );
+    assert.equal(requests.length, 2, "a denied model request must not reach the receiver");
+    assert.equal(storedModelRequests(join(agentDir, "denied-sessions")).length, 0,
+        "a denied request must not allocate a model-request record");
+    assert.equal(deniedLedger.byParent(deniedOperationId).children.length, 0,
+        "a denied request must not reserve budget");
+    assert.equal(deniedDecisions.length, 0, "a denied request must not persist an allowed decision");
+
+    // Revoke between decision and dispatch: the record is allocated, then settled failed, with no bytes sent.
+    const racingEngine = new EgressPolicyEngine(policy, [], [destination]);
+    const racingGate = createModelEgressGate({
+        engine: racingEngine,
+        destination,
+        sourceScopes: ["project:test"],
+        persist: () => racingEngine.invalidate({ ...policy, revision: 2, permissionEpoch: 2 }),
+    });
+    const racingLedger = new BudgetLedger({
+        directory: join(agentDir, "racing-budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => racingLedger.close());
+    const racingBudget = createModelBudgetGate({ ledger: racingLedger, reservedOutput: 100, safetyMargin: 10 });
+    const racing = await createWorkbenchSession({
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory: join(agentDir, "recheck-sessions"),
+        egress: racingGate,
+        budget: racingBudget,
+    });
+    t.after(() => racing.dispose());
+    const racingOperationId = randomUUID();
+    await assert.rejects(
+        racing.prompt("this request must be rechecked before the network", {
+            attemptId: randomUUID(),
+            operationId: racingOperationId,
+            admissionEpoch: 1,
+        }),
+        (error: unknown) => error instanceof Error &&
+            error.message === "decision revision or permission epoch is stale",
+    );
+    assert.equal(requests.length, 2, "a revoked decision must not reach the receiver");
+    const racingRecords = storedModelRequests(join(agentDir, "recheck-sessions"));
+    assert.equal(racingRecords.length, 1);
+    assert.equal(racingRecords[0].settlement?.state, "failed");
+    const racingSummary = racingLedger.byParent(racingOperationId);
+    assert.equal(racingSummary.children.length, 1);
+    assert.equal(racingSummary.children[0].state, "usage-unknown",
+        "an unsent request keeps its reservation instead of releasing it");
+    assert.equal(racingSummary.children[0].cost > 0, true);
+});
+
+test("truncated OpenAI SSE without [DONE] never admits a tool call", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(
+                    response, "project.read", "call_truncated", JSON.stringify({ path: "hello.txt" }),
+                    { input: 7, output: 2 }, false,
+                );
+            } else {
+                textResponse(response, "should never be reached");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "truncated-sse");
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    run.session.subscribe(event => events.push(event));
+
+    await assert.rejects(run.session.prompt("read hello.txt", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+        admissionEpoch: 1,
+    }));
+    assert.equal(requests.length, 1, "the truncated stream must not produce a follow-up model request");
+    assert.equal(requests[0].body.messages.length > 0, true);
+    assert.equal(eventsOfKind(events, "tool-start").length, 0, "the unconfirmed tool call must not start");
+    assert.equal(run.session.getMessages().some(message => message.role === "toolResult"), false);
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(records.length, 1);
+    assert.equal(records[0].settlement?.state, "failed", "the truncated model request must settle as failed");
+});
+
+test("F08 real Pi compaction creates a child snapshot and carries lineage forward", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                textResponse(response, "first answer", { input: 9000, output: 2 });
+            } else if (requests.length === 2) {
+                textResponse(response, "the first turn was summarized", { input: 500, output: 6 });
+            } else {
+                textResponse(response, "second answer", { input: 20, output: 3 });
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startWorkspaceRun(port, "compaction", undefined, { reserveTokens: 0, keepRecentTokens: 0 });
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+    const sessionId = run.created.session.sessionId;
+
+    const prompt = async (text: string) => {
+        const operationId = randomUUID();
+        const result = await run.created.workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "b".repeat(64),
+            },
+        });
+        assert.equal(result.receipt.state, "succeeded");
+        return { result, operationId };
+    };
+    const firstTurn = await prompt("first prompt");
+    assert.equal(run.created.session.getLastAssistantText(), "first answer");
+    assert.equal(requests.length, 2, "overflowing usage must trigger one Pi summarization request");
+
+    const secondTurn = await prompt("second prompt");
+    assert.equal(run.created.session.getLastAssistantText(), "second answer");
+    assert.equal(requests.length, 3);
+
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    const firstRecords = records
+        .filter(record => record.link.parentPromptOperationId === firstTurn.operationId)
+        .sort((left, right) => left.link.requestOrdinal - right.link.requestOrdinal);
+    const secondRecords = records.filter(record => record.link.parentPromptOperationId === secondTurn.operationId);
+    assert.equal(firstRecords.length, 2);
+    assert.equal(secondRecords.length, 1);
+    assert.equal(records.length, 3);
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", sessionId, "snapshots");
+    const firstSnapshot = storedSnapshot(snapshotDirectory, firstRecords[0].link.contextSnapshotRef);
+    const secondTurnSnapshot = storedSnapshot(snapshotDirectory, secondRecords[0].link.contextSnapshotRef);
+    assert.notEqual(secondTurnSnapshot.parentContextId, firstSnapshot.id,
+        "the second turn must descend from the compaction child, not directly from the overflowing request");
+    const compactionId = secondTurnSnapshot.parentContextId;
+    if (compactionId === undefined) assert.fail("the second turn must have a compaction parent");
+    const compaction = storedSnapshot(snapshotDirectory, { id: compactionId });
+    assert.equal(compaction.compaction?.parentContextId, firstSnapshot.id);
+    assert.equal(compaction.compaction?.methodVersion, "pi-compaction-v1");
+    assert.ok(compaction.sourceRefs.some(ref => ref.digest === compaction.compaction?.summaryDigest),
+        "the compacted summary must be sealed as a source reference");
+    const summary = readFileSync(join(
+        run.agentDir, "sessions", "context", sessionId, "blobs", compaction.compaction?.summaryDigest ?? "",
+    ), "utf8");
+    assert.match(summary, /the first turn was summarized/u);
+});
+
+test("F08 failed Pi compaction keeps the last successful context as parent", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                textResponse(response, "first answer", { input: 9000, output: 2 });
+            } else if (requests.length === 2) {
+                response.writeHead(500, { "content-type": "application/json" });
+                response.end(JSON.stringify({ error: { message: "summary unavailable" } }));
+            } else {
+                textResponse(response, "second answer", { input: 20, output: 3 });
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startWorkspaceRun(port, "compaction-failure", undefined, { reserveTokens: 0, keepRecentTokens: 0 });
+    t.after(() => run.created.workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+    const sessionId = run.created.session.sessionId;
+
+    const prompt = async (text: string) => {
+        const operationId = randomUUID();
+        return run.created.workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "c".repeat(64),
+            },
+        });
+    };
+    await prompt("first prompt");
+    assert.equal(requests.length, 2, "the overflow must attempt one summarization request");
+
+    const afterFirst = storedModelRequests(join(run.agentDir, "sessions"));
+    const snapshotDirectory = join(run.agentDir, "sessions", "context", sessionId, "snapshots");
+    const firstSnapshot = storedSnapshot(snapshotDirectory, afterFirst.find(record => record.link.requestOrdinal === 1)!.link.contextSnapshotRef);
+    const failedSummary = afterFirst.find(record => record.link.requestOrdinal === 2);
+    assert.ok(failedSummary, "the failed summary request must still have a model record");
+    assert.equal(failedSummary.settlement?.state, "failed");
+
+    await prompt("second prompt");
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    const secondTurn = records.find(record => record.link.parentPromptOperationId !== afterFirst[0].link.parentPromptOperationId);
+    assert.ok(secondTurn, "the second prompt must send at least one model request");
+    const secondTurnSnapshot = storedSnapshot(snapshotDirectory, secondTurn.link.contextSnapshotRef);
+    let ancestorId = secondTurnSnapshot.parentContextId;
+    if (ancestorId === undefined) assert.fail("the second turn must keep a context parent");
+    if (ancestorId !== firstSnapshot.id) {
+        const compaction = storedSnapshot(snapshotDirectory, { id: ancestorId });
+        assert.equal(compaction.compaction?.parentContextId, firstSnapshot.id,
+            "a retried compaction must descend from the last successful context, not the failed summary");
+        ancestorId = compaction.compaction?.parentContextId;
+    }
+    assert.equal(ancestorId, firstSnapshot.id);
+    const failedSummarySnapshot = storedSnapshot(snapshotDirectory, failedSummary.link.contextSnapshotRef);
+    assert.notEqual(failedSummarySnapshot.id, firstSnapshot.id);
+});
+
+function durableStopControl(owner: RootOwnerBinding, workspaceClaimId: Uuid): BoundRootControl {
+    const childStop: RootChildStop = {
+        schemaVersion: 1,
+        state: "children-stopped",
+        stoppedProcessClaimIds: [],
+        unresolvedProcessClaimIds: [],
+        stoppedTerminalTargets: [],
+        unresolvedTerminalTargets: [],
+        processRecordError: null,
+    };
+    const writerStop: RootWriterStop = {
+        schemaVersion: 1,
+        state: "writer-stopped",
+        writerClaimId: workspaceClaimId,
+        parentExited: true,
+        exitCode: 0,
+        jobEmpty: true,
+        fenceError: null,
+        processRecordError: null,
+    };
+    const ready: RootWriterReady = { schemaVersion: 1, state: "writer-ready", writerClaimId: workspaceClaimId };
+    return {
+        owner: structuredClone(owner),
+        workspaceClaimId,
+        async dispatch(input: unknown) {
+            const { name, operationId } = input as { name: string; operationId: Uuid };
+            if (name === "root.beginDrain") {
+                // The Host has already persisted both durable receipts for this fixture, so the
+                // coordinator can prove a complete stop without pretending readiness.
+                const intent: RootDrainIntent = {
+                    schemaVersion: 1, owner: structuredClone(owner), operationId, workspaceClaimId,
+                    state: "draining", processClaimIds: [workspaceClaimId], terminalTargets: [], resourceClaimIds: [],
+                    childStop: structuredClone(childStop), writerStop: structuredClone(writerStop),
+                };
+                return structuredClone(intent);
+            }
+            if (name === "root.stopChildren") return structuredClone(childStop);
+            if (name === "root.readyWriter") return structuredClone(ready);
+            throw new ContractError("InvalidContract");
+        },
+        dispose(): void { /* in-memory fixture */ },
+    };
+}
+
+test("F09 a normal workspace stop restores the same Pi session on reopen", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
+            textResponse(response, requests.length === 1 ? "first answer" : "second answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "workspace-restart-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+    });
+    const budgetLedger = new BudgetLedger({
+        directory: join(agentDir, "budget"),
+        limitTokens: 1_000_000,
+        pricingVersion: "pricing-test",
+    });
+    t.after(() => budgetLedger.close());
+    const budget = createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 });
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(),
+        restoreGeneration: randomUUID(),
+        ownerId: randomUUID(),
+        ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001",
+        hostAuthorityId: randomUUID(),
+        authorityEpoch: randomUUID(),
+        rootClaimId: randomUUID(),
+    };
+    const storeBinding = { rootId: owner.rootId, restoreGeneration: owner.restoreGeneration };
+    const store = SessionEventStore.create(join(agentDir, "workspace.sqlite"), storeBinding);
+    const operations = WorkspaceStore.create(join(agentDir, "operations.sqlite"), storeBinding);
+    t.after(() => {
+        try { store.close(); } catch { /* already closed */ }
+        try { operations.close(); } catch { /* already closed */ }
+    });
+    const sessionId = randomUUID();
+    const sessionDirectory = join(agentDir, "sessions");
+    const workspaceClaimId = randomUUID();
+    const first = await createWorkbenchWorkspace({
+        store,
+        control: durableStopControl(owner, workspaceClaimId),
+        ledger: workspaceRootOperationLedger(operations),
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory,
+        egress,
+        budget,
+    });
+    t.after(() => first.workspace.close());
+
+    const prompt = async (workspace: typeof first.workspace, text: string) => {
+        const operationId = randomUUID();
+        return workspace.prompt(sessionId, {
+            operationId,
+            prompt: text,
+            submission: {
+                sessionId,
+                operationId,
+                draftId: randomUUID(),
+                draftRevision: 1,
+                submittedContentDigest: "c".repeat(64),
+            },
+        });
+    };
+
+    await prompt(first.workspace, "first turn");
+    const sessionFile = readdirSync(sessionDirectory).find(name => name.endsWith(".jsonl"));
+    assert.ok(sessionFile, "the first Pi session must persist a session file");
+
+    const outcome = await first.workspace.stopRoot({
+        owner: structuredClone(owner),
+        workspaceClaimId,
+        operationId: randomUUID(),
+    });
+    assert.equal(outcome.complete, true);
+    assert.deepEqual(outcome.unresolved, []);
+    assert.equal(outcome.writerStop?.state, "writer-stopped");
+    first.workspace.close();
+
+    const second = await createWorkbenchWorkspace({
+        store,
+        control: durableStopControl(owner, workspaceClaimId),
+        ledger: workspaceRootOperationLedger(operations),
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionFile: join(sessionDirectory, sessionFile),
+        egress,
+        budget,
+    });
+    t.after(() => second.workspace.close());
+    await prompt(second.workspace, "second turn");
+    assert.equal(requests.length, 2);
+
+    const snapshotDirectory = join(sessionDirectory, "context", sessionId, "snapshots");
+    const snapshots = readdirSync(snapshotDirectory)
+        .filter(name => name.endsWith(".context.json"))
+        .map(name => storedSnapshot(snapshotDirectory, { id: name.slice(0, -".context.json".length) }));
+    assert.equal(snapshots.length, 2);
+    const child = snapshots.find(snapshot => snapshot.parentContextId !== undefined);
+    assert.ok(child, "the reopened request must descend from the persisted head");
+    const parent = snapshots.find(snapshot => snapshot.id === child.parentContextId);
+    assert.ok(parent, "the restored parent snapshot must be present");
+    assert.equal(parent.parentContextId, undefined, "the stopped session's root must remain the parent");
+});
+
+test("F09 restores the persisted context head after a process restart", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            textResponse(response, requests.length === 1 ? "first answer" : "second answer");
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+
+    const caseRoot = mkdtempSync(join(workspaceRoot, "context-restart-"));
+    const projectRoot = join(caseRoot, "project");
+    const agentDir = join(caseRoot, "agent");
+    mkdirSync(agentDir);
+    writeProject(projectRoot);
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const loader = createWorkbenchResourceLoader({
+        systemPromptSections: [{ id: "workbench", text: systemPrompt }],
+    });
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(),
+        revision: 1,
+        projectId: randomUUID(),
+        mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }],
+        allowedSourceScopes: ["project:test"],
+        permissionEpoch: 1,
+    };
+    const egress = createModelEgressGate({
+        engine: new EgressPolicyEngine(policy, [], [destination]),
+        destination,
+        sourceScopes: ["project:test"],
+    });
+    const sessionId = randomUUID();
+    const sessionDirectory = join(agentDir, "sessions");
+    const first = await createWorkbenchSession({
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionDirectory,
+        egress,
+    });
+    t.after(() => first.dispose());
+    await first.prompt("first turn");
+    const sessionFile = readdirSync(sessionDirectory).find(name => name.endsWith(".jsonl"));
+    assert.ok(sessionFile, "the first Pi session must persist a session file");
+    first.dispose();
+
+    const second = await createWorkbenchSession({
+        sessionId,
+        projectRoot,
+        agentDir,
+        modelRuntime,
+        model,
+        resourceLoader: loader,
+        sessionFile: join(sessionDirectory, sessionFile),
+        egress,
+    });
+    t.after(() => second.dispose());
+    await second.prompt("second turn");
+    assert.equal(requests.length, 2);
+
+    const snapshotDirectory = join(sessionDirectory, "context", sessionId, "snapshots");
+    const snapshots = readdirSync(snapshotDirectory)
+        .filter(name => name.endsWith(".context.json"))
+        .map(name => storedSnapshot(snapshotDirectory, { id: name.slice(0, -".context.json".length) }));
+    assert.equal(snapshots.length, 2);
+    assert.ok(snapshots.every(snapshot => snapshot.sessionId === sessionId));
+    const child = snapshots.find(snapshot => snapshot.parentContextId !== undefined);
+    assert.ok(child, "the restarted request must descend from the persisted head");
+    const parent = snapshots.find(snapshot => snapshot.id === child.parentContextId);
+    assert.ok(parent, "the restored parent snapshot must be present");
+    assert.equal(parent.parentContextId, undefined, "the restored head must be the original root");
+});
+
+test("F09 cancellation at tool-start blocks the tool body and the next model request", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project.read", "call_cancel_body", JSON.stringify({ path: "hello.txt" }));
+            } else {
+                textResponse(response, "cancel did not win");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "cancel-tool-body");
+    t.after(() => run.session.dispose());
+
+    const events: SessionEventInput[] = [];
+    let cancelPromise: Promise<void> | undefined;
+    run.session.subscribe(event => {
+        events.push(event);
+        if (event.kind === "tool-start" && cancelPromise === undefined) {
+            cancelPromise = run.session.cancel();
+        }
+    });
+
+    const promptPromise = run.session.prompt("read hello.txt");
+    promptPromise.catch(() => {});
+    await withTimeout(promptPromise.catch(() => undefined), 60_000, "cancelled prompt");
+    if (cancelPromise !== undefined) await withTimeout(cancelPromise, 30_000, "cancel promise");
+    assert.equal(requests.length, 1, "cancellation must not send a follow-up model request");
+    const settled = eventsOfKind(events, "settled") as unknown as MappedSettled[];
+    assert.equal(settled.length, 1);
+    assert.equal(settled[0].payload.receipt.state, "cancelled");
+    const toolResult = run.session.getMessages().find(message => message.role === "toolResult");
+    assert.ok(toolResult, "Pi must record one paired failure result");
+    assert.doesNotMatch(JSON.stringify(toolResult.content), /hello world/u,
+        "the cancelled tool body must not read the project file");
 });

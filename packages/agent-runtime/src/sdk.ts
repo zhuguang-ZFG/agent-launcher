@@ -9,12 +9,17 @@ import { ContractError } from "../../contracts/src/index.ts";
 export interface PiAssistantContentBlock {
     type: string;
     text?: string;
+    id?: string;
+    name?: string;
+    arguments?: unknown;
+    argumentsError?: string;
 }
 
 export interface PiAgentMessage {
     role?: string;
     content?: string | PiAssistantContentBlock[];
     stopReason?: string;
+    errorMessage?: string;
     toolCallId?: string;
 }
 

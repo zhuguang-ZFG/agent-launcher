@@ -16,6 +16,13 @@ internal sealed record HostAuthorityDescriptor(
 internal sealed record RootOwnerBinding(
     string RootId, string RestoreGeneration, string OwnerId, string OwnerEpoch, string UserSid,
     string HostAuthorityId, string AuthorityEpoch, string RootClaimId);
+
+// Client evidence is bound to the authenticated pipe peer and the root's
+// durable physical identity. The service reopens the root read-only to verify
+// that identity, then records only coordination metadata.
+internal sealed record RootAdmissionRequest(RootOwnerBinding Owner, string RootPath, string PhysicalIdentity,
+    string LockIdentity, string OperationId);
+internal sealed record RootAdmissionOutcome(RootOwnerBinding Owner, string RecordDigest);
 internal sealed record OwnerDescriptor(
     string OwnerId, DataRootIdentity DataRoot, string UserSid, string LogonSessionId,
     string BootIdentity, ProcessIdentity ProcessIdentity, string OwnerEpoch, string RestoreGeneration,

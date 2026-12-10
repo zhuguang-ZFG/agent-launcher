@@ -142,7 +142,7 @@ internal static class BootstrapProvisioning
         ArgumentNullException.ThrowIfNull(registry);
         return new()
         {
-            ObservePlan = () => AuthorityPlanning.Observe("provision"),
+            ObservePlan = () => AuthorityPlanning.Observe("provision", registry, productVersion),
             CreatePlanFile = BootstrapPlanFile.Create,
             IsElevated = BootstrapProcess.IsElevated,
             IsInteractive = () => Environment.UserInteractive,

@@ -21,16 +21,34 @@ internal static class Program
         if (args is ["--help"] or ["authority", "--help"] or ["bootstrap", "--help"])
         {
             Console.WriteLine("芯舟 Host：--version、--diagnostics、authority plan [--action provision|service-upgrade|repair|decommission]、authority status --operation-id <UUID>。");
+            Console.WriteLine("authority discover --operation-id <UUID>：只读返回已认证固定服务 descriptor 与进程证据；不启动服务、不写记录。");
+            Console.WriteLine("authority claim-root --operation-id <UUID> --root <已存在的绝对目录> --accept-root：经认证服务准入后，仅以当前用户在该根目录发布本地 owner 文件；不创建根目录、不写协调记录，也不声明就绪或可执行。");
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
+            Console.WriteLine("authority repair --plan <修复计划文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan：只沿原 OperationId/原计划摘要继续已知安全预置阶段，不新建操作或重置 claim。");
+            Console.WriteLine("authority root-drain status --operation-id <UUID> [--coordination-store <目录>]：仅从用户隔离存储定位存活 Host，经同用户认证管道读取原根停止记录中的子/写者回执；不停止、不重发、不写入固定存储。缺省存储时返回 unavailable/4。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
-            Console.WriteLine("apply/resume 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划。repair 尚未交付。");
+            Console.WriteLine("apply/resume/repair 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划；repair 必须另行批准 action=repair 计划，并沿原 OperationId/原计划摘要继续已知安全阶段。");
             Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
             Console.WriteLine("authority serve 仅供固定 Windows SCM 服务调用；服务生命周期就绪不表示根或资源准入已开放。");
             return 0;
         }
+        if (args is ["authority", "discover", "--operation-id", var discoveryId])
+        {
+            if (!Guid.TryParseExact(discoveryId, "D", out var id) || id == Guid.Empty || id.ToString("D") != discoveryId)
+            {
+                Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+                return 2;
+            }
+            var registry = Protocol.ContractRegistry.LoadEmbedded();
+            var result = AuthorityManifestDiscovery.TryObserve(discoveryId, registry, version) ??
+                AuthorityDiscovery.Observe(discoveryId, registry, version);
+            Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+            return result.ExitCode;
+        }
         if (args is ["authority", "plan"] || args is ["authority", "plan", "--action", "provision" or "service-upgrade" or "repair" or "decommission"])
         {
-            var result = AuthorityPlanning.Observe(args.Length == 2 ? "provision" : args[3]);
+            var result = AuthorityPlanning.Observe(args.Length == 2 ? "provision" : args[3],
+                Protocol.ContractRegistry.LoadEmbedded(), version);
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.Plan.Blockers.Length == 0 ? 0 : 4;
         }
@@ -45,7 +63,9 @@ internal static class Program
             Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
             return result.ExitCode;
         }
-        if (args is ["authority", "apply" or "resume", ..]) return RunApplyOrResume(args, version);
+        if (args is ["authority", "claim-root", ..]) return RunClaimRoot(args, version);
+        if (args is ["authority", "root-drain", "status", ..]) return RunRootDrainStatus(args, version);
+        if (args is ["authority", "apply" or "resume" or "repair", ..]) return RunApplyOrResume(args, version);
         if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
         if (args is ["authority", "serve"]) return CoordinatorServiceRuntime.Run(version);
         if (args is ["--diagnostics"])
@@ -80,9 +100,52 @@ internal static class Program
         return 2;
     }
 
+    private static int RunClaimRoot(string[] args, string version)
+    {
+        if (!AuthorityRootClaim.TryParse(args[2..], out var parsed, out var error))
+        {
+            Console.Error.WriteLine(error);
+            return 2;
+        }
+        var registry = Protocol.ContractRegistry.LoadEmbedded();
+        var discovery = AuthorityDiscovery.Observe(parsed!.OperationId, registry, version);
+        var outcome = AuthorityRootClaim.Claim(parsed, discovery, registry, version);
+        Console.WriteLine(outcome.Json);
+        return outcome.ExitCode;
+    }
+
+    private static int RunRootDrainStatus(string[] args, string version)
+    {
+        string? operationId = null, coordinationStore = null;
+        for (var index = 3; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--operation-id" when operationId is null && index + 1 < args.Length:
+                    operationId = args[++index];
+                    break;
+                case "--coordination-store" when coordinationStore is null && index + 1 < args.Length:
+                    coordinationStore = args[++index];
+                    break;
+                default:
+                    Console.Error.WriteLine("未知、重复或缺少取值的选项：" + args[index]);
+                    return 2;
+            }
+        }
+        if (!AuthorityApply.IsCanonicalOperationId(operationId))
+        {
+            Console.Error.WriteLine("操作 ID 必须是非空、小写的标准 UUID。");
+            return 2;
+        }
+        var result = RootDrainStatus.Observe(operationId!, coordinationStore, Protocol.ContractRegistry.LoadEmbedded(), version);
+        Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
+        return result.ExitCode;
+    }
+
     private static int RunApplyOrResume(string[] args, string version)
     {
         var resume = args[1] == "resume";
+        var repair = args[1] == "repair";
         string? planPath = null, planDigest = null, operationId = null;
         var acceptPlan = false;
         for (var index = 2; index < args.Length; index++)
@@ -108,7 +171,7 @@ internal static class Program
         }
         if (!acceptPlan)
         {
-            Console.Error.WriteLine("apply/resume 需要显式 --accept-plan，确认使用已审阅的冻结计划。");
+            Console.Error.WriteLine("apply/resume/repair 需要显式 --accept-plan，确认使用已审阅的冻结计划。");
             return 2;
         }
         if (!AuthorityApply.IsCanonicalOperationId(operationId))
@@ -126,7 +189,7 @@ internal static class Program
         {
             if (planPath is null)
             {
-                Console.Error.WriteLine("apply 需要 --plan <冻结计划文件>。");
+                Console.Error.WriteLine("apply/repair 需要 --plan <冻结计划文件>。");
                 return 2;
             }
             try
@@ -146,9 +209,11 @@ internal static class Program
             }
         }
         var registry = Protocol.ContractRegistry.LoadEmbedded();
-        var result = resume
-            ? AuthorityApply.Resume(operationId!, planDigest!, registry, version)
-            : AuthorityApply.Apply(plan!, operationId!, planDigest!, registry, version);
+        var result = repair
+            ? AuthorityApply.Repair(plan!, operationId!, planDigest!, registry, version)
+            : resume
+                ? AuthorityApply.Resume(operationId!, planDigest!, registry, version)
+                : AuthorityApply.Apply(plan!, operationId!, planDigest!, registry, version);
         Console.WriteLine(JsonSerializer.Serialize(result, AuthorityJson.Options));
         return result.ExitCode;
     }

@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.IO.Pipes;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
@@ -6,6 +8,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 using Microsoft.Win32;
 
 namespace AgentLauncher.Host.Tests;
@@ -62,6 +65,75 @@ internal static class FixedProvisioningCreationChecks
             evidence["initialRecordDigest"] = Hash(creation.FirstRecord);
             evidence["operationId"] = operationId;
             evidence["firstPublishedPhase"] = "intent-recorded";
+        });
+
+        Check("F06 provisioning status reads a stable record while the service writer holds the lock", evidence =>
+        {
+            var parentPath = NewDirectory(root, "lock-free-read");
+            var target = Path.Combine(parentPath, "store");
+            var plan = FreezePlan(target);
+            var operationId = Guid.NewGuid().ToString("D");
+            using var parent = DirectoryLease.Open(parentPath);
+            using var created = parent.CreateExpectedAbsentForTest("store", ServiceSid, owner);
+            var creation = CreateInitialRecord(created, plan, operationId, registry);
+            using var authority = creation.Authority;
+            ExpectRefusal(() => HostAuthority.InspectProvisioning(target, registry, ProductVersion, operationId, plan.PlanDigest), "OwnerWriterActive");
+            var read = HostAuthority.ReadProvisioningTarget(target, registry, ProductVersion, operationId);
+            Require(read.Intent.OperationId == operationId && read.Intent.Phase == "intent-recorded" &&
+                read.RecordDigest == Hash(creation.FirstRecord) && read.Process == authority.Process &&
+                read.Descriptor.AuthorityId == authority.Descriptor.AuthorityId,
+                "The lock-free read did not return the stable original record while the writer held the lock.");
+            evidence["lockHeldByWriter"] = true;
+            evidence["directInspectionRefused"] = true;
+            evidence["recordDigest"] = read.RecordDigest;
+        });
+
+        Check("F06 provisioning status round-trips through the live writer query while it holds the lock", evidence =>
+        {
+            var parentPath = NewDirectory(root, "writer-query");
+            var target = Path.Combine(parentPath, "store");
+            var plan = FreezePlan(target);
+            var operationId = Guid.NewGuid().ToString("D");
+            using var parent = DirectoryLease.Open(parentPath);
+            using var created = parent.CreateExpectedAbsentForTest("store", ServiceSid, owner);
+            var creation = CreateInitialRecord(created, plan, operationId, registry);
+            using var authority = creation.Authority;
+            authority.EnsureProvisioningQueryServerForTest();
+            var digest = Hash(creation.FirstRecord);
+            var queryDescriptor = authority.Descriptor with
+            { Endpoint = AuthorityPipeServer.QueryEndpoint(authority.Descriptor.Endpoint) };
+            using (var raw = new NamedPipeClientStream(".", queryDescriptor.Endpoint, PipeDirection.InOut, PipeOptions.Asynchronous))
+            {
+                raw.Connect(2000);
+                var header = new byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(header, AuthorityJson.MaxBytes + 1);
+                raw.Write(header, 0, header.Length);
+                raw.Flush();
+                var closed = false;
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { closed = raw.ReadAsync(new byte[1], timeout.Token).AsTask().GetAwaiter().GetResult() == 0; }
+                catch (OperationCanceledException) { }
+                catch (IOException) { }
+                Require(closed, "The provisioning query server accepted an oversized frame instead of refusing its header.");
+            }
+            var reply = AuthorityPipeClient.QueryProvisioningStatusAsync(queryDescriptor, authority.Process, operationId, digest,
+                TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            Require(reply.OperationId == operationId && reply.Phase == "intent-recorded" && reply.Revision == 1 &&
+                reply.RecordDigest == digest && !reply.Ready,
+                "The live writer query did not return its retained record and non-ready phase.");
+            var faulted = typeof(HostAuthority).GetField("faulted", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            faulted.SetValue(authority, true);
+            var refused = false;
+            try
+            {
+                AuthorityPipeClient.QueryProvisioningStatusAsync(queryDescriptor, authority.Process, operationId, digest,
+                    TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            }
+            catch (ContractError error) { refused = error.Code == "OwnerRecoveryRequired"; }
+            Require(refused, "A faulted writer still answered the durable record as ready.");
+            evidence["queryPhase"] = reply.Phase;
+            evidence["queryRevision"] = reply.Revision;
+            evidence["faultRefused"] = true;
         });
 
         Check("F06 first provisioning writer rejects root and resource admission without publication", evidence =>

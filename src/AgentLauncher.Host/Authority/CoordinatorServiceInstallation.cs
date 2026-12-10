@@ -28,6 +28,7 @@ internal static class CoordinatorServiceInstallation
 
     private static readonly SecurityIdentifier SystemSid = new(WellKnownSidType.LocalSystemSid, null);
     private static readonly SecurityIdentifier AdministratorsSid = new(WellKnownSidType.BuiltinAdministratorsSid, null);
+    private static readonly SecurityIdentifier AuthenticatedUsersSid = new(WellKnownSidType.AuthenticatedUserSid, null);
 
     // Kept in the source contract so that the later, authorized SCM writer can
     // apply exactly the descriptor already enforced by CoordinatorServiceProcessProof.
@@ -84,7 +85,7 @@ internal static class CoordinatorServiceInstallation
         try { descriptor = new RawSecurityDescriptor(sddl); }
         catch (ArgumentException) { return false; }
         if (descriptor.Owner != SystemSid || descriptor.Group != SystemSid ||
-            descriptor.DiscretionaryAcl is not { Count: 3 } acl ||
+            descriptor.DiscretionaryAcl is not { Count: 4 } acl ||
             (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0) return false;
         var serviceSid = new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName));
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -92,16 +93,16 @@ internal static class CoordinatorServiceInstallation
         {
             if (genericAce is not CommonAce { IsCallback: false } ace || ace.AceQualifier != AceQualifier.AccessAllowed ||
                 ace.AceFlags != AceFlags.None || !seen.Add(ace.SecurityIdentifier.Value)) return false;
-            var expected = ace.SecurityIdentifier == serviceSid ? 0x20005u :
+            var expected = ace.SecurityIdentifier == serviceSid || ace.SecurityIdentifier == AuthenticatedUsersSid ? 0x20005u :
                 ace.SecurityIdentifier == SystemSid || ace.SecurityIdentifier == AdministratorsSid ? FullControl : 0u;
             if (expected == 0 || unchecked((uint)ace.AccessMask) != expected) return false;
         }
-        return true;
+        return seen.Count == 4;
     }
 
     private static string CreateServiceSecurityDescriptor()
     {
-        var acl = new RawAcl(2, 3);
+        var acl = new RawAcl(2, 4);
         acl.InsertAce(0, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, unchecked((int)FullControl),
             SystemSid, false, null));
         acl.InsertAce(1, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, unchecked((int)FullControl),
@@ -110,6 +111,10 @@ internal static class CoordinatorServiceInstallation
         // QUERY_CONFIG | QUERY_STATUS | READ_CONTROL grants no SCM mutation.
         acl.InsertAce(2, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, 0x20005,
             new SecurityIdentifier(AuthorityPlanning.ServiceSid(AuthorityPlanning.ServiceName)), false, null));
+        // Unprivileged clients may read the fixed service state and evidence;
+        // the same read-only mask cannot change, start, stop or delete it.
+        acl.InsertAce(3, new CommonAce(AceFlags.None, AceQualifier.AccessAllowed, 0x20005,
+            AuthenticatedUsersSid, false, null));
         var descriptor = new RawSecurityDescriptor(ControlFlags.SelfRelative | ControlFlags.DiscretionaryAclPresent |
             ControlFlags.DiscretionaryAclProtected, SystemSid, SystemSid, null, acl);
         return descriptor.GetSddlForm(AccessControlSections.Owner | AccessControlSections.Group | AccessControlSections.Access);

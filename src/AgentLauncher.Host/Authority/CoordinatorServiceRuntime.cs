@@ -17,10 +17,17 @@ internal static class CoordinatorServiceRuntime
             proof = CoordinatorServiceProcessProof.ObserveServiceSelf();
             cancellationToken.ThrowIfCancellationRequested();
             var registry = ContractRegistry.LoadEmbedded();
-            authority = HostAuthority.AcquireFixedCoordinatorServiceHandoff(registry, productVersion, proof);
+            authority = HostAuthority.AcquireFixedCoordinatorServiceHandoff(registry, productVersion, proof,
+                out var needsCompletion);
             proof = null; // The original authority now retains the sealed native proof.
             cancellationToken.ThrowIfCancellationRequested();
-            authority.CompleteFixedCoordinatorServiceHandoff();
+            if (needsCompletion) authority.CompleteFixedCoordinatorServiceHandoff();
+            cancellationToken.ThrowIfCancellationRequested();
+            authority.AdvanceFixedUpgradeFromService();
+            cancellationToken.ThrowIfCancellationRequested();
+            authority.EnsureFixedProvisioningQueryServer();
+            cancellationToken.ThrowIfCancellationRequested();
+            authority.CompleteFixedUpgrade();
             cancellationToken.ThrowIfCancellationRequested();
             var retained = authority;
             authority = null;

@@ -32,12 +32,13 @@ internal static class CoordinatorServiceInstallationChecks
             var serviceAces = acl.Cast<GenericAce>().OfType<CommonAce>().ToArray();
             var servicePrincipals = serviceAces.Select(ace => ace.SecurityIdentifier.Value).Order(StringComparer.Ordinal).ToArray();
             Require(descriptor.Owner?.Value == "S-1-5-18" && descriptor.Group?.Value == "S-1-5-18" &&
-                (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0 && acl.Count == 3 && serviceAces.Length == 3 &&
+                (descriptor.ControlFlags & ControlFlags.DiscretionaryAclProtected) != 0 && acl.Count == 4 && serviceAces.Length == 4 &&
                 serviceAces.All(ace => !ace.IsCallback && ace.AceQualifier == AceQualifier.AccessAllowed &&
                     ace.AceFlags == AceFlags.None && unchecked((uint)ace.AccessMask) ==
-                        (ace.SecurityIdentifier.Value == spec.ServiceSid ? 0x00020005u : 0x000F01FFu)) &&
-                servicePrincipals.SequenceEqual(new[] { "S-1-5-18", "S-1-5-32-544", spec.ServiceSid }.Order(StringComparer.Ordinal)),
-                "The descriptor must permit fixed-service self-query and reserve mutation to SYSTEM/Administrators.");
+                        (ace.SecurityIdentifier.Value == spec.ServiceSid || ace.SecurityIdentifier.Value == "S-1-5-11"
+                            ? 0x00020005u : 0x000F01FFu)) &&
+                servicePrincipals.SequenceEqual(new[] { "S-1-5-11", "S-1-5-18", "S-1-5-32-544", spec.ServiceSid }.Order(StringComparer.Ordinal)),
+                "The descriptor must permit fixed-service and authenticated-user read-only query while reserving mutation to SYSTEM/Administrators.");
             evidence["serviceSecurityDescriptorSddl"] = CoordinatorServiceInstallation.ServiceSecurityDescriptorSddl;
             evidence["syntheticDigest"] = digest;
             evidence["spec"] = spec;
