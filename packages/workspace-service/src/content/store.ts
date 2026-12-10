@@ -3,7 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import {
-    closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync,
+    closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync,
     statSync, unlinkSync, writeSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -154,6 +154,9 @@ export class ContentStore {
 
     get isClosed(): boolean { return this.#closed; }
 
+    /** The library directory this writer actually opened. */
+    get directory(): string { return this.#directory; }
+
     static create(directory: string, options: ContentStoreOptions = {}): ContentStore {
         const absolute = resolve(directory);
         try {
@@ -172,6 +175,7 @@ export class ContentStore {
 
     static #start(absolute: string, options: ContentStoreOptions): ContentStore {
         try {
+            absolute = realpathSync.native(absolute);
             if (!lstatSync(join(absolute, "blobs")).isDirectory() || !lstatSync(join(absolute, "journal")).isDirectory()) {
                 throw new ContractError("StorageUnavailable");
             }

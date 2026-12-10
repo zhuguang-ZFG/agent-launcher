@@ -2,14 +2,19 @@
 
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+    existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { after } from "node:test";
+import type { TestContext } from "node:test";
 import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
-import type { ContextSnapshot, EgressPolicy, ModelRequestLink, RootOwnerBinding, Uuid } from "../../../packages/contracts/src/index.ts";
+import type {
+    ContextSnapshot, DataRootIdentity, EgressPolicy, ModelRequestLink, RootOwnerBinding, Uuid,
+} from "../../../packages/contracts/src/index.ts";
 import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
 import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
@@ -26,6 +31,8 @@ import { deriveModelChildOperationId } from "../../../packages/workspace-service
 import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 import { BudgetLedger } from "../../../packages/workspace-service/src/budgets/ledger.ts";
 import { WorkspaceStore } from "../../../packages/workspace-service/src/store.ts";
+import { ContentStore } from "../../../packages/workspace-service/src/content/store.ts";
+import { capturePathIdentity, readCommittedManifest } from "../../../packages/workspace-service/src/backup/manifest.ts";
 import { workspaceRootOperationLedger } from "../../../packages/workspace-service/src/lifecycle/operation-ledger.ts";
 
 const workspaceRoot = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-session-"));
@@ -2008,4 +2015,178 @@ test("F09 cancellation at tool-start blocks the tool body and the next model req
     assert.ok(toolResult, "Pi must record one paired failure result");
     assert.doesNotMatch(JSON.stringify(toolResult.content), /hello world/u,
         "the cancelled tool body must not read the project file");
+});
+
+const backupWriterIds = ["content", "operation-journal", "pi-session", "session-events", "workspace-store"];
+
+async function backupWorkspace(t: TestContext, port: number) {
+    const directory = mkdtempSync(join(workspaceRoot, "workbench-backup-"));
+    const projectRoot = join(directory, "project");
+    const agentDir = join(directory, "agent");
+    const dataRoot = join(directory, "data");
+    const sessionDirectory = join(dataRoot, "sessions");
+    mkdirSync(agentDir);
+    mkdirSync(join(dataRoot, "workspace"), { recursive: true });
+    mkdirSync(sessionDirectory);
+    writeProject(projectRoot);
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(), restoreGeneration: randomUUID(), ownerId: randomUUID(), ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-9-9-9-1001", hostAuthorityId: randomUUID(), authorityEpoch: randomUUID(), rootClaimId: randomUUID(),
+    };
+    const binding = { rootId: owner.rootId, restoreGeneration: owner.restoreGeneration, userSid: owner.userSid };
+    const store = SessionEventStore.create(join(dataRoot, "workspace", "events.sqlite"), binding);
+    t.after(() => store.close());
+    const workspaceStore = WorkspaceStore.create(join(dataRoot, "workspace", "store.sqlite"), binding);
+    t.after(() => workspaceStore.close());
+    const contentStore = ContentStore.create(join(dataRoot, "content"));
+    t.after(() => contentStore.close());
+    const budgetLedger = new BudgetLedger({ directory: join(agentDir, "budget"), limitTokens: 1_000_000, pricingVersion: "pricing-test" });
+    t.after(() => budgetLedger.close());
+    const identity = capturePathIdentity(dataRoot);
+    assert.ok(identity);
+    const sourceRootIdentity: DataRootIdentity = { schemaVersion: 1, rootId: owner.rootId, ...identity };
+    const destination = { providerId: "local", endpointIdentity: `http://127.0.0.1:${port}/v1` };
+    const policy: EgressPolicy = {
+        id: randomUUID(), revision: 1, projectId: randomUUID(), mode: "allowed-destinations",
+        destinations: [{ ...destination, purposes: ["chat"] }], allowedSourceScopes: ["project:test"], permissionEpoch: 1,
+    };
+    const decisions: EgressDecision[] = [];
+    const { modelRuntime, model } = await createRuntime(agentDir, port);
+    const options = {
+        projectRoot, agentDir, sessionDirectory, modelRuntime, model, store,
+        control: durableStopControl(owner, randomUUID()),
+        resourceLoader: createWorkbenchResourceLoader({ systemPromptSections: [{ id: "workbench", text: systemPrompt }] }),
+        egress: createModelEgressGate({
+            engine: new EgressPolicyEngine(policy, [], [destination]), destination, sourceScopes: ["project:test"],
+            persist: decision => decisions.push(decision),
+        }),
+        budget: createModelBudgetGate({ ledger: budgetLedger, reservedOutput: 100, safetyMargin: 10 }),
+        backup: {
+            sourceRootIdentity, workspaceStore, contentStore, stateDirectory: join(directory, "backup-state"),
+            permission: { permissionEpoch: 1, policyDigest: "a".repeat(64), revokedSources: [] as string[] },
+            productVersion: "test-product", runtimeVersion: "test-runtime",
+        },
+    };
+    const scope = {
+        rootId: owner.rootId, selectedDomains: ["workspace", "content", "sessions"], selectedProjectIds: [],
+        sourceInclusion: ["workspace", "content", "sessions"], externalReferencePolicy: "reference-only" as const,
+    };
+    return { directory, sessionDirectory, binding, options, scope, decisions, contentStore };
+}
+
+test("F10 AP13.05 a real workbench backup freezes the Pi transcript and sealed content", { timeout: 30_000 }, async (t) => {
+    let requests = 0;
+    const server = createServer((_request, response) => {
+        if (++requests === 1) toolCallResponse(response, "project.read", "call_backup_transcript", JSON.stringify({ path: "hello.txt" }));
+        else textResponse(response, "backup transcript answer");
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const f = await backupWorkspace(t, port);
+    const { workspace, session } = await createWorkbenchWorkspace(f.options);
+    t.after(() => workspace.close());
+    const bytes = Buffer.from("sealed workbench attachment bytes", "utf8");
+    const contentRef = f.contentStore.put(bytes, { mimeType: "text/plain", sourceId: randomUUID(), sourceRevision: "backup-test" });
+
+    const operationId = randomUUID();
+    const prompt = "read hello.txt";
+    const { receipt: turn } = await workspace.prompt(session.sessionId, {
+        operationId, prompt,
+        submission: { sessionId: session.sessionId, operationId, draftId: randomUUID(), draftRevision: 1, submittedContentDigest: "a".repeat(64) },
+    });
+    assert.equal(turn.state, "succeeded");
+    assert.equal(requests, 2);
+    assert.equal(f.decisions.length, 2);
+    const transcript = readdirSync(f.sessionDirectory).find(name => name.endsWith(".jsonl"));
+    assert.ok(transcript, "the real Pi SDK must persist a transcript");
+    const authoritative = readFileSync(join(f.sessionDirectory, transcript));
+    const end = authoritative.lastIndexOf(0x0a);
+    assert.ok(end >= 0);
+
+    const target = join(f.directory, "backup-target");
+    const plan = workspace.previewBackup({ scope: f.scope, target: { path: target } });
+    assert.equal(existsSync(target), false, "preview must not create the target");
+    assert.deepEqual(plan.writers, backupWriterIds);
+    const receipt = workspace.createBackup({ planId: plan.id, planHash: plan.planHash });
+    assert.equal(receipt.state, "committed");
+    const { manifest, manifestHash } = readCommittedManifest(receipt.manifestPath);
+    assert.equal(manifestHash, receipt.completeManifestHash);
+    assert.deepEqual(manifest.checkpointSet.map(writer => writer.writerId).sort(), backupWriterIds);
+    assert.ok(manifest.checkpointSet.every(writer => writer.flushAcknowledged));
+    const transcriptPath = `writers/pi-session/pi/${transcript}`;
+    const blobPath = `writers/content/blobs/${contentRef.digest}`;
+    const output = dirname(receipt.manifestPath);
+    const backedTranscript = readFileSync(join(output, transcriptPath));
+    assert.deepEqual(backedTranscript, authoritative.subarray(0, end + 1));
+    assert.match(backedTranscript.toString("utf8"), /read hello\.txt/u);
+    assert.deepEqual(readFileSync(join(output, blobPath)), bytes);
+    assert.equal(manifest.files.find(file => file.relativePath === blobPath)?.hash, contentRef.digest);
+});
+
+test("F10 AP13.05 backup refuses foreign writers, a replaced source and new work after drain", { timeout: 30_000 }, async (t) => {
+    const server = createServer((_request, response) => { response.writeHead(500).end(); });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const f = await backupWorkspace(t, port);
+    const { workspace } = await createWorkbenchWorkspace(f.options);
+    t.after(() => workspace.close());
+    const foreignDirectory = join(f.directory, "foreign");
+    mkdirSync(foreignDirectory);
+    const foreignStore = WorkspaceStore.create(join(foreignDirectory, "store.sqlite"), f.binding);
+    t.after(() => foreignStore.close());
+    const identities = {
+        ...f.options.backup.sourceRootIdentity, rootId: randomUUID(),
+    };
+    await assert.rejects(createWorkbenchWorkspace({ ...f.options, backup: { ...f.options.backup, sourceRootIdentity: identities } }),
+        { code: "OwnerIdentityMismatch" });
+    await assert.rejects(createWorkbenchWorkspace({
+        ...f.options, ledger: workspaceRootOperationLedger(foreignStore),
+    }), { code: "InvalidContract" });
+    await assert.rejects(createWorkbenchWorkspace({ ...f.options, backup: { ...f.options.backup, workspaceStore: foreignStore } }),
+        { code: "OwnerIdentityMismatch" });
+    await assert.rejects(createWorkbenchWorkspace({ ...f.options, sessionDirectory: foreignDirectory }), { code: "OwnerIdentityMismatch" });
+    assert.deepEqual(readdirSync(foreignDirectory).filter(name => name.endsWith(".jsonl")), []);
+    const nestedConfig = join(f.sessionDirectory, "config");
+    mkdirSync(nestedConfig);
+    await assert.rejects(createWorkbenchWorkspace({ ...f.options, agentDir: nestedConfig }), { code: "OwnerIdentityMismatch" });
+    rmdirSync(nestedConfig);
+
+    const target = join(f.directory, "backup-target");
+    const request = { scope: f.scope, target: { path: target } };
+    assert.throws(() => workspace.previewBackup({ ...request, scope: { ...f.scope, rootId: randomUUID() } }), { code: "InvalidInput" });
+    assert.throws(() => workspace.previewBackup({ ...request, target: { path: f.sessionDirectory } }), { code: "InvalidInput" });
+    const alias = join(f.directory, "root-alias");
+    symlinkSync(dirname(f.sessionDirectory), alias, process.platform === "win32" ? "junction" : "dir");
+    const aliasedTarget = join(alias, "sessions", "backup");
+    assert.throws(() => workspace.previewBackup({ ...request, target: { path: aliasedTarget } }), { code: "InvalidInput" });
+    assert.equal(existsSync(join(f.sessionDirectory, "backup")), false);
+    const plan = workspace.previewBackup(request);
+    const command = { planId: plan.id, planHash: plan.planHash };
+    const original = `${f.sessionDirectory}-original`;
+    renameSync(f.sessionDirectory, original);
+    mkdirSync(f.sessionDirectory);
+    try {
+        assert.throws(() => workspace.createBackup(command), { code: "BackupCheckpointUnavailable" });
+        assert.equal(existsSync(target), false, "a replacement Pi directory must not be published as the same source");
+    } finally {
+        rmdirSync(f.sessionDirectory);
+        renameSync(original, f.sessionDirectory);
+    }
+
+    const other = await backupWorkspace(t, port);
+    const { workspace: otherWorkspace } = await createWorkbenchWorkspace({
+        ...other.options,
+        backup: { ...other.options.backup, stateDirectory: f.options.backup.stateDirectory },
+    });
+    t.after(() => otherWorkspace.close());
+    assert.throws(() => otherWorkspace.createBackup(command), { code: "OwnerIdentityMismatch" });
+    assert.equal(existsSync(target), false, "a persisted plan cannot capture another root's writers");
+
+    const stop = workspace.stopRoot({
+        owner: f.options.control.owner, workspaceClaimId: f.options.control.workspaceClaimId, operationId: randomUUID(),
+    });
+    assert.throws(() => workspace.previewBackup(request), { code: "ResourceBusy" });
+    assert.throws(() => workspace.createBackup(command), { code: "ResourceBusy" });
+    assert.equal(existsSync(target), false, "the fenced create must leave the target absent");
+    assert.equal((await stop).complete, true, "the test Host receipts and the shared F05 ledger allow the drain to complete");
 });

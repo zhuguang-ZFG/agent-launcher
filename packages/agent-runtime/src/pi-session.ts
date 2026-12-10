@@ -309,6 +309,17 @@ function physicalPath(value: unknown, label: string, kind: "directory" | "file")
     return { path: resolve(parentReal, basename(requested)), exists: false };
 }
 
+interface SessionStorage {
+    readonly agentDir: string;
+    readonly sessionDirectory: string;
+}
+
+function assertBackupStorage(storage: SessionStorage, backupDirectory: string): void {
+    if (relative(backupDirectory, storage.sessionDirectory) !== "" || isWithin(backupDirectory, storage.agentDir)) {
+        throw new ContractError("OwnerIdentityMismatch", "Pi session storage must match the backup directory and exclude agent configuration");
+    }
+}
+
 function validateResourceLoader(value: unknown): PiResourceLoader {
     if (value === null || typeof value !== "object" || Array.isArray(value)) {
         invalid("resourceLoader is required");
@@ -977,6 +988,7 @@ class ModelRequestBridge {
 
 class WorkbenchFacade implements WorkbenchAgentSession {
     readonly sessionId: Uuid;
+    readonly #storage: SessionStorage;
     readonly #session: PiAgentSession;
     readonly #modelRequests: ModelRequestBridge;
     readonly #toolGate: ToolExecutionGate;
@@ -988,12 +1000,17 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     #busy = false;
     #disposed = false;
 
-    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge, toolGate: ToolExecutionGate, sessionId: Uuid) {
+    constructor(session: PiAgentSession, modelRequests: ModelRequestBridge, toolGate: ToolExecutionGate, sessionId: Uuid, storage: SessionStorage) {
         this.#session = session;
         this.sessionId = sessionId;
+        this.#storage = storage;
         this.#modelRequests = modelRequests;
         this.#toolGate = toolGate;
         this.#unsubscribe = session.subscribe((event: PiSessionEvent) => this.#handle(event));
+    }
+
+    assertBackupStorage(backupDirectory: string): void {
+        assertBackupStorage(this.#storage, backupDirectory);
     }
 
     prompt(text: string, identity?: WorkbenchPromptIdentity): Promise<string> {
@@ -1382,11 +1399,17 @@ class WorkbenchFacade implements WorkbenchAgentSession {
     }
 }
 
+/** Verify that an attached real Pi session writes inside the registered checkpoint scope. */
+export function assertWorkbenchSessionBackupStorage(session: WorkbenchAgentSession, backupDirectory: string): void {
+    if (!(session instanceof WorkbenchFacade)) throw new ContractError("OwnerIdentityMismatch", "Pi session storage identity is unavailable");
+    session.assertBackupStorage(backupDirectory);
+}
+
 /**
  * 创建隔离工作台会话。
  * 固定 `noTools: "builtin"` 并以 custom tool 名称做 allowlist，确保内置 bash/edit/write 等不进入活动集。
  */
-export async function createWorkbenchAgentSession(options: WorkbenchAgentSessionOptions): Promise<WorkbenchAgentSession> {
+export async function createWorkbenchAgentSession(options: WorkbenchAgentSessionOptions, backupDirectory?: string): Promise<WorkbenchAgentSession> {
     if (options === null || typeof options !== "object" || Array.isArray(options)) {
         invalid("workbench session options are required");
     }
@@ -1449,6 +1472,8 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         : physicalPath(options.sessionFile, "sessionFile", "file");
     if (isWithin(projectRoot, sessionTarget.path)) invalid("session storage must be outside the project root");
     const modelRequestDirectory = hasDirectory ? sessionTarget.path : dirname(sessionTarget.path);
+    const storage = { agentDir: agent.path, sessionDirectory: modelRequestDirectory };
+    if (backupDirectory !== undefined) assertBackupStorage(storage, backupDirectory);
     const modelRequests = new ModelRequestBridge(modelRequestDirectory, options.egress, options.budget);
     toolGate.setResultRecorder((toolCallId, result) => modelRequests.recordToolResult(toolCallId, result));
     toolGate.setFailureRecorder((toolCallId, error) => modelRequests.recordToolFailure(toolCallId, error));
@@ -1503,5 +1528,5 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
         }
         throw new ContractError("RuntimeUnavailable", "the Pi session discovered extensions instead of launching empty");
     }
-    return new WorkbenchFacade(created.session, modelRequests, toolGate, sessionId);
+    return new WorkbenchFacade(created.session, modelRequests, toolGate, sessionId, storage);
 }
