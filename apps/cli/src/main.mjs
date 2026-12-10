@@ -22,7 +22,7 @@ import { findSession, listSessions } from "./backends/sessions.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv, productRoot, runPiJson, runPiInherit } from "./backends/pi.mjs";
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
-import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment } from "./runtime-profile.mjs";
+import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoot } from "./runtime-profile.mjs";
 
 export function defaultContext() {
     return {
@@ -841,6 +841,24 @@ function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {
     });
     const bundle = piBundlePath(ctx.env);
     checks.push({ name: "pi-runtime", ok: existsSync(bundle), detail: existsSync(bundle) ? `Pi 运行时：${bundle}` : `缺少 Pi 运行时：${bundle}` });
+    const assetsRoot = runtimeRoot(ctx.env);
+    const assetsManifest = join(assetsRoot, "skills", "manifest.json");
+    if (!existsSync(assetsManifest)) {
+        // 源码树没有运行时负载；随包产品有 runtime/product.json，此时清单缺失必须报错。
+        const packaged = existsSync(join(assetsRoot, "product.json"));
+        checks.push({
+            name: "bundled-skills", ok: !packaged,
+            detail: packaged ? `缺少随包技能清单：${assetsManifest}` : `未组装随包运行时：${assetsRoot}`,
+        });
+    } else {
+        const bundled = listSkills(ctx.env).skills.filter((skill) => skill.error);
+        checks.push({
+            name: "bundled-skills", ok: bundled.length === 0,
+            detail: bundled.length === 0
+                ? `随包技能已校验：${assetsManifest}`
+                : `随包技能异常 ${bundled.length} 个：${bundled.map((skill) => `${skill.id}[${skill.error}]`).join(", ")}`,
+        });
+    }
     try {
         ensureStateWritable(root);
         const probe = join(root, "CliState", `.probe-${process.pid}`);

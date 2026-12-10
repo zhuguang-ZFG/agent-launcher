@@ -324,6 +324,36 @@ test("CLI27 doctor reports missing runtime and passes with an assembled bundle",
 });
 
 
+test("CLI27 doctor reports tampered or missing bundled skills in a packaged runtime", async (t) => {
+    const { root, run } = fixture(t);
+    const bundle = join(root, "dist", "bundle", "cli.js");
+    mkdirSync(join(root, "dist", "bundle"), { recursive: true });
+    writeFileSync(bundle, "", "utf-8");
+    const runtime = join(root, "runtime");
+    mkdirSync(join(runtime, "skills", "demo"), { recursive: true });
+    writeFileSync(join(runtime, "product.json"), "{}", "utf-8");
+    const skillFile = join(runtime, "skills", "demo", "SKILL.md");
+    writeFileSync(skillFile, "正文", "utf-8");
+    const manifest = join(runtime, "skills", "manifest.json");
+    writeFileSync(manifest, JSON.stringify({
+        skills: [{ id: "demo", name: "demo", version: "1.0.0", path: "demo/SKILL.md", sha256: "0".repeat(64), bytes: 6 }],
+    }), "utf-8");
+    const env = { CHIPDECK_PI_BUNDLE: bundle, EMBIT_CLI_RUNTIME_ROOT: runtime };
+
+    const tampered = await run(["doctor", "--json"], env);
+    assert.equal(tampered.exitCode, 4);
+    const tamperedCheck = json(tampered.stdout).data.checks.find((check) => check.name === "bundled-skills");
+    assert.equal(tamperedCheck.ok, false);
+    assert.match(tamperedCheck.detail, /demo\[manifest-mismatch\]/);
+
+    rmSync(manifest);
+    const missing = await run(["doctor", "--json"], env);
+    assert.equal(missing.exitCode, 4);
+    const missingCheck = json(missing.stdout).data.checks.find((check) => check.name === "bundled-skills");
+    assert.equal(missingCheck.ok, false);
+    assert.match(missingCheck.detail, /缺少随包技能清单/);
+});
+
 test("CLI Embit and legacy package bin aliases run the same offline entry", () => {
     const manifest = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     const outputs = [];
