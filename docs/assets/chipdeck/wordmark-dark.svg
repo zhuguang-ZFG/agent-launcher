@@ -1,16 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 72" role="img" aria-labelledby="title desc">
-  <title id="title">芯舟 · ChipDeck</title>
-  <desc id="desc">芯舟嵌入式开发 Agent 工作台品牌标识。</desc>
-  <g transform="translate(4 4)">
-    <rect x="2" y="2" width="60" height="60" rx="16" fill="#12343b"/>
-    <g fill="none" stroke="#8ce6d0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M18 27v-6a4 4 0 0 1 4-4h6m8 0h6a4 4 0 0 1 4 4v6M46 37v6a4 4 0 0 1-4 4h-6m-8 0h-6a4 4 0 0 1-4-4v-6"/>
-      <path d="M24 10v7m16-7v7M24 47v7m16-7v7M10 24h8m-8 16h8m28-16h8m-8 16h8"/>
-    </g>
-    <path d="M30 15v20H18z" fill="#f3faf8"/>
-    <path d="M35 22l11 13H35z" fill="#8ce6d0"/>
-    <path d="M17 39h30l-7 8H25z" fill="#f3faf8"/>
-  </g>
-  <text x="84" y="33" fill="#f3faf8" font-family="Inter, 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif" font-size="25" font-weight="700" letter-spacing="1">芯舟 · ChipDeck</text>
-  <text x="86" y="54" fill="#8ce6d0" font-family="Inter, 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif" font-size="11" font-weight="500" letter-spacing="2">嵌入式开发 Agent 工作台</text>
+<title id="title">Embit</title>
+<desc id="desc">嵌入式开发 Agent 工作台</desc>
+<text x="0" y="48" fill="#f4f2ec" font-family="Segoe UI,Arial,sans-serif" font-size="48" font-weight="700">Embit</text>
 </svg>

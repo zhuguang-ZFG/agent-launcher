@@ -153,7 +153,7 @@ function inspectIco(bytes,frames){
 }
 
 async function openRenderer(executable){
- const profile=await mkdtemp(path.join(tmpdir(),'AgentLauncher-tests-ChipDeck-brand-'));
+ const profile=await mkdtemp(path.join(tmpdir(),'AgentLauncher-tests-Embit-brand-'));
  const browser=spawn(executable,['--headless=new','--disable-gpu','--disable-background-networking','--disable-component-update','--disable-default-apps','--disable-extensions','--disable-sync','--metrics-recording-only','--no-first-run','--no-default-browser-check','--force-color-profile=srgb','--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
  let websocket;let serial=0;let closing=false;let failure;let stderr='';const pending=new Map();
  const fail=error=>{failure??=error;for(const request of pending.values())request.reject(failure);pending.clear();};
@@ -170,7 +170,7 @@ async function openRenderer(executable){
   let port;
   for(let attempt=0;attempt<100;attempt++){
    if(failure)throw failure;
-   try{port=(await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch(error){if(error.code!=='ENOENT')throw error;await delay(100);}
+   try{port=(await readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];break;}catch(error){if(!['ENOENT','EBUSY'].includes(error.code))throw error;await delay(100);}
   }
   if(!port||!/^\d+$/.test(port))throw Error('Isolated headless browser startup timed out');
   const response=await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(10000)});
@@ -230,7 +230,7 @@ async function contactSheet(renderer,assets,sources){
   const pictures=${JSON.stringify(pictures)};const columns=5;const cellWidth=220;const cellHeight=330;
   const canvas=document.createElement('canvas');canvas.width=columns*cellWidth;canvas.height=140+Math.ceil(pictures.length/columns)*cellHeight;
   const context=canvas.getContext('2d',{alpha:true,colorSpace:'srgb'});context.fillStyle='#eef4f2';context.fillRect(0,0,canvas.width,canvas.height);
-  context.fillStyle='#12343b';context.font='bold 30px sans-serif';context.fillText('芯舟 · ChipDeck',24,43);
+  context.fillStyle='#12343b';context.font='bold 30px sans-serif';context.fillText('Embit',24,43);
   context.font='19px sans-serif';context.fillText('懂工程、能动手、有证据、长经验',24,76);
   context.font='15px sans-serif';context.fillText('Exported artwork preview · assets only · desktop / installer / OS integration pending',24,109);
   for(let i=0;i<pictures.length;i++){
@@ -280,7 +280,7 @@ elif request['action']=='sheet':
     font_path=os.path.join(os.environ.get('WINDIR','C:/Windows'),'Fonts','msyh.ttc')
     def font(size):
         return ImageFont.truetype(font_path,size) if os.path.isfile(font_path) else ImageFont.load_default(size=size)
-    draw.text((24,10),'芯舟 · ChipDeck',font=font(30),fill='#12343b')
+    draw.text((24,10),'Embit',font=font(30),fill='#12343b')
     draw.text((24,55),'懂工程、能动手、有证据、长经验',font=font(19),fill='#12343b')
     draw.text((24,92),'Exported artwork preview | assets only | desktop / installer / OS integration pending',font=font(14),fill='#12343b')
     for i,picture in enumerate(pictures):
