@@ -176,6 +176,62 @@ test("AP02.03 cancel is an independent control that settles only on the authorit
     assert.deepEqual(await service.cancel(sessionId, operationId), receipt);
 });
 
+test("AP02.03 a failed attempt releases its input generation and keeps one receipt", async (t) => {
+    const { store, service, sessionId, started, submission, finish } = setup(t);
+    const initial = service.snapshot(sessionId);
+    const operationId = randomUUID();
+    const running = service.submit({ sessionId, operationId, prompt: "失败轮次", submission: submission(operationId) });
+    assert.equal(service.snapshot(sessionId).inputAccepting, false);
+    finish(operationId, { operationId, state: "failed", error: { code: "ToolFailed", message: "fixture failure", retryable: false, diagnosticId: randomUUID() } });
+    const failed = await running;
+    assert.equal(failed.receipt.state, "failed");
+
+    const idle = service.snapshot(sessionId);
+    assert.equal(idle.phase, "idle");
+    assert.equal(idle.inputAccepting, true);
+    assert.ok(idle.admissionEpoch > initial.admissionEpoch);
+    const events = store.read(sessionId, initial.cursor).events;
+    assert.equal(events.filter(event => event.kind === "settled").length, 1);
+
+    const replay = await service.submit({ sessionId, operationId, prompt: "失败轮次", submission: submission(operationId) });
+    assert.equal(replay.resumed, true);
+    assert.equal(replay.receipt.state, "failed");
+    assert.equal(started.length, 1);
+
+    const nextId = randomUUID();
+    const next = service.submit({ sessionId, operationId: nextId, prompt: "下一轮", submission: submission(nextId) });
+    assert.equal(started.length, 2);
+    assert.equal(service.snapshot(sessionId).phase, "running");
+    finish(nextId, { operationId: nextId, state: "succeeded" });
+    assert.equal((await next).receipt.state, "succeeded");
+});
+
+test("AP02.03 an interrupted attempt freezes input and never fabricates a terminal receipt", async (t) => {
+    const { service, sessionId, started, submission, finish } = setup(t);
+    const operationId = randomUUID();
+    const running = service.submit({ sessionId, operationId, prompt: "结果未知", submission: submission(operationId) });
+    finish(operationId, { operationId, state: "interrupted" });
+    const unsettled = await running;
+    assert.equal(unsettled.receipt.state, "interrupted");
+
+    const frozen = service.snapshot(sessionId);
+    assert.equal(frozen.phase, "interrupted");
+    assert.equal(frozen.inputAccepting, false);
+    const nextId = randomUUID();
+    await assert.rejects(
+        service.submit({ sessionId, operationId: nextId, prompt: "新轮次", submission: submission(nextId) }),
+        { code: "ResourceBusy" });
+    await assert.rejects(service.cancel(sessionId, operationId), { code: "OperationConflict" });
+    assert.equal(started.length, 1);
+
+    const replay = await service.submit({ sessionId, operationId, prompt: "结果未知", submission: submission(operationId) });
+    assert.equal(replay.resumed, true);
+    // The session projection stays interrupted; replay must not start the attempt again.
+    assert.equal(service.snapshot(sessionId).phase, "interrupted");
+    assert.equal(service.snapshot(sessionId).inputAccepting, false);
+    assert.equal(started.length, 1);
+});
+
 test("AP12.07 input invalidation forces a receiver resync and advances the admission epoch", async (t) => {
     const { store, service, sessionId, started, submission, finish } = setup(t);
     const initial = service.snapshot(sessionId);
