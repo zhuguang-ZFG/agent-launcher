@@ -29,6 +29,12 @@ import type { BackupCatalog, BackupManifest, ManifestFileEntry, PathIdentity } f
 
 const defaultProbe = new FsVolumeProbe();
 const planExpiryMs = 30 * 60_000;
+/**
+ * A manifest may contain writers this Host cannot materialize (for example a newer knowledge
+ * writer). Activating the rest would silently drop that data, so restore refuses the whole
+ * backup instead of publishing an incomplete root.
+ */
+const restorableWriters = new Set(["workspace-store", "operation-journal", "content", "session-events", "pi-session"]);
 
 /** 恢复只看当前 Host 事实：新根、代、流 epoch 由 Host 分配，绝不沿用备份来源的。 */
 export interface RestoreHostFacts {
@@ -473,6 +479,9 @@ export class RestoreService {
                 throw new ContractError("RestoreSchemaUnsupported", `writer ${checkpoint.writerId} needs a newer Host`);
             }
             if (writers.has(checkpoint.writerId)) throw new ContractError("BackupIntegrityFailed", "duplicate writer checkpoint");
+            if (!restorableWriters.has(checkpoint.writerId)) {
+                throw new ContractError("RestoreSchemaUnsupported", `writer ${checkpoint.writerId} cannot be restored by this Host`);
+            }
             writers.add(checkpoint.writerId);
         }
         if (!writers.has("workspace-store")) {

@@ -766,6 +766,58 @@ test("F10 restore refuses a different Host authority epoch and does not seize th
     }
 });
 
+test("F10 restore refuses an unknown writer instead of dropping its data", () => {
+    const f = fixture({ after() {} });
+    try {
+        const copy = join(f.directory, "foreign-writer-backup");
+        cpSync(f.backupTarget, copy, { recursive: true });
+        const manifestPath = join(copy, "manifest.json");
+        const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+            checksum: string;
+            payload: Record<string, any>;
+        };
+        const bytes = Buffer.from("knowledge state that this Host cannot restore", "utf8");
+        const hash = sha256(bytes);
+        mkdirSync(join(copy, "writers", "knowledge"), { recursive: true });
+        writeFileSync(join(copy, "writers", "knowledge", "state.bin"), bytes);
+        envelope.payload.checkpointSet.push({
+            writerId: "knowledge",
+            schemaVersion: 1,
+            generation: 1,
+            cursor: "knowledge-cursor",
+            journalCommitId: hash,
+            immutableFileRefs: [{ relativePath: "state.bin", hash, size: bytes.byteLength }],
+            dependencyRefs: [],
+            flushAcknowledged: true,
+        });
+        envelope.payload.files.push({
+            relativePath: "writers/knowledge/state.bin", hash, size: bytes.byteLength,
+        });
+        const { manifestHash: _oldHash, ...body } = envelope.payload;
+        const manifestHash = sha256(canonicalize(body));
+        envelope.payload.manifestHash = manifestHash;
+        envelope.checksum = manifestHash;
+        writeFileSync(manifestPath, JSON.stringify(envelope));
+
+        const target = join(f.directory, "foreign-writer-target");
+        mkdirSync(target);
+        assert.throws(
+            () => restoreService(f.host).preview({
+                source: { kind: "external", manifestPath },
+                target: { path: target },
+                externalRefMapping: mapping(f),
+            }),
+            (error: unknown) => error instanceof ContractError && error.code === "RestoreSchemaUnsupported",
+        );
+        assert.equal(pathExists(join(target, "workspace")), false, "preview must not create a partial target");
+    } finally {
+        f.sourceStore.close();
+        f.contentStore.close();
+        f.eventStore.close();
+        rmSync(f.directory, { recursive: true, force: true });
+    }
+});
+
 test("F10 restore plans remember the source locator and target identity for diagnostics", () => {
     const f = fixture({ after() {} });
     try {
