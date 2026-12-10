@@ -226,6 +226,106 @@ function isReference(value: unknown): boolean {
     return isRecord(value) && typeof value.id === "string" && typeof value.version === "string" && typeof value.digest === "string" && !("protocol" in value);
 }
 
+const capabilityKeys = new Set([
+    "configurationId", "revision", "executionSubject", "features", "contextWindow",
+    "maxOutputTokens", "inputModalities", "outputModalities",
+]);
+const featureRecordKeys = new Set([
+    "support", "declaredEvidenceRefs", "measuredEvidenceRefs", "reportedEvidenceRefs",
+    "sourceEvidenceRef", "testedAt", "expiresAt", "testedLimitsRef",
+]);
+const timestampPattern = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/u;
+
+function checkTimestamp(value: unknown, path: string, issues: ModelConfigurationIssue[]): number | undefined {
+    if (typeof value !== "string" || !timestampPattern.test(value) || !Number.isFinite(Date.parse(value)) ||
+        new Date(value).toISOString() !== value) {
+        issue(issues, path, "需要 ISO UTC 时间（毫秒精度）");
+        return undefined;
+    }
+    return Date.parse(value);
+}
+
+function checkEvidenceRefs(value: unknown, path: string, issues: ModelConfigurationIssue[]): number {
+    if (!Array.isArray(value)) {
+        issue(issues, path, "需要不可变引用数组");
+        return 0;
+    }
+    for (const [index, entry] of value.entries()) checkReference(entry, `${path}[${index}]`, issues);
+    return value.length;
+}
+
+function checkFeatureRecord(value: unknown, path: string, issues: ModelConfigurationIssue[]): void {
+    if (!isRecord(value)) {
+        issue(issues, path, "需要能力证据记录");
+        return;
+    }
+    checkKeys(value, featureRecordKeys, path, issues);
+    const support = value.support;
+    if (support !== "supported" && support !== "unsupported" && support !== "unverified") {
+        issue(issues, `${path}.support`, "需要 supported、unsupported 或 unverified");
+    }
+    const declared = checkEvidenceRefs(value.declaredEvidenceRefs, `${path}.declaredEvidenceRefs`, issues);
+    const measured = checkEvidenceRefs(value.measuredEvidenceRefs, `${path}.measuredEvidenceRefs`, issues);
+    const reported = checkEvidenceRefs(value.reportedEvidenceRefs, `${path}.reportedEvidenceRefs`, issues);
+    for (const key of ["testedAt", "expiresAt"] as const) {
+        if (key in value && value[key] === undefined) issue(issues, `${path}.${key}`, "省略该字段而不是传 undefined");
+    }
+    for (const key of ["sourceEvidenceRef", "testedLimitsRef"] as const) {
+        if (value[key] !== undefined) checkReference(value[key], `${path}.${key}`, issues);
+    }
+    const testedAt = value.testedAt === undefined ? undefined : checkTimestamp(value.testedAt, `${path}.testedAt`, issues);
+    const expiresAt = value.expiresAt === undefined ? undefined : checkTimestamp(value.expiresAt, `${path}.expiresAt`, issues);
+    if (support === "supported" && declared + measured + reported === 0) {
+        issue(issues, path, "supported 需要至少一条声明/实测/报告证据引用");
+    }
+    if (measured > 0 && testedAt === undefined) issue(issues, `${path}.testedAt`, "实测证据需要测试时间");
+    if (testedAt !== undefined && expiresAt !== undefined && expiresAt <= testedAt) {
+        issue(issues, `${path}.expiresAt`, "失效时间必须晚于测试时间");
+    }
+}
+
+/** Structural validation of a capability candidate; the store binds it to a configuration revision. */
+export function validateCapabilityCandidate(value: unknown): ModelConfigurationValidation {
+    const issues: ModelConfigurationIssue[] = [];
+    if (!isRecord(value)) return { ok: false, issues: [{ path: "", message: "需要能力证据候选对象" }] };
+    checkKeys(value, capabilityKeys, "", issues);
+    if (typeof value.configurationId !== "string" || !uuidPattern.test(value.configurationId)) {
+        issue(issues, "configurationId", "需要规范 UUID");
+    }
+    if (value.revision !== undefined && (typeof value.revision !== "number" || !Number.isInteger(value.revision) || value.revision < 1)) {
+        issue(issues, "revision", "需要正整数 revision");
+    }
+    if (value.executionSubject !== undefined && (typeof value.executionSubject !== "string" || !digestPattern.test(value.executionSubject))) {
+        issue(issues, "executionSubject", "需要 sha256 十六进制");
+    }
+    if (!isRecord(value.features) || Object.keys(value.features).length === 0) {
+        issue(issues, "features", "至少需要一项能力");
+    } else {
+        for (const [feature, record] of Object.entries(value.features)) {
+            if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(feature)) {
+                issue(issues, `features.${feature}`, "能力项需要小写短横线标识符");
+                continue;
+            }
+            checkFeatureRecord(record, `features.${feature}`, issues);
+        }
+    }
+    for (const key of ["contextWindow", "maxOutputTokens"] as const) {
+        const candidate = value[key];
+        if (candidate !== undefined && (typeof candidate !== "number" || !Number.isInteger(candidate) || candidate < 1)) {
+            issue(issues, key, "需要正整数");
+        }
+    }
+    for (const key of ["inputModalities", "outputModalities"] as const) {
+        const list = value[key];
+        if (!Array.isArray(list) || list.length === 0) {
+            issue(issues, key, "需要非空模态数组");
+            continue;
+        }
+        for (const [index, entry] of list.entries()) checkText(entry, `${key}[${index}]`, issues);
+    }
+    return { ok: issues.length === 0, issues };
+}
+
 function digestOf(value: unknown): string {
     return createHash("sha256").update(canonicalize(value), "utf8").digest("hex");
 }
