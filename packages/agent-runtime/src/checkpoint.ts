@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { canonicalize, ContractError } from "../../contracts/src/index.ts";
-import type { Sha256, Uuid } from "../../contracts/src/index.ts";
+import type { Sha256 } from "../../contracts/src/index.ts";
 import type {
     CheckpointCapture, CheckpointFile, CheckpointFileRef, CheckpointWriter, WriterCheckpoint,
 } from "../../workspace-service/src/backup/checkpoint.ts";
@@ -16,8 +16,6 @@ const maximumDepth = 32;
 export interface PiSessionCheckpointOptions {
     /** 真实 Pi 会话目录，通常与 createWorkbenchSession 的 sessionDirectory 相同。 */
     sessionDirectory: string;
-    /** 用于区分不同会话目录的稳定标识；缺省为整个目录。 */
-    sessionId?: Uuid;
     schemaVersion?: number;
     generation?: number;
 }
