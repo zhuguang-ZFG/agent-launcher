@@ -1,4 +1,6 @@
-node_modules
+node_modules/*
+packages/*/node_modules/
+!node_modules/jiti/
 dist/
 .artifacts/
 *.log
@@ -46,3 +48,4 @@ plans/
 .pi/settings.json
 collect.sh
 packages/agent/docs/extensions/pi-server-artifact/index.md
+!node_modules/jiti/dist/
