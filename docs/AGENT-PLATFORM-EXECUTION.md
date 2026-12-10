@@ -1,6 +1,6 @@
 # Flash 模型执行规则
 
-用途：把已批准的平台规格拆成可检查的小任务，减少模型自行补架构、漏失败路径或把样例当实现。适用于任何执行模型；不是另一份产品规格。当前任务状态与下一批次只在 [HANDOFF](AGENT-PLATFORM-HANDOFF.md) 维护，完整范围以当前205项验收及LEG责任为准。
+用途：把已批准的平台规格拆成可检查的小任务，减少模型自行补架构、漏失败路径或把样例当实现。适用于任何执行模型；不是另一份产品规格。当前任务状态与下一批次只在 [HANDOFF](AGENT-PLATFORM-HANDOFF.md) 维护，完整范围以当前 AP 验收为准；LEG 仅记录历史范围及适用保护的 AP 映射，不构成旧启动器交付前置。
 
 ## 1. 主 Agent 并行调度，每个 subagent 每次一个任务包
 
@@ -8,7 +8,7 @@
 
 | 执行包 | 范围 | 使用方式 |
 |---|---|---|
-| [F 底座](superpowers/plans/2026-12-05-flash-foundation.md) | R0/P0/P1：旧责任核对、Pi源码、协议/Host/runtime、UI/CLI、基础发行 | 从HANDOFF指定的F任务开始，按dependsOn推进 |
+| [F 底座](superpowers/plans/2026-12-05-flash-foundation.md) | P0/P1：仓库/输入基线、Pi源码、协议/Host/runtime、UI/CLI、基础发行 | 从HANDOFF指定的F任务开始，按dependsOn推进 |
 | [S 服务与交付](superpowers/plans/2026-12-05-flash-services-release.md) | P2/P5/P6 模型直连与预算、MCP/skills/插件、知识/提示词/记忆/资料维护与选型、工作区迁移与发行 | 按先决任务进入。最终发行还需工程与硬件包 |
 | [E 工程与设备](superpowers/plans/2026-12-05-flash-engineering.md) | P3/P4/P5：工程/编译/仿真、调试/测量、优化、MCU/Linux系统集成与本地项目接入 | 工程与仿真可独立于尚未提供的真实板卡推进 |
 
@@ -16,7 +16,7 @@
 
 `dependsOn` 只列无条件的包级前置 ID，例如 `F13、E01`，无前置时写 `无`。`依赖说明` 另列具体分支、子步骤和所需证据。包级前置要求可用实现和对应验证证据。文档检查器验证任务图和引用，分支就绪由主 Agent 根据实际接口和证据核定。
 
-55 个任务包编号中有 54 个活跃。S03 声明 `**scope:** user-removed` 并保留历史引用，S04-B 同时退出。派单、包级依赖和必需验收覆盖只使用活跃包。文档检查器会拒绝活跃包引用退出包作为前置，也会拒绝仅由退出包引用的验收项。
+55 个任务包编号中有 53 个活跃、2 个退役。F02 与 S03 声明 `**scope:** user-removed` 并保留历史引用，S04-B 同时退出。F01只核仓库/输入基线，F03依赖F01，F13只依赖F12；旧工具箱修复、旧UI重建或旧启动器16实例验收均不再作为当前产品前置。派单、包级依赖和必需验收覆盖只使用活跃包。文档检查器会拒绝活跃包引用退出包作为前置，也会拒绝仅由退出包引用的验收项。
 
 S04-A 交付直连配置、冻结模型绑定、发布与预算接口及实际验证证据后，S09、S10 按各自其余前置条件推进。按 S 计划登记 `packetId=S04, subscope=A`、源码、接口与验证证据，整包状态按完整直连责任核定。跨模块接口由原 owner 发布精确 schema 和兼容测试后交接。详见 [S 计划](superpowers/plans/2026-12-05-flash-services-release.md)和[公共契约 §23](superpowers/specs/2026-12-05-agent-platform-contracts.md)。
 
@@ -34,11 +34,13 @@ S04-A 交付直连配置、冻结模型绑定、发布与预算接口及实际�
 8. 更新对应AP/LEG的实际结果与IMPLEMENTATION记录，HANDOFF记录当前批次完成/受阻及下一包。保留命令、退出码、日志和限制；任务包只维护实现步骤，不复制第二份动态状态。
 9. 每个任务包或明确子阶段达到其验收门槛后，按派单基线审阅allowlist文件差异，只提交本阶段产生且已验收的改动；同一文件混有既有未验收hunk时先拆分或逐hunk核验。共享文件由唯一owner集成，其他工作树变更单独保留。随后推送到GitHub工作分支并记录CI运行链接及状态。只有对应CI为success才满足阶段推进门槛；pending时保持当前阶段，failed时修复当前阶段并等待新CI success。若当前分支/远端或CI入口不可用，可继续不依赖该入口的明确后续工作，但必须把本阶段标为blocked/pending且不得宣称验收完成。各阶段独立推进，不以全部计划完成作为首次推送前提。
 
-这条阶段检查点属于仓库开发流程，由获得用户授权的主执行Agent完成。产品内运行的ChipDeck子Agent仍受各自TaskContract约束，默认不得自行commit/push；该限制不阻止主执行Agent在验收通过后提交并推送该阶段的精确allowlist。推送只使用当前已授权的GitHub工作分支，不把未验收代码或未相关工作树内容纳入阶段提交。
+这条阶段检查点属于仓库开发流程，由获得用户授权的主执行Agent完成。产品内运行的Embit子Agent仍受各自TaskContract约束，默认不得自行commit/push；该限制不阻止主执行Agent在验收通过后提交并推送该阶段的精确allowlist。推送只使用当前已授权的GitHub工作分支，不把未验收代码或未相关工作树内容纳入阶段提交。
 
 必须并行委派当前可独立推进的任务，每位执行者必须知道文件所有权及前置接口版本。所有权交接前不同时改同文件；不让不同模型各自创建一套Journal、授权或模型路由。有依赖的实现按顺序，另一subagent可同时做独立夹具/只读审查/设计准备；准备完成不能当依赖实现通过。没有可独立工作或环境无subagent能力时如实报告原因，不伪造派单。
 
 ## 3. 接口实现必须交付什么
+
+新增痛点或扩大支持范围前，先按总spec §1.6形成证据记录：公开GitHub issue/discussion、官方文档及社区正文相互核对，记录URL、日期、适用版本、复现条件、现有绕行方法和访问层级。知乎或论坛受验证/登录限制时如实记受阻，标题和摘要不能代替正文，案例数不能当发生率。先映射已有服务、任务包和AP，确认已有条款能否覆盖；仅有实现/验收缺口则补原步骤，不新建模块。确有增量时在原任务内写最小行为、失败/取消/恢复、可判定验收及不采纳条件；来源冲突或关键版本未知时保留候选。研究材料见[本轮GitHub核查](research/github-pain-points-20261208.md)与[官方/社区核查](research/community-pain-points-20261208.md)。
 
 每个新服务/方法至少满足以下清单；具体字段以公共/专项契约为准。
 
@@ -58,7 +60,7 @@ S04-A 交付直连配置、冻结模型绑定、发布与预算接口及实际�
 
 ## 4. 测试入口及实际执行规则
 
-既有入口：`powershell -NoProfile -File scripts/test.ps1`、`powershell -NoProfile -File scripts/build.ps1`、`node --test tests/prototype.test.cjs`，只覆盖相应旧模块。
+历史模块入口：`powershell -NoProfile -File scripts/test.ps1`、`powershell -NoProfile -File scripts/build.ps1`、`node --test tests/prototype.test.cjs`，仅在实际修改复用代码时选择相关回归；旧UI全门禁不是Embit产品前置。旧启动器产品内容已退出，源码与历史证据保留。
 
 新平台入口：`scripts/test-platform.ps1`、`scripts/build-platform.ps1`、`npm run platform:typecheck`、`npm run platform:test`、`npm run platform:test:desktop`。脚本与npm命令已建立；具体suite的实现和验证状态以HANDOFF为准，desktop命令的存在不表示其套件已实现。未登记suite明确失败，不虚构命令行选项。
 
@@ -114,7 +116,7 @@ full-product公开发行按[发行专项](superpowers/specs/2026-12-05-github-di
 遵守 docs/AGENT-PLATFORM-EXECUTION.md 与 docs/AGENT-PLATFORM-PARALLEL.md。
 必须使用 subagent 并行开发：主Agent派发当前可独立任务，每个子Agent一次一个包，
 明确文件所有权与输入契约；主Agent协调共享文件并集成核验，不只转述子Agent结论。
-保持已有工作树与范围内旧责任，完成所选任务的实际行为和正常/失败/取消/恢复验证；用户已移出项按LEG保留决定，不从历史清单重新派发。
+保持已有工作树，按当前Embit AP完成所选任务的实际行为和正常/失败/取消/恢复验证；LEG仅追溯历史与适用保护映射，旧启动器及其他用户移出项不从历史清单重新派发。
 不要重新设计架构，不自动扩展范围，不用占位实现或假通过。
 缺前置接口先报告具体缺项并处理依赖；缺真实设备/账号时继续独立工作。
 完成后按模板给文件、命令、结果、证据、未完成项和下一包，更新唯一入口。
@@ -132,7 +134,7 @@ full-product公开发行按[发行专项](superpowers/specs/2026-12-05-github-di
 
 ### 8.1 平台尚未实现时的开发派单
 
-F01以及尚未接入新平台的后续实现者使用当前开发环境的真实subagent工具派单。派单是开发过程记录，**不调用尚未存在的ChipDeck SessionService，也不要求先有ProjectId、RootRevision、ContextPack、ModelBinding或ModeBinding**。安装平台自身不作为开发平台的前提；不为让ready成立填假UUID、空摘要或启动stub成功服务。
+F01以及尚未接入新平台的后续实现者使用当前开发环境的真实subagent工具派单。派单是开发过程记录，**不调用尚未存在的Embit SessionService，也不要求先有ProjectId、RootRevision、ContextPack、ModelBinding或ModeBinding**。安装平台自身不作为开发平台的前提；不为让ready成立填假UUID、空摘要或启动stub成功服务。
 
 开发记录保存到本轮`artifacts/<runId>/dispatch-<packet>-<step>.json`，HANDOFF只链接当前批次记录。它不新建产品任务库、权限库或软件公开API；文件约束由当前可用工具和主Agent核对，未实现强制拦截时明确为人工核验。记录字段如下，真正下发修改/执行工作前填写必需的真实值：
 
@@ -150,11 +152,11 @@ F01以及尚未接入新平台的后续实现者使用当前开发环境的真�
 
 新建Agent时，先保存draft；若创建接口只能在spawn后返回ID，初始消息仅要求等待派单、不做任务写入/执行。取得ID后核验所有权/前置，绑定executor并置ready，再用followup发送冻结任务；已有空闲Agent可直接按真实ID绑定后派发。审查槽可以在开发者交回后释放/复用，不能为预填reviewer ID占死所有槽位；执行者不得审自己刚写的同一交付。不要以尚未分配审查者为由阻止已有合法开发，但没有独立审查证据不能最终验收。
 
-F01正例：记录本仓库HEAD及相关dirty摘要、真实选择解析脚本和旧manifest读取范围，predecessors为空，runtimeBindingRef=null，允许只读命令及本轮证据文件写入；取得执行者ID并核对后可派发。F03正例：引用F01实际基线，先创建/验证构建入口，再登记并执行新检查。反例：等待F07会话身份才开始F01，或把`agent-launcher`字符串当生产ProjectId去调用未实现Schema；两者都应改用开发派单。
+F01正例：记录本仓库HEAD、相关dirty及任务输入摘要，predecessors为空，runtimeBindingRef=null，允许只读命令及本轮证据文件写入；仅在现存数据安全核对确有需要时读取原包manifest，不启动旧UI或修复旧工具箱；取得执行者ID并核对后可派发。F03正例：引用F01实际基线，先创建/验证构建入口，再登记并执行新检查。反例：等待F07会话身份才开始F01，或把`agent-launcher`字符串当生产ProjectId去调用未实现Schema；两者都应改用开发派单。
 
-当前开发Agent使用的模型由实际宿主环境决定；不知道精确型号则记unknown。对开发过程与未来ChipDeck运行时的模型配置、调用费用和权限分别记录，不能把后者的设计预算当本次宿主已强制限制。
+当前开发Agent使用的模型由实际宿主环境决定；不知道精确型号则记unknown。对开发过程与未来Embit运行时的模型配置、调用费用和权限分别记录，不能把后者的设计预算当本次宿主已强制限制。
 
-### 8.2 ChipDeck内运行任务的冻结契约
+### 8.2 Embit内运行任务的冻结契约
 
 以下是产品TaskContract的完整JSON草案，供S10与提示词评测等消费；不是F01启动门槛。它有意为draft，null摘要/未就绪依赖表示当前不可在产品内派发。产品实际派发时填真实摘要、接口/运行证据和模型绑定，逐项验明后改ready；不得复制示例伪造前置已完成。artifactDirectory只收本轮证据，不能作为源码写权限。
 
@@ -235,7 +237,7 @@ F01正例：记录本仓库HEAD及相关dirty摘要、真实选择解析脚本�
 
 | 变更及反例 | 正确动作与完成边界 |
 |---|---|
-| 后期E10 Wi-Fi规则变化，当前F02只做旧工具箱本地点击 | 证实没有相关契约/测试依赖后continue-unaffected；不因整份ACCEPTANCE或HANDOFF变化重做F01全部基线，不宣称F02已验证新Wi-Fi规则 |
+| 后期E10 Wi-Fi规则变化，当前F12只做本地草稿持久化 | 证实没有相关契约/测试依赖后continue-unaffected；不因整份ACCEPTANCE或HANDOFF变化重做F01全部基线，不宣称草稿验证已覆盖新Wi-Fi规则 |
 | 当前F04字段/取消语义、F12动作身份或本轮AP断言改变 | 停止受影响新步骤；原owner同步输入/输出及调用者；有实现变化重新派单，只有验证期望改变则revalidate-affected并执行相关反例。旧绿灯保留为历史，不覆盖新要求 |
 | 当前用户撤销范围，或新证据表明执行越权/存在未知副作用 | 用户最新指令和现行权限立即生效；停止新准入，沿原操作查询/受控取消，保留claim。冻结spec不是继续旧授权的许可，不为重派单重放未知动作 |
 | 两个文档互相冲突或变化无法判定 | blocked-conflict，给准确位置/反例并由原owner统一；其他独立任务可继续，不能任意选择较宽松版本 |

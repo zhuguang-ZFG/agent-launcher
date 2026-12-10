@@ -137,7 +137,7 @@ export function readCatalogLock(lockPath, commit, dataRoot, piRoot = join(reposi
 async function generate(piRoot, catalog) {
     if (catalog.kind === 'upstream-published-catalog') {
         const { hydrateModelCatalog } = await import(pathToFileURL(join(piRoot, aiPath, 'scripts/hydrate-model-catalog.ts')).href);
-        const inputPath = join(piRoot, '.chipdeck-catalog-input.json');
+        const inputPath = join(piRoot, '.embit-catalog-input.json');
         writeFileSync(inputPath, [...catalog.snapshots.values()][0], { flag: 'wx' });
         try { hydrateModelCatalog(join(piRoot, aiPath), inputPath); }
         finally { rmSync(inputPath); }

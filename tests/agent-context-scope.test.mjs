@@ -13,6 +13,7 @@ const acceptance = 'docs/AGENT-PLATFORM-ACCEPTANCE.md';
 const foundation = 'docs/superpowers/plans/2026-12-05-flash-foundation.md';
 const services = 'docs/superpowers/plans/2026-12-05-flash-services-release.md';
 const engineering = 'docs/superpowers/plans/2026-12-05-flash-engineering.md';
+const gateRequirements = 'tests/platform/gate-requirements.json';
 
 // Hand-derived sparse fixtures keep expectations independent of live docs and checker logic.
 const supportFiles = [
@@ -42,6 +43,19 @@ const acceptanceTable = `| ID | 场景/输入 | 必须观察到的结果 |
 | AP31.01 | 接入 | 结果 |
 | AP32.01 | FPGA | 结果 |
 | AP33.01 | PLC | 结果 |`;
+const bindingTable = `### 必需场景补充门禁（设计范围，尚未实现）
+
+| AP / owner / suite | 必需 scenario | 场景与判据 |
+|---|---|---|
+| AP01.01 / F01 / fixture-foundation | fixture-hook-admission | 原准入检查 |
+| AP31.01 / S01 / services-S01 | fixture-hook-isolation | 隔离执行 |`;
+const fixtureRequirements = {
+    schemaVersion: 1,
+    fullProduct: { requirements: null, requiredScenarios: [
+        { suite: 'fixture-foundation', owner: 'F01', evidencePhase: 'pre-publication', scenarios: { 'AP01.01': ['fixture-hook-admission'] } },
+        { suite: 'services-S01', owner: 'S01', evidencePhase: 'pre-publication', scenarios: { 'AP31.01': ['fixture-hook-isolation'] } },
+    ] },
+};
 const featureTable = `| 模块 | 必交付能力 | 验收 ID |
 |---|---|---|
 | 工程与编辑 | 受管工程 | AP01/AP03 基线 |
@@ -68,11 +82,12 @@ const defaults = {
     'docs/README.md': '[入口](AGENT-PLATFORM-HANDOFF.md)\n',
     'docs/AGENT-PLATFORM-EXECUTION.md': '[入口](AGENT-PLATFORM-HANDOFF.md)\n',
     'docs/AGENT-PLATFORM-HANDOFF.md': '# 隔离验收夹具\n',
-    [acceptance]: `${acceptanceTable}\n`,
+    [acceptance]: `${acceptanceTable}\n\n${bindingTable}\n`,
+    [gateRequirements]: JSON.stringify(fixtureRequirements),
     [spec]: `# Spec\n\n## 6. 完整功能范围\n\n${featureTable}\n\n## 7. 扩展\n`,
     [plan]: `# Plan\n\n## 总任务与依赖\n\n${stageTable}\n\n## P0 / P1：底座和 UI 基准\n`,
-    [foundation]: '## F01：工程\n**dependsOn:** 无。\nAP01.01 AP01.02 AP03.01\n',
-    [services]: '## S01：接入\n**dependsOn:** F01。\nAP31.01\n',
+    [foundation]: '## F01：工程\n**dependsOn:** 无。\nAP01.01 AP01.02 AP03.01\n1. 验证`fixture-hook-admission`。\n',
+    [services]: '## S01：接入\n**dependsOn:** F01。\nAP31.01\n- [ ] 2a. 验证`fixture-hook-isolation`。\n',
     [engineering]: '## E01：领域\n**dependsOn:** S01。\nAP32.01 AP33.01\n',
 };
 
@@ -127,7 +142,100 @@ test('scope golden: complete sparse groups, slash lists, suffixes and shared pha
     assert.equal(report.activeTaskPackets, 3);
     assert.equal(report.retiredTaskPackets, 0);
     assert.equal(report.linksChecked, 6);
+    assert.equal(report.requiredScenarioBindings, 2);
 });
+
+test('scope acceptance: supplement cannot leave later AP rows outside a table', () => {
+    const broken = acceptanceTable.replace('| AP03.01 |',
+        '\n### 新增补充\n\n| 场景 | 结果 |\n|---|---|\n| Hook | 拒绝 |\n\n| AP03.01 |');
+    expectFailure(run({ [acceptance]: broken }), /AP03\.01.*outside.*three-column/);
+});
+
+test('scope acceptance: restored three-column header preserves later AP rows', () => {
+    const restored = acceptanceTable.replace('| AP03.01 |',
+        '\n### 新增补充\n\n| 场景 | 结果 |\n|---|---|\n| Hook | 拒绝 |\n\n' +
+        '| ID | 场景/输入 | 必须观察到的结果 |\n|---|---|---|\n| AP03.01 |');
+    const result = run({ [acceptance]: `${restored}\n\n${bindingTable}\n` });
+    assert.equal(result.status, 0, JSON.stringify(result.report.failures));
+    assert.equal(result.report.acceptanceCases, 6);
+});
+
+test('scenario bindings: deleting the acceptance row fails despite prose and fenced copies', () => {
+    const row = '| AP31.01 / S01 / services-S01 | fixture-hook-isolation | 隔离执行 |';
+    const incomplete = defaults[acceptance].replace(row, '');
+    expectFailure(run({ [acceptance]: `${incomplete}\n${row.slice(1, -1)}\n\n\`\`\`markdown\n${bindingTable}\n\`\`\`\n` }),
+        /missing scenario binding AP31\.01 \/ S01 \/ services-S01 \/ fixture-hook-isolation/);
+});
+
+for (const [name, before, after] of [
+    ['AP', 'AP31.01 / S01', 'AP01.01 / S01'],
+    ['owner', '/ S01 / services-S01', '/ F01 / services-S01'],
+    ['suite', '/ services-S01 |', '/ wrong-suite |'],
+    ['scenario', '| fixture-hook-isolation |', '| fixture-hook-isolation-extra |'],
+]) {
+    test(`scenario bindings: wrong ${name} cannot cover the mandatory tuple`, () => {
+        expectFailure(run({ [acceptance]: defaults[acceptance].replace(before, after) }),
+            /scenario binding not in fullProduct.requiredScenarios/, /missing scenario binding.*fixture-hook-isolation/);
+    });
+}
+
+test('scenario bindings: a designated table hidden in a fence cannot satisfy coverage', () => {
+    expectFailure(run({ [acceptance]: `${acceptanceTable}\n\n~~~markdown\n${bindingTable}\n~~~\n` }),
+        /required scenario bindings.*expected exactly one section/);
+});
+
+test('scenario bindings: removing a manifest scenario rejects its remaining acceptance binding', () => {
+    const manifest = structuredClone(fixtureRequirements);
+    manifest.fullProduct.requiredScenarios.pop();
+    expectFailure(run({ [gateRequirements]: JSON.stringify(manifest) }),
+        /scenario binding not in fullProduct.requiredScenarios.*fixture-hook-isolation/);
+});
+
+test('scenario bindings: unknown AP references and inactive task owners fail', () => {
+    const manifest = structuredClone(fixtureRequirements);
+    manifest.fullProduct.requiredScenarios[1].scenarios = { 'AP99.01': ['fixture-hook-isolation'] };
+    expectFailure(run({ [gateRequirements]: JSON.stringify(manifest) }), /required scenario references undefined case AP99\.01/);
+    expectFailure(run({ [services]: defaults[services].replace('**dependsOn:**', '**scope:** user-removed\n**dependsOn:**') }),
+        /required scenario owner S01 is not an active task/);
+});
+
+for (const [name, decoy] of [
+    ['prose', '**门禁绑定:** fixture-hook-isolation'],
+    ['fenced step', '```markdown\n- [ ] 2a. 验证`fixture-hook-isolation`。\n```'],
+    ['extended scenario token', '- [ ] 2a. 验证`fixture-hook-isolation-extra`。'],
+]) {
+    test(`scenario bindings: ${name} cannot replace an owner task step`, () => {
+        expectFailure(run({ [services]: defaults[services].replace('- [ ] 2a. 验证`fixture-hook-isolation`。', decoy) }),
+            /S01: required scenario fixture-hook-isolation missing from an unfenced task step/);
+    });
+}
+
+test('scenario bindings: another task cannot satisfy the owner implementation step', () => {
+    expectFailure(run({
+        [services]: defaults[services].replace('- [ ] 2a. 验证`fixture-hook-isolation`。', ''),
+        [foundation]: defaults[foundation] + '3. 验证`fixture-hook-isolation`。\n',
+    }), /S01: required scenario fixture-hook-isolation missing from an unfenced task step/);
+});
+
+test('scenario bindings: a fenced task packet cannot supply the active scenario owner', () => {
+    expectFailure(run({ [services]: `~~~markdown\n${defaults[services]}\n~~~\n` }),
+        /required scenario owner S01 is not an active task/);
+});
+
+test('scenario bindings: missing or malformed mandatory manifest fails closed', () => {
+    expectFailure(run({ [gateRequirements]: '{' }), /cannot read required scenarios/);
+    expectFailure(run({ [gateRequirements]: JSON.stringify({ schemaVersion: 1, fullProduct: { requirements: null } }) }),
+        /missing fullProduct.requiredScenarios/);
+});
+
+for (const phase of ['post-publication', 'not-a-valid-phase']) {
+    test(`scenario bindings: mandatory baseline rejects phase ${phase} even with identical inventory`, () => {
+        const manifest = structuredClone(fixtureRequirements);
+        manifest.fullProduct.requiredScenarios[0].evidencePhase = phase;
+        manifest.fullProduct.requirements = structuredClone(manifest.fullProduct.requiredScenarios);
+        expectFailure(run({ [gateRequirements]: JSON.stringify(manifest) }), /invalid required evidence phase/);
+    });
+}
 
 for (const target of tables) {
     for (const suffix of ['API 基础', 'mapping 基线']) {
@@ -219,14 +327,14 @@ for (const target of tables) {
 
 test('scope groups follow actual case IDs, not a hardcoded AP01-AP33 span', () => {
     expectFailure(run({
-        [acceptance]: `${acceptanceTable}\n| AP47.02 | 新范围 | 结果 |\n`,
+        [acceptance]: `${acceptanceTable}\n| AP47.02 | 新范围 | 结果 |\n\n${bindingTable}\n`,
         [engineering]: `${defaults[engineering]}AP47.02\n`,
     }), /SPEC.*missing.*AP47/, /PLAN.*missing.*AP47/);
 });
 
 test('scope acceptance headings, prose and fenced example IDs do not create required groups', () => {
     const { status, report } = run({
-        [acceptance]: `${acceptanceTable}\n\n## AP98 示例\nAP98.01 prose\n\n\`\`\`markdown\n| AP99.01 | 示例 | 示例 |\n\`\`\`\n`,
+        [acceptance]: `${defaults[acceptance]}\n\n## AP98 示例\nAP98.01 prose\n\n\`\`\`markdown\n| AP99.01 | 示例 | 示例 |\n\`\`\`\n`,
     });
     assert.equal(status, 0, JSON.stringify(report.failures));
     assert.equal(report.acceptanceCases, 6);

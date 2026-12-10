@@ -110,6 +110,25 @@ if (!cases.length) failures.push('docs/AGENT-PLATFORM-ACCEPTANCE.md: empty accep
 if (cases.length !== knownCases.size) failures.push('Duplicate acceptance IDs');
 const requiredGroups = new Set(cases.map(id => id.split('.')[0]));
 
+// AP IDs remain stable, but a heading/blank line ends a Markdown table.
+// Reject orphaned rows even when their IDs are still visible to the coverage regex.
+const acceptanceLines = acceptance.split('\n');
+let acceptanceTableWidth = 0;
+for (let i = 0; i < acceptanceLines.length; i++) {
+    const cells = tableCells(acceptanceLines[i]);
+    const separator = tableCells(acceptanceLines[i + 1] ?? '');
+    if (cells && separator?.length === cells.length && separator.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        acceptanceTableWidth = cells.length;
+        i++;
+        continue;
+    }
+    if (!cells) acceptanceTableWidth = 0;
+    const id = acceptanceLines[i].match(/^\| (AP\d{2}\.\d{2}) \|/)?.[1];
+    if (id && (acceptanceTableWidth !== 3 || cells?.length !== 3)) {
+        failures.push(`docs/AGENT-PLATFORM-ACCEPTANCE.md:${i + 1}: ${id} outside a valid three-column acceptance table`);
+    }
+}
+
 function tableCells(line) {
     const value = line.trim();
     return value.startsWith('|') && value.endsWith('|') ? value.slice(1, -1).split('|').map(cell => cell.trim()) : null;
@@ -177,10 +196,11 @@ const scopeCoverage = {
     semanticCoverageVerified: false,
 };
 const tasks = new Map();
+const taskStepScenarios = new Map();
 const coveredCases = new Set();
 const caseTasks = new Map(cases.map(id => [id, []]));
 for (const file of packets) {
-    const content = texts.get(file) ?? '';
+    const content = unfencedLines(texts.get(file) ?? '').join('\n');
     const headings = [...content.matchAll(/^## ([FSE]\d{2})[：:].+$/gm)];
     if (!headings.length) failures.push(`${file}: no task packets`);
     for (let i = 0; i < headings.length; i++) {
@@ -202,6 +222,9 @@ for (const file of packets) {
             failures.push(error.message);
         }
         tasks.set(id, { file, dependencies, scope });
+        taskStepScenarios.set(id, new Set(unfencedLines(body)
+            .filter(line => /^\s*(?:-\s+\[[ xX]\]\s+)?\d+[a-z]?[.)、]\s+/.test(line))
+            .flatMap(line => line.match(/\b[a-z0-9]+(?:-[a-z0-9]+)*\b/g) ?? [])));
         // Support explicit AP IDs and compact same-group ranges, e.g. AP04.01–.07.
         const references = new Set(body.match(/\bAP\d{2}\.\d{2}\b/g) ?? []);
         for (const match of body.matchAll(/\b(AP\d{2})\.(\d{2})\s*[–—-]\s*(?:AP\d{2})?\.(\d{2})/g)) {
@@ -243,12 +266,100 @@ for (const id of tasks.keys()) visit(id);
 const uncoveredCases = cases.filter(id => !coveredCases.has(id));
 if (uncoveredCases.length) failures.push(`Cases without active packet references: ${uncoveredCases.join(', ')}`);
 
+// A structural binding check: these declarations do not establish behavior or release readiness.
+function checkRequiredScenarioBindings() {
+    const manifestFile = 'tests/platform/gate-requirements.json';
+    const label = 'docs/AGENT-PLATFORM-ACCEPTANCE.md: required scenario bindings';
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(path.join(root, manifestFile), 'utf8')); }
+    catch (error) { failures.push(`${manifestFile}: cannot read required scenarios: ${error.message}`); return 0; }
+    const required = manifest?.fullProduct?.requiredScenarios;
+    if (manifest?.schemaVersion !== 1 || !Array.isArray(required) || required.length === 0) {
+        failures.push(`${manifestFile}: missing fullProduct.requiredScenarios`);
+        return 0;
+    }
+    const expected = new Set();
+    for (const row of required) {
+        if (!row || typeof row.suite !== 'string' || !row.suite || !/^[FSE]\d{2}$/.test(row.owner ?? '') ||
+            typeof row.evidencePhase !== 'string' || !row.evidencePhase || !row.scenarios ||
+            typeof row.scenarios !== 'object' || Array.isArray(row.scenarios) || Object.keys(row.scenarios).length === 0) {
+            failures.push(`${manifestFile}: malformed required scenario entry`);
+            continue;
+        }
+        const owner = tasks.get(row.owner);
+        if (!owner || owner.scope !== 'active') failures.push(`${manifestFile}: required scenario owner ${row.owner} is not an active task`);
+        if (!['pre-publication', 'post-publication'].includes(row.evidencePhase) ||
+            row.evidencePhase === 'post-publication' && Object.keys(row.scenarios).some(ap => !['AP13.08', 'AP13.10'].includes(ap))) {
+            failures.push(`${manifestFile}: invalid required evidence phase ${row.owner}/${row.evidencePhase}`);
+        }
+        for (const [ap, scenarios] of Object.entries(row.scenarios)) {
+            if (!knownCases.has(ap)) failures.push(`${manifestFile}: required scenario references undefined case ${ap}`);
+            else if (!caseTasks.get(ap).includes(row.owner)) failures.push(`${row.owner}: required scenario case ${ap} missing from owner responsibility`);
+            if (!Array.isArray(scenarios) || scenarios.length === 0 || scenarios.some(scenario =>
+                typeof scenario !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(scenario))) {
+                failures.push(`${manifestFile}: malformed scenarios for ${row.owner}/${ap}`);
+                continue;
+            }
+            for (const scenario of scenarios) {
+                const binding = `${ap} / ${row.owner} / ${row.suite} / ${scenario}`;
+                if (expected.has(binding)) failures.push(`${manifestFile}: duplicate required scenario ${binding}`);
+                expected.add(binding);
+                if (!taskStepScenarios.get(row.owner)?.has(scenario)) failures.push(`${row.owner}: required scenario ${scenario} missing from an unfenced task step`);
+            }
+        }
+    }
+    const heading = '### 必需场景补充门禁（设计范围，尚未实现）';
+    const sections = acceptanceLines.flatMap((line, index) => line.trim() === heading ? [index] : []);
+    if (sections.length !== 1) {
+        failures.push(`${label}: expected exactly one section ${heading}; found ${sections.length}`);
+        return expected.size;
+    }
+    const start = sections[0] + 1;
+    let end = start;
+    while (end < acceptanceLines.length && !/^\s*#{1,6}\s/.test(acceptanceLines[end])) end++;
+    const headers = ['AP / owner / suite', '必需 scenario', '场景与判据'];
+    const tables = [];
+    for (let i = start; i < end; i++) {
+        const cells = tableCells(acceptanceLines[i]);
+        if (cells?.length === headers.length && cells.every((cell, column) => cell === headers[column])) tables.push(i);
+    }
+    if (tables.length !== 1) {
+        failures.push(`${label}: expected exactly one binding table; found ${tables.length}`);
+        return expected.size;
+    }
+    const separator = tableCells(acceptanceLines[tables[0] + 1] ?? '');
+    if (separator?.length !== headers.length || !separator.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        failures.push(`${label}: malformed table separator`);
+        return expected.size;
+    }
+    const actual = new Set();
+    for (let i = tables[0] + 2; i < end; i++) {
+        const cells = tableCells(acceptanceLines[i]);
+        if (!cells && !acceptanceLines[i].includes('|')) break;
+        if (cells?.length !== 3 || !/^AP\d{2}\.\d{2} \/ [FSE]\d{2} \/ [a-zA-Z0-9-]+$/.test(cells[0]) ||
+            !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cells[1]) || !cells[2]) {
+            failures.push(`${label}:${i + 1}: malformed scenario binding row`);
+            continue;
+        }
+        const binding = `${cells[0]} / ${cells[1]}`;
+        if (actual.has(binding)) failures.push(`${label}: duplicate scenario binding ${binding}`);
+        actual.add(binding);
+        if (!expected.has(binding)) failures.push(`${label}: scenario binding not in fullProduct.requiredScenarios: ${binding}`);
+    }
+    for (const binding of expected) {
+        if (!actual.has(binding)) failures.push(`${label}: missing scenario binding ${binding}`);
+    }
+    return expected.size;
+}
+const requiredScenarioBindings = checkRequiredScenarioBindings();
+
 const retiredTaskPackets = [...tasks.values()].filter(task => task.scope === 'user-removed').length;
 const report = {
     kind: 'agent-context-document-check', entryBytes, entryLines,
     files: files.length, linksChecked, taskPackets: tasks.size,
     activeTaskPackets: tasks.size - retiredTaskPackets, retiredTaskPackets,
     acceptanceCases: cases.length, referencedCases: coveredCases.size,
+    requiredScenarioBindings,
     scopeCoverage,
     dependencyScope: 'unconditional-packet-prerequisites-only',
     conditionalReadinessVerified: false,

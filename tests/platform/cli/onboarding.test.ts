@@ -23,14 +23,14 @@ test("AP25.02 bare TTY home renders setup facts and never fakes first-run readin
     assert.match(tty.stdout, /首次使用/);
     assert.match(tty.stdout, /\[缺项\] credentials：.*S02\/S04/);
     assert.doesNotMatch(tty.stdout, /\[就绪\] credentials/);
-    assert.match(tty.stdout, /chipdeck project list/);
-    assert.match(tty.stdout, /chipdeck agent sessions/);
+    assert.match(tty.stdout, /embit project list/);
+    assert.match(tty.stdout, /embit agent sessions/);
 
     const jsonHome = await runInProcess(env, root, ["--json"], { stdinIsTTY: true });
     assert.equal(jsonHome.status, 0);
     const receipt = JSON.parse(jsonHome.stdout) as Receipt;
     assert.equal(receipt.data.interactive, true);
-    assert.deepEqual(receipt.data.discovery, ["chipdeck project list", "chipdeck agent sessions"]);
+    assert.deepEqual(receipt.data.discovery, ["embit project list", "embit agent sessions"]);
     assert.equal(setupStep(receipt, "runtime").state, "missing");
     assert.equal(setupStep(receipt, "state").state, "missing");
     assert.equal(setupStep(receipt, "model-config").state, "missing");
@@ -99,7 +99,7 @@ test("AP22.01 project list and agent sessions are read-only discovery", (t) => {
     assert.equal(sessions.data.exists, true);
     assert.equal(sessions.data.sessions[0].sessionId, "abc");
     assert.equal(sessions.data.sessions[0].cwdExists, true);
-    const absent = run(["agent", "sessions"], { env: { CHIPDECK_SESSION_DIR: join(root, "absent-sessions") } });
+    const absent = run(["agent", "sessions"], { env: { EMBIT_SESSION_DIR: join(root, "absent-sessions") } });
     assert.equal(absent.status, 0);
     assert.match(absent.stdout, /没有会话存储/);
 
@@ -116,18 +116,19 @@ test("AP25.02 session control flags ship same-version help, ranges and refuse un
         assert.match(help.stdout, /--data-root/);
         assert.match(help.stdout, /--credential-stdin/);
         assert.match(help.stdout, /--wait-timeout/);
-        assert.match(help.stdout, /1–600/);
+        assert.match(help.stdout, /1–86400/);
         assert.match(help.stdout, /CapabilityUnavailable/);
     }
 
-    for (const value of ["0", "601", "5s"]) {
+    for (const value of ["0", "86401", "5s"]) {
         const rejected = run(["--wait-timeout", value]);
         assert.equal(rejected.status, 2, `--wait-timeout ${value} must be rejected`);
-        assert.match(rejected.stderr, /1–600/);
+        assert.match(rejected.stderr, /1–86400/);
     }
     const timeout = run(["--wait-timeout", "30"]);
-    assert.equal(timeout.status, 4);
-    assert.match(timeout.stderr, /持久化 accepted/);
+    assert.equal(timeout.status, 2);
+    assert.match(timeout.stderr, /agent run/);
+    assert.match(timeout.stderr, /不接受/);
 
     const mutual = run(["--credential-stdin", "agent", "run", "--input-file", join(root, "prompt.txt")]);
     assert.equal(mutual.status, 2);

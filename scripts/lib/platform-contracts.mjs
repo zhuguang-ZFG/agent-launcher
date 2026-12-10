@@ -152,7 +152,7 @@ export function runContracts(root, output, checks) {
         const pin = JSON.parse(readFileSync(join(root, 'runtime/dotnet-host.json'), 'utf8'));
         const tools = JSON.parse(readFileSync(join(root, 'runtime/dependencies.json'), 'utf8'));
         if (process.versions.node !== tools.node.version || hash(process.execPath) !== tools.node.executableSha256) throw new Error('Contracts gate requires the pinned Node executable');
-        const dotnet = process.env.CHIPDECK_HOST_DOTNET ?? join(root, 'artifacts', 'toolchains', `dotnet-${pin.sdkVersion}`, 'dotnet.exe');
+        const dotnet = process.env.EMBIT_HOST_DOTNET ?? process.env.CHIPDECK_HOST_DOTNET ?? join(root, 'artifacts', 'toolchains', `dotnet-${pin.sdkVersion}`, 'dotnet.exe');
         if (!isAbsolute(dotnet) || realpathSync.native(dotnet) !== resolve(dotnet) || hash(dotnet) !== pin.executableSha256) throw new Error('Prepare the pinned independent .NET Host SDK first');
         const typescript = join(root, 'node_modules/typescript');
         if (JSON.parse(readFileSync(join(typescript, 'package.json'), 'utf8')).version !== tools.packages.typescript.version) throw new Error('Install the pinned workspace TypeScript first');

@@ -1,211 +1,218 @@
 {
-    "schemaVersion":  1,
-    "productName":  "ChipDeck",
-    "shortName":  "ChipDeck",
-    "cliBinary":  "chipdeck",
-    "applicationId":  "io.chipdeck.desktop",
-    "identityStatus":  "local-product-choice-not-domain-or-trademark-verification",
-    "sourceStatus":  "original-vector-design",
-    "sources":  {
-                    "light":  "icon-light.svg",
-                    "dark":  "icon-dark.svg",
-                    "monochrome":  "icon-monochrome.svg",
-                    "small":  "icon-small.svg"
-                },
-    "wordmarks":  {
-                      "light":  "wordmark-light.svg",
-                      "dark":  "wordmark-dark.svg"
-                  },
-    "exports":  {
-                    "directory":  "apps/desktop/resources/brand",
-                    "windowsIcon":  {
-                                        "path":  "chipdeck.ico",
-                                        "sizes":  [
-                                                      16,
-                                                      20,
-                                                      24,
-                                                      32,
-                                                      40,
-                                                      48,
-                                                      64,
-                                                      128,
-                                                      256
-                                                  ]
-                                    },
-                    "appPng":  {
-                                   "pattern":  "chipdeck-{size}.png",
-                                   "sizes":  [
-                                                 16,
-                                                 20,
-                                                 24,
-                                                 32,
-                                                 40,
-                                                 48,
-                                                 64,
-                                                 128,
-                                                 256,
-                                                 512,
-                                                 1024
-                                             ]
-                               },
-                    "trayPng":  {
-                                    "patterns":  [
-                                                     "tray-light-{size}.png",
-                                                     "tray-dark-{size}.png"
-                                                 ],
-                                    "sizes":  [
-                                                  16,
-                                                  20,
-                                                  24,
-                                                  32
-                                              ]
-                                },
-                    "smallSourceAtOrBelow":  24,
-                    "status":  "generated-and-asset-verified-package-integration-pending",
-                    "exporter":  "scripts/export-chipdeck-brand.mjs",
-                    "renderer":  {
-                                     "engine":  "MuPDF SVG rasterizer",
-                                     "version":  {
-                                                     "python":  "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
-                                                     "executable":  "C:\\Users\\zhugu\\scoop\\apps\\python313\\current\\python.exe",
-                                                     "pymupdf":  "1.28.0",
-                                                     "mupdf":  "1.29.0",
-                                                     "pillow":  "12.3.0"
-                                                 },
-                                     "colorSpace":  "srgb",
-                                     "headless":  true,
-                                     "networkDuringRendering":  "self-contained SVG strings only",
-                                     "nodeVersion":  "v24.14.0"
-                                 },
-                    "sourceHashes":  {
-                                         "docs/assets/chipdeck/icon-light.svg":  "6efe8884b84c3a4f92bbca052932a68875d0cd1fc60168580f36ed98924bbf86",
-                                         "docs/assets/chipdeck/icon-dark.svg":  "05ac3db14604f03cc074bc28cdb8f1f2df9655821bba9b5ba29a0c8ead8b3d79",
-                                         "docs/assets/chipdeck/icon-monochrome.svg":  "86e07ba549be4568079eba180a877285b3eee854dc82031ef1e158b72fc35b2e",
-                                         "docs/assets/chipdeck/icon-small.svg":  "3a16d4685c1d9480c9ae2ae2cb196960c6f0ca5bf20f1854ab37065470e958e3",
-                                         "docs/assets/chipdeck/wordmark-light.svg":  "dd6a14c5c93854c1de0fb091fff23484baeb36d937a7fb4c26fe4df3b4c66694",
-                                         "docs/assets/chipdeck/wordmark-dark.svg":  "12237cc3087daebd8bc2462422b5f581c3dea8bbf328bbe26b2dac7fd60597d7"
-                                     },
-                    "files":  [
-                                  {
-                                      "path":  "chipdeck-16.png",
-                                      "bytes":  486,
-                                      "sha256":  "1f5b70bad8c424c7e6dd9957ab48c70d8192231f4725629f4e4df598b9ba42fd"
-                                  },
-                                  {
-                                      "path":  "chipdeck-20.png",
-                                      "bytes":  581,
-                                      "sha256":  "4ee8815a7442b32fe5254eff2cbcd33eed1b361f704f2cacb21cbdc1b7c80505"
-                                  },
-                                  {
-                                      "path":  "chipdeck-24.png",
-                                      "bytes":  665,
-                                      "sha256":  "05f5b136a9772176a30acb0c15c0b147d654753e9765c52bce1b465d3fd7543d"
-                                  },
-                                  {
-                                      "path":  "chipdeck-32.png",
-                                      "bytes":  834,
-                                      "sha256":  "d2b2cf882e57b64209ebc31121d471a7c6a7a8eec246eb048fdab11146a30b77"
-                                  },
-                                  {
-                                      "path":  "chipdeck-40.png",
-                                      "bytes":  1064,
-                                      "sha256":  "e99a425bd17e9111fc5a3d0f3468ac3467c3b5a86c66d6300b9906648b0b5d97"
-                                  },
-                                  {
-                                      "path":  "chipdeck-48.png",
-                                      "bytes":  1164,
-                                      "sha256":  "3366bf3d5858ebc6bb0fd54d6e204e0edd40b8d618a9733e0e63205f448ea39c"
-                                  },
-                                  {
-                                      "path":  "chipdeck-64.png",
-                                      "bytes":  1347,
-                                      "sha256":  "8a42d5444dc515c05bac2192c62aa8f03e85117cdbc90fb8df6be9f528deb9dc"
-                                  },
-                                  {
-                                      "path":  "chipdeck-128.png",
-                                      "bytes":  2725,
-                                      "sha256":  "dc801220e8ee0f0b4b237a495cf56bc886f221e118f24c06cd1486b4a3fe902e"
-                                  },
-                                  {
-                                      "path":  "chipdeck-256.png",
-                                      "bytes":  6183,
-                                      "sha256":  "ec19a580e3202d5b2c2f58839fbdd81c78c6ebc5d8d7ad6fb95080cef727ceab"
-                                  },
-                                  {
-                                      "path":  "chipdeck-512.png",
-                                      "bytes":  14808,
-                                      "sha256":  "d2f43f693ee85b55b6524232d837630afc3e6cb2cc2a8f46b80c32833ec50286"
-                                  },
-                                  {
-                                      "path":  "chipdeck-1024.png",
-                                      "bytes":  37281,
-                                      "sha256":  "172058b4833d5d03bbb13fa5e3f91cc79ce8caff72e6303f88e56970e762ef68"
-                                  },
-                                  {
-                                      "path":  "tray-light-16.png",
-                                      "bytes":  378,
-                                      "sha256":  "de0a4f7ea2c1ba711406f4feadfc2f0e94ba57b76b96250396c5d7b6b1d64740"
-                                  },
-                                  {
-                                      "path":  "tray-light-20.png",
-                                      "bytes":  462,
-                                      "sha256":  "2409bbf8d9a21a932991df3adf887cc7ee3f16817a0b739d0565eed1defeb63c"
-                                  },
-                                  {
-                                      "path":  "tray-light-24.png",
-                                      "bytes":  530,
-                                      "sha256":  "34801067346cc23db2ac47519d280ee8fe20cb965a895eda90880f6de154e7f6"
-                                  },
-                                  {
-                                      "path":  "tray-light-32.png",
-                                      "bytes":  588,
-                                      "sha256":  "933c31f162808d8a27ff4c8d0958ea1d0a61a0c68b88aa3a3b5c45a8b289680c"
-                                  },
-                                  {
-                                      "path":  "tray-dark-16.png",
-                                      "bytes":  387,
-                                      "sha256":  "7023a682e095e4c5072e1c94b2fb9d8f69572f8df482386b4da2a69c6e82420e"
-                                  },
-                                  {
-                                      "path":  "tray-dark-20.png",
-                                      "bytes":  473,
-                                      "sha256":  "fbe7c8d344f97cc7a34aca6faa5b95bb4151604b791357578545c5834676c6a8"
-                                  },
-                                  {
-                                      "path":  "tray-dark-24.png",
-                                      "bytes":  536,
-                                      "sha256":  "51fba900485051951f0e2328da1c22ea6043b3ee7c1b70a45aa693170b809925"
-                                  },
-                                  {
-                                      "path":  "tray-dark-32.png",
-                                      "bytes":  599,
-                                      "sha256":  "e88eb741db689b623928ffabb3323a5287a179cb850ae8166b12c8f5d3315aae"
-                                  },
-                                  {
-                                      "path":  "chipdeck.ico",
-                                      "bytes":  15199,
-                                      "sha256":  "960bbf9802a0825dfa50402e3b24628b4ee08e1514e7d35e8ed8417038f0cc39"
-                                  }
-                              ],
-                    "verification":  {
-                                         "date":  "2026-12-06",
-                                         "pngCount":  19,
-                                         "icoFrameCount":  9,
-                                         "transparentRgba":  true,
-                                         "reproducibility":  "All 20 exported files byte-identical in two isolated runs using the renderer version recorded below.",
-                                         "independentDecoder":  "Pillow 12.3.0",
-                                         "metadata":  "artifacts/brand-redesign-20261206/metadata-b.json",
-                                         "comparison":  "artifacts/brand-redesign-20261206/reproducibility.json",
-                                         "contactSheet":  "artifacts/brand-redesign-20261206/contact-sheet-b.png",
-                                         "scope":  "Exported assets only; F12/S16 application, installer, shortcuts, taskbar and tray integration remains pending."
-                                     }
-                },
-    "colors":  {
-                   "ink":  "#12343b",
-                   "mint":  "#8ce6d0",
-                   "paper":  "#f3faf8",
-                   "actionLight":  "#146653",
-                   "actionDark":  "#8ce6d0"
-               },
-    "preview":  "preview.html"
+  "schemaVersion": 1,
+  "productName": "Embit",
+  "shortName": "Embit",
+  "cliBinary": "embit",
+  "applicationId": "io.embit.desktop",
+  "identityStatus": "local-product-choice-not-domain-or-trademark-verification",
+  "sourceStatus": "original-vector-design",
+  "sources": {
+    "light": "icon-light.svg",
+    "dark": "icon-dark.svg",
+    "monochrome": "icon-monochrome.svg",
+    "small": "icon-small.svg"
+  },
+  "wordmarks": {
+    "light": "wordmark-light.svg",
+    "dark": "wordmark-dark.svg"
+  },
+  "exports": {
+    "directory": "apps/desktop/resources/brand",
+    "windowsIcon": {
+      "path": "embit.ico",
+      "sizes": [
+        16,
+        20,
+        24,
+        32,
+        40,
+        48,
+        64,
+        128,
+        256
+      ]
+    },
+    "appPng": {
+      "pattern": "embit-{size}.png",
+      "sizes": [
+        16,
+        20,
+        24,
+        32,
+        40,
+        48,
+        64,
+        128,
+        256,
+        512,
+        1024
+      ]
+    },
+    "trayPng": {
+      "patterns": [
+        "tray-light-{size}.png",
+        "tray-dark-{size}.png"
+      ],
+      "sizes": [
+        16,
+        20,
+        24,
+        32
+      ]
+    },
+    "smallSourceAtOrBelow": 24,
+    "status": "generated-and-asset-verified-package-integration-pending",
+    "exporter": "scripts/export-chipdeck-brand.mjs",
+    "renderer": {
+      "engine": "MuPDF SVG rasterizer",
+      "executable": "C:\\Users\\zhugu\\scoop\\apps\\python313\\current\\python.exe",
+      "version": {
+        "python": "3.13.14 (tags/v3.13.14:fd17997, Jun 10 2026, 13:03:48) [MSC v.1944 64 bit (AMD64)]",
+        "executable": "C:\\Users\\zhugu\\scoop\\apps\\python313\\current\\python.exe",
+        "pymupdf": "1.28.0",
+        "mupdf": "1.29.0",
+        "pillow": "12.3.0"
+      },
+      "colorSpace": "srgb",
+      "headless": true,
+      "networkDuringRendering": "self-contained SVG strings only",
+      "nodeVersion": "v24.14.0"
+    },
+    "sourceHashes": {
+      "docs/assets/chipdeck/icon-light.svg": "e3a5ce4442006b594d06ed3fa5b491c038f26322a378914a9f413c83d1e25037",
+      "docs/assets/chipdeck/icon-dark.svg": "e3a5ce4442006b594d06ed3fa5b491c038f26322a378914a9f413c83d1e25037",
+      "docs/assets/chipdeck/icon-monochrome.svg": "195b02950d6e6b757ea35a781c2d94b966398379684fc75a18fc1afe19b8d768",
+      "docs/assets/chipdeck/icon-small.svg": "f1f2f6f9a156394e7344f547bd260e4f9b7b517a081d074e6e62af353de9953e",
+      "docs/assets/chipdeck/wordmark-light.svg": "c5b44daf73e0a792dcd7ac58875b819c7e14e7e4b01e5c47e0b9e6e3bbf76797",
+      "docs/assets/chipdeck/wordmark-dark.svg": "5c97d814b6cf1f0706339a14510637d6c1ac79c8b6ce6529d4b841f81cba6681"
+    },
+    "files": [
+      {
+        "path": "embit-16.png",
+        "bytes": 285,
+        "sha256": "301551e28326486c137b6b7317d85e7f5b5008676e2c0638d44c4adee615f729"
+      },
+      {
+        "path": "embit-20.png",
+        "bytes": 308,
+        "sha256": "1f94766c0a3ce2525e456e713f7f12e7991d60cfc1231135870897c86f44f233"
+      },
+      {
+        "path": "embit-24.png",
+        "bytes": 365,
+        "sha256": "40670667c481fbbfd376821b4a411d3e0c912336cfed4aa5f7049e05a20b206b"
+      },
+      {
+        "path": "embit-32.png",
+        "bytes": 306,
+        "sha256": "446a09ce4ccc0c59e3d0e188fbc9776e398e4b3875b62013d68b98ad8dfc5cb9"
+      },
+      {
+        "path": "embit-40.png",
+        "bytes": 434,
+        "sha256": "7370606cb88bba25e71675f0fc21f2178a10d5c7e8684ca56676e5407be61ce8"
+      },
+      {
+        "path": "embit-48.png",
+        "bytes": 490,
+        "sha256": "2030aa2d8d9e9109f271a42c7d2bd1758a90a92a5727a52ef720117b9d05d016"
+      },
+      {
+        "path": "embit-64.png",
+        "bytes": 496,
+        "sha256": "0580685075ceeed28ab3de42272daad81117da96978438ca6e03e9e47d376045"
+      },
+      {
+        "path": "embit-128.png",
+        "bytes": 1284,
+        "sha256": "3ac40fa57b2b1555f002c847aa0dcfd07d1fc66dd53897588965b1df89c2a864"
+      },
+      {
+        "path": "embit-256.png",
+        "bytes": 3349,
+        "sha256": "af45b772aa19d712ce3ec1c58b4d4c4656434b7a7cbdb89c393df2f874d5fa7d"
+      },
+      {
+        "path": "embit-512.png",
+        "bytes": 9094,
+        "sha256": "09a589b16ec55ac7df1b3598cc0bf3d29b648925f233e23adcdf9e6683f2efb4"
+      },
+      {
+        "path": "embit-1024.png",
+        "bytes": 21068,
+        "sha256": "94ac04ee41632fe2679e1d65ee8426caf0c962af6c5ac785d2a5c88be20826bb"
+      },
+      {
+        "path": "tray-light-16.png",
+        "bytes": 177,
+        "sha256": "7e4fdda534ed7d8fd584d78dbd5eba7ca5ccfac20762ba2b806d652ad0d6d2fd"
+      },
+      {
+        "path": "tray-light-20.png",
+        "bytes": 195,
+        "sha256": "6e81615967e22d67948e826fb0c35ff639ce85ce066269f61fa2e5f154598f4a"
+      },
+      {
+        "path": "tray-light-24.png",
+        "bytes": 218,
+        "sha256": "c15ba4cae7400d07170a921e93a24a518238ab81f667fb9ff660984c84e5dbfd"
+      },
+      {
+        "path": "tray-light-32.png",
+        "bytes": 170,
+        "sha256": "4aae59a735215bc0c14c7ba28affc4666241f8534a03b54c0e0baa16304a20a5"
+      },
+      {
+        "path": "tray-dark-16.png",
+        "bytes": 175,
+        "sha256": "adae89b8873701e14a98419048b7d521f8fac1bbb31c78ee4e1da9e5adb0e38c"
+      },
+      {
+        "path": "tray-dark-20.png",
+        "bytes": 198,
+        "sha256": "01c06ca7cf7597df4dd5fe9e9d61f7a1002cc7ccac22c874f2d84c0829b80bb8"
+      },
+      {
+        "path": "tray-dark-24.png",
+        "bytes": 221,
+        "sha256": "046fce68fc90b492ea86fec102b2213bb2e0d7040b4f59553403ef887f06e5fe"
+      },
+      {
+        "path": "tray-dark-32.png",
+        "bytes": 171,
+        "sha256": "8906369f8243a1617ccdfc5881e92f8b7bceb1607a3286723f27228c5bad5873"
+      },
+      {
+        "path": "embit.ico",
+        "bytes": 7467,
+        "sha256": "a2bdb99ae3ad17d2a04a1db7a3d65cd2e966731cdbf8fecab71c0be7f6ea17d4"
+      }
+    ],
+    "verification": {
+      "date": "2026-12-08",
+      "pngCount": 19,
+      "icoFrameCount": 9,
+      "transparentRgba": true,
+      "reproducibility": "All 20 exported files byte-identical in two isolated runs with the recorded renderer.",
+      "metadata": "artifacts/brand-obsidian-20261208/metadata-final-a.json",
+      "comparison": "artifacts/brand-obsidian-20261208/reproducibility.json",
+      "contactSheet": "artifacts/brand-obsidian-20261208/contact-sheet-final-a.png",
+      "independentDecoder": "Pillow 12.3.0",
+      "independentDecode": "artifacts/brand-obsidian-20261208/independent-decode.json",
+      "scope": "Exported assets only; desktop source SVG synchronized. OS, installer and shortcut validation not implied."
+    },
+    "evidence": "artifacts/embit-rename-20261208/export-python-2.json"
+  },
+  "colors": {
+    "ink": "#242830",
+    "mint": "#91d6c3",
+    "paper": "#f2eee5",
+    "actionLight": "#146653",
+    "actionDark": "#91d6c3"
+  },
+  "preview": "preview.html",
+  "design": {
+    "name": "Embit / Obsidian E",
+    "description": "Geometric warm-ivory E on charcoal with a mint central connection; vector original for the Embit rename."
+  }
 }

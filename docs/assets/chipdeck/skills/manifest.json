@@ -1,0 +1,244 @@
+{
+  "schemaVersion": 1,
+  "product": "Embit",
+  "bundleVersion": "1.0.0-design",
+  "status": "design-assets-not-runtime-installed",
+  "createdAt": "2026-12-07",
+  "encoding": "UTF-8-no-BOM-LF",
+  "authorship": "original-chipdeck-design",
+  "upstreamTextCopied": false,
+  "source": {
+    "kind": "original",
+    "repositoryPath": "docs/assets/chipdeck/skills",
+    "licenseDisposition": "repository-license-and-notice; final-package-license-review-required"
+  },
+  "selectionPolicy": {
+    "discovery": "name-description-and-applicability-only",
+    "activation": "explicit-user-selection-or-published-mode-binding",
+    "recommendationDoesNotActivate": true,
+    "mayBeDisabled": true,
+    "authority": "none",
+    "instructionClass": "optional-skill",
+    "strength": "guidance",
+    "overrideRule": "higher-priority",
+    "overlapResolution": "选择覆盖当前目标的最小集合，解释选择；不重复叠加同类流程",
+    "bodyLoading": "selected-version-only",
+    "runtimeCapabilityCheckRequired": true
+  },
+  "runtimeInstallation": {
+    "installed": false,
+    "owner": "S06",
+    "loader": "existing-extension-host-skills-loader",
+    "implicitGlobalPiDiscovery": false,
+    "assetDoesNotGrantPermissions": true
+  },
+  "realModelCalls": 0,
+  "realDeviceOperations": 0,
+  "evaluation": "not-run",
+  "evaluationDesignRef": "../evaluations/builtin-skills-v1.json",
+  "evaluationDesignStatus": "design-only; not a result or proof of usefulness",
+  "skills": [
+    {
+      "id": "chipdeck.project-inspect",
+      "name": "project-inspect",
+      "title": "工程画像",
+      "version": "1.0.0-design",
+      "path": "project-inspect/SKILL.md",
+      "sha256": "91e7d29cd7c7e3c17ef7c185220da6529dd7780bb1a4238b2b61c7acf56766c6",
+      "bytes": 1641,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "taskKinds": [
+        "首次打开或接入工程",
+        "比较已选择工程的目标与构建入口"
+      ],
+      "excludeWhen": [
+        "要求实际构建、代码修复或实板兼容验证"
+      ],
+      "requiredCapabilities": [
+        "已实现且已授权的工程/工作树读取",
+        "已有工程画像或本地文件元数据查询"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "明确选择的工程/工作树引用",
+        "用户下一步目标；目标型号可未知"
+      ],
+      "outputs": [
+        "有来源的工程类型/目标/工具链/入口画像",
+        "缺项、未知项与最小下一步"
+      ],
+      "stopWhen": [
+        "工程路径无权访问",
+        "关键声明冲突或入口缺失",
+        "任务转为执行或修改"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    },
+    {
+      "id": "chipdeck.build-diagnose",
+      "name": "build-diagnose",
+      "title": "构建失败定位",
+      "version": "1.0.0-design",
+      "path": "build-diagnose/SKILL.md",
+      "sha256": "571d186463baa5c4cc51612f6d0842ea1a0fe87d01ac6829db55be9993d58fda",
+      "bytes": 1701,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "taskKinds": [
+        "编译/链接/生成/打包失败分析"
+      ],
+      "excludeWhen": [
+        "仅运行时异常且没有构建失败",
+        "要求无诊断直接换工具链或清理缓存"
+      ],
+      "requiredCapabilities": [
+        "已实现且已授权的原构建回执/日志读取",
+        "对应源码、配置与环境身份查询"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "本次构建操作及原日志引用",
+        "工程/源码/目标/环境身份"
+      ],
+      "outputs": [
+        "失败步骤与关键错误定位",
+        "已证实原因或可区分假设",
+        "最小检查/修复建议及验证判据"
+      ],
+      "stopWhen": [
+        "构建仍运行或结果未知",
+        "缺原日志/环境身份",
+        "达到原任务实验或修复预算"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    },
+    {
+      "id": "chipdeck.code-review",
+      "name": "code-review",
+      "title": "只读代码审查",
+      "version": "1.0.0-design",
+      "path": "code-review/SKILL.md",
+      "sha256": "b7057e80113690d7b91e90337f5c5c19efb0211171c901cd92dedcafe79293a5",
+      "bytes": 1670,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "taskKinds": [
+        "指定源码或冻结变更的缺陷审查"
+      ],
+      "excludeWhen": [
+        "普通问答或文档浏览",
+        "用户只要求实现且没有选择审查",
+        "无指定范围的全仓扫描"
+      ],
+      "requiredCapabilities": [
+        "已实现且已授权的冻结Diff/源码读取",
+        "已有验证证据与相关契约查询"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "审查对象与基线/源码摘要",
+        "相关契约与可访问验证证据"
+      ],
+      "outputs": [
+        "带触发/影响/位置/证据的发现",
+        "最小修复建议及覆盖/未验证范围"
+      ],
+      "stopWhen": [
+        "无法核对审查对象身份",
+        "当前源码变化使原审查结果过期",
+        "要求修改超出review能力"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    },
+    {
+      "id": "chipdeck.datasheet-check",
+      "name": "datasheet-check",
+      "title": "Datasheet与参数核对",
+      "version": "1.0.0-design",
+      "path": "datasheet-check/SKILL.md",
+      "sha256": "9db26f080e9ec219754032b14f2c61d1f99238a8fcf72047374af20ccd65bc4e",
+      "bytes": 1733,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "taskKinds": [
+        "指定器件资料/参数/寄存器/引脚命题核对"
+      ],
+      "excludeWhen": [
+        "无具体命题的整库资料采集",
+        "要求直接依据图像猜数值/电气连线",
+        "未授权联网下载或外发"
+      ],
+      "requiredCapabilities": [
+        "已实现且已授权的资料/知识片段读取",
+        "原页/区域或原文定位；OCR缺失可明确降级"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "待核对命题及已知器件/板卡身份",
+        "原资料版本/摘要/定位及提取置信信息"
+      ],
+      "outputs": [
+        "适用身份与支持/反证引用",
+        "保留单位/条件/脚注的参数及换算",
+        "已核对/矛盾/证据不足结论"
+      ],
+      "stopWhen": [
+        "具体结论缺适用型号或资料",
+        "版本冲突未解决",
+        "关键OCR低置信或原文不可读"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    },
+    {
+      "id": "chipdeck.device-diagnose",
+      "name": "device-diagnose",
+      "title": "设备故障诊断",
+      "version": "1.0.0-design",
+      "path": "device-diagnose/SKILL.md",
+      "sha256": "fcb3d3ff1174c4ded14d192c772eb34abfa07cffe973218827fb823842aff0ab",
+      "bytes": 1743,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "taskKinds": [
+        "指定设备/连接的运行、链路或外设故障定位"
+      ],
+      "excludeWhen": [
+        "仅构建失败",
+        "未选择目标的设备扫描",
+        "未授权复位/烧录/刺激/供电或PLC在线变更"
+      ],
+      "requiredCapabilities": [
+        "已实现且已授权的现有日志/回执/测量读取",
+        "实际实验另需已实现的领域服务、计划、目标租约及授权"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "症状/期望/复现条件",
+        "目标/板卡/固件/boot或run身份及已有证据"
+      ],
+      "outputs": [
+        "带来源的故障时间线与已排除原因",
+        "当前假设及可区分的最小下一实验",
+        "证据类别和缺失前提"
+      ],
+      "stopWhen": [
+        "目标或连接代际不符",
+        "副作用/输出未知或取消",
+        "原预算/无进展上限到达",
+        "实验将影响未选目标"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    }
+  ]
+}

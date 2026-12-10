@@ -1,4 +1,4 @@
-# ChipDeck：Agent资源访问、串口/网口流与Wi-Fi
+# Embit：Agent资源访问、串口/网口流与Wi-Fi
 
 日期：2026-12-05。状态：待实现规格。用户明确要求模型能使用串口流、网口和Wi-Fi；本文件细化现有E10/设备服务及各领域适配器，不把列出资源名称当成已支持。沿[公共契约](2026-12-05-agent-platform-contracts.md)、[命令系统](2026-12-05-commands-build-simulation-performance.md)与原HostAuthority/DeviceLease/OperationJournal执行，不新增独立设备所有者或网络代理。
 
@@ -11,6 +11,7 @@
 | 文件/源码/工作树/构建目录 | 限域读取、Diff/原子修改、构建输入及产物；保留用户未提交内容 | E01–E07/E21，原Document/Build服务 |
 | 进程/终端/工具链 | 结构化argv、受管进程树、输出、取消；终端文本不作协议 | F06/F07/F12；具体构建适配E03–E06 |
 | 串口/UART/USB-CDC | 监视/捕获、二进制/文本收发、波特率/控制线、让位恢复 | E10-A，本文§2–5 |
+| 虚拟串口对与通信桥 | 创建/核对/移除OS可枚举端口对、逐方向监控；显式桥接真实串口或TCP | E10-A增量，本文§5.1；原DeviceService/Host，非第三方skill前置 |
 | 以太网/TCP/UDP | 指定网卡和目标，连接/接收/发送、绑定/监听分权、有界请求与流 | E10-B，本文§2–5；设备控制协议复用领域adapter |
 | Wi-Fi | 主机网卡状态/扫描/显式连接、无线链路上的TCP/UDP、目标板Wi-Fi配置和诊断 | E10-C；目标固件协议对接E18–E20，本文§6 |
 | SWD/JTAG/GDB/DAP/RTT/SWO | 烧录、调试、追踪、寄存器/内存；读清/FIFO/复位影响分别标注 | E11/E12/E20，原Debug服务/lease |
@@ -43,7 +44,7 @@
 - `tcp`：严格区分connect和listen计划。connect固定interfaceId/网络配置revision、主机名及已核对IP/port、TLS策略/证书或认证引用；listen固定interfaceId、本地bind地址/port、允许peer地址/端口范围、所需peer认证、maxConnections、maxAccepts、maxPendingAccepts、握手/空闲/总期限及childDrainPolicy，监听与peer范围单独批准。maxConnections包括已接收但仍验证/关闭中的socket；maxAccepts限制整个listener代际的接受总量，不因同peer重连重置。
 - `udp`：interfaceId、local bind地址/port、允许remote地址/port、unicast/multicast/broadcast、最大datagram；组播join和广播发送是显式action，不从普通接收授权派生。
 
-`ResourceAccessPlan`冻结规范化端点、对应DUT/fixture/固件预期（适用时）、hostEpoch、当前device/dut代际、lease-set、实际动作、副作用、payloadRef/digest/byteCount/编码或协议规则、连接/读写/空闲/总时限、最大字节/帧/速率/并发、onDisconnect和permissionEpoch。连接选择为判别联合：`{kind:"new-connection"}`只用于open，预览不要求尚不存在的connectionId/generation；服务在原open操作持久准入时分配连接身份并绑定claim，实际成功回执返回connectionRef（listen返回kind=tcp-listener）。`{kind:"existing-connection",connectionRef}`用于capture/send/reconfigure/close，必须匹配已有身份/代际与当前授权，不按resourceId或最近COM/socket补选。capture/send只接收数据连接引用；TCP必须是已验证且state=connected的tcp-socket，tcp-listener不能收发payload或创建字节capture。恢复同open OperationId查询原分配与回执，不重新生成连接；listener的每个accepted socket由下述子操作单独分配引用。没有实测身份的网络设备只能显示身份未认证，不能借IP/MAC/SSID认定是原DUT并复用写入批准。TCP/UDP是传输能力，不表示自动支持任意业务协议。
+`ResourceAccessPlan`冻结规范化端点、对应DUT/fixture/固件预期（适用时）、hostEpoch、当前device/dut代际、lease-set、实际动作、副作用、payloadRef/digest/byteCount/编码或协议规则、连接/读写/空闲/总时限、最大字节/帧/速率/并发、onDisconnect和permissionEpoch。身份与占用前置条件按action判别：`virtual-create`的request/plan按§5.1引用provider/命名空间并冻结`expectedAbsent`，lease-set表达所需资源范围，不要求尚不存在的pairRef/generation、实际OS实例或已获claim；`virtual-remove`才冻结已有pair的精确身份/代际、OS实例及owner/claim。准入分配和实际结果另行持久，不回填冻结plan或改变其摘要。连接选择为判别联合：`{kind:"new-connection"}`只用于open，预览不要求尚不存在的connectionId/generation；服务在原open操作持久准入时分配连接身份并绑定claim，实际成功回执返回connectionRef（listen返回kind=tcp-listener）。`{kind:"existing-connection",connectionRef}`用于capture/send/reconfigure/close，必须匹配已有身份/代际与当前授权，不按resourceId或最近COM/socket补选。capture/send只接收数据连接引用；TCP必须是已验证且state=connected的tcp-socket，tcp-listener不能收发payload或创建字节capture。恢复同open OperationId查询原分配与回执，不重新生成连接；listener的每个accepted socket由下述子操作单独分配引用。没有实测身份的网络设备只能显示身份未认证，不能借IP/MAC/SSID认定是原DUT并复用写入批准。TCP/UDP是传输能力，不表示自动支持任意业务协议。
 
 连接、捕获和消费者订阅分别由原DeviceService持久状态协调，引用及最低字段如下，类型落在原`device-resources.ts`，不新建流所有者或Journal：
 
@@ -126,6 +127,26 @@ send冻结字节和编码/帧规则，写入前持久原OperationId和意图；�
 Ctrl+C、模型取消、UI停止均经原操作取消入口；关闭socket/COM不等于设备撤销已收到的动作。适配器声明能否取消、何时确认停止、对端持续动作如何核对；无法确认保持unknown。进程崩溃/电脑休眠后重核原claim和实际连接，读取可恢复至仍保留cursor并显式显示缺口，写入仍仅查原账本。COM编号复用、同IP换板、旧连接迟到回执不能改新会话。
 
 串口必须显式验证打开/关闭时DTR/RTS默认变化、驱动自动握手和板卡reset影响；只读授权不能在不知情时按默认控制线复位。不能安全打开的设备显示限制，已有独立采集端点/保存日志可继续使用。连续发送、协议重试、自动波特率探测分别为有界计划，不由“乱码”自动触发无限试探。
+
+### 5.1 内置通信监控、虚拟串口对与桥接
+
+通信监控是嵌入式核心能力：GUI、CLI和Agent共用原DeviceService的连接、捕获、订阅与Artifact，不另起后台串口所有者。监控支持方向/时间/HEX/文本、配置化分帧与校验、速率/错误/超时统计、筛选与导出；派生解码保留raw及解码器版本。只观察本服务持有的流或经验证的独立采集端点；Windows普通COM独占打开不能旁听另一程序已占用的端口，不宣称无驱动即可透明嗅探所有应用。TCP/UDP监控也仅限本服务连接，系统级抓包仍按§3独立适配。
+
+虚拟串口对属于E10-A的必交付增量，分清两种能力：`os-com-pair`提供其他Windows应用实际可枚举/打开的两个COM端点；`in-process-simulation`只供平台内仿真/测试，不能显示成已创建OS端口。Windows真实端口对依赖已核验签名、版本、架构、许可和再分发条件的驱动/提供者；本轮尚未选定提供者。产品内置管理工具及依赖诊断，常规创建不得暗中下载/安装驱动或提权；缺依赖返回CapabilityUnsupported并给安装前提，不返回伪COM。驱动安装/升级/卸载归发行安装流程的独立明确动作，不能由模型普通端口创建权限派生。
+
+沿`device.resource`增加`virtual-create`、`virtual-remove`、`bridge-start`、`bridge-stop`的冻结计划分支，E10实际handler交付后才注册。虚拟端口创建与移除分开定义，不把既有pair的前置条件套给首次创建：
+
+`virtual-create`冻结provider身份及版本/摘要、请求的两端端口名称、本机/provider命名空间及请求名的`expectedAbsent`前置条件、已鉴权owner上下文、所需资源/权限范围、期限/上限及清理策略。preview只核对元数据和前置条件，零端口创建、零连接、零claim分配；不要求未来pair实例身份/generation、实际OS实例引用或已获claim。请求名不冒充实际分配结果，缺席前置条件也不构成名称已被预留的承诺。
+
+执行创建时，原DeviceService在原OperationJournal/HostAuthority持久准入边界记录原OperationId、冻结摘要及批准绑定，分配逻辑pair身份/初始generation并取得绑定该操作、provider/命名空间/请求名的原claim，形成独立准入binding；持久完成后才可派发。调用provider前重核当前权限、provider版本/摘要及同一命名空间的`expectedAbsent`；预览后名称已被占用则返回PreviewStale，零创建，不自动改名或接管。provider创建本身也须拒绝并发同名占用，不以派发前一次读取代替冲突保护。实际两端名称及OS实例引用/身份进入原操作结果和OperationReceipt，关联准入分配的pairRef/generation/owner/claim；准入binding与结果均不得回写已批准plan或改变其摘要、intentDigest/requestDigest。
+
+`virtual-remove`才冻结已有精确pairRef/实例身份/generation、provider版本/摘要、两端实际OS实例引用、owner/claim、权限、期限及清理策略；预览列出全部依赖连接/捕获/桥的精确ref/代际/操作及外部占用。只移除本产品明确拥有且身份仍匹配的端口对；执行先沿原DeviceService依赖图/HostAuthority阻止新准入，再复核冻结身份、依赖清单及占用，变化则拒绝或重预览，不追加未批准的停止范围；有界停止已授权依赖并确认无外部占用后才移除。不按COM号删除陌生端点，旧ref不能控制新代际。退出UI不卸载驱动、不自动移除其他应用正在使用的端口。
+
+恢复沿原OperationId查询准入binding/回执，再凭提供者可核实的操作关联与实例身份核对真实状态，不按请求COM名猜测或认领。OS创建成功但回执丢失时仅核对并补记原操作结果，不再次创建或换ID重建；外部占用、部分创建/删除、身份或停止证据不足时保留unknown/recovery-required及原claim，不假报成功或释放占用。提供者不具备该分支所需的冲突拒绝、可核实操作/实例身份或停止能力时，派发前返回CapabilityUnsupported，该分支不可执行，不用进程模拟代替成功。以上只复用原DeviceService、HostAuthority、OperationJournal和授权核验，不新增服务、权限库或E10硬前置。
+
+桥接将虚拟端点与真实serial/tcp数据连接的确切ref组合，冻结单向/双向、编码（默认字节透传）、队列/速率/总量/期限、断线策略和逐方向发送权限。原HostAuthority按完整lease-set协调两端和单写者，桥只获读取权不能转发；start不隐式连接未批准目标，stop不关闭他人拥有的连接。每个转发方向记录源/目的ref、源字节范围、已写入/部分/未知结果和对应原操作；监控只标观察到的方向，不从镜像内容猜线路方向或设备业务成功。背压按冻结策略暂停/停止或标记gap，禁止无界缓存；断线不自动重放历史字节。关闭/撤权/父取消先持久停止新转发，核对在途写及端点实际收尾，未知保留原占用。默认禁止形成桥接环路，同一byte被观察/镜像多次不当多次设备响应。
+
+AP06.01增加首次创建正例：无pairRef/generation、实际OS实例及已获claim时可冻结合法请求，preview零创建/连接/claim副作用；批准后在原OperationId持久准入分配逻辑身份/claim，派发前核对缺席条件，真实OS端口对由外部应用打开，完成双向逐字节收发/监控和虚拟至真实端点桥接。AP06.02增加慢消费者/桥背压、方向统计与raw导出对照。AP06.03增加驱动缺失/权限不足、端口名冲突（含预览后名称被占用时零创建、provider拒绝派发中的同名竞争）、外部占用、OS创建成功但回执丢失后沿原op及可核实实例恢复且创建次数不增加、证据不足保留unknown/recovery-required及原claim、部分删除、Host重启、旧ref删除/停止与桥取消半写；另断言准入binding及实际结果/恢复回执不得回写plan，执行/恢复前后冻结plan及intentDigest/requestDigest不变，篡改原请求不能借补结果通过校验。分别保存provider/驱动/OS、冻结请求及摘要、准入binding、OS实例身份、外部应用与实际收发、OperationId/claim及清理结果。真实OS虚拟端口测试不需要物理板，但不替代物理串口与DUT验证；纯进程模拟不能关闭OS端口对分支。未有提供者和实测证据前状态为待实现/受阻，不声称开箱已可创建。
 
 ## 6. Wi-Fi与主机/目标配置
 

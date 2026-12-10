@@ -1,15 +1,16 @@
 {
-    "name": "chipdeck",
+    "name": "embit",
     "version": "0.1.0",
     "private": true,
-    "description": "ChipDeck CLI built on the vendored Pi coding agent runtime",
+    "description": "Embit CLI built on the vendored Pi coding agent runtime",
     "type": "module",
     "bin": {
+        "embit": "./bin/embit.mjs",
         "chipdeck": "./bin/chipdeck.mjs"
     },
     "piConfig": {
-        "name": "chipdeck",
-        "configDir": ".chipdeck"
+        "name": "embit",
+        "configDir": ".embit"
     },
     "engines": {
         "node": ">=22"

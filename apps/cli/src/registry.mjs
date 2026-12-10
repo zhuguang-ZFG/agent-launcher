@@ -1,4 +1,4 @@
-// ChipDeck 业务命令注册表（单一来源）：/斜杠、命令面板与 `chipdeck command` 共用。
+// Embit 业务命令注册表（单一来源）：/斜杠、命令面板与 `embit command` 共用。
 // 中文释义缺一即 InvalidCommandDefinition；commandId、flag、错误码保持原样不翻译。
 
 export class InvalidCommandDefinition extends Error {
@@ -157,14 +157,14 @@ export const COMMANDS = [
         id: "task.status", aliases: ["status"],
         summary: "查询权威运行/等待/取消/终态；不从日志猜测结果",
         params: [S("operation", OPT, "操作 ID"), S("task", OPT, "任务 ID")],
-        availability: unavailable(service.task),
+        availability: LOCAL,
         rules: [{ exactlyOne: ["operation", "task"] }],
     },
     {
         id: "task.cancel", aliases: ["cancel"],
         summary: "取消操作并返回进度与最终回执；父任务涵盖所属子任务",
-        params: [S("operation", REQ, "要停止的操作 ID")],
-        availability: unavailable(service.task),
+        params: [S("operation", REQ, "要停止的操作 ID"), S("operation-id", OPT, "本次取消调用自身的幂等 ID")],
+        availability: LOCAL,
     },
     {
         id: "extension.mcp", aliases: ["mcp"],
@@ -303,7 +303,7 @@ export const COMMANDS = [
 export const CONVENIENCES = [
     { name: "doctor", summary: "检查 Node、Pi 运行时、状态目录与代理配置，输出中文诊断" },
     { name: "help", summary: "等同 command.help" },
-    { name: "version", summary: "输出 chipdeck CLI 版本" },
+    { name: "version", summary: "输出 embit CLI 版本" },
     { name: "project list", summary: "列出已记录的工程关联（只读，不打开工程）" },
     { name: "agent sessions", summary: "列出 Pi 会话存储中的真实会话头（只读，不选最近会话）" },
 ];

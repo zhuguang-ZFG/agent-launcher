@@ -2,7 +2,7 @@
 
 > **For agentic workers:** 按 [共同执行规则](../../AGENT-PLATFORM-EXECUTION.md)、[强制subagent并行编排](../../AGENT-PLATFORM-PARALLEL.md)和 `superpowers:executing-plans` 执行。主Agent同时调度独立任务，每个subagent一次一个包；先核对 dependsOn 的实际产物和证据，任务包编号不是完成状态。
 
-**Goal:** 把旧工程基线、Pi 源码派生、公共协议/执行权、可恢复会话、真实桌面与 CLI 及独立运行包做到可运行、可验证。
+**Goal:** 把仓库输入基线、Pi 源码派生、公共协议/执行权、可恢复会话、真实桌面与 CLI 及独立运行包做到可运行、可验证。
 
 **Architecture:** Tauri 2/React桌面 + 共用CLI/workspace-service + Pi源码派生runtime + Windows .NET10 LTS新Host。RootOwner管理一根数据，HostAuthority复用已有进程/资源权威；不建立第二套Job、批准或幂等账本。
 
@@ -18,7 +18,7 @@
 
 交付范围按总 spec §1.1。保留 MCU/Linux/FPGA/PLC、模型直连、凭据与预算、必要的 HTTP/SOCKS 出站连接和范围内工作区迁移。New API/CCS 内置替代和数据接管、反代与外部 Agent 授权桥按用户移出项处理。原文件、配置与历史证据留存。工程工具并入编辑器、任务和设置，learn 提供嵌入式与项目开发知识。
 
-F01原冻结基线与历史状态不回写；新映射按现行范围由S11承接。F02仅修旧WPF迁移期实际使用、安全/数据、取消恢复和迁移阻断，不为旧端平行扩建全套新UI；F12交付新工作台，S14/S15验证实际迁移/回滚，S16核对保留能力与退出条件后才另行确认旧入口退役，不自动关闭旧程序或删除旧代码/数据。
+F01原冻结基线与历史状态不回写；新映射按现行范围由S11承接。F02旧启动器修复已退出当前范围，原任务见[历史记录](../../development/legacy-launcher-plan-history.md)。F12交付Embit工作台，S14/S15验证实际工作区迁移/回滚，S16核对当前支持矩阵；数据/进程保护沿当前AP继续验证。
 
 每次执行包前在当前PowerShell设置 `$flashRunId = Get-Date -Format 'yyyyMMdd-HHmmss-fff'`；下文命令中的 `$flashRunId`由当前shell展开，每次重跑生成新值。新增TS package时同包创建其 `package.json` 与 `tsconfig.json`：F04为`packages/contracts`，F05为`packages/workspace-service`，F07为`packages/agent-runtime`，F09为`packages/prompt-system`，F11为`apps/cli`，F12为`apps/desktop`和`packages/ui`；根workspace登记与引用拓扑同步，不引用尚未存在的入口。
 
@@ -30,67 +30,33 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 每包都有正常与失败用例；断管、撤权和 unknown 的跨包主场分别是 F07、F05/F08、F05/F06/F10。没有实际网络/设备授权的地方使用明确标 fixture 的本地接收器/进程，不把其计为外部模型或硬件成功。F13 是底座收口门禁，后续正式实现以 F13 通过为依赖；外部验证受阻时允许先做明确独立的准备工作，不能篡改依赖状态。
 
-## F01：冻结旧工作基线和可追溯责任映射
+## F01：冻结 Embit 源码、输入与责任基线
 
 **dependsOn:** 无。
 
-**依赖说明:** 对应 R0 的只读起点。
+**必读:** 当前HANDOFF、总spec§1、AP10.06/AP13.01；历史处置只在实际兼容/数据保护任务需要时查LEG账，不从旧启动器未勾选项生成新任务。
 
-**必读:** [责任账](../../AGENT-PLATFORM-LEGACY-GAPS.md) §1–4、HANDOFF“现有环境与禁区”、根 AGENTS 的旧模块边界；仅按责任账链接读取 IMPLEMENTATION 的相关结果，不通读历史。
-
-**文件:** 读取 `scripts/preview-selection.ps1`、`artifacts/current-preview.json` 及其实际指向包的 `distribution.json`；新增本次 `artifacts/flash-F01-<runId>/baseline.json`；修改 `docs/AGENT-PLATFORM-LEGACY-GAPS.md` 的证据链接和 `docs/IMPLEMENTATION.md` 本次记录。不要编辑选包文件或旧包。
-
-**输入/输出:** 输入为实际 git status、当前选择/manifest、LEG-01…LEG-10。输出基线包含 `runId/sourceIdentity/dirtyPaths/selectedPackage/manifestDigest/evidenceRefs/unknowns`，功能映射包含源行为、旧实现文件、新承接模块、迁移数据、AP/LEG与证据；未知值明确缺失，不能填历史路径当当前事实。
+**文件:** 当前派单的源码/依赖/契约清单、`docs/IMPLEMENTATION.md`与`artifacts/<runId>/baseline.json`；不改真实用户配置或运行包。
 
 **执行步骤:**
 
-- [ ] 1. 运行只读 `git status --short`，保留本次会涉及的未提交文件清单；不要 reset/clean/stash 他人修改。
-- [ ] 2. 读取选择解析器，按其规则检查当前指向和 manifest 摘要；无选择时仅记录既定 fallback，不写回。
-- [ ] 3. 核对 App/Worker/配套文件身份及测试钩子声明，记录可证明的包版本；不因文件名含 preview 就认为已验收。
-- [ ] 4. 对照责任账引用的历史报告，分别记录历史通过、历史失败、当前未复验；缺文件保留缺失说明。
-- [ ] 5. 逐 LEG 映射旧文件、新模块、迁移数据与验收。New API/CCS、反代与外部客户端接管保留历史基线和排除状态。
-- [ ] 6. 列出 F02 要复现的工具箱、模型、迁移关键入口及依赖，分清 UI 命中问题和外部依赖缺失。
-- [ ] 7. 保存脱敏 baseline 和未完成责任映射；在 IMPLEMENTATION 写本次只读核对的范围，不回填 AP 通过。
+- [ ] 1. 保存当前分支/SHA、既有未提交文件清单、本轮allowlist与输入摘要，禁止覆盖并行工作。
+- [ ] 2. 核对本轮实际消费的Pi源码、依赖锁、Host/协议及已发布接口版本；缺件明确受阻，不用最新版替代冻结输入。
+- [ ] 3. 建立本轮需求→现有AP→owner→行为证据映射；旧启动目录、多窗格、广播/对比组与旧工具箱修复属于退出范围，不放回产品队列。
+- [ ] 4. 仅在需要迁移或核对现有执行归属时，读取真实数据根/选中包引用及摘要；保留用户数据与未知进程，不把旧包运行成功作为Embit前置。
+- [ ] 5. 校验输入可复核、文件所有权无冲突、原证据未改写，向F03及当前实现包交接；后续输入变化按执行规则§8.3复核。
 
-**正例:** 当前选择可解析且 hash匹配，得到准确包身份和未完成账。**反例:** selection损坏、包被改、历史证据缺失时记录不可信/缺失；不得静默换到另一个包、关闭旧窗口或删旧记录。
+**验证:** `node scripts/check-agent-context.mjs`核对结构，基线文件逐项核SHA256；它们均不代替产品执行证据。
 
-**验证:** 已存在只读入口为 `git status --short`；读取 `scripts/preview-selection.ps1` 后可点源该文件，用 `Resolve-PreviewPackage (Join-Path (Get-Location) 'artifacts/current-preview.json')`取得实际包目录，保存至`$flashPackagePath`，再运行 `Get-FileHash -LiteralPath (Join-Path $flashPackagePath 'distribution.json') -Algorithm SHA256`。未使用新平台脚本；核对baseline身份，不执行生产功能探测。
+**映射/完成产物:** AP10.06范围排除及AP13.01输入身份子范围；实际基线、责任与所有权清单。原R0/旧启动器调查步骤仅留[历史快照](../../development/legacy-launcher-plan-history.md)，不重复执行、不改其原结论。
 
-**映射/完成产物:** LEG-01…LEG-10 的起始映射，AP10.06/R0范围澄清、AP13.01身份基线；baseline和具体入口清单齐全才完成本包，不关闭旧缺口。
+## F02：旧启动器点击修复（已退出）
 
-**停止条件:** 当前包身份不明或选择损坏时停止启动该包；源码映射仍可继续。发现生产凭据只记录引用和读取边界，不输出正文或猜接管目标。
-
-## F02：复现并修复旧工具箱的关键点击阻断
+**scope:** user-removed
 
 **dependsOn:** F01。
 
-外部桌面环境受阻不阻止 F03 的独立 P0 工作。
-
-**必读:** 责任账 §3 LEG-01/07/08/10、旧 `DESIGN.md`、旧 `docs/UI-DESIGN.md` 中命中/焦点规则、新 UI spec §5、§15.8 的真实操作证据要求。
-
-**文件:** 必读 `src/AgentLauncher.App/MainWindow.xaml`、`MainWindow.xaml.cs`、`MainWindow.Embedded.cs`、`WorkspaceShell.cs`、`App.xaml`；修改仅限实际复现调用链涉及文件。对应回归文件为 `EmbeddedUiChecks.cs`、`WorkspaceShellUiChecks.cs`、`UiChecks.cs` 和 `tests/AgentLauncher.Tests/Program.cs`。`ApiHubWindow.Workspace.cs` 留作旧网关、反代与迁移入口的历史索引。当前按 AP11.01 检查已移出入口在候选 WPF 包中不可达。记录至IMPLEMENTATION/LEG账，不新建平行窗口框架。
-
-**输入/输出:** 输入 F01 包身份/入口清单。每项输出 `page/action/expectedService/hitTarget/availability/reason/observedResult/evidenceRef`；运行/失败/缺依赖分别有反馈，Invoke成功不能代替真实系统指针命中。
-
-**执行步骤:**
-
-- [ ] 1. 建立独立测试配置；若旧生产包不支持安全隔离，先用已有测试脚本构建测试包，不启动真实配置做写操作。
-- [ ] 2. 在固定尺寸/DPI下逐个点击关键入口，记录实际坐标、遮挡、焦点、滚动和服务是否收到调用。
-- [ ] 3. 对失败入口用已存在控件与事件链定位：检查 hit-test、Overlay、IsEnabled、事件绑定和 UI线程阻塞；先保留复现截图。
-- [ ] 4. 增加能观察目标事件/服务结果的回归，确认失败来自已复现原因；不要仅断言某XAML属性的字符串。
-- [ ] 5. 只修根因及同调用链同类问题，保留缺依赖的可解释禁用；不要隐藏坏按钮或顺手重构旧架构。
-- [ ] 6. 重跑受影响行为、窄窗/深浅/焦点/弹层与真实指针；通知区故障能复现则核对相同版本/环境。
-- [ ] 7. 运行相应旧门禁，保存修复前后证据和仍受阻入口；更新LEG单项，不宣称全部工程工具已验证。
-
-**正例:** 鼠标命中可见按钮，服务收到一次请求且状态/结果可定位。**反例:** 工具未安装显示准确原因；被遮挡/灰屏/点击无响应属于失败；前台桌面不可用记受阻，不用自动Invoke替代。
-
-**验证:** 已存在入口 `powershell -NoProfile -File scripts/test.ps1 -ArtifactDirectory artifacts/flash-F02-$flashRunId`；按实际影响可先加 `-SkipUi -SkipBrowser` 验后端，但这不能使真实 UI 用例通过。GUI执行串行且保留完整退出码。
-
-**映射/完成产物:** LEG-01、LEG-07、LEG-08、LEG-10，AP11.01、AP11.02与AP12.02的旧入口对应场景；产物为最小修复、行为回归、实际点击记录和缺陷账，AP新平台整体仍未通过。
-
-**停止条件:** 若需要修改生产模型/设备或管理员动作才能继续，停在具体受阻入口并保留其缺陷；不把等待桌面前台的时间当测试成功，也不终止用户进程腾位置。
-
-**无法复现时的R0出口：** 固定包/配置/DPI及入口后，若实际前台指针验证成功且未复现原故障，保存`not-reproduced`结论、环境差异、覆盖入口和仍未验证项，不做猜测性修复；经独立复核可结束本次复现调查、推进F03，LEG-01/07/08/10仍按实际覆盖保留。仅被前台保护拦截时记blocked，不能以未发送输入的两次失败结案。后续出现新的具体失败证据即重新打开对应缺陷；不能把调查结束写为全部工具完成。
+旧WPF启动器/工具箱的修复和扩建从当前产品计划删除，不再派发、不作为F13或其他活跃包前置。原步骤保存于[历史任务快照](../../development/legacy-launcher-plan-history.md)，LEG-01/07/08/10及历史AP11/AP12结果不改写。Embit自己的真实指针、托盘、工具和失败恢复由F12/S11/S16按当前AP验收。
 
 ## F03：固定 Pi 源码、依赖闭包和基础构建入口
 
@@ -129,6 +95,8 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 ## F04：将公共字段变成双端运行时 schema
 
+- [ ] 0a. 后续工程接线子轮次按公共契约§6.2及总spec§6.1.2，在`packages/contracts/src/firmware-inspection.ts`和原双端schema/协商测试发布firmware.inspect精确合同，完整覆盖请求/结果/报告/诊断与额外字段拒绝，冻结ApiContractRef。必需场景：`firmware-inspect-schema-negotiation`（AP22.02，contracts）；不原地扩旧strict schema，不作为F13底座前置。
+
 **本轮契约增量：** 原data/backup契约登记数据§1的BackupPreviewRequest、RestorePreviewRequest、BackupSourceLocator、DataTargetIdentity与RestoreSourceSnapshot；原documents契约登记工程§2的bindingRevision/bindingState、ActiveDocumentExpectation和DocumentBindingTransition。严格样本拒绝未知locator、重复externalRefId、pending目标伪fileId、错误绑定状态/版本；计划消费者沿同一类型，F10/E01/E02交实际持久和恢复，不由Schema测试冒充磁盘行为。公共§14.1的ProtectedConfigurationPreimageRef在原migration/credentials合同登记，S02/S14消费，普通ContentRef不能充当可解密秘密引用。
 
 **dependsOn:** F03。
@@ -158,6 +126,8 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [x] 10. 在原operations/commands/workbench契约登记公共§10.1.1的ModelRequestLink/ToolEventSource及命令专项§2.1的CommandAvailabilityRequest/CommandAvailability/CommandOverview。新增`tests/platform/contracts/command-availability.test.ts`与模型请求身份样本，验证commandVersion/definitionDigest/action、parametersDraft与query关联字段、缺输入/不支持分支的判别结果；客户端选择revision不冒充资源/权限版本。F04只交严格类型/Schema和错误样本，F08/F09负责普通模型循环，F11/F12负责真实按钮/CLI联调。
 
 **正例:** 同一合法消息在TS与Host独立校验通过且语义一致。**反例:** 旧epoch、缺必需字段、回执ID不符或超大帧被拒绝；错误不会创建进程/消费批准。
+
+**后置扩展Schema交接（F04原owner，AP19.03/AP19.06/AP16.03/AP02.07）：** S06/S10接入前，沿公共§23发布HookDefinition/HookInvocation、subagent执行许可及独立Host进程容量的新严格Schema/精确版本与双端兼容反例，拟增`packages/contracts/src/hooks.ts`、`capacity.ts`及`tests/platform/contracts/{hooks,capacity}.test.ts`，Host接收端同步。拒绝未知事件/结果组合、权限扩大、run/许可错配；冻结旧schema原字节。此为后续增量，不回填已过F04证据，也不令F05/F06基础任务反向等待S06/S10。
 
 **步骤7/9历史证据核对：** 按公共契约§23.4，逐文件登记冻结schema闭包的原件、完整摘要和来源；原件缺失时保留历史通过记录，同时明确当前不能复核的兼容子场景。找回原件后核摘要并运行双端旧新schema/协商测试；新合同另发精确版本，不覆盖原样本或旧门禁摘要。当前具体缺件及调查结果只在HANDOFF和IMPLEMENTATION维护。本项属于既有AP02.06与AP22.02协议兼容验证，不新增AP或改变历史执行事实。
 
@@ -216,14 +186,14 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 **执行步骤:**
 
-- [x] 1. 追踪既有claim/Job唯一写者，列复用方法与新Host边界；不复制一套16槽位或设备lease数据库。
+- [x] 1. 追踪既有claim/Job唯一写者，列复用方法与新Host边界；不复制资源仲裁或设备lease数据库，不将旧启动器窗格常量作为subagent配额。
 - [x] 2. 创建不引用WPF的新.NET10 LTS console Host，独立SDK及目标框架按runtime/dotnet-host.json固定；接现有Windows边界并将Node进程以挂起创建/归Job/恢复顺序托管。旧.NET8模块的复用引用/源码边界须实际编译验证，不默改旧项目框架。
 - [ ] 3. 实现HostAuthority发现/身份验证及RootOwner原子claim；校验SID、boot、进程创建时间/摘要、endpoint和两层epoch。
-- [ ] 3a. 按数据生命周期§4.1交付最小机器预置与service-upgrade组件：`authority plan`只读冻结固定位置/身份/ACL/组件摘要，`apply`只接受调用者已明确取得的管理员权限及原计划摘要，建立固定SCM服务`ChipDeck.Coordinator.v1`与受保护payload/机器存储；`status`只读，`resume`可续同一service-upgrade OperationId的任一已持久阶段，包括准入关闭、draining和handoff，`repair`仅续原预置操作中已证明安全的阶段。独立升级计划冻结原provisioningId、authorityId/epoch、SCM配置、当前及目标payload摘要、协议兼容和受影响claims；准入关闭或排空阶段中断时，同ID resume继续核对/排空，活动或unknown execution claim使准入保持关闭并阻止handoff。服务接管须沿同一记录flush、交接锁并保留原authority/claims，失败按原OperationId恢复旧payload，不能清claim或创建空权威。服务不启动用户Host/工具；只接受按已登记process/job claim绑定的受限查询/同步/定向终止句柄，不建新进程。受管Job设置KILL_ON_JOB_CLOSE、禁止breakaway，Host与服务句柄全关闭后由OS排空；服务不可用时保留原记录、claims和恢复状态。首次记录、受信文件、SCM与ready发布顺序可恢复；预置/升级中断或服务/目录单边残留不得当空环境重建，不清claim。运行时从SCM、受保护部署清单及实际token/image/pipe取得可信进程证据，不能信自报PID。
+- [ ] 3a. 按数据生命周期§4.1交付最小机器预置与service-upgrade组件：`authority plan`只读冻结固定位置/身份/ACL/组件摘要，`apply`只接受调用者已明确取得的管理员权限及原计划摘要，建立固定SCM服务`Embit.Coordinator.v1`与受保护payload/机器存储；`status`只读，`resume`可续同一service-upgrade OperationId的任一已持久阶段，包括准入关闭、draining和handoff，`repair`仅续原预置操作中已证明安全的阶段。独立升级计划冻结原provisioningId、authorityId/epoch、SCM配置、当前及目标payload摘要、协议兼容和受影响claims；准入关闭或排空阶段中断时，同ID resume继续核对/排空，活动或unknown execution claim使准入保持关闭并阻止handoff。服务接管须沿同一记录flush、交接锁并保留原authority/claims，失败按原OperationId恢复旧payload，不能清claim或创建空权威。服务不启动用户Host/工具；只接受按已登记process/job claim绑定的受限查询/同步/定向终止句柄，不建新进程。受管Job设置KILL_ON_JOB_CLOSE、禁止breakaway，Host与服务句柄全关闭后由OS排空；服务不可用时保留原记录、claims和恢复状态。首次记录、受信文件、SCM与ready发布顺序可恢复；预置/升级中断或服务/目录单边残留不得当空环境重建，不清claim。运行时从SCM、受保护部署清单及实际token/image/pipe取得可信进程证据，不能信自报PID。
 - [ ] 3b. F06直接构建同源Host，用管理员明确审阅的本地精确payload摘要在独立Windows环境验证预置前拒绝、预置后普通用户准入、第二SID身份隔离、并发/取消/崩溃/坏ACL或服务身份与恢复保全；本地信任标注admin-reviewed-digest，不伪称正式签名发行。另核对v1→v2升级、目标服务接管同一authority与claims、兼容性拒绝、准入关闭/draining/handoff各持久边界崩溃、`authority resume --operation-id <原ID> --plan-digest <原摘要> --accept-plan`从任一已持久阶段恢复及健康失败后精确回退原payload/原记录。Host/Coordinator分别终止与同时终止时核验job query handle、KILL_ON_JOB_CLOSE、breakaway拒绝及无遗留进程；Coordinator不可用期间尝试启动实际旧Worker，接入schema不得被改写或执行。隔离管理员环境缺失时仅对应实测受阻。该最小组件不依赖F13产品包、S12下载、S15升级或S16安装器；后续F13封装，S12/S16消费同一入口，不能用安装产品才能预置的循环前提。
 - [ ] 3c. 支持`authority plan --action decommission`和同计划摘要的apply/status/resume。安装首启/升级在机器记录中登记ProductInstallRegistration，只有同SID原UninstallPlan提交后撤销。退役计划从原HostAuthority盘点全部SID的安装登记、roots、RootOwner、操作、Job、claim、pin、迁移/安装意图；任何active/unknown/不可核对项目及held/unknown execution或非data-root resource claim阻止关闭准入。静止data-root rootClaim按物理身份转入retirement tombstone并标记rebind-required。逐项冻结保留数据并需rebind；F06本包只验证原始保留根、数据根claim/tombstone、SCM退役与同锁恢复，不执行擦除或要求未来DataErasePlan回执。已擦除根的expectedAbsent证明和根外擦除水位由S13/S16在消费F06退役服务后，使用同一operationAuthority下实际DataErasePlan/Receipt端到端验证，不能伪造synthetic tombstone，也不能成为F06前置。F06真实管理员隔离Windows仍覆盖服务停启/SCM删除/机器payload清理各提交点中断、原OperationId恢复、服务停止前后的claim不变、全机用户数据未改写及受保护retirement tombstone；未来重装对已核验tombstone走显式provision分支，经同authorityId更高epoch恢复服务并由原SID逐根rebind，核对rootClaim新令牌。
 - [ ] 4. GUI/CLI同时连接同根时只有胜者创建后台；败者连接或有界受阻，不各占一个域写锁。
-- [ ] 5. 两根同时竞争16槽位、同工程/设备夹具及同卷预留；断言共用权威，RootOwner不能自行给第二份额度。
+- [ ] 5. 两根同时竞争当前冻结档案的进程资源、同工程/设备夹具及同卷预留；断言共用权威，RootOwner不能自行给第二份额度。
 - [ ] 6. 注入owner创建中崩溃/PID复用/旧发现文件/双版本，未证明旧owner终止保持recovery-required，心跳超时不接管。
 - [ ] 7. 验证管道ACL/实际进程身份，跨SID根排他；无法建立经验证的公共仲裁时拒绝相关执行，保留只读诊断。
 - [ ] 8. 跑受影响旧托管停止/资源回归并保存claim/Job/握手证据，确认旧生产包和进程未被切换。
@@ -254,6 +224,8 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 | 机器预置回执已存在、原用户安装尚未继续 | 机器预置成功不代表产品安装或业务执行可用；F06提供同操作可查询回执，F13/S16分别验证封装与setup返回原用户上下文的实际交接 |
 
 上述夹具、软件集成、管理员部署与第二SID实测分别记录；缺实际环境只阻对应分支。service-upgrade任一持久阶段的同ID resume及根回滚另按步骤3b/8d验证，不将首次预置repair、升级resume和旧根回滚混作同一恢复路径。
+
+- [ ] 10. 后置subagent准入交接（F06原owner，AP02.07）：消费F04新版capacity Schema，在原`Authority/SharedResourceClaims.cs`、原HostAuthority持久记录及Node受管调用中分别关联非根run执行许可与实际进程claim，不改旧Core的窗格常量冒充扩容。拟增`tests/AgentLauncher.Host.Tests/SubagentCapacityChecks.cs`及`tests/platform/host/subagent-capacity.test.ts`；验证跨根共享许可、根run不伪装后代/后代不伪装根、许可与进程恢复幂等、关闭派发/等待交接/真实退出的各提交边界及unknown保留。S10再消费真实服务验证当前配置N个活跃后代（默认4）；full-product绑定`subagent-runtime-claim-capacity-separation`，foundation既有Host门禁不等待后置S10。
 
 **验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite host -ArtifactDirectory artifacts/flash-F06-$flashRunId`；旧回归使用已存在test.ps1独立ArtifactDirectory。跨SID环境未提供时该场景受阻，不用同账户模拟计通过。
 
@@ -340,6 +312,10 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 
 ## F09：接入 Pi 源码 SDK、只读工具与提示词基础
 
+- [ ] 0a. E12静态服务交接后按公共§6.2/总spec§6.1.2回接firmware.inspect，由本包独占runtime工具bridge与模式允许目录，注册真实handler；新增`tests/platform/runtime/firmware-inspect.test.ts`并注册runtime。必需场景：`firmware-inspect-real-model-tool-roundtrip`（AP02.01），使用已授权真实模型完成Pi→Broker→E12→后续模型回合，保留同一工具定义/产物/原操作证据及缺handler/越权零分析；本地模型夹具不替代该实测。属于工程阶段消费者，不给F13增加E12前置。
+
+**候选资产交接：** `docs/assets/chipdeck/prompts/modes-v2/manifest.json`和16模板现为已创建设计资源，F09须校验/发布到受管资源并接真实v2组合/模式，不能覆盖新候选回到空模板，也不能以目录存在关闭runtime验收。按提示词§13选择精简core、恰好一个role、零或一个scope内细域；无硬件身份的通用分析不默认加载embedded/全部domain。原v1当前core已有清单/正文摘要不符，旧目录保持原字节并拒绝不可信装载；历史读取仍按其实际封存快照，新模式零降级。S06技能运行加载/完整S10模式仍按各自前置，不新增F09等待S06/S10的依赖。
+
 **dependsOn:** F08。
 
 **依赖说明:** 对应 P1 / 原M1 Task3/5和提示词基础。
@@ -364,12 +340,16 @@ F03给新测试入口增加`-Suite <name> -ArtifactDirectory <path> -GateScope d
 - [ ] 7a. 用真实Pi adapter和本地模型接收器执行模式专项§5.1的ModeBindingStale收尾：每个未派发toolCallId持久拒绝并完成工具配对，停止旧轮下一模型请求，收齐已派发结果/检查点后旧prompt一次failed settled并释放本轮busy；确有未知副作用继续待核对。覆盖单/多工具部分派发、待批准、cancel竞争、存储失败和重连，断言额外模型/被拒工具执行均0、旧hash/回执不改、合法新prompt可准入。F09只测试已实现非自动模式，S10才补自动策略/后代树。
 - [ ] 8. 正常停止后恢复原会话，崩溃/缺checkpoint/撤权时拒绝危险续用；验证模型拒绝与工具错误可见且不回退原生shell。加入ask/plan/build与模式切换/dispatch竞争：先dispatch保留原binding，旧未派发工具ModeBindingStale且接收数0。分别验证runtime DTO v1/v2、request v1/v2、manifest v1/v2/v3三个版本序列：V1 DTO/manifest额外模式字段拒绝；DTO v2缺mode、manifest v3缺runtimeContext/逐段指令分类/完整instructionResolution、manifest与DTO.mode错配/伪投影/错限额/session或role不符均零请求。用合法历史request v1或manifest v1/v2尝试新派发也须拒绝，缺新版本资源零降级；历史hash不变，旧会话首次绑定expectedModeRevision=0后新请求以DTO v2、request v2和manifest v3重新prepare，重连不重新推理。保存实际能力、Pi转换后内容摘要及缺E工具的受阻证据。
 
+- [ ] 8a. 按公共§16.7在原`pi-session.ts`/SessionService交付完整消息前缀、settled prompt/工具配对的SessionForkPoint及Pi历史映射；拟增`packages/agent-runtime/src/history.ts`、`tests/platform/runtime/history-boundary.test.ts`和原SessionService内部`history.ts`，登记runtime套件。验证sourceRevision/throughSequence/manifest错配、未配对或unknown工具、撤权引用拒绝；查询边界和fork apply不请求模型、不重放工具、不改来源字节。F12接预览/apply与历史UI，F11复用同服务；第一次显式PromptSubmission另创建新操作、当前绑定/Context/Egress。files-only/combined留E02/S10，不反向成为本包前置。映射AP02.03/AP16.02/AP12.06。
+- [ ] 8b. S06实际Hook服务与F04精确Schema交接后，在原`tools/bridge.ts`消费tool.before结果和tool.after观察，测试`tests/platform/runtime/hook-dispatch.test.ts`登记runtime套件及full-product的`hook-tool-dispatch-binding`（AP19.06）。执行前重核同工具/operation/定义digest/epoch；deny、批准未消费、defer、超时及unknown均零工具派发；allow不代替现有权限检查，after失败不改工具回执。此前不注册Hook能力，F09基础交付不反向等待S06。
+
 **正例:** 实际派生runtime通过inspect/read取得工程内容，下一轮模型输入含同ToolCallId结果并最终settled。**反例:** 根外读取计数为0；模型能力错/busy保留输入；abort挂起保持取消中，取消与新输入竞争后请求计数不增加，未知工具不重跑。
 
 **验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite runtime -ArtifactDirectory artifacts/flash-F09-$flashRunId`；必须包含真实构建Pi代码和本地模型请求，单独mock SDK通过不算本包完成。
 
 **映射/完成产物:** AP02.01、AP02.02、AP02.03、AP02.04、AP02.08 SDK联调；AP21.01模板/变量子场景、AP21.02资料/工具防越权子场景、AP16.02会话恢复部分、AP16.04/.06的ask/plan/build与切换基础、AP03.04只读版本边界。完整模式/自动策略与TaskRun/队列交S10，完整提示词编辑发布/skill注入交P2/P5服务包，任务计划与编辑恢复交P3；本包产物为runtime/tool/prompt/mode基础及真实工具回合证据，不关闭全部AP16。
 
+- [ ] 9. 登记`builtin-embedded-skill-effect-comparison`到既有runtime套件，冻结同模型/工程/工具/预算配对、完整分母及越权/伪证据反例；将AP21.05纳入F09责任，未授权真实模型组标not-run。
 **停止条件:** 缺固定SDK或本地模型夹具不通先定位，不能运行global pi代替；权限/上下文旁路、源码身份错或工具重复执行均阻断本包完成。
 
 ## F10：建立容量控制和跨 writer 备份恢复基础
@@ -409,22 +389,25 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 ## F11：统一命令注册与共用 CLI
 
+- [ ] 0a. E12服务交接后由本包独占原CommandRegistry、CLI注册及adapter文件，按公共§6.2/命令专项登记firmware.inspect与中文帮助，结构化引用请求不转成裸路径；在`tests/platform/cli/firmware-inspect.test.ts`注册commands-cli场景`firmware-inspect-cli-authoritative-result`（AP22.01）。真实CLI经同一服务验证JSON、原操作查询/取消、缺handler不可用和来源绑定；不以注册元数据代执行，也不让后置工程接线阻塞F13。
+- [ ] 0b. 按命令专项§3.1.1登记`dependency.manage`严格action/schema和中文help，覆盖inspect、prepare-install/import/switch/rollback；准备只生成原DependencyPlan/CommandPreview，执行仅由通用command.execute提交preview-id/digest，经同一DependencyService、当前授权、容量和EnvironmentProfile CAS，禁止裸shell/任意路径；在`tests/platform/cli/dependency-manage.test.ts`注册commands-cli场景`toolchain-cli-preview-and-switch`（AP22.01），覆盖GUI/CLI同回执、JSON、旧预览/撤权/冲突拒绝及同OperationId恢复。
+
 **模型直连动作接入:** F11 提供 typed query、preview、execute、status 与 cancel。S01/S04 向 model.manage 贡献配置和探测动作及同版帮助。首次测试使用草稿回执中的 configurationRef。F11 用通用壳夹具验证字段、计划引用种类与 UI/CLI 原操作接力。
 
 **dependsOn:** F09、F10。
 
 **依赖说明:** 对应 P1-B / 原M1 Task6的CLI与命令部分。
 
-**必读:** [命令专项](../specs/2026-12-05-commands-build-simulation-performance.md) §2.1–2.5、[品牌与帮助](../specs/2026-12-05-chipdeck-brand-commands.md)§3–5、[命令手册](../../CHIPDECK-COMMANDS.md)§1–6、[模式专项](../specs/2026-12-05-agent-modes.md)§5、公共契约§2.2/§10.1/§15/§16.5、UI spec§7、原M1 Task6；不要提前实现P3/P4命令服务或把S17记忆定义标为已交付。
+**必读:** [命令专项](../specs/2026-12-05-commands-build-simulation-performance.md) §2.1–2.6、[品牌与帮助](../specs/2026-12-05-chipdeck-brand-commands.md)§3–5、[命令手册](../../CHIPDECK-COMMANDS.md)§1–8、[发行专项](../specs/2026-12-05-github-distribution.md)§5.1、[模式专项](../specs/2026-12-05-agent-modes.md)§5、公共契约§2.2/§10.1/§15/§16.5、UI spec§7、原M1 Task6；不要提前实现P3/P4命令服务或把S17记忆定义标为已交付。
 
-**文件:** 新增/扩展F04的`packages/contracts/src/commands.ts`，新增`packages/workspace-service/src/commands/{registry,parser,dispatcher,preview}.ts`、`apps/cli/src/{main,client,input-file,submissions}.ts`、`tests/platform/commands/{parser,help,preview}.test.ts`、`tests/platform/cli/{receipt,input-file,submission-recovery}.test.ts`；将F04已有capabilities、F07订阅及F08内容库复用给CLI。client submissions仅持久恢复引用，不创建第二Journal；根npm/打包入口由唯一owner登记`chipdeck`。
+**文件:** 新增/扩展F04的`packages/contracts/src/commands.ts`，新增`packages/workspace-service/src/commands/{registry,parser,dispatcher,preview}.ts`、`apps/cli/src/{main,client,input-file,submissions}.ts`、`tests/platform/commands/{parser,help,preview}.test.ts`、`tests/platform/cli/{receipt,input-file,submission-recovery}.test.ts`；将F04已有capabilities、F07订阅及F08内容库复用给CLI。client submissions仅持久恢复引用，不创建第二Journal；根npm/打包入口由唯一owner登记`embit`。
 
-**输入/输出:** CommandDefinition/CommandInvocation/CommandHelp及typed CommandPreview按专项§2；P1支持/help、/status、/model、/mode、/target、/cancel、/resume及实际会话服务。session.mode仅query/apply，query只读、apply为configuration并用SessionModeChangeRequest→SessionModeChangePlan→外层CommandPreview；实际可用模式来自F09。CLI提供`chipdeck command <id>`、`chipdeck help --command <id>`、`project inspect`、`agent run/status/cancel/resume`、`doctor`、`--json`。控制flags固定input-file/preview/preview-id/preview-digest/approval/operation-id与上下文；`--operation`为业务目标。冻结提交含root/principal、envelopeRef及原intent/requestDigest/authorizationBinding，先持久后执行；输出公共receipt/events，退出码0/1/2/3/4/5/130按公共契约。F11为S05提供`extension.mcp` typed-action contribution接口；F11仅登记/校验定义与多入口合同，S05交付真实handler后才出现login/reauthenticate/logout/discover可执行动作。
+**输入/输出:** CommandDefinition/CommandInvocation/CommandHelp及typed CommandPreview按专项§2；P1支持/help、/status、/model、/mode、/target、/cancel、/resume及实际会话服务。session.mode仅query/apply，query只读、apply为configuration并用SessionModeChangeRequest→SessionModeChangePlan→外层CommandPreview；实际可用模式来自F09。CLI提供`embit command <id>`、`embit help --command <id>`、`project inspect`、`agent run/status/cancel/resume`、`doctor`、`--json`。控制flags固定input-file/preview/preview-id/preview-digest/approval/operation-id与上下文；`--operation`为业务目标。冻结提交含root/principal、envelopeRef及原intent/requestDigest/authorizationBinding，先持久后执行；输出公共receipt/events，退出码0/1/2/3/4/5/130按公共契约。F11为S05提供`extension.mcp` typed-action contribution接口；F11仅登记/校验定义与多入口合同，S05交付真实handler后才出现login/reauthenticate/logout/discover可执行动作。
 
 **执行步骤:**
 
 - [ ] 1. 固定P1 commandId、版本、参数schema/argumentBindings、上下文/副作用/权限和CommandHelp；多action定义校验actionPolicies与schema逐项一致，查询/写入实际按分支检查。CommandHelp释义字段（summary、逐参数说明、示例标题/预期、前置、副作用、输出、取消、错误含义与恢复，以及合并的外层控制flag说明）必须中文，commandId/别名/flag/错误码/路径/型号不翻译；缺中文或与同版schema不一致返回InvalidCommandDefinition且不进可执行注册表，核心与扩展贡献同一标准。实现顶层help/version离线可用及安装版本帮助。未来服务未实现时只在产品规划/可用性说明呈现，不注册成功空handler；帮助样例纯解析不执行。登记`extension.mcp`可贡献的login/reauthenticate/logout/discover typed schema与Help，F11只提供严格贡献接口和fixture，不声明S05领域服务可执行或建立空handler。system.manage与SystemBuildRequest实际服务交E18–E20，knowledge.manage/engineering.choose交S18，project.files交E21，不能用fixture宣称领域闭环已完成。
-- [ ] 2. 实现同表生成的`chipdeck command`分发/便捷入口、有界slash parser与本地补全，分离保留控制flags和业务参数；普通文本/代码块/IME不触发动作。实现受控input-file的1MiB/UTF-8/schema/真实身份检查，错误不回显正文，不跟随嵌套路径/URL；纯验证不得创建模型/进程请求。
+- [ ] 2. 实现同表生成的`embit command`分发/便捷入口、有界slash parser与本地补全，分离保留控制flags和业务参数；普通文本/代码块/IME不触发动作。实现受控input-file的1MiB/UTF-8/schema/真实身份检查，错误不回显正文，不跟随嵌套路径/URL；纯验证不得创建模型/进程请求。
 - [ ] 3. dispatcher仅调用同一ToolBroker/SessionService或已注册领域服务，生成冻结CommandPreview/preparedInputRef/domainPlanRef；显式preview通过F08内容库封存允许inline-text，禁止执行业务/收费模型。接F09真实queryMode/previewModeChange/applyModeChange，domainPlanRef登记SessionModeChangePlan，query拒绝写入flags，apply仅input-file+preview或同类plan/digest+preview，执行只preview-id/digest。类型/action/上下文/计划hash重验且批准只消费一次；MemoryProposal/MemoryFeedbackRequest/MemoryChangePlan/MemoryExportPlan、SystemBuildRequest/KnowledgeAcceptancePlan仍用契约夹具验证路由与互斥，不把S17/S18或E18–E20实际服务当已实现。
 - [ ] 4. 实现CLI首发冻结envelope Artifact和原子ClientSubmissions引用文件，UUID operation-id生成/指定、单写/摘要冲突、持久失败零执行；复用F06连接/F07订阅。响应丢失重启先读原提交/查原Journal，不读新输入或prepare；缺文件只读查明确根，未知不生成新ID，stdout只JSON、stderr只脱敏恢复ID/诊断。
 - [ ] 5. /cancel独立控制通道，业务operation和调用operation-id分开；Ctrl+C调用真实取消，detach只在持久accepted后返回，EOF不取消后台。P1忙返回ResourceBusy保稿；queue/steer只引用后续S10 SessionInputEntry能力，当前不启用。
@@ -434,38 +417,58 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 - [ ] 9. 复用公共§23协商结果登记精确命令/帮助版本与弃用别名；`tests/platform/commands/compatibility.test.ts`覆盖新旧CLI、不支持action/schema零派发、历史命令只读及同版帮助。插件未启用/禁用/不兼容或S05 handler未交接时不注册可执行空handler；旧operation查询和取消不依赖当前命令别名仍存在，S06再做真实插件升级联调。对mcp login/reauthenticate/logout/discover运行GUI/slash/CLI同一schema/CommandHelp/plan digest/原OperationReceipt和status恢复夹具，确认CLI提交不含凭据、code、state、PKCE，取消/unknown不另建operation或重发授权请求；真实OAuth与目录网络证据由S05执行。
 - [ ] 10. 在原registry/dispatcher实现`availability(request: CommandAvailabilityRequest)`与CommandOverview总览，新增`tests/platform/commands/availability.test.ts`并登记commands-cli；按已验证action/parametersDraft和当前服务事实计算available/needs-input/unavailable，返回原query关联。query/apply、inspect/test同屏可不同，不以顶层scope误禁查询；缺action/参数时引导补输入，不调用领域prepare/扫描/收费模型，拒绝未知action、伪版本和与分支冲突的参数。help/snapshot使用目录总览和分支说明，无全局enabled可复用为执行许可；调用执行仍走原校验/预览/批准。
 
-**正例:** `chipdeck agent run --operation-id <uuid> --json`得到公共回执，响应丢失后从原冻结文件查询仍只有一次推理；cancel等权威停止。**反例:** 保存恢复文件失败、读入JSON泄密、拿revise计划当forget、缺collection、同ID新输入或跨根读取均拒绝；未注册/simulate和未知斜杠不得回退shell。
+**正例:** `embit agent run --operation-id <uuid> --json`得到公共回执，响应丢失后从原冻结文件查询仍只有一次推理；cancel等权威停止。**反例:** 保存恢复文件失败、读入JSON泄密、拿revise计划当forget、缺collection、同ID新输入或跨根读取均拒绝；未注册/simulate和未知斜杠不得回退shell。
 
 **验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite commands-cli -ArtifactDirectory artifacts/flash-F11-$flashRunId`；断言真实子进程stdout、stderr、退出码和服务计数，不只单元测试parser。
 
 **映射/完成产物:** AP02.05的CLI冻结提交/响应丢失恢复、AP22.01、AP22.02基础、AP25.01、AP25.02、AP25.03的P1命令部分、AP25.04定义/撤权基础、AP16.04/.06的模式命令基础；共用命令层、可运行chipdeck入口/帮助和跨入口证据。MCP action schema/帮助/原OperationReceipt恢复合同交AP19.06/AP25.01；真实处理程序及OAuth/目录结果由S05交AP19.01/.06。AP28.10的类型/参数基础在本包，实际记忆闭环交S17；完整模式策略交S10，AP25.04插件命令交服务包，AP25.03烧录/调试/仿真实际动作及AP22.03硬件拒绝交工程包。
 
+**开箱使用分轮（命令专项§2.6）：**
+
+- [ ] A. 在原CLI/控制schema实现裸TTY首页、多轮输入/IME/多行替代、单次UTF-8文本输入、setup编排与project list/agent sessions发现；增加data-root、credential-stdin、wait-timeout的同版帮助/互斥/范围。setup只消费现有服务；S02/S04 handler未交接时显示缺项，P1用明确fixture验证调用和零秘密输出，不冒充首配已可用。所有新DTO沿公共§23精确版本发布，保留旧strict v1/历史摘要。
+- [ ] B. 实际CLI子进程覆盖TTY/重定向、文本与typed JSON区别、BOM/非法编码/超限、空输入/缺授权不等待、单JSON、detach/等待超时/断管、Ctrl+C与原操作恢复；在真实终端验中文/多行/键盘/问题答复和工具批准。超时/离开客户端不取消、不重放；只以权威终态报成功或130。
+- [ ] C. 根workspace登记实际CLI开发/构建/测试命令和bin映射，从runtime/product.json生成版本；F13把固定Node/Pi/Host和embit.cmd打入同包，缺组件/运行时或混版拒绝，不调用全局Pi/Node。CONTRIBUTING给可验证的干净checkout路径。公开平台/渠道仍仅现有Windows x64资产。
+- [ ] D. S02/S04交接后补终端安全凭据→模型draft/test/publish→默认绑定→工程注册→首轮流式/工具/取消/恢复联调；F11和服务包分开留证。S16再按最终公开资产/手册验证无GUI、无开发运行时首用，不把D反向要求为F13或F11前置。
+
+新增行为测试归原`tests/platform/cli/`的onboarding、terminal、output、distribution场景，由commands-cli及F13/package、S16/full-product原owner登记；复用AP22.01/.02/.03，不新建包/门禁或用空handler注册完整命令。
+
 **停止条件:** 为让CLI通过而新增第二执行引擎、通用yes、shell兜底或改变权限定义均停止；只有未授权外部依赖受阻不影响只读命令可用。
 
 ## F12：实现 ZCode 工作区底座与真实 Agent 首屏
+
+- [ ] 0a. F11/E12交接后沿总spec§6.1.2在原产物视图与具名bridge接firmware.inspect；本包单独维护UI/bridge，不复制解析器或registry。注册`tests/platform/desktop/firmware-inspect.test.ts`中的`firmware-inspect-ui-authoritative-result`（AP12.07，desktop），以实际包指针/键盘操作验证检查、报告来源跳转、取消/失败和晚到选择隔离；组件fixture仅计准备，不能关闭该产品场景。此为P3工程回接，不增加F13底座依赖。
 
 **dependsOn:** F11。
 
 **依赖说明:** 对应 P0设计基准/P1桌面。设计参考可在F03后提前只读准备，实现必须接当前服务。
 
-**必读:** UI spec §1–7（含输入§3.1/终端退出§6.2）/§14–19（含三触点设计交接和不可信内容）、公共契约§2.3/§16.5、总spec§8、工程生命周期§3.1、[模式专项](../specs/2026-12-05-agent-modes.md)、[ChipDeck品牌与命令规范](../specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](../../CHIPDECK-COMMANDS.md)、参考记录中的固定ZCode来源/许可、原M1 Task6；复杂构建/波形页面只读其场景定位，不提前做静态成功演示。
+**必读:** UI spec §1–7（含输入§3.1/终端退出§6.2）/§14–19（含三触点设计交接和不可信内容）、公共契约§2.3/§16.5/§16.7（历史与分支）、UI§3.4、F07步骤8e/8f交接、总spec§8、工程生命周期§3.1、[模式专项](../specs/2026-12-05-agent-modes.md)、[Embit品牌与命令规范](../specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](../../CHIPDECK-COMMANDS.md)、参考记录中的固定ZCode来源/许可、原M1 Task6；复杂构建/波形页面只读其场景定位，不提前做静态成功演示。
 
 **文件:** 新增 `apps/desktop/src-tauri/src/{lib,commands,lifecycle,tray}.rs`、`apps/desktop/src-tauri/{Cargo.toml,Cargo.lock,tauri.conf.json}`、`apps/desktop/src-tauri/capabilities/main.json`、`apps/desktop/src/bridge/{client,schemas}.ts`、`apps/desktop/src/renderer/App.tsx`、`apps/desktop/src/assets/brand.ts`、`apps/desktop/src/features/workbench/WorkbenchShell.tsx`、`features/agent/{AgentPanel,InputQueue}.tsx`、`features/commands/{CommandPalette,CommandHelp}.tsx`、`features/onboarding/StartupPage.tsx`、`features/terminal/{TerminalPanel,TerminalView}.tsx`（这些features同在`apps/desktop/src/`）；新增 `packages/workspace-service/src/bootstrap.ts`、`packages/ui/src/{tokens.ts,controls.tsx}`、`tests/platform/desktop/{workbench,workbench-journeys,input,session,terminal,lifecycle,brand-help}.test.ts`、`docs/design/pi-agent-workbench.md`。图标源只读使用`docs/assets/chipdeck/manifest.json`与`icon-light.svg`/`icon-dark.svg`/`icon-monochrome.svg`，`preview.html`用于视觉核对；ICO/托盘PNG复制转换的确切输出路径先按品牌规范登记，由唯一构建owner接入Tauri资源与发行配置，不能多个worker同时改App/类型化桥接/锁文件。
 
+**历史/分支文件:** 修改已有 `packages/workspace-service/src/sessions.ts`、`events.ts`及`commands/{registry,dispatcher,preview}.ts`，复用F07原SessionEventStore/OperationJournal；新增 `packages/workspace-service/src/sessions/history.ts`承载同一SessionService的分支校验/预览实现，不另建会话库或执行服务。修改 `apps/desktop/src/bridge/{client,schemas}.ts`、`apps/desktop/src/App.tsx`，新增 `apps/desktop/src/features/agent/{SessionHistory,SessionForkPreview}.tsx`及`session-history.ts`投影；扩展 `tests/platform/sessions/history.test.ts`，新增 `tests/platform/sessions/fork.test.ts`与`tests/platform/desktop/session-history.test.ts`。F04沿已有 `packages/contracts/src/{session,session-types}.ts`发布缺少的严格历史/分支DTO；F09交付Pi历史映射与完整边界后才接分支。F11协作修改已有 `apps/cli/src/backends/sessions.mjs`、`registry.mjs`、`tests/platform/cli/output.test.ts`，由原CLI owner登记同版命令/帮助；本包交付具名服务及回执，不维护另一份CLI历史状态。
+
 **输入/输出:** Tauri invoke仅具名窄方法，WebView无Node或任意文件/进程权限；SelectionContext里的资源身份/版本与后台可用性来自权威服务，窗口/视图的selectionRevision及本地输入revision由UI维护并关联查询响应，不作为服务授权或资源revision。ActionState组合具名动作的服务结果与本地输入状态，不能按commandId共用一个enabled值。聊天发送采用PromptSubmission与草稿revision绑定，后续S10的队列读取公共SessionInputEntry而非自行调SDK；终端使用F07的TerminalSnapshot/outputCursor/writer lease及F06输入回执。布局只存视图；ConnectionState断线不改变任务phase，首屏按StartupReport能力显示正常/limited/repairRequired。
+
+**历史/分支交接:** 消费F07的`listSessions`、`renameSession`、`setSessionArchived`及索引revision/cursor；按公共§16.7补`searchSessionHistory`、`previewSessionFork`、`applySessionFork`到原SessionService。F09必须交出由权威事件/Pi消息映射核定的`SessionForkPoint`：sourceSessionId/sourceRevision、session-start或完整after-prompt边界、throughSequence、includedManifestDigest及对应lastSettledPromptOperationId，附实际消息/来源引用清单与已结算tool-call/result配对依据；UI不能从可见文本/任意cursor推算。fork apply只创建新分支和来源血缘，编辑正文保留为新分支草稿；首次PromptSubmission必须由用户另行发送并通过当前准入。files-only/combined等E02真实ChangeSet预览/CAS及S10运行态联调后开放；不增加F07前置，也不在本包创建伪ChangeSet。
 
 **执行步骤:**
 
-- [ ] 1. 产出固定ZCode对照与ChipDeck的token/字体/图标来源记录，画出关键屏和独立面板。页面实现前按UI§5完成首次工程检查、混合双目标证据导航、并行待处理三条交互原型，含失败/受阻/退出返回、宽窄与键盘路径；夹具显式synthetic。在原`docs/design/pi-agent-workbench.md`记录任务脚本、对象/状态/下一步辨识、求助点/误操作/耗时与待修问题；未做参与者测试明确留空状态，不以自测代替，真实服务接入后按同任务复验。原型不关闭产品AP，也不重开F03源码底座。
+- [ ] 1. 产出固定ZCode对照与Embit的token/字体/图标来源记录，画出关键屏和独立面板。页面实现前按UI§5完成首次工程检查、混合双目标证据导航、并行待处理三条交互原型，含失败/受阻/退出返回、宽窄与键盘路径；夹具显式synthetic。在原`docs/design/pi-agent-workbench.md`记录任务脚本、对象/状态/下一步辨识、求助点/误操作/耗时与待修问题；未做参与者测试明确留空状态，不以自测代替，真实服务接入后按同任务复验。原型不关闭产品AP，也不重开F03源码底座。
 - [ ] 1a. 实际接入首启/窗口/关于/诊断品牌、应用/任务栏/托盘图标及打包各尺寸资源，核对深浅主题/DPI；不能以设计稿或单独SVG存在关闭品牌交付。
 - [ ] 2. 建立Tauri安全边界：按窗口/WebView固定capability与具名command allowlist，本地受信来源与frame核验、DTO大小/严格Schema校验；每次仍由后台核当前身份/epoch/权限。远程文档不能获得invoke桥，CSP/受控资源加载与Markdown按数据渲染；不配置通用shell/fs/http wildcard权限。
 - [ ] 2a. 按UI§19新增`apps/desktop/src/bridge/content-policy.ts`、`packages/ui/src/safe-content.tsx`与`tests/platform/desktop/untrusted-content.test.ts`：正文远程图片/字体零隐式请求、协议链接/OSC52零主机动作，普通日志/设备流不作ANSI终端处理；正常本地附件/代码/终端显示仍可用。以实际网络/剪贴板/协议启动观测断言，不用字符串过滤假验收。F07交接其唯一终端应答边界，F12不复制PTY所有者。
 - [ ] 3. 实现BootstrapService实际包/数据根/Host就绪探测及启动失败时Tauri壳层最小诊断；再接项目/会话导航、中央内容、右Agent、底部结果与布局保存。记忆中心纳入导航与能力状态，详细跨项目/长期记忆服务按专项接入；未实现时显示具体状态，不用聊天历史冒充记忆或默认跨项目共享。折叠/窄窗不销毁任务，不保存批准或运行权。
 - [ ] 3a. 按UI§6.1接入可跳过/重新进入的“检查这个工程”路径与范围明确的结果，缺画像服务时解释未实现，不输出空的通过报告。本包只接已可用只读服务，以`workbench-journeys.test.ts`的显式synthetic画像验证多目标、格式未知、缺适配器与返回；断言零工程hook/厂商工具/安装/模型/设备/外发及工程文件写入。E01/E18/E19/E23/E24分别补真实领域检查，本包不因此取得这些后续整包依赖，也不先实现新的扫描器。
+- [ ] 3b. 接工程/目标下历史列表与本机标题/正文搜索：调用同一SessionService，以当前principal/root/project/target读取权限过滤，显示更新时间排序、title/target/归档/分支来源、historyIndexRevision及stale。分页cursor携原过滤条件，CursorExpired显示“列表已变化”并重取首屏；切工程/目标或查询条件后旧响应不得回填。打开命中前重核ScopeRevocation/来源读取权，撤权正文和snippet不得返回；关闭正文索引后仍可查标题/metadata。rename/archive/unarchive均提交expectedRevision与新OperationId，冲突展示权威新状态，不覆盖；重复同OperationId返回原回执。归档只改变默认筛选，活动/unknown会话仍可从运行中/需我处理进入原查询/取消；搜索/归档不触发模型、网络、设备或任务恢复。
 - [ ] 4. 接F11命令/补全和F09真实会话，工具/批准/日志/最终结果分开；P1 busy时输入可编辑、发送有原因，不能触发第二prompt。发送冻结draftRevision/submittedContentDigest，accepted只清仍匹配的原稿；后续S10的InputQueue按能力显示未实现或真实权威状态，S10完成后才启用queue/steer/撤回，不用本地数组模拟已接收。
-- [ ] 4a. 由当前CommandRegistry生成CommandHelp/命令面板/斜杠帮助与参数/能力/不可用原因，连接ChipDeck命令手册说明；帮助页、命令面板、斜杠候选与CLI显示同一份中文释义及不可用原因，缺中文释义的贡献不显示可执行入口；UI点击、键盘与CLI执行同一具名服务。新增`features/agent/ModeSelector.tsx`及`tests/platform/desktop/modes.test.ts`：ask/plan/build与策略/环境/模型/布局独立显示，经同一session.mode预览执行，分别显示原在途/后续模式、revision冲突及缺E能力，不先画切换成功。其他模式待S09/S10，公益签到/机场运营/泛AI学习中心不进导航或默认命令；源内容不清理。覆盖品牌命令名、未知命令、禁用理由与帮助跳转，不复制静态执行表。
+- [ ] 4a. 由当前CommandRegistry生成CommandHelp/命令面板/斜杠帮助与参数/能力/不可用原因，连接Embit命令手册说明；帮助页、命令面板、斜杠候选与CLI显示同一份中文释义及不可用原因，缺中文释义的贡献不显示可执行入口；UI点击、键盘与CLI执行同一具名服务。新增`features/agent/ModeSelector.tsx`及`tests/platform/desktop/modes.test.ts`：ask/plan/build与策略/环境/模型/布局独立显示，经同一session.mode预览执行，分别显示原在途/后续模式、revision冲突及缺E能力，不先画切换成功。其他模式待S09/S10，公益签到/机场运营/泛AI学习中心不进导航或默认命令；源内容不清理。覆盖品牌命令名、未知命令、禁用理由与帮助跳转，不复制静态执行表。
 - [ ] 4a-i. 按总spec§1.1–1.4与工作台交互原型接任务主流程；左工程/目标、中央代码/拓扑/波形/I/O、侧区Agent、底部任务证据，专业面板随当前对象展开。完整功能待E/S能力时保持可解释缺项，不将原型夹具接成产品成功回执。当前任务直接打开原始证据并返回，页面/主题/目标切换保留草稿/焦点/布局；混合工程故障→Diff审查→复验最终需真实服务/指针证据。按UI§1将格式化/环境检查/端口诊断/受控构建缓存清理分别归编辑器、画像/设置、任务/连接及构建/存储；登记旧入口→新落点→原commandId，不增加常驻工具箱或默认运营中心。`workbench-journeys.test.ts`验证宽窄/键盘/命令面板可达、迁移后草稿与目标不变、可选未选零运营调用；S11补真实维护服务联调，不将入口合并算功能通过，也不取消专业浮窗。
 - [ ] 4b. 模式配置成功、旧prompt的ModeBindingStale受阻与真实unknown分别显示；按专项§5.1保留旧工具配对/结果和新草稿，确定收尾后允许显式新提交。配置成功不把旧轮画成功，拒绝工具不留下永久busy；仍有已派发unknown时保留核对/取消入口，不用切页清除状态。
+- [ ] 4c. 在时间线消费F09完整settled边界输出，接`previewSessionFork`并展示父会话/源revision、保留前缀/舍弃后缀摘要、来源资料复核项及不继承的批准/队列/任务。仅开放conversation-only；无F09边界能力时给出不可用原因。选择旧user消息编辑时固定该消息之前最近完整边界，并成对传editedUserMessageId/editedUserPayloadRef；旧assistant/tool消息不改写为user、不修补tool-result。未完成prompt、活动或未配对tool-call/result、interrupted/unknown副作用均由服务拒绝，先回原会话核对；失败/取消但已结算且完整配对的工具结果允许作为历史内容。
+- [ ] 4d. 沿原CommandPreview/OperationJournal实现`applySessionFork`：以新OperationId提交，原子复核expectedSourceRevision、边界/消息manifest摘要、当前会话与Artifact/Memory来源读取权及ScopeRevocation，过期preview、源CAS冲突或撤权均不创建分支。成功创建全新sessionId，记录parentSessionId/forkPoint并独立冻结ModelBinding/运行manifest；来源消息、原Pi历史文件、事件序列、回执及工程文件保持字节不变。仅复制/引用历史内容，旧tool/model请求执行计数必须为0，不继承Approval、TaskRun claim、队列、运行槽位或已消费批准；同apply OperationId重试返回原branch回执，不再建分支。
+- [ ] 4e. 明确“创建分支”与“发送新消息”两个动作：apply成功后导航到新session，编辑后的正文/附件留在新draftRevision，禁止自动调用prompt或自动继续旧轮；首次显式发送生成新的rootPromptOperationId/PromptSubmission，并重新执行当前权限、model binding、Egress及来源撤权检查。初次发送失败保留新分支和草稿，不能改写父会话或重放历史工具；编辑原user及后代仍可从父会话查看。F11经相同具名SessionService和CommandRegistry暴露列表/搜索、CAS与fork preview/apply，CLI apply同样只创建分支，后续`agent run`显式提交；UI/CLI消费同一OperationReceipt/status，不创建第二会话服务。
+- [ ] 4f. 先在`tests/platform/sessions/{history,fork}.test.ts`增加失败用例再实现3b/4c–4e：跨项目/目标及SID读取隔离、过滤变化/索引漂移的CursorExpired、并发rename/archive/unarchive CAS、同op回执、索引重建不改历史；session-start/完整配对边界成功，unknown/未配对/未完成prompt拒绝，来源revision竞争与预览后撤权拒绝，编辑旧user创建新分支且父消息/Pi历史/回执/工程文件摘要逐字节不变。对runtime、ToolBroker、模型/Egress及设备端口设调用计数，证明preview/apply与重试均零旧副作用和零自动prompt；首次显式发送只产生一个新rootPromptOperationId，再次撤权拒绝且保稿。`tests/platform/desktop/session-history.test.ts`覆盖过期分页恢复、晚响应、归档后unknown恢复入口、预览保留/舍弃范围、apply后草稿与键盘焦点；与F11在`tests/platform/cli/output.test.ts`对同一隔离服务核对UI/CLI分支身份、CAS错误及原回执一致，CLI单JSON不夹日志。将新增文件登记原sessions/desktop/commands-cli套件；纯投影fixture结果不能代替实际SessionService调用、持久化重开及服务计数断言。
 - [ ] 5. 实现草稿500ms启动持久化及失败保留，IME组合不发送；发送等待时继续输入、删除/增加附件再收到旧accepted均保留新revision。Esc只关闭最高层，重连/切页不抢焦点和输入；busy/取消/结果未知不清草稿，恢复草稿不能自动提交。
 - [ ] 6. 按SelectionContext拒绝晚返回覆盖新对象；游标过期取F07快照恢复批准卡/回执，不构造无对象批准按钮。
 - [ ] 6a. 按UI§1.3/§3.2/§4.3在原工作台与任务视图分开查看对象/冻结执行范围，并提供“需我处理”和精确证据返回。`workbench-journeys.test.ts`覆盖双目标执行时查看第三目标、同名目标、单项通过但整组未通过、16条混合任务快照、已读不解除待处理、双窗口解除/失效批准、重连未同步与键盘返回；断言导航/通知关闭不产生新批准或设备调用。跨时间域映射有效/失效/缺段用显式fixture验投影，无真实映射只并列不猜对齐；F12不重建任务/时钟权威，E13/E20/E23/E24按原服务补实际联动，S10/E24补实际等待状态。
@@ -480,15 +483,15 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **正例:** 用户真实点击发送→继续编辑下一条草稿→原accepted→流式→取消/完成→重开恢复同任务且新稿保留；终端重连同claim并恢复屏幕，品牌/帮助可实际使用。**反例:** 无模型仍浏览本地工程；Host失败进入修复页；撤权卡禁用可解释，断管保留草稿与终端缓存，unknown输入零重发；停止一个root不结束另一root进程。
 
-**验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite desktop -ArtifactDirectory artifacts/flash-F12-$flashRunId`；GUI串行，真实系统输入轨迹/截图与服务回执同时保存，组件Invoke与录像样例不替代实际命中。
+**验证:** `powershell -NoProfile -File scripts/test-platform.ps1 -Suite desktop -ArtifactDirectory artifacts/flash-F12-$flashRunId`；历史/分支增量另运行原`sessions`套件，并与F11运行`commands-cli`套件，分别用`artifacts/flash-F12-history-sessions-$flashRunId`和`artifacts/flash-F12-history-cli-$flashRunId`保存回执、源/分支摘要与零重放计数。GUI串行，真实系统输入轨迹/截图与服务回执同时保存，组件Invoke与录像样例不替代实际命中。
 
-**映射/完成产物:** AP12.01–AP12.09的P1子场景（AP12.07包含草稿提交竞态，AP12.04包含完整终端/退出链），AP13.07首屏与独立包终端部分、AP25.02图形输入/帮助、AP16.04/.06基础模式UI、LEG-07新UI承接部分。真实桌面/品牌资源/设计/组件/输入/终端与退出证据齐备；AP12.07完整工程图形闭环及上述AP中的调试/测量/仿真/性能/知识面板交P3–P6，queue/steer与完整九模式/自动策略交S10，不能用原型代过。
+**映射/完成产物:** AP12.01–AP12.09的P1子场景（AP12.07包含草稿提交竞态，AP12.04包含完整终端/退出链），AP13.07首屏与独立包终端部分、AP25.02图形输入/帮助、AP16.04/.06基础模式UI，AP16.02/AP02.06/AP12.06/AP12.07的历史列表、CAS及conversation-only分支/编辑旧user子场景（完整文件恢复仍交E02/S10）、LEG-07新UI承接部分。真实桌面/品牌资源/设计/组件/输入/终端与退出证据齐备；AP12.07完整工程图形闭环及上述AP中的调试/测量/仿真/性能/知识面板交P3–P6，queue/steer与完整九模式/自动策略交S10，不能用原型代过。
 
 **停止条件:** 输入丢失、点击无效、错误对象、焦点陷阱、假取消或模板成功图均阻断本包；禁止隐藏按钮减少验收范围。前台环境不足保留受阻并继续可独立服务测试。
 
 ## F13：独立发行包、干净 Windows 与底座门禁
 
-**dependsOn:** F02、F12。
+**dependsOn:** F12。
 
 **依赖说明:** 对应 P1收口，P6仍需最终全平台包再次验收。
 
@@ -516,10 +519,11 @@ F05当前SQLite单投影有明确1MiB上限及恢复/控制保留预算。F10在
 
 **映射/完成产物:** AP13.01、AP13.03独立入口/基础启动子场景、AP13.07基础包身份、AP20.01、AP20.02、AP20.04来源验证基础、LEG-10阶段门禁；隔离package、manifest/SBOM/来源验证、机器authority组件接口和逐项结果。foundation必需套件/子场景齐全才完成F13；F13不关闭AP13.03真实setup首装/回滚、AP13.07真实安装路径、AP13.08–.10公开发行/安装指南、AP20.04完整更新/回退。S16产出安装器/用户级事务并在同一安装流程消费F13 machine-authority计划/组件，然后按full-product清单再次验证；不因foundation或development all为绿而提前关闭后续AP。
 
+- [ ] 9. 登记`builtin-skill-package-provenance`并核最终本机包内技能字节、来源、许可证/NOTICE及离线目录；将AP25.04纳入F13责任，无许可/伪官方/空正文拒绝入包。
 **停止条件:** 关键门禁失败先回对应 F 包修复，再验最终包。真实账号、硬件和工作区迁移各按实际目标与授权验证。F13 交底座，后续 P2–P6 和范围内 LEG 责任按各自证据关闭。
 
 ## 交接给后续任务包
 
-F01/F02保留旧责任；F03/F04提供源码和schema；F05/F06提供执行与所有权；F07–F10提供恢复/runtime/内容/数据基础；F11/F12提供实际入口；F13提供阶段证据。后续计划只引用这些产物和验收，不再复制本文件的状态表或另建权限/队列/账本。
+F01固定仓库/输入基线，F02退役留档；F03/F04提供源码和schema；F05/F06提供执行与所有权；F07–F10提供恢复/runtime/内容/数据基础；F11/F12提供实际入口；F13提供阶段证据。后续计划只引用这些产物和验收，不再复制本文件的状态表或另建权限/队列/账本。
 
 后续模型/扩展功能可依赖F09/F11的接口做隔离准备；真正整合交付依赖F13。若前置证据受阻，把具体阻断与可以独立推进的部分写入HANDOFF，不能修改dependsOn或把fixture结果更名为真实成功来跳过。

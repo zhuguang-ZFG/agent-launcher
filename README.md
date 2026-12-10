@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/chipdeck/wordmark-dark.svg">
-    <img src="docs/assets/chipdeck/wordmark-light.svg" width="560" height="112" alt="ChipDeck">
+    <img src="docs/assets/chipdeck/wordmark-light.svg" width="560" height="112" alt="Embit">
   </picture>
 </p>
 
@@ -19,7 +19,7 @@
   <a href="docs/README.md">文档导航</a>
 </p>
 
-ChipDeck 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 开发。从理解工程、规划任务，到修改代码、构建调试、核对证据，再将经过确认的经验带入下一次任务。Windows 工作台优先，架构预留 macOS/Linux。对外产品名仅用 ChipDeck；「芯舟」为曾用中文名。
+Embit 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 开发。从理解工程、规划任务，到修改代码、构建调试、核对证据，再将经过确认的经验带入下一次任务。Windows 工作台优先，架构预留 macOS/Linux。产品名为 **Embit**，CLI 使用 `embit`；应用、安装器和包元数据采用同一身份。旧名称只用于兼容读取与历史追溯，不作为新入口或品牌呈现。
 
 > **开发中 · `0.1.0-alpha.1`**
 >
@@ -31,7 +31,7 @@ ChipDeck 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 P
 
 ## 下载与安装
 
-**ChipDeck 安装包尚未公开发行。** 后续版本通过 GitHub Releases 提供，同版安装指南覆盖首启、模型配置、升级、卸载与故障恢复。[发行入口](https://github.com/zhuguang-ZFG/agent-launcher/releases) · [安装与配置指南](docs/INSTALL.md)
+**Embit 安装包尚未公开发行。** 后续版本通过 GitHub Releases 提供，同版安装指南覆盖首启、模型配置、升级、卸载与故障恢复。[发行入口](https://github.com/zhuguang-ZFG/agent-launcher/releases) · [安装与配置指南](docs/INSTALL.md)
 
 | 交付形式 | 设计目标 | 当前状态 |
 |---|---|---|
@@ -73,7 +73,7 @@ New API 和 CCS 的管理替代与迁移接管、模型反代、公益站签到�
 ```mermaid
 flowchart LR
     UI[Electron / React 桌面] --> Service[工作区服务与命令注册]
-    CLI[ChipDeck CLI] --> Service
+    CLI[Embit CLI] --> Service
     Service --> Pi[固定 Pi 源码派生运行时]
     Pi --> Model[模型 API 直连与预算]
     Service --> Context[文件依赖 / 知识 / 记忆 / 提示词]
@@ -84,6 +84,8 @@ flowchart LR
 ```
 
 桌面与 CLI 共用协议、权限、操作回执和数据身份。Pi 承载 Agent 循环，平台服务协调工程与硬件操作。上图展示分阶段建设的目标架构，实际完成状态见开发交接。
+
+CLI目标是可独立使用的终端Agent：交互多轮、首次配置、单次任务及无人值守脚本均走同一内核，无需先打开桌面。首次终端流程见[CLI命令手册](docs/CHIPDECK-COMMANDS.md#7-从下载到第一次终端任务)，仓库模块、固定构建、CI与Release交付标准见[开源交付链](docs/superpowers/specs/2026-12-05-github-distribution.md#51-开源agent式仓库与源码到发行的交付链)。这些是待交付要求；当前没有已验收、可公开下载的CLI成品。
 
 主平台采用 TypeScript，Windows Host 采用 C#。Rust 保留为有实测需求的解码、计算、硬件 SDK 或后续平台 Host 模块选项，用户 Rust 固件工程按对应工具链接入。[语言边界](docs/superpowers/specs/2026-12-05-embedded-agent-workbench-design.md#23-rust的使用边界与重新选型条件)
 
@@ -133,6 +135,6 @@ powershell -NoProfile -File scripts/test.ps1
 
 核心参考包括 Pi、ZCode、Cortex-Debug、PlatformIO、Renode 及已核对的嵌入式 MCP 与审查项目。固定来源、许可和待验证限制见[开源参考](docs/superpowers/specs/2026-12-05-agent-platform-references.md)。Agent 工具、检索、记忆和自我审查的[公开研究与对照方法](docs/research/agent-capability-evidence.md)用于设计任务成功率、失败、费用与延迟的本地评测。
 
-本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。ChipDeck 品牌矢量资产为本仓库原创设计；现行标志口径为英文字标 ChipDeck。[品牌预览](docs/assets/chipdeck/preview.html)
+本仓库按 [Apache License 2.0](LICENSE) 发布并保留 [NOTICE](NOTICE)。第三方组件、资料、字体、图标和数据分别遵守其许可，复制实现或资源前按具体来源核对。Embit 品牌矢量资产为本仓库原创设计；现行标志口径为英文字标 Embit。[品牌预览](docs/assets/chipdeck/preview.html)
 
-ChipDeck is a Pi-derived embedded development agent workbench under active development. Windows comes first, with MCU, embedded Linux, FPGA/CPLD, and PLC workflows planned in stages. The runnable legacy application is a Windows WPF preview.
+Embit is a Pi-derived embedded development agent workbench under active development. Windows comes first, with MCU, embedded Linux, FPGA/CPLD, and PLC workflows planned in stages. The runnable legacy application is a Windows WPF preview.

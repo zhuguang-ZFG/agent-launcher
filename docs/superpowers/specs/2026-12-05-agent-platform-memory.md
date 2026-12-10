@@ -1,4 +1,4 @@
-# ChipDeck：跨会话、长期与跨项目记忆契约
+# Embit：跨会话、长期与跨项目记忆契约
 
 日期：2026-12-05。状态：待实现、待验证。使用[公共契约](2026-12-05-agent-platform-contracts.md)、[数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)、[工程生命周期](2026-12-05-agent-platform-project-lifecycle.md)、[UI规范](2026-12-05-agent-platform-ui.md)。本文件定义AP28.01–AP28.10的产品行为；接口和用例是开发要求，不是已运行结果。
 

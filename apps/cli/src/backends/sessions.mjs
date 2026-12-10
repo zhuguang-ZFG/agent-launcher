@@ -7,7 +7,7 @@ import { ChipdeckError } from "../errors.mjs";
 import { agentDir } from "./skills.mjs";
 
 export function sessionsRoot(env = process.env) {
-    if (env.CHIPDECK_SESSION_DIR) return env.CHIPDECK_SESSION_DIR;
+    if (env.EMBIT_SESSION_DIR || env.CHIPDECK_SESSION_DIR) return env.EMBIT_SESSION_DIR || env.CHIPDECK_SESSION_DIR;
     return join(agentDir(env), "sessions");
 }
 

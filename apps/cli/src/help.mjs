@@ -32,22 +32,22 @@ function mark(command) {
 export function controlFlagLines() {
     return [
         "会话控制参数（所有入口共用，与命令注册表同版）：",
-        "  --data-root <绝对目录>  状态根目录；缺省取 %LOCALAPPDATA%\\ChipDeck；必须是绝对路径且不能是文件",
+        "  --data-root <绝对目录>  状态根目录；缺省取 %LOCALAPPDATA%\\Embit（已有旧目录时沿用 ChipDeck）；必须是绝对路径且不能是文件",
         "  --credential-stdin       从管道读取终端安全凭据；与 --input-file 互斥，终端直连会回显故拒绝读取；S02/S04 handler 未交接时返回 CapabilityUnavailable，不读取凭据",
-        `  --wait-timeout <秒>     等待权威终态的整数秒（${WAIT_TIMEOUT_RANGE.min}–${WAIT_TIMEOUT_RANGE.max}）；需要持久任务服务，未交付时返回 CapabilityUnavailable`,
+        `  --wait-timeout <秒>     仅用于 agent run 跟随单次已提交请求：正整数 ${WAIT_TIMEOUT_RANGE.min}–${WAIT_TIMEOUT_RANGE.max}，默认 300；到期先查原操作，未终态保留 operationId 退出 5，不取消、不重发；不适用于 --detach/status/cancel/只读查询`,
     ];
 }
 
 export function renderCatalog(io) {
     const lines = [
-        `ChipDeck ${VERSION} — 芯舟工作台命令（Pi 底座）`,
+        `Embit ${VERSION} — 嵌入式工作台命令（Pi 底座）`,
         "",
         "用法：",
-        "  chipdeck [--json]",
-        "  chipdeck command <commandId> [--参数 值] [--json]",
-        "  chipdeck help [--command <commandId|别名>]",
-        "  chipdeck doctor",
-        "  chipdeck --version",
+        "  embit [--json]",
+        "  embit command <commandId> [--参数 值] [--json]",
+        "  embit help [--command <commandId|别名>]",
+        "  embit doctor",
+        "  embit --version",
         "",
         `业务命令（${COMMANDS.length} 条，标注「未实现」的命令只保留注册、参数校验与中文帮助，执行返回 CapabilityUnavailable）：`,
     ];
@@ -57,7 +57,7 @@ export function renderCatalog(io) {
         lines.push(`  ${command.id.padEnd(width)}  ${aliases.padEnd(12)} [${mark(command)}] ${command.summary}`);
     }
     lines.push("", "便捷入口：");
-    for (const item of CONVENIENCES) lines.push(`  chipdeck ${item.name.padEnd(10)} ${item.summary}`);
+    for (const item of CONVENIENCES) lines.push(`  embit ${item.name.padEnd(10)} ${item.summary}`);
     lines.push("", ...controlFlagLines());
     lines.push("", "退出码：0 成功；1 失败；2 参数/上下文无效；3 缺授权；4 依赖不可用；5 结果未知；130 已确认取消。");
     io.stdout.write(`${lines.join("\n")}\n`);

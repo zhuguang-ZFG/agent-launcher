@@ -1,0 +1,4 @@
+interface:
+  display_name: "UI 元素用途审查"
+  short_description: "按用户任务与真实状态识别界面 AI 味，保留品牌、可访问性和必要工程信息"
+  default_prompt: "用 $ui-purpose-review 审查当前界面的 AI 味，给出有证据的位置、用户影响和最小修正。"

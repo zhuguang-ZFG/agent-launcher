@@ -1,6 +1,6 @@
 # Embedded tools
 
-ChipDeck内置嵌入式工具的软件算法模块。当前提供固件结构检查，无第三方依赖，不读取磁盘、不启动进程、不连接网络或设备。
+Embit内置嵌入式工具的软件算法模块。当前提供固件结构检查，无第三方依赖，不读取磁盘、不启动进程、不连接网络或设备。
 
 从仓库根目录使用Node 24.14.0：
 
@@ -16,7 +16,7 @@ ELF支持32/64位、大小端、LOAD段与文件/内存范围；64位地址输�
 验证命令（仓库根目录）：
 
 ```text
-npm test --workspace @chipdeck/embedded-tools
+npm test --workspace @embit/embedded-tools
 node node_modules/typescript/bin/tsc -p packages/embedded-tools/tsconfig.json
 ```
 

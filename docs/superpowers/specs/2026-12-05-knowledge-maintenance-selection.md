@@ -1,4 +1,4 @@
-# ChipDeck：知识维护与库、语言选型
+# Embit：知识维护与库、语言选型
 
 日期：2026-12-05。状态：待实现、待验证。依据[公共契约](2026-12-05-agent-platform-contracts.md)、[数据生命周期](2026-12-05-agent-platform-data-lifecycle.md)、[工程与性能契约](2026-12-05-commands-build-simulation-performance.md)、[系统集成](2026-12-05-embedded-system-integration.md)及[记忆契约](2026-12-05-agent-platform-memory.md)。S18实施本专项；S07/S08仍负责文档、引用与索引，S12仍负责依赖来源/下载，S09仍负责评估runner。
 
@@ -149,7 +149,7 @@ check/policy/accept/research/evaluate/record均使用`--input-file ... --preview
 
 权限按action判定：status只读维护状态；prepare/adopt读当前授权工程/资料并生成受控预览；policy修改维护设置；accept写知识版本/索引；record写决策；check使用已许可来源下载；research按§10研究计划查询并生成证据；evaluate要求其实际计划声明的模型/构建/测量能力。actionPolicies.effects使用原枚举：status/prepare/adopt为query（后两项仅preview），policy为configuration，accept/record为workspace-write，check/research为workspace-write/process，evaluate的允许边界为workspace-write/process/hardware但实际资源与权限仅按已冻结计划计算；网络/模型另核对S12下载授权和Egress，不伪造network effect。research的查询本身核对purpose=research，旧策略无此用途不得套用chat，cache-only不派发网络。prepare/adopt的execute处理器固定拒绝InvalidInput，不另加第二套执行API。文件与内容读取权仍核对，某动作无权不让其他只读动作失效。preview不消耗批准或执行网络/模型/构建；执行复验当前来源、权限、费用和上下文，已有范围授权持续有效，扩大范围才更新授权。长文本/凭据只进受控内容，不进argv或普通日志；无界面缺权限沿统一退出码3与具体预览返回。
 
-例：`chipdeck command knowledge.manage --workspace <id> --action status --limit 20 --json`为零网络状态查询；`chipdeck command engineering.choose --workspace <id> --project <id> --action adopt --input-file <request.json> --preview --json`只给依赖/代码/验证预览。帮助另提供check的预览→执行双步样例，Schema测试断言preview阶段零下载、accept拒绝别类plan、adopt执行被拒绝。
+例：`embit command knowledge.manage --workspace <id> --action status --limit 20 --json`为零网络状态查询；`embit command engineering.choose --workspace <id> --project <id> --action adopt --input-file <request.json> --preview --json`只给依赖/代码/验证预览。帮助另提供check的预览→执行双步样例，Schema测试断言preview阶段零下载、accept拒绝别类plan、adopt执行被拒绝。
 
 ## 4. 周期、离线与并发
 

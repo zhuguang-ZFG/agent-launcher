@@ -74,7 +74,7 @@ test('F12.2 bridge rejects unknown commands before any native invoke', async () 
 });
 
 test('F12.2 bridge validates arguments, result shape and the DTO size cap', async () => {
-    const identity = { product: 'ChipDeck', version: '0.1.0-alpha.1', shell: 'tauri', host: 'not-connected' };
+    const identity = { product: 'Embit', version: '0.1.0-alpha.1', shell: 'tauri', host: 'not-connected' };
     assert.equal(platformIdentitySchema(identity), true);
     assert.equal(platformIdentitySchema({ ...identity, extra: true }), false);
     assert.equal(platformIdentitySchema({ ...identity, shell: 'electron' }), false);

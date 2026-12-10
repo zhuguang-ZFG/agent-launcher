@@ -13,5 +13,25 @@
     { "suite": "desktop", "owner": "F12", "evidencePhase": "pre-publication", "scenarios": { "AP12.01": ["supported-layouts"], "AP12.02": ["real-pointer-and-keyboard"], "AP12.03": ["large-view-input"], "AP12.04": ["desktop-terminal-and-exit"], "AP12.05": ["layout-and-ime"], "AP12.06": ["selection-identity"], "AP12.07": ["durable-draft-admission"], "AP12.08": ["action-states"], "AP12.09": ["bounded-ui-feedback"], "AP13.07": ["first-start-and-terminal"], "AP25.02": ["slashed-input"] } },
     { "suite": "package", "owner": "F13", "evidencePhase": "pre-publication", "scenarios": { "AP13.01": ["exact-package-gate"], "AP13.03": ["independent-package-entry"], "AP13.07": ["clean-windows-start"], "AP20.01": ["published-source-identity"], "AP20.02": ["complete-product-relocation"], "AP20.04": ["package-source-evidence"] } }
   ],
-  "fullProduct": { "owner": "S16", "requirements": null }
+  "fullProduct": {
+    "owner": "S16",
+    "requirements": null,
+    "requiredScenarios": [
+      { "suite": "services-S06", "owner": "S06", "evidencePhase": "pre-publication", "scenarios": { "AP19.02": ["builtin-embedded-skill-provenance-lifecycle"], "AP19.03": ["hook-import-isolation-and-inspect-zero", "hook-observer-preserves-authoritative-result"], "AP19.06": ["hook-unknown-revocation-and-recovery"] } },
+      { "suite": "services-S10", "owner": "S10", "evidencePhase": "pre-publication", "scenarios": { "AP16.03": ["hook-preflight-and-tool-admission", "hook-cycle-rejection", "hook-backpressure-and-subagent-handoff", "subagent-configured-concurrency-and-fair-recovery"] } },
+      { "suite": "host", "owner": "F06", "evidencePhase": "pre-publication", "scenarios": { "AP02.07": ["subagent-runtime-claim-capacity-separation"] } },
+      { "suite": "runtime", "owner": "F09", "evidencePhase": "pre-publication", "scenarios": { "AP19.06": ["hook-tool-dispatch-binding"], "AP02.01": ["firmware-inspect-real-model-tool-roundtrip"], "AP21.05": ["builtin-embedded-skill-effect-comparison"] } },
+      { "suite": "contracts", "owner": "F04", "evidencePhase": "pre-publication", "scenarios": { "AP22.02": ["firmware-inspect-schema-negotiation"] } },
+      { "suite": "build", "owner": "E04", "evidencePhase": "pre-publication", "scenarios": { "AP04.01": ["first-engineering-frozen-build-repair-inspect"] } },
+      { "suite": "embedded-tools", "owner": "E12", "evidencePhase": "pre-publication", "scenarios": { "AP18.03": ["firmware-inspect-artifact-provenance", "firmware-inspect-limits-cancel-recovery"] } },
+      { "suite": "commands-cli", "owner": "F11", "evidencePhase": "pre-publication", "scenarios": { "AP22.01": ["firmware-inspect-cli-authoritative-result", "toolchain-cli-preview-and-switch"] } },
+      { "suite": "desktop", "owner": "F12", "evidencePhase": "pre-publication", "scenarios": { "AP12.07": ["firmware-inspect-ui-authoritative-result"] } },
+      { "suite": "services-S12", "owner": "S12", "evidencePhase": "pre-publication", "scenarios": { "AP20.04": ["toolchain-side-by-side-update-rollback"] } },
+      { "suite": "build", "owner": "E03", "evidencePhase": "pre-publication", "scenarios": { "AP04.04": ["toolchain-project-pin-switch"] } },
+      { "suite": "package", "owner": "F13", "evidencePhase": "pre-publication", "scenarios": { "AP25.04": ["builtin-skill-package-provenance"] } },
+      { "suite": "services-S04", "owner": "S04", "evidencePhase": "pre-publication", "scenarios": { "AP09.09": ["model-policy-bounded-upgrade-and-no-replay"] } },
+      { "suite": "services-S09", "owner": "S09", "evidencePhase": "pre-publication", "scenarios": { "AP21.05": ["multi-model-cost-quality-comparison"] } },
+      { "suite": "services-S10", "owner": "S10", "evidencePhase": "pre-publication", "scenarios": { "AP16.03": ["stable-root-readonly-review-handoff"], "AP16.05": ["evidence-upgrade-parent-limits-and-recovery"] } }
+    ]
+  }
 }

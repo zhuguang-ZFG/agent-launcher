@@ -22,4 +22,4 @@ const server = createServer(async (request, response) => {
     } catch { response.writeHead(500); response.end('Preview file unavailable'); }
 });
 server.on('error', error => { console.error(error.message); process.exitCode = 1; });
-server.listen(4173, '127.0.0.1', () => console.log('ChipDeck design prototype: http://127.0.0.1:4173/docs/prototypes/chipdeck-workbench/index.html\nLocal fixture only; Ctrl+C stops this preview server.'));
+server.listen(4173, '127.0.0.1', () => console.log('Embit design prototype: http://127.0.0.1:4173/docs/prototypes/chipdeck-workbench/index.html\nLocal fixture only; Ctrl+C stops this preview server.'));

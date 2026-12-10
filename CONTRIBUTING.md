@@ -1,4 +1,4 @@
-# 参与 ChipDeck 开发
+# 参与 Embit 开发
 
 先读[AGENTS](AGENTS.md)、[HANDOFF](docs/AGENT-PLATFORM-HANDOFF.md)与当前工作树。新平台尚在规格阶段，旧WPF代码和未提交改动需保留。当前优先批次只由HANDOFF维护，不从历史计划随机挑任务。
 
@@ -10,7 +10,13 @@
 4. 实现可用路径和相应错误/取消/恢复；测试证明真实行为，不以空handler、静态演示或模型自述替代证据。
 5. 更新[IMPLEMENTATION](docs/IMPLEMENTATION.md)中的实际命令/退出码/限制及对应AP状态。硬件、模型、仿真与夹具分别报告，缺外部条件的项保持受阻。
 
-## 验证
+## 源码到产品的结构与交付要求
+
+目标仓库按`apps/cli`、`apps/desktop`、共享`packages`、Windows Host/Installer、固定`vendor/pi`与`runtime`、`tests/scripts/workflows`分工；详细责任及发布链见[发行专项§5.1](docs/superpowers/specs/2026-12-05-github-distribution.md#51-开源agent式仓库与源码到发行的交付链)。CLI交互/单次/无人值守的产品合同见[命令专项§2.6](docs/superpowers/specs/2026-12-05-commands-build-simulation-performance.md#26-cli产品形态首次使用与终端合同)。源码入口与最终下载包分别验收，不能把npm link或全局Pi当正式产品安装方式。
+
+F03/F11/F12补齐并实际验证固定工具/锁定依赖安装、CLI及桌面开发/构建/测试入口后，在本页登记精确命令与实测环境；不存在的脚本不写成已可运行。F13验证固定Node/Pi/Host与CLI包内入口，S16负责最终Release资产、同版手册/变更说明和干净机首次使用。当前可执行命令见下文验证及HANDOFF，本段定义待交付标准，不宣称整条开发/发行链已完成。
+
+## 当前验证入口
 
 文档入口：`node scripts/check-agent-context.mjs`。现有WPF构建/门禁分别为`powershell -NoProfile -File scripts/build.ps1`和`powershell -NoProfile -File scripts/test.ps1`；新平台脚本需先按F任务创建。不要运行不存在入口后把环境错误算行为红测，也不要把文档检查算应用通过。
 

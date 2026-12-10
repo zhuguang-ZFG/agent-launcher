@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -12,6 +13,9 @@ const build = 'scripts/lib/platform-build.mjs';
 const baseline = 'tests/platform/runtime/source-baseline.test.ts';
 const publishedCatalog = 'tests/platform/runtime/published-catalog.test.ts';
 const compatibility = 'tests/platform/runtime/runtime-compatibility.test.ts';
+type GateRequirement = { suite: string; owner: string; evidencePhase: string; scenarios: Record<string, string[]> };
+type GateRequirements = { schemaVersion: number; foundation: GateRequirement[];
+    fullProduct: { owner: string; requirements: GateRequirement[] | null; requiredScenarios: GateRequirement[] } };
 
 const syntheticHostScope = 'isolated-process-ownership-read-only-authority-plan-and-store-creation-primitive';
 // Explicit synthetic acceptance inputs; no native run or artifact is imported by these tests.
@@ -92,18 +96,28 @@ function syntheticHostReport(names = syntheticHostCases, scope = syntheticHostSc
     };
 }
 
-function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTest, sdkTest, hostReport }: {
+function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTest, sdkTest, hostReport,
+    scope = 'development', configureRequirements }: {
     catalogTest?: string;
     sdkTest?: string;
     hostReport?: object;
+    scope?: string;
+    configureRequirements?: (requirements: GateRequirements) => void;
 } = {}) {
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'AgentLauncher-tests-gate-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    for (const path of [entry, build, 'scripts/lib/pi-source.mjs',
-        'scripts/prepare-pi-model-data.mjs', 'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json']) {
+    for (const path of [entry, build, 'scripts/lib/pi-source.mjs', 'scripts/lib/product-package.mjs',
+        'scripts/prepare-pi-model-data.mjs', 'scripts/prepare-pi-runtime.mjs',
+        'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json']) {
         const output = join(root, path);
         mkdirSync(dirname(output), { recursive: true });
         copyFileSync(join(repository, path), output);
+    }
+    if (configureRequirements) {
+        const path = join(root, 'tests/platform/gate-requirements.json');
+        const requirements = JSON.parse(readFileSync(path, 'utf8')) as GateRequirements;
+        configureRequirements(requirements);
+        writeFileSync(path, JSON.stringify(requirements));
     }
     if (hostReport) {
         const module = 'scripts/lib/platform-host-admission.mjs';
@@ -152,13 +166,136 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
     const artifacts = join(root, 'artifacts', 'gate');
     const env = { ...process.env };
     delete env.NODE_TEST_CONTEXT;
-    const result = spawnSync(process.execPath, [join(root, entry), '--suite', suite, '--scope', 'development',
-        '--artifacts', artifacts], { cwd: root, env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
+    const args = [join(root, entry), '--suite', suite, '--scope', scope, '--artifacts', artifacts];
+    if (scope !== 'development') {
+        const product = join(root, 'fixture-product');
+        mkdirSync(product);
+        const sha256 = (bytes: string) => createHash('sha256').update(bytes).digest('hex');
+        writeFileSync(join(product, 'payload.txt'), 'synthetic package fixture');
+        const manifest = JSON.stringify({ schemaVersion: 1, phase: 'product', files: [
+            { path: 'payload.txt', sha256: sha256('synthetic package fixture') },
+        ] });
+        writeFileSync(join(product, 'package-manifest.json'), manifest);
+        args.push('--package-directory', product, '--package-digest', sha256(manifest));
+    }
+    const result = spawnSync(process.execPath, args,
+        { cwd: root, env, encoding: 'utf8', timeout: 20_000, windowsHide: true });
     assert.equal(result.error, undefined);
     const reportPath = join(artifacts, 'gate-report.json');
     assert.equal(result.stdout.trim(), reportPath, result.stderr);
     return { result, report: JSON.parse(readFileSync(reportPath, 'utf8')), artifacts };
 }
+
+test('AP19.03 full-product remains unregistered with only its mandatory scenario subset', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", { scope: 'full-product' });
+    assert.equal(result.status, 1);
+    assert.match(report.error, /Full-product coverage requirements are not registered by S16/);
+    assert.deepEqual(report.requirements, []);
+    assert.deepEqual(report.checks, []);
+});
+
+test('AP19.03 AP16.03 AP02.07 full-product rejects deleted mandatory Hook and subagent scenarios', (t) => {
+    const removed = [
+        ['services-S06', 'S06', 'AP19.03', 'hook-import-isolation-and-inspect-zero'],
+        ['services-S10', 'S10', 'AP16.03', 'hook-backpressure-and-subagent-handoff'],
+        ['services-S10', 'S10', 'AP16.03', 'subagent-configured-concurrency-and-fair-recovery'],
+        ['host', 'F06', 'AP02.07', 'subagent-runtime-claim-capacity-separation'],
+    ];
+    for (const [suite, owner, ap, scenario] of removed) {
+        const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+            scope: 'full-product', configureRequirements(requirements) {
+                const inventory = structuredClone(requirements.fullProduct.requiredScenarios);
+                const row = inventory.find(row => row.suite === suite)!;
+                row.scenarios[ap] = row.scenarios[ap].filter(value => value !== scenario);
+                if (row.scenarios[ap].length === 0) delete row.scenarios[ap];
+                requirements.fullProduct.requirements = inventory.filter(row => Object.keys(row.scenarios).length > 0);
+            },
+        });
+        assert.equal(result.status, 1);
+        assert.equal(report.error, `Full-product required scenario missing: ${suite}/${owner}/${ap}/${scenario}`);
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP19.03 full-product requires the same suite owner and AP for mandatory Hook scenarios', (t) => {
+    const mutations: ((row: GateRequirement) => void)[] = [
+        row => { row.suite = 'services-other'; },
+        row => { row.owner = 'S10'; },
+        row => { row.scenarios['AP19.06'] = row.scenarios['AP19.03']; delete row.scenarios['AP19.03']; },
+    ];
+    for (const mutate of mutations) {
+        const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+            scope: 'full-product', configureRequirements(requirements) {
+                const inventory = structuredClone(requirements.fullProduct.requiredScenarios);
+                mutate(inventory.find(({ suite, scenarios }) => suite === 'services-S06' && scenarios['AP19.03'])!);
+                requirements.fullProduct.requirements = inventory;
+            },
+        });
+        assert.equal(result.status, 1);
+        assert.match(report.error, /Full-product required scenario missing: services-S06\/S06\/AP19\.0[23]\//);
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP19.03 mandatory phase cannot be deferred even when the inventory copies it', (t) => {
+    for (const phase of ['post-publication', 'not-a-valid-phase']) {
+        const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+            scope: 'full-product', configureRequirements(requirements) {
+                requirements.fullProduct.requiredScenarios[0].evidencePhase = phase;
+                requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
+            },
+        });
+        assert.equal(result.status, 1);
+        assert.match(report.error, /Invalid full-product evidence phase/);
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP19.03 inventory phase is validated before mandatory coverage', (t) => {
+    for (const phase of ['post-publication', 'not-a-valid-phase']) {
+        const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+            scope: 'full-product', configureRequirements(requirements) {
+                requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
+                requirements.fullProduct.requirements[0].evidencePhase = phase;
+            },
+        });
+        assert.equal(result.status, 1);
+        assert.match(report.error, /Invalid full-product evidence phase/);
+    }
+});
+
+test('AP13.08 AP13.10 publication-dependent evidence can remain post-publication', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+        scope: 'full-product', configureRequirements(requirements) {
+            requirements.fullProduct.requiredScenarios.push({ suite: 'release', owner: 'S16', evidencePhase: 'post-publication',
+                scenarios: { 'AP13.08': ['public-download'], 'AP13.10': ['public-install'] } });
+            requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
+        },
+    });
+    assert.equal(result.status, 1);
+    assert.match(report.error, /Required suites are not registered/);
+});
+
+test('AP19.03 a registered inventory covering mandatory scenarios reaches suite registration checks', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+        scope: 'full-product', configureRequirements(requirements) {
+            requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
+        },
+    });
+    assert.equal(result.status, 1);
+    assert.match(report.error, /Required suites are not registered: services-S06, services-S10, host/);
+    assert.deepEqual(report.checks, []);
+});
+
+test('AP19.03 AP16.03 foundation does not acquire later mandatory Hook or subagent scenarios', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", { scope: 'foundation' });
+    assert.equal(result.status, 1);
+    assert.match(report.error, /Required suites are not registered: host, package/);
+    assert.ok(report.requirements.every(({ suite }: GateRequirement) => !suite.startsWith('services-')));
+    assert.ok(report.requirements.every(({ scenarios }: GateRequirement) =>
+        Object.values(scenarios).flat().every(scenario => !scenario.startsWith('hook-') && !scenario.startsWith('subagent-'))));
+    assert.deepEqual(report.checks, []);
+});
 
 test('AP20.01 unknown suite records the same failure and exit code as the command', (t) => {
     const { result, report } = runGate(t, 'unknown-suite', "test('fixture baseline', () => {});");

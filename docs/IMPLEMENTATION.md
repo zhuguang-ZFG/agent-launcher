@@ -1,5 +1,52 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-09 工具合同、本机验收、升级与内置提示词来源选编
+
+本次连续规格修订补公共§6.2 firmware.inspect请求/溯源/限额/取消恢复、总spec§6.1.2首条真实工程冻结与文件owner、§6.1.3软件内工具链管理和升级回退、§10本机/远端/模型/实板分栏验收。原F04/E04/E12/F09/F11/F12增加7个必需场景，S12/E03增加2个并排更新/项目pin场景，登记原AP和gate-requirements；fullProduct.requirements仍null，不宣称可执行产品门禁通过。前两轮基线及136项回归日志在`artifacts/spec-firmware-contract-20261209/`和`artifacts/spec-toolchain-upgrades-20261209/`。
+
+用户追加官方和高星嵌入式提示词内置后，补提示词专项§13.0、来源记录、S06/S09步骤和AP说明。读取固定提交的GitHub社区嵌入式C、VoltAgent embedded-systems正文与MIT许可，明确模型/工具映射、工程适用性和无实测承诺的适配；乐鑫官方skills树无技能正文，另一社区项未确认许可，均不作为可分发资产。当前五项设计SKILL及manifest原字节保留，新选编尚待原S06实施与S09效果评测。公开API/tree/raw研究原件在`artifacts/spec-builtin-sources-20261209/`；未执行上游脚本或安装。
+
+实际验证：`node scripts/check-agent-context.mjs`退出0，45文件/617链接、55包（53活跃/2退役）、205AP、18必需场景绑定、零失败；`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs tests/platform/runtime/gate-report.test.ts`退出0，136/136，零失败/跳过，日志`artifacts/spec-builtin-sources-20261209/tests.log`。所改文件`git diff --check`退出0。仅规格/门禁声明及文档标题检查适配，未运行产品GUI、真实模型效果、工具链安装或硬件验收；不关闭产品AP。前轮子Agent启动因提供商模型404失败，独立审查未执行；本轮完成主Agent自查，不标独立批准。
+
+## 2026-12-09 工具接入顺序与首条工程闭环
+
+用户确认工具接入建议后，仅修订总spec§6.1.1、工程任务计划、AP关联及HANDOFF：第一批E01/E02工程与Diff、E03/E04真实构建、E12静态分支的firmware.inspect接入；随后扩工具链、语言服务与实板，再按原依赖推进仿真/测量/资料/扩展和各领域能力。轻量算法内置，专业工具由原adapter/Host管理外部进程，可选服务通过MCP/插件接入。没有新增API/schema/任务包/dependsOn，未安装工具或切换生产配置，全部既有未提交修改保留。
+
+首条验收链要求隔离真实工程、原始编译失败、批准的修复Diff、真实复验、同次Artifact摘要与静态检查结果；UI/CLI/Agent逐入口留证，真实模型调用单独核验。E12软件分支复用既有F13/E03前置与F09准入，不新增E10/E11实板依赖；单例或解析算法通过不关闭完整AP。
+
+实际验证：`node scripts/check-agent-context.mjs`退出0，45文件/613链接、55任务包（53活跃/2退役）、205验收项、9必需场景绑定，零失败；`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`退出0，117/117、零失败/跳过；所改规格、计划、AP和HANDOFF的`git diff --check`退出0。原始编辑基线保存于`artifacts/spec-tools-priority-20261209/*.before`，用于区别本轮与原有改动。文档检查不验证语义完整性或条件分支就绪，不代表应用/模型/板卡验收。
+
+独立子Agent派发失败：服务返回HTTP 404，当前组不支持所选模型，未产生编辑或审查结果；本轮由主Agent核对增量、原依赖和验收边界，独立审查未执行。未运行应用构建、GUI、硬件或真实模型测试。
+
+## 2026-12-08 规格清理、需求研究与静态门禁补正
+
+本轮保留既有品牌/CLI/UI等脏工作树，只整理当前规格与对应检查工具。F02旧启动器修复退役，F01变为仓库/输入基线，F03→F01、F13→F12；原任务留在 `docs/development/legacy-launcher-plan-history.md`。并发定义统一为默认4个非根subagent许可、其余排队、可配置支持上限须有版本化实测证据；实际进程与模型/工具/设备另计，旧16常量未在运行代码中修改，100不是首发门禁。F06后置接收、F09工具bridge、S06 Hook生命周期、S10协调与S16登记的场景责任已写入原包，F09/F12历史/分叉步骤补齐。
+
+`check-agent-context.mjs`新增AP实际三列表格语境校验，以及原`gate-requirements.json`必需场景在指定验收表和活跃owner步骤中的精确绑定检查；fenced示例不能伪造任务owner。平台加载器检查完整full-product清单包含mandatory subset的suite/owner/evidencePhase/AP/scenario，缺失拒绝。完整清单仍null，不宣称全产品通过；foundation既有清单未加后置Hook/容量前置。
+
+实际研究见 `docs/research/github-pain-points-20261208.md` 和 `community-pain-points-20261208.md`：6项GitHub正文、官方文档相关正文/片段，以及PlatformIO论坛1–5帖；知乎/RT-Thread等受验证或网络限制如实记录。研究优先补E04环境/target、E11失败阶段、E12来源/晚到视图、E18 overlay缓存来源的原步骤，不新增模块或AP。官方资料与报告不代表本地复现或实机支持。
+
+独立复审的阶段校验缺口已复现并修复：mandatory baseline与完整清单都只允许pre-publication/post-publication，发布后仅AP13.08/.10。两组实际红测证明原校验缺失，修复后最终范围/依赖117/117、门禁19/19，包含合法公开证据仍可进入下一检查的正例；完整产品清单仍未登记。
+
+验证及原始输出在 `artifacts/spec-plan-closure-20261208/`：`node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs`退出0、117/117；`node --test tests/platform/runtime/gate-report.test.ts`退出0、19/19；静态检查205项AP、9绑定、55任务（53活跃/2退役）无失败。修复前孤立表格行红测留在context-red.json；未运行应用/Host完整构建、GUI、硬件、收费模型或容量实测，也未切生产配置/选中包。后续实现仍按HANDOFF的F07收尾链推进。
+
+## 2026-12-08 通信监控与虚拟串口规格增量
+
+- 用户要求内置创建虚拟串口与通信监控。本轮只沿原E10-A/DeviceService/HostAuthority补资源专项§5.1、总规矩阵、计划11b及AP06.01/.02/.03子场景：逐方向raw/解码/统计/导出，OS端口对创建/移除的真实实例身份/原操作恢复，以及具备单独发送授权和有界背压的通信桥。
+- 明确普通COM不能旁听其他程序独占端口，网络监控仅本服务连接；OS COM端口对与进程内模拟分开。签名驱动提供者、许可/再分发尚待核验，未安装驱动/创建端口/访问真实设备，未新增执行handler，不关闭产品AP。缺提供者只阻相应虚拟端口分支，不阻已有串口采集实施。
+- 文档入口检查退出0（45份文档、581链接、205验收引用），范围/依赖测试99/99退出0，普通git diff --check退出0；仅静态合同验证，不是运行功能验收。未切生产配置/选包。
+
+## 2026-12-08 Logo与图标重设计
+
+- 用户要求重新设计Logo与图标。沿`docs/assets/chipdeck`现有路径替换历史舟形：英文ChipDeck横向字标、chip/deck叠排、深青到青绿渐变、16–24px CD简写、双主题和单色稿；字母以原创SVG路径实现，无第三方字体或图像资产依赖。同步桌面三份SVG及App品牌显示文字，`runtime/product.json`仅productName对齐ChipDeck。
+- 本机MuPDF对SVG渐变错误输出黑底，隔离浏览器渲染受GPU进程限制；最终将渐变制作成自包含矢量色带，未依赖错误黑底产物。最终b/c两次独立导出的20文件逐字节一致，19个RGBA PNG与9帧ICO经Pillow12.3.0独立解码通过。实际metadata、比较、独立解码及identity-check保存在`artifacts/brand-redesign-20261208/`，manifest引用本批摘要与证据，未复用旧证据冒充本批验证。
+- `node scripts/check-product-identity.mjs`退出0；主Agent查看contact-sheet-b.png及wordmarks.png确认小尺寸/双主题与文字间距，桌面TypeScript/Vite构建退出0。导出脚本仅同步英文标题和启动时EBUSY重试，保留自包含资源校验。预览为静态品牌页面；未验证运行窗口、安装器、快捷方式、系统任务栏和实际托盘，不关闭F12/S16，无生产选包切换。
+
+## 2026-12-08 嵌入式内置工具：固件结构检查
+
+- 用户强调嵌入式为核心、必须内置实际工具。本批新增无第三方依赖的`packages/embedded-tools`，统一`inspectFirmware(Uint8Array, format?)`入口及ELF32/64大小端、Intel HEX 00–05解析；输入/表项/记录上限、切片、64位地址字符串、截断/溢出/重叠/校验和等验证。无文件/进程/网络/设备访问，锁文件仅登记该workspace。使用示例及限制见该package README。
+- TDD：ELF/HEX原模块分别19/19与14/14通过，统一入口5项先4失败/1通过再全绿。独立复审`cli_spec_review`发现ELF节地址未对齐被接受，新增覆盖32/64位及两端序的回归先失败（Missing expected exception），再补地址模对齐检查；最终组合39/39、零跳过、退出0。独立探针确认大于2^53的ELF64地址保真。两次TypeScript检查（新package及根tsconfig）均退出0。
+- 文档入口检查退出0（45份文档、580链接、205验收引用）；范围/依赖回归99/99退出0。总spec§6.1补嵌入式核心工具矩阵并沿原E/S包交付。测试仅为软件算法/文档，不关闭E11/E12、F09或产品AP。后续`firmware.inspect`仍需Artifact来源与ToolBroker接入；当前未注册模型工具、未接UI/CLI/Host，无模型调用、实机或Flash/RAM利用率验证。未切生产配置/运行包。
 ## 2026-12-10 F07/F09 公开 stopRootAndExit 入口
 
 - `ShutdownCoordinator.stopAndExit(StopRootAndExitRequest, operationId)` 把公共契约的 `rootId`/`restoreGeneration` 绑定到已认证 `BoundRootControl.owner`，`workspaceClaimId` 与 owner 只取自控制管道；请求体不能自带或覆盖这些身份。root/restoreGeneration 不匹配时在关栅栏前抛 `OwnerIdentityMismatch`，非法请求或 operationId 抛 `InvalidContract`。
@@ -3159,18 +3206,44 @@ Windows x64、.NET SDK 8.0.419 下，测量同一三窗格布局的第二个窗�
 
 三项设计修订及限定独立复核见REVIEW本轮记录。相关公共DTO仍须原owner发布运行时Schema与新合同；静态文档通过不关闭F06、产品AP、管理员/跨SID、真实模型/OAuth、OCR质量或硬件验收。本轮未切换生产配置/选中运行包。本地完整门禁已退出0（gate-g2），分段与整套复跑证据见上；本批精确提交、推送与GitHub同SHA门禁按Git历史和实际回执追溯，CI未成功不推进阶段。本地旧系统门禁不代表整个新平台完成。
 
+## 2026-12-07：CLI开箱与开源交付规格维护
+
+本轮只修改规格/计划/手册及AP22映射，详见AGENT-PLATFORM-REVIEW同名记录。node scripts/check-agent-context.mjs退出0；node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs退出0，99/99、零失败/跳过；git diff --check退出0。独立只读复核未见本轮规格阻断，证据 artifacts/spec-cli-product-20261207-1796658386193。尚未运行CLI产品、真实终端/模型、干净机安装或公开下载，不关闭产品AP；并发apps/cli与scripts实现未接管，生产配置/选包未切换，本轮无提交/CI结果。
+
+## 2026-12-08：内置技能与系统提示词设计改善
+
+新增5技能、16模板/9模式及19设计场景，详见AGENT-PLATFORM-REVIEW本轮记录。新资产静态校验退出0；文档入口检查退出0（45份/580链接），范围/依赖99/99零失败/跳过、diff空白检查退出0。旧v1 core预存清单不符独立记失败，未重算历史hash，所有旧prompt字节未改。core 4222→2921字节仅文本缩减，未测token/质量；runtime/真实模型/设备/TTY/安装未运行，不关闭产品AP。限定独立复核两项修订后无新增阻断；证据 artifacts/skills-prompts-20261208-1796659497421。未接管并发CLI/scripts，未切配置/运行包，本轮无提交/CI结果。
+
 ## 2026-12-08：ChipDeck CLI（Pi 底座）产品组装、冒烟与全量本地门禁
 
 按用户指令以 vendored Pi 运行时为底座落地 chipdeck CLI：apps/cli（bin/chipdeck.mjs、src 参数/输入文件/回执/状态/注册表/帮助等模块、backends 五后端、31 条零依赖 node:test 用例）实现 32 条注册命令；scripts/build-cli.ps1 组装 artifacts/cli-preview/chipdeck：workspace 过滤 npm ci、离线 hydrate 后 88/88 锁校验、构建 coding-agent bundle（89 文件/9.7MiB）、固定 Node 24.14.0 双哈希（zip sha256 与 node.exe 63c259c8…）、自定位 chipdeck.cmd、product-files.json 关键文件 SHA-256、版本取自 runtime/product.json 并改写 app/package.json（help 不设第二版本源）；冒烟以隔离 CHIPDECK_* 与临时 root 运行 doctor/mcp/命令清单，证据 artifacts/cli-build-final.log 末行 EXIT=0，SMOKE version=chipdeck 0.1.0-alpha.1 doctor=ok commands=32 mcp=ok。冒烟曾因 PS 5.1 按 OEM 码页解码 node UTF-8 输出使 ConvertFrom-Json 失败，已改为临时切换 [Console]::OutputEncoding 并恢复。scripts/test.ps1 在 test-runner-artifacts 后接入 CLI 测试（本轮仅新增该 2 行）。交互 TTY 的 home/setup/多轮/wait 超时/detach 与 agent status/cancel（待 F11）仍为待实现合同，不计通过。
 
-全量本地门禁（scripts/test.ps1，隔离运行时 artifacts/gate-h-runtime）：gate-exit=0。launcher-entry 20/20、test-runner-artifacts 2/2、CLI 31/31、TerminalModel 39/39、native 272/272、repair 37/37、stop-api 14/14、cutover 1/1、unlimited-memory 6/6、task-stop 11/11、admission 与 integration 零失败、prototype 5/5、guard 15/15、F15/F16/F17 浏览器检查通过；WPF ui-checks、embedded-ui（7 项 IME 几何）、drain-four（双栏 2MiB）、close-ui（关窗停止任务、同 Agent 未遗留、AppExitCode=0）均 Passed。失败留档：gate-h.log 为 publish 被既有孤儿 Worker（PID 22708，job-custody）锁 DLL，未杀进程、改用隔离 -RuntimeDirectory；gate-h2.log 为 S3 修复检查单次偶发（standalone 6/6 全绿且代码未改动），第三次全绿 artifacts/gate-h3.log。本批次已提交推送（6ddf361），其 gate CI run 47872035233 实回执为 completed/success（gh run view 确认）；未切换生产配置或选包（artifacts/current-preview.json 未动），并行会话未提交的 spec/资产改动未纳入本提交。
+全量本地门禁（scripts/test.ps1，隔离运行时 artifacts/gate-h-runtime）：gate-exit=0。launcher-entry 20/20、test-runner-artifacts 2/2、CLI 31/31、TerminalModel 39/39、native 272/272、repair 37/37、stop-api 14/14、cutover 1/1、unlimited-memory 6/6、task-stop 11/11、admission 与 integration 零失败、prototype 5/5、guard 15/15、F15/F16/F17 浏览器检查通过；WPF ui-checks、embedded-ui（7 项 IME 几何）、drain-four（双栏 2MiB）、close-ui（关窗停止任务、同 Agent 未遗留、AppExitCode=0）均 Passed。失败留档：gate-h.log 为 publish 被既有孤儿 Worker（PID 22708，job-custody）锁 DLL，未杀进程、改用隔离 -RuntimeDirectory；gate-h2.log 为 S3 修复检查单次偶发（standalone 6/6 全绿且代码未改动），第三次全绿 artifacts/gate-h3.log。本批次随后提交推送，CI 结论以该提交的 gate 运行为准；未切换生产配置或选包（artifacts/current-preview.json 未动），并行会话未提交的 spec/资产改动未纳入本提交。
+
+## 2026-12-08 C版桌面图标替换
+
+- 用户选定C：正式黑曜CD资产沿原路径更新；覆盖快捷方式原引用的工作区图标文件，未修改外部快捷方式。源/目标SHA256均为`0725DCA70FF5422C25BF17A2654E73F38DA9ECC32B7ABA57794835BEA41EC229`。
+- 替换前快照与替换后回执见`artifacts/desktop-obsidian-20261208/before.json`和`after.json`，快捷方式与`artifacts/current-preview.json`摘要不变。SHChangeNotify已调用；实际桌面像素未截图核验，未切运行包，不构成安装器、任务栏或托盘验收。
+
+
+## 2026-12-08 Embit 对外更名
+
+用户确认现行对外软件名Embit。更新runtime/brand显示名、Tauri窗口/HTML/工作台名称及文字字标；内部applicationId、npm包、release tag、数据根和原资产路径保持兼容。现有黑曜CD图形是过渡资产，不宣称新Embit图标已设计。CLI增加embit入口并保留chipdeck兼容，CLI 32/32通过（包含双bin真实进程验证），组装脚本PowerShell语法检查通过；尚未运行完整Pi组装，旧预览包未覆盖。
+
+实际验证：桌面前端npm workspace build退出0；品牌源/导出摘要检查退出0；desktop runtime-pins、dependency-lock、brand-help共11/11。未构建完整Tauri安装器、未做真实OS图标/安装验收、未切换生产包或桌面快捷方式。
+
+
+## 2026-12-08 Embit 全量更名（用户追加确认）
+
+当前产品显示、CLI/Pi品牌、@embit workspace、io.embit.desktop、embit-v发行前缀及全部当前spec/计划统一。新安装根Embit/.embit；旧根兼容读取不搬动；仅旧项目配置时拒绝Agent派发以免漏加载。黑曜E图标已交付19 PNG/9帧ICO，两次MuPDF独立导出摘要一致；旧chipdeck资源文件按精确清单归档到artifacts/embit-rename-20261208/previous-brand后移出当前打包。历史文档路径、原证据和不可变schema ID保留。
+
+实际验证：品牌完整摘要检查退出0，@embit/desktop前端build退出0，desktop85/85、contracts+embedded-tools211/211。CLI完整离线Pi构建/固定Node/双命令smoke通过，最终用例及包摘要见artifacts/embit-cli-rename-20261208/rename-verification.json。浏览器重复导出在隔离profile遭GPU沙箱退出，保留失败现场后使用已安装MuPDF/Pillow完成两次一致导出。Cargo不在PATH，未构建Tauri原生安装器。根TypeScript检查被并发未提交的workspace-service/events.ts、sessions.ts及sessions夹具类型错误阻塞；不覆盖这些并发文件，不能报告全库类型检查通过。没有切换生产包/桌面快捷方式或真实用户数据。
 
 ## 2026-12-08：F12 桌面桥接安全边界与运行时固定（锁与隔离 probe）
 
 按 HANDOFF 下一批（F03/F12 依赖锁、固定 WebView2/Node sidecar、具名 Host 桥隔离 probe）落地：新增 apps/desktop/src/bridge/{schemas,client}.ts 作为唯一具名命令 allowlist（当前仅 platform_identity），入参/结果严格 Schema、DTO 上限 64KiB，未知命令在调用 invoke 前拒绝且原生调用次数为 0；renderer bridge.ts 改为委托调用，浏览器预览回退语义不变。Tauri 配置声明 bundle.windows.webviewInstallMode=fixedRuntime→apps/desktop/resources/webview2-fixed；新增 runtime/webview2-fixed.json 固定合同（schemaVersion 1，当前 state=unprovisioned、version/sha256/files 为空）与 scripts/lib/platform-desktop-pins.mjs 评估器：未预置为 blocked，预置后须版本/摘要/文件清单与实际字节一致，否则 invalid；synthetic 夹具验证匹配放行、篡改/缺失/版本格式拒绝。Node sidecar 固定单一来源核查：runtime/dependencies.json（node 24.14.0、压缩包与 node.exe 双 sha256）↔ package.json engines/packageManager ↔ testRunner.nodeVersion ↔ build-cli.ps1 只读引用且不复制 64 位十六进制；本机 artifacts/cli-preview 内 node.exe 实测摘要一致。依赖锁核查：package-lock.json（v3）逐项解析 desktop 精确版本并含 sha512 integrity；Cargo.lock 记录 tauri 2.13.0/tauri-build 2.8.0 等全量 crate 图，Cargo.toml 声明 range 均被锁定版本满足且 wry 在图中。scripts/lib/platform-test.mjs 注册 desktop 套件（gate-requirements 既有 AP12/AP13/AP25 场景槽位），新增 tests/platform/desktop/{dependency-lock,runtime-pins,bridge-isolation}.test.ts 共 11 用例。
 
 验证：`scripts/test-platform.ps1 -Suite desktop -ArtifactDirectory artifacts/flash-F12-20261208-010845` 退出 0，gate-report state=passed，三文件 2/2+3/3+6/6；webview2 openItem 明确记为 blocked（固定 WebView2 载荷未预置，属 F13 打包输入），不声称已随包。`tsc -p tsconfig.base.json` 退出 0；`npm run -w @chipdeck/desktop build`（tsc+vite）退出 0。限制：本机无 Rust 工具链，cargo test/tauri build 未运行，Rust 侧仅以静态断言核对 generate_handler 与 allowlist 相等；Host 身份/epoch 复核与固定 WebView2 实际载荷仍开放；本批不关闭 F12 或任何 AP，CI（scripts/test.ps1）不含 desktop 套件。
-
 
 ## 2026-12-08：平台门禁开发作用域全量跑绿与 F12 动作可用性
 
@@ -3184,7 +3257,6 @@ F12 step 10 ActionState（`apps/desktop/src/workbench/action-state.ts`）：每�
 
 限制：未执行真实 Tauri/WebView2 包验收、cargo 或生产配置切换；门禁依赖本机固定工具档案与预热缓存，无网环境未重验；本批不关闭 F12 或任何 AP。
 
-
 ## 2026-12-08：F12 不可信内容边界（step 2a）
 
 按 UI§19 新增共用内容边界：`packages/ui/src/content-policy.ts`（受限 Markdown 子集解析、目标分类、终端流净化、日志转义、不可见字符转义）、`packages/ui/src/safe-content.tsx`（SafeBody/SafeLog/TerminalStreamView，全部副作用经注入端口 openExternal/requestRemoteDownload/readAttachment/writeClipboard）与 `apps/desktop/src/bridge/content-policy.ts` 门面（renderer 与壳层共用同一决策函数）。正文远程图片/字体不产生隐式请求：远程图片渲染为占位符，只有用户点击「显式加载」才调用受控下载端口，`<style>`/@font-face 等原样文本显示；javascript:/data:/file:/UNC/自定义协议/带凭据 URL 不生成可激活控件；http(s) 链接经统一外链处理器单击一次激活。终端流保留 SGR/标题等显示 VT，剥离 OSC52 剪贴板、OSC9/1337、DCS/APC/PM/SOS 字符串（事件记 blocked-osc/blocked-string），OSC8 只产出经同一分类器的候选链接（外部候选由用户点击才激活）。日志/设备流全部控制字节可见转义（0x00–0x1f/0x7f → \xNN，C1 → \uNNNN），不接终端解析器。名称/路径的 bidi/零宽/换行可见转义。本地附件经 readAttachment 端口在渲染期读取（授权 Artifact 路径），代码块逐字保留。
@@ -3192,7 +3264,6 @@ F12 step 10 ActionState（`apps/desktop/src/workbench/action-state.ts`）：每�
 验证：`tests/platform/desktop/untrusted-content.test.ts` 8 条探针经 registerHooks + stripTypeScriptTypes 直接加载实际 .tsx 组件（非静态字符串检查），以 fetch 计数、端口调用计数与真实 renderToStaticMarkup 观测副作用：渲染含远程图片/字体的正文 fetch=0、四类端口 0 调用；阻断目标无可激活控件；外链单击 openExternal 恰一次；远程图片显式加载才 download；终端 OSC52 载荷不出现且 clipboard=0、SGR 保留、候选链接单击才 openExternal；日志 ESC 不可见且无交互元素；附件 img src 来自 readAttachment 且 code 保真。`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-2a-20261208）state=passed，五文件 2/2+3/3+6/6+8/8+6/6；tsc base/ui/desktop 三项目均退出 0。
 
 证据补齐：plan-full6（artifacts/plan-full6-20261208）在提交态重跑全量开发门禁 GATE_EXIT=0、state=passed，desktop 含 action-availability 四文件全过；a44433a 的 gate CI run 47876668248 实回执 completed/success（gh run view 确认）。限制：本套件为 Node 侧边界观测（fetch/端口计数），真实 Tauri/WebView2 包的远程请求数/剪贴板前后/协议启动次数留待 step 7/8d 实包验收；packages/ui 尚未注册 workspace（避让并行会话未提交的根锁编辑），待接入应用时随根锁扩展；本批不关闭 F12 或任何 AP。
-
 
 ## 2026-12-08：F12 选择身份与声明式面板兼容（step 6/9）
 
@@ -3202,13 +3273,11 @@ F12 step 9（`apps/desktop/src/features/workbench/PanelRegistry.ts`）：`PanelR
 
 验证：`tests/platform/desktop/{selection-identity,panel-compatibility}.test.ts` 15 条探针（8+7）全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-69b-20261208）state=passed，七文件 2/2+3/3+6/6+8/8+8/8+7/7+6/6 共 40；tsc base/desktop/ui 三项目退出 0。失败留档：plan-full7（artifacts/plan-full7-20261208）在编辑窗口内启动，typescript-compile 捕获当时未收窄的 PanelRegistry.ts（TS18046）而 GATE_EXIT=1——该次结果按实际失败保留；收窄修复后本地 tsc 与 desktop 套件重跑全绿，最终树的完整门禁另跑并单独记录。限制：PanelRegistry 为 F12 UI 边界 fixture，S06 真实贡献/启停/升级/崩溃实例未接；SelectionState 未接 F07 快照服务与真实视图；本批不关闭 F12 或任何 AP。
 
-
 ## 2026-12-08：F12 草稿持久化与发送绑定（step 5）
 
 F12 step 5（`apps/desktop/src/features/agent/draft-store.ts`）：DraftSession 由注入的 storage/clock 驱动——编辑 500ms 防抖写盘并只落最新快照，`flush()`（关窗路径）立即写并取消定时器；持久化失败保留内存草稿、记录 `persistError`，下一次编辑重试。`restore()` 仅把已存快照应用一次到未触动草稿，绝不自动提交；重连/切页不重置草稿、不抢输入（会话不提供改写输入的路径）。IME 组合期间 `submit()` 返回 `ime` 不生成 prompt，提交文本经 `edit()` 落地后才可冻结。发送冻结 `draftRevision` 与 text+attachments 的 FNV-1a `contentDigest`；`accept()` 只在 revision 与摘要都仍匹配时清空原稿并持久化清空——等待期间继续输入、删除/新增附件后到达的旧 accepted 保留新 revision；busy/取消/结果未知没有清稿路径。Esc（`closeTop()`）只关闭最高层，草稿与 revision 不变。
 
 验证：`tests/platform/desktop/draft-persistence.test.ts` 7 条探针全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-5-20261208）state=passed，八文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6 共 47；tsc base/desktop/ui 退出 0。全量门禁：plan-full9（artifacts/plan-full9-20261208，树 501956a）GATE_EXIT=0、35 项检查全过；plan-full8（artifacts/plan-full8-20261208，树 3571faa）GATE_EXIT=0、34 项全过——即 step 2a/6/9 批的干净全量门禁，替代此前被编辑窗口竞态的 plan-full7（该次 GATE_EXIT=1 按失败留档）。CI 留档：3a4a3b5（仅文档）run 47880589960 completed failure，失败点为既有原生集成用例 R13 "monitor restart preserves running process and reconciles"（fixture readiness not confirmed; phase=SpawnIntent，2s 就绪窗口在 CI 负载下超时），与平台套件及本批改动无关；e326e60/3571faa 的运行在撰写时尚未结束，结论另批留档。限制：storage/clock 为隔离夹具，真实 Tauri 关窗 flush（8c）与真实 IME/焦点（7）未接；附件仅为不透明 id；尚无 React 组件接线，本批不关闭 F12 或任何 AP。
-
 
 ## 2026-12-08：F12 命令帮助与模式切换夹具（step 4a）
 
@@ -3218,13 +3287,11 @@ F12 step 4a 模式夹具（`apps/desktop/src/features/agent/mode-state.ts`）：
 
 验证：`tests/platform/desktop/{brand-help,modes}.test.ts` 12 条探针（6+6）全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-4a-20261208）state=passed，十文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6+6/6 共 59；tsc base/desktop/ui 退出 0；全量门禁 plan-full10（artifacts/plan-full10-20261208，树 c1baccc）GATE_EXIT=0、37 项检查全过。CI 留档：e326e60/3571faa 的运行在撰写时仍在进行，结论另批记录。限制：帮助与模式均为 UI 边界夹具，CommandHelp/CommandPalette/ModeSelector 组件与真实 CLI 同名服务调用未接线；缺 E 能力以 serviceAvailable 模拟；本批不关闭 F12 或任何 AP。
 
-
 ## 2026-12-08：F12 工程检查只读边界（step 3a）
 
 F12 step 3a 只读工程检查（`apps/desktop/src/features/workbench/project-check.ts`）：`ProjectCheck.check(profile)` 对合成工程画像逐目标给出带 id 的结论——可识别且适配器就绪为 checked，未知格式为 format-unknown（详情「无法识别」类文案），缺适配器为 adapter-missing（详情明示「不安装工具」），不猜格式、不代装工具；返回的 scope 行显式声明「未写入工程文件」「未访问设备」等只读边界。工程画像服务未接入时返回 unavailable 并写明原因（「工程画像服务未接入…不以空的通过报告代替」），空目标画像仍报告只读范围而非空通过；不可读画像（空、formatVersion 非法）一律拒绝。`skip()` 为显式跳过，重进时重新执行只读检查。ForbiddenPorts（runHook/vendorTool/install/model/device/egress/writeFile）由调用方注入，测试以抛错间谍断言整个检查路径零副作用。
 
 验证：`tests/platform/desktop/workbench-journeys.test.ts` 6 条探针全过；`-Suite desktop`（固定 Node 24.14.0，artifacts/flash-F12-3a-20261208）state=passed，十一文件 2/2+3/3+6/6+8/8+8/8+7/7+7/7+6/6+6/6 共 65；tsc base/desktop/ui 退出 0。全量门禁：plan-full11（artifacts/plan-full11-20261208，树 f17960f）GATE_EXIT=0、38 项检查全过（desktop 十一文件 65/65），pending 套件仍为 host/sessions/context-egress/runtime/data-lifecycle/commands-cli/package。CI 收尾：e326e60 run 47881684769 success、3571faa run 47882769534 success，确认 3a4a3b5 的 R13 fixture 就绪失败为既有测试的 CI 时序抖动（详见 step 5 批次留档）；b9dd420/74d7978 的运行在撰写时仍在进行，结论另批记录。限制：工程画像与 UI 组件均为夹具边界，真实工程画像服务与 Workbench 组件未接线；缺能力以 serviceAvailable 模拟；本批不关闭 F12 或任何 AP。
-
 
 ## 2026-12-08：F12 需我处理与分组结论夹具（step 6a）
 
@@ -3244,13 +3311,11 @@ F12 step 4a-i 工作台壳层（`apps/desktop/src/features/workbench/workbench-l
 
 验证：探针并入 `tests/platform/desktop/workbench-journeys.test.ts`（该文件再 +7 条，13→20）；desktop 十二文件 85/85（artifacts/flash-F12-4b-4ai-20261208）；tsc 0/0/0；plan-full13（树 2b5517e）GATE_EXIT=0、39 项检查全过（desktop 十二文件 85/85）。CI 收尾：b9dd420（run 47884873224）与 74d7978（run 47885590692）均 completed success；1675e18 的运行在撰写时仍在进行，结论另批记录。限制：真实维护服务联调按计划留 S11，壳层为夹具边界不将入口合并算功能通过；不关闭 F12 或任何 AP。
 
-
 ## 2026-12-08：F12 工作台交互记录（step 1）
 
 F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 对照与 ChipDeck token/字体/图标来源按实际文件登记（`workbench.css` 变量、Segoe UI/Cascadia 字体栈、`docs/assets/chipdeck/manifest.json` 四源图标与 wordmark、`preview.html` 核对）；三条交互原型均为合成夹具——首次工程检查（F12.3a 探针 + 原型 E-01 静态检查）、混合双目标证据导航（E-02/E-03 evidence 视图 + F12.6a）、并行待处理（F12.6a 16 条混合快照），失败/受阻/退出返回逐条对应 unavailable/gap/blocked/refused 与证据返回快照。记录任务脚本 A/B/C、对象/状态/下一步辨识；参与者求助点/误操作/耗时字段明确留空（未做参与者测试，不以自测代替），已知待修问题只列夹具走查发现（真实组件未接线、4a-i 间谍初稿缺陷已修、S11 联调）。
 
 验证：仅新增文档；全量门禁 plan-full14（artifacts/plan-full14-20261208，树 183afc4）GATE_EXIT=0、39 项检查全过（desktop 85/85）。CI 留档：1675e18（run 47886730097）、6c54af2（run 47889958795）与 07e3608（run 47891642295）均 completed success。限制：文档记录合成行为，不构成可用性验收；真实服务接入后按同脚本复验并补第 5 节数据；不关闭 F12 或任何 AP。
-
 
 ## 2026-12-08：E12 固件检查的 Intel HEX 分段回绕修正与门禁注册
 
@@ -3260,7 +3325,6 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 2. 解析器测试接入持续门禁（`scripts/lib/platform-test.mjs`、`.github/workflows/ci.yml`）：`tests/platform/embedded-tools/{elf,intel-hex,inspect}.test.ts` 此前只能手动执行。现注册为独立 suite `embedded-tools`（`--suite embedded-tools`，并随 `--suite all` 执行），CI 新增 `embedded-tools` 作业（Windows runner、固定 Node 24.14.0、不安装依赖），解析回归不能随旧门禁全绿合入。
 
 验证：新增 3 条回归用例（分段回绕拆分、回绕尾部相邻合并与重叠拒绝、线性基址保持连续）；修复前镜像复跑 intel-hex 17 条中 2 条失败，修复后 elf 20/20、intel-hex 17/17、inspect 5/5 共 42/42；`--suite embedded-tools`（artifacts/embedded-tools-gate-20261208）state=passed；tsc base 与 packages/embedded-tools 退出 0；全量门禁 plan-full15（artifacts/plan-full15-20261208，树 845fa44）GATE_EXIT=0、42 项检查全过。限制：仍为纯字节算法夹具，未注册为模型可调用的 `firmware.inspect`，未接 UI/CLI/Host；不关闭 E11/E12 或任何 AP。
-
 
 ## 2026-12-08：F11 CLI 开箱首页与冻结提交批次（轮 A / 轮 B 重定向部分）
 
@@ -3275,6 +3339,19 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 
 验证：新增 12 条真实子进程探针（onboarding 5、terminal 4、output 3），覆盖 TTY/重定向首页与零伪造就绪、`--data-root` 绝对路径与文件拒绝、project list 与 agent sessions 只读、会话控制参数范围与互斥、BOM/非法编码/超限/空输入零执行、文本与 typed JSON 区别、JSON stdout 单文档、退出码 0/1/2/3/4/5、冻结提交的完成重放/未知不重放/摘要冲突；测试发现并修复 `TextDecoder` 默认吞前导 BOM 导致 BOM 输入未被拒绝的缺陷（改为字节层判定）。`--suite commands-cli`（artifacts/commands-cli-gate-20261208-cmds）onboarding 5/5、terminal 4/4、output 3/3 共 12/12、state=passed；tsc base 退出 0；apps/cli 单测 31/31；runtime gate-report 11/11、source-baseline 13/13；全量门禁 plan-full16（artifacts/plan-full16-20261208，树 3bfcb79）GATE_EXIT=0、45 项检查全过。限制：TTY 分支仅以注入 ctx 验证，真实终端的中文/多行/IME/键盘与工具批准未实测；无持久 accepted 服务，Ctrl+C 权威 130 与 detach/status/cancel 未交付；F11 dependsOn F09/F10 仍未满足；不关闭 F11 或任何 AP。
 
+## 2026-12-08：F11 持久 accepted 任务服务（轮 C）
+
+按 [flash-foundation F11](superpowers/plans/2026-12-05-flash-foundation.md) 执行步骤 5 交付持久 accepted 服务与独立取消通道，补上轮 A/B 显式拒绝的 `--detach`、`agent status`、`agent cancel`、等待超时和真实 Ctrl+C：
+
+1. 任务簿（`apps/cli/src/task-store.mjs`）：`CliState/tasks/<operationId>.json` 单写锁（10s 获取上限、30s 过期判定）+ 原子替换；状态机 `accepted→running→终态一次写入`，已终态记录只读、不被覆盖。损坏/未知 schema 报错不重写。
+2. 后台工作进程（`task-worker.mjs`）：父进程先持久 `accepted` 才启动；stdin 只送冻结提示并复验 `promptDigest`，摘要不符、工程配置不兼容、Pi 运行时缺失都在运行代理前 `failed`；CAS 领取 `accepted→running` 后才 spawn Pi `--print`，输出直写任务日志文件；退出码/信号映射 succeeded/failed/unknown，取消则 cancelled。
+3. 运行时（`task-runtime.mjs`）：进程 `detached` 启动、stdin 关闭即离开；前台跟随先转发日志再报终态；等待超时只查原记录、保留 operationId、退出 5，不取消不重发；工作进程死亡但未结算时如实报 unknown；`SIGINT` 走独立取消通道（首次取消并继续跟随，二次中断离开客户端退出 5）。
+4. 取消语义（`cancelTask`）：`accepted` 直接 cancelled（未运行即无副作用）；`running` 先持久取消请求，再终止进程树，核验进程退出后才写 cancelled；进程已死但记录仍 `running` 时写 unknown，绝不假装取消成功。**终止前必须证明 PID 身份**：记录新增 `workerStartedAt`（工作进程自身启动时刻），取消前用 `Get-Process.StartTime`（Windows）/`/proc/<pid>` ctime（Linux）/`ps -o lstart=`（其他）比对，偏差超 2s 或无法证明时一个进程都不动并返回 ResultUnknown(5)。
+5. 入口（`main.mjs`、`args.mjs`、`help.mjs`）：`agent run --detach` 只在持久 accepted 后退出 0；`agent status|command task.status --operation` 与 `agent cancel|command task.cancel --operation` 共用同一记录；`--wait-timeout` 统一为 1–86400 整数秒（默认 300，旧轮实现为 1–600），拒绝 `0`/`86401`/`5s`，且不接受 `--detach`/status/cancel/只读查询；取消确认退出 130，未确认终态退出 5。
+
+验证（本轮实际执行）：`tests/platform/cli/terminal.test.ts` 9/9、`onboarding` 5/5、`output` 3/3，合计 17/17 零跳过零失败，报告 `artifacts/continue-F11-task-service-final2-20261208/gate-report.json`（state=passed、commandsCli=passed、8 项必需检查通过）；`apps/cli` 单测 37/37。新增两条探针先红后绿：禁用 SIGINT 通道时真实中断以 0 退出（期望 130）；去掉身份校验时 `cancel` 对复用 PID 的无关进程返回 130 并终止它（期望 5 且进程存活、记录不变）。红测为本轮 shell 输出，未另存 TAP。
+
+限制：真实控制台 Ctrl+C（GenerateConsoleCtrlEvent / 控制台进程组）未实测，测试是在同一进程内对 CLI 触发 `SIGINT`；无跨 SID 或 Host 仲裁，CLI 侧记录不替代 F06/F07 权威；S10 `ResourceBusy` 保稿与 queue/steer 仍按“当前不启用”保留；无真实 Pi 模型回合、无真实终端 IME/多行键盘。**不关闭 F11 或任何 AP**；F11 dependsOn F09/F10 仍未满足。
 
 ## 2026-12-08：F07 会话事件存储、准入与崩溃恢复基础
 
@@ -3288,14 +3365,12 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 
 验证：sessions 13/13（input-admission 5、reconnect 4、recovery 4）、terminals/reconnect 4/4；全量开发门禁 plan-full17c（artifacts/plan-full17c-20261208，树 cc1ca9d）GATE_EXIT=0、state=passed（含 tsc base 与既有各套件）。限制：`sessions` 套件尚未注册进平台门禁——终端 input/shutdown 服务与 SessionIndex 8e/8f 未交付，不用部分覆盖冒充门禁通过；终端目前只交付屏/回放与 F06 绑定输入路径，服务级输入与真实命名管道夹具待下一批；未做 ConPTY 实包宿主验证；F07 dependsOn F06（host 套件仍 pending）；不关闭 F07 或任何 AP。
 
-
 ## 2026-12-08：F07 终端服务水位与真实命名管道输入交换
 
 1. `packages/workspace-service/src/terminals/service.ts`：终端屏幕/输出唯一归并者。attach 建立 running 快照并启动输出泵；快照的 `outputCursor` 与 `screenStateRef` 在同一同步块推进（半包 UTF-8 跨分块时两水位仍一致）；`output()` 从快照水位连续回放；`transfer()` 只推进 writer lease epoch，inputFrozen、lastInputSequence、resizeRevision 与游标保持不变；断管 `detach()` 不结束终端；`markExited` 后停止消费且不再接受移交；`markRecoveryRequired` 冻结输入；重复 attach → OperationConflict，未知 target → TerminalTargetStale。
 2. 真实命名管道输入交换（`tests/platform/terminals/input.test.ts` + 受控子进程 `pipe-host-fixture.ts`）：夹具在 `\\.\pipe\<endpoint>` 上按 AuthorityTerminalPipe 协议完成 HMAC 挑战、单次请求与严格五键回执，并把每次交换记入日志。验证：一次提交只过管道一次、同 OperationId 重放直接返回原回执而零重发；旧 lease/跳号在准入层拒绝且零管道交换；partial 回执结算为 failed 并冻结后续序号（重放同一失败）；管道在响应前断开留下 interrupted/unknown，`terminal.reconcileWrite` 仅查询原 reservation（不重发输入）并恢复后续写入。输入准入与冻结判定来自 F05 journal 派生，未在服务层复制第二份状态。
 
 验证：terminals service 3/3、input 4/4（固定 Node 24.14.0 本地直跑）；全量开发门禁 plan-full18（artifacts/plan-full18-20261208，树 903ce0e）GATE_EXIT=0、45 项检查全过（typescript-compile 覆盖本批新增文件）。限制：`sessions` 套件仍未注册——`lifecycle/shutdown.ts`（依赖 F06 root 准入屏障，host 套件 pending）、SessionIndex 8e/8f 与 agent-runtime 事件映射未交付；未做 ConPTY 实包宿主验证；不关闭 F07 或任何 AP。
-
 
 ## 2026-12-08：F07 SessionIndex 历史分页、rename/archive 与索引重建
 
@@ -3324,7 +3399,7 @@ F12 step 1 设计记录（`docs/design/pi-agent-workbench.md`）：固定 ZCode 
 
 独立最终复审：runtime_dependencies 核对三文件摘要并独立复跑新增回归12/12，无阻断；早先reviewer确认的归属反例已修并保留原失败证据。
 
-提交与远端状态：9e06962/a81f960，PR #35已合并为b73e8778f7f0d50d99aab8e86d08dbbce54e3eca；CI 47971413907的完整Windows test、sessions、commands-cli、embedded-tools均success。
+提交与远端状态：9e06962/a81f960 已推送到 `codex/takeover-f07-20261208`，PR #35（https://github.com/zhuguang-ZFG/agent-launcher/pull/35）。CI 47971413907 的完整 Windows test、sessions、commands-cli、embedded-tools 均为 success；PR #35 已合并为 b73e8778f7f0d50d99aab8e86d08dbbce54e3eca。本批修复阶段通过，完整 F07/AP 仍按未验子项保持开放。
 
 ## 2026-12-08：F06 8b 认证根屏障与持久原操作
 
@@ -3339,6 +3414,13 @@ AuthorityPipe 复用真实 Windows peer 核对、私有启动 key 的 HMAC 证�
 首次完整隔离 Host 门禁265项中246通过、19失败：18项旧夹具用已退役codex身份创建可执行历史，1项预置断言仍要求authority v15。仅把四份夹具中的可执行身份改为现行chipdeck（实际命令仍为隔离Node），并把版本断言同步为16；保留全部旧进程/claim/保全断言。完整重跑265/265通过、零失败/跳过、退出0且隔离清理通过，证据为 `artifacts/root-drain-control-20261208/host-foundation-corrected/host-foundation-report.json`。独立审查已核对这五份夹具仅含身份和版本修正，未削弱断言。CI新增固定.NET8/.NET10/Node的隔离Host作业，固定SDK归档长度与SHA512后执行新控制套件及完整ownership门禁；原完整Host成品门禁仍保持未满足。本批提交、PR及远端CI尚待交付，成功回执后补；不提前推进依赖阶段。
 
 范围：本批只交F06步骤8b内部屏障/原操作查询子范围，不关闭完整F06/F07/AP12.04。会话输入与停止屏障排序、F05/session跨账本ID约束、子任务结算、尾部输出保存、最终writer退出及可恢复停止回执仍为F07步骤8d后续。完整崩溃点恢复、SCM/第二SID与公开Host start未验收。下一步只读准备见 `artifacts/root-drain-control-20261208/f07-preparation/report.md`。接管原150路径仅三份相关文档更新，其余既有更名/监控/技能改动保持；未切生产配置或选中运行包。
+## 2026-12-08：F07/AP12.04 根级非 writer 停止子范围
+
+沿现有 Host root drain 屏障增加 `root.stopChildren` / `root.queryChildren`。Host 以原 workspace writer、owner、claim 和 OperationId 绑定请求；只操作冻结集合中除 workspace writer 外的 claim，进程使用 Host 仍持有的原句柄，终端由原 session 关闭。ChildStop 回执精确分区 stopped/unresolved process claims 与 terminal targets，并和原 `RootDrainIntent` 一起持久化在 authority v16 记录中。提交成功后才将已停止 claim/resource 写为 stopped/released；记录发布失败时保留 Host custody、原记录和准入屏障；找不到 live handle 时 claim 保持 registered 且回执 unresolved。相同 OperationId 只重放回执，恢复查询只读原记录。Host 与 Node 两侧验证冻结 claim 分区、排序、终端投影和状态；Host 对 `processRecordError` 使用 `OperationErrorCode` schema，非法值映射为 `OwnerRecoveryRequired`。
+
+验证：pinned .NET 10 Host.Tests 构建零警告、零错误；隔离 Host root-drain 原生检查 13/13（`artifacts/root-drain-control-20261208/f07-host-root-drain-report.json`）；Node `host-control` suite 26/26（`artifacts/root-drain-control-20261208/f07-node-verify/gate-report.json`）；`npm.cmd run platform:typecheck` 退出 0；定向 diff 空白检查通过。错误码回归先证明旧代码会接受非法持久码，再证明恢复检查拒绝且不改字节。独立复审确认 5 个 child-stop Host 检查均登记在 ownership requiredTests，Host/Node 回执规则一致。
+
+完整 ownership 验证：最终隔离门禁 270/270、零失败与跳过，输入零变化、清理通过（`artifacts/gate8c-3-180548/host-foundation-report.json`）。另一次本机重跑受并行 Host 测试争用影响，在 300 秒时超时（`artifacts/root-drain-control-20261208/f07-host-stop-final/host-foundation-report.json`）；超时结果保留为失败证据，最终通过报告来自独立完整重跑。Qodo CLI 不在本机安装，改由独立 scoped reviewer 检查。PR #37 已合并为 `f8dc588`，CI `48037382611` 全绿。该工作只覆盖非 writer stop/query 子阶段，不关闭完整 F07/F06/AP12.04；F07 会话/F05 结算、尾部输出和最后停止 writer 仍待实现与验证。
 
 ## 2026-12-09：F07 8d F05 根准入栅栏与 writer 停止复核
 
@@ -3350,6 +3432,63 @@ F07 8d 的 F05 侧缺口：`OperationDispatcher` 不消费 `RootAdmissionGate`�
 
 限制：`ShutdownCoordinator` 与 owner/recovery 尚未在产品组装；`RootAdmissionGate` 已在 bootstrap 每根一实例组装并传入 `bindTerminal`，`root.beginDrain` 持久意图返回后同步关闭；`root.queryDrain` 确认原意图（ACK 丢失只核对、不重发 begin）同样闩锁本地栅栏，新终端写 `ResourceBusy` 且零 journal 行、零 Host 终端调用（root-first/terminal-first 与 drop-begin 三条 bootstrap 回归）。`SessionService.renameSession`/`setSessionArchived` 已消费栅栏：关闭后新操作抛 `ResourceBusy`，已提交的同 OperationId 仍只读重放原回执（1 项回归）。反向 OperationId 预留已实现 dispatcher 侧 `reserved` 探针：无本地记录时在首次写入前抛 `OperationConflict`（同 ID 不同请求摘要的既有冲突语义），`beforeAdmission` 等待期间观察到预留则按 `cancelBeforeDispatch` 取消，终端写在唯一事务内复核；新增 3 项回归覆盖入口拒绝、在途取消与已准入只读重放。Host `RootDrainIntent` 已在 bootstrap 接线：成功的 `root.beginDrain`/`root.queryDrain` 记录 operationId 并注入 dispatcher `reserved`，终端用该 id 写返回 `OperationConflict`（root-first/terminal-first 两条 bootstrap 回归）。bootstrap 在发出 `root.beginDrain` 前用 `OperationJournal.find` 拒绝与既有 F05 记录同 OperationId 的 drain（`OperationConflict`、零 Host 请求、不闩锁），新回归先以已终结的 `terminal.write` 记录制造冲突并验证随后新 ID 仍可 begin。公开 Host start、跨 SID、真实两根本地停止仍开放；生产配置与选中包未切换。
 
+提交 `c27bf6e418`（“Fence F05 admission when the root drain gate closes”，PR #42）已推送；CI run `48113945900` 全部作业 success。`task_verify` 返回 `unverified / project-or-git-baseline-unavailable`（无操作员基线），上述 276/276 与 Node 结果为仓库隔离自跑证据。
+
+## 2026-12-09：F06 3a 协调者 payload 暂存与可审阅计划
+
+`authority plan` 的唯一阻塞项为 `EvidenceIncomplete / target-payload`：Host 旁的 `coordinator-payload/` 不存在，仓库也没有从源码发布自包含 payload 的入口。新增 `scripts/stage-coordinator-payload.ps1`：从 `runtime/dotnet-host.json` 校验 SDK 版本与固定可执行文件摘要；先发布 framework-dependent Host（用固定 SDK 运行 plan/apply），再把同一项目发布为 `win-x64`、`--self-contained true`、`UseAppHost=true` 的 `coordinator-payload/`；按 Host 冻结清单写 `payload-manifest.json`（9 个固定字段、逐文件长度/SHA-256、路径规范化与大小写碰撞、256 MiB/1 GiB/5000 文件边界、禁止 reparse/越界路径），并预检 runtimeconfig（`tfm=net10.0`、无共享 framework）、deps（`win-x64` runtimeTarget）与必需运行时闭包。脚本拒绝覆盖非空暂存目录、拒绝版本不匹配的 SDK。
+
+本机实跑（`artifacts/f06-payload-stage-0110/`）：`staging.json` 记录 194 文件、82,420,096 字节、manifest SHA-256 `aec87278c6e99465c41436cccf90a56f5d782b02ae39c92b0e0bda5a33840f56`；用固定 SDK 运行 `AgentLauncher.Host.dll authority plan` 退出 0，`state=reviewable`、`blockers=[]`、`coordinationStore.state=absent`、`service.state=absent`、`targetPayload.state=Observed`（canonical `payloadDigest=ecc405af6232cf8a4405e78b76f4bf708185577b31af2e5b179fa0b7f2642a87`、`manifestDigest=aec87278…`）、`planDigest=a5ab86749bce755efe7c44660e40c0814c76203037ce4949bbeeabd87b0a4bc0`；冻结计划保存在 `artifacts/f06-payload-stage-0110/authority-plan.json`，计划绑定该暂存目录的绝对路径，apply 前移动或重建目录须重新生成计划。负向检查：重复运行同一暂存目录被拒绝；替换为 `.NET 8` SDK 被拒绝。这些是静态 payload 观测与只读计划证据，不证明签名或成功执行。
+
+未执行：提权 `authority apply`、UAC、目录/ACL 创建、SCM 服务创建与启动、服务 `status`/`resume`、跨 SID 或真实第二根验证。机器固定存储与 Coordinator 服务仍未创建，`authorityReady=false`、`fullHostSuitePassed=false` 口径不变。下一步需在明确授权的管理员上下文中，以同一冻结计划文件和 `--plan-digest`、新 `--operation-id` 执行 `authority apply --plan artifacts/f06-payload-stage-0110/authority-plan.json --plan-digest a5ab8674… --operation-id <UUID> --accept-plan`，再核对原 OperationId 的 status/receipt 与 `C:\ProgramData\ChipDeck.Coordinator.v1`、SCM 查询结果。
+
+## 2026-12-09：F06 固定协调服务激活实机闭环
+
+首次实机激活退出 23 的根因：`CoordinatorServiceProcessProof`要求固定服务 SID 是启用的 `TokenGroups` 成员，但 SCM 受限 token 把服务 SID 放在 token user 与 restricting SIDs；另一种经诊断排除的候选是把 `FixedCoordinationStore` 的 Known Folder 旗标改为 `KF_FLAG_DONT_VERIFY`，该改动违反规格的默认位置契约，已回退（`FixedCoordinationStore.cs` 与 HEAD 一致）。产品修改仅为 `CoordinatorServiceProcessProof` 的身份校验（`userSid==serviceSid` 且 restricted SIDs 含服务 SID），另移除两处无用的 `catch (ContractError) { throw; }` 重抛。
+
+测试限制：合成受限 token 无法完成 `SHGetKnownFolderPath(ProgramData, KF_FLAG_DEFAULT_PATH)` 解析（真实 SCM token 可以，诊断运行已到达 token-check）；因此 `CoordinatorServiceProcessProofChecks` 不再断言合成 token 下的 `ResolvePath`，改为在提权进程解析固定路径后验证：`DirectoryLease.OpenFixed("C:\\")` 拒绝、`DirectoryLease.OpenFixed(storePath)` 拒绝、`DirectoryLease.OpenFixed(storePath, serviceSid)` 成功且 identity 与管理员捕获一致。解析契约由真实服务自证覆盖。
+
+验证：非提权 `--process-proof-checks` 6/6（store 检查 `skipped-standard-user`）、`--provisioning-checks` 28/28。发货构建（fix4，manifest `e5464db7320f96a81c1dfdf9a2b397a15fafbb7bd384948fad7e334a58430c8c`，194 文件/82,421,632 字节，与 fix2 字节一致）提权 E2E：planDigest `22b47db1…`、apply exit 0 `start-requested`、record rev 8 `provisioned`、receipt `fixed-service-running-identity-verified`、receiptPid=scmPid(`queryex`)=proofPid=18928、`scmState=4`；提权 proof 6/6 含 `fixed-running-service-proved` 与 `restricted-token-store-proved`。证据 `artifacts/f06-payload-stage-20261209-fix4/e2e-elevated/`。脚本在规划前重置并删除旧服务/目录；运行结束后保留已预置服务（`ChipDeck.Coordinator.v1`）与存储运行，无自动清理，清理需另行提权stop/delete。
+
+限制：激活窗口内 `authority status` 报 `RecoveryRequired`/`unavailable`，因运行中服务独占存储写租约，只读 status 合法拒绝；门禁以 live SCM PID 绑定回执，不以 status 绿为准。F06 其余分支（会话/尾结算/跨 SID）与完整所有权仍开放。
+
+
+## 2026-12-10：Copilot Fusion借鉴写入现有规格
+
+按用户确认，将2026-12-09讨论的稳定主模型上下文、只读独立审查、证据驱动有界升级、版本化规则/可解释路由及缓存/失败成本对照，写入模型配置§3.1、模式§7.4a、提示词§8.2和公开研究§7。区分预派发传输fallback与确定结束后的新操作质量升级；禁止unknown重放、judge评分覆盖测试失败及预算耗尽后换模型续跑。先交付单模型工程闭环，再接审查和升级；动态逐轮路由、多reviewer与力度预设仅作为实测达标后的候选。原S04/S09/S10及AP09.09/AP21.05/AP16.03/AP16.05增加四个场景和同一fullProduct.requiredScenarios声明；55包、53活跃、2退役、205AP和既有dependsOn未改变，不增加foundation前置。
+
+本机验证：文档检查首次检出四场景未写为任务步骤及验收表未合入唯一绑定表；已修复登记，未放宽检查器。随后 node scripts/check-agent-context.mjs 退出0（45文件、627链接、26必需场景、failures空）；node --test tests/agent-context-scope.test.mjs tests/platform/runtime/gate-report.test.ts 退出0，131/131通过、零失败/跳过；git diff --check退出0，仅有工作区LF/CRLF提示。原fullProduct.requirements保持null，不将必需子集冒充完整发行清单。
+
+独立只读审查已派发至 /root/fusion_spec_review，但模型服务返回HTTP404（配置账号不支持所请求模型），未产生审查结果；不声称已完成独立复审。主Agent自查了升级/恢复、只读权限、预算、评测可比性及任务归属。未运行真实模型对照、设备、产品构建或旧WPF全门禁；仅文档和门禁声明更新，不证明成本/质量改善，不关闭产品AP。未提交/推送，未切生产配置或运行包，保留工作树原有修改；下一实现批次仍按HANDOFF的F06/F07收尾。
+
+## 2026-12-09：工具与内置技能 spec review 修复
+
+按用户同意闭合本轮 spec 自查问题：统一 firmware.inspect 来源摘要 Sha256 类型及其封存 BuildResult 来源校验；补齐 dependency.manage 的严格 action/预览/command.execute 固定摘要提交合同与 F11 场景；将内置技能准入、效果对比、最终包来源核验映射到原 AP、suite 与 F09/F13/S06 任务步骤。扩展后的 S06 同 suite 要求让原 Hook 测试按 AP19.03 精确选取目标场景，已修正并通过回归。
+
+本机验证：`node scripts/check-agent-context.mjs` 退出 0（55 task packets、53 active、2 retired、205 AP、22 required scenario bindings）；`node --test tests/platform/runtime/gate-report.test.ts` 19/19；`node --test tests/agent-context-scope.test.mjs` 112/112；gate-requirements JSON 解析成功；`git diff --check` 退出 0（仅报告工作区既有 LF/CRLF 提示）。这些是文档结构和门禁回归，不是产品实现/真实模型/发行包验收。fullProduct.requirements 仍为 null，AP 与任务包计数未扩张。
+## 2026-12-10：Fusion规格复审续记
+
+用户要求继续审查既有Fusion增量。按code-review技能要求尝试契约与架构两路独立只读审查；两Agent多次分别因模型服务429及404失败，没有返回可引用审查证据，故本轮不作独立CLEAR/APPROVE结论。主Agent直接核查公共契约§18.1–18.4、原ModelRouter/F08/Journal与S04/S09/S10/AP绑定，发现并修正两处规格缺口：一是新增“版本化路由规则”此前仅文字描述，原RoleModelPolicy没有承载字段，也无可恢复的决策记录；二是未结usage/估算成本未明确与已结算实费分栏，可能污染平均实际成本。现补ModelRoutingRule与ModelRoutingDecision（复用同策略revision与OperationJournal/TaskRun/F08；dispatch冻结、重放只读）及S04/AP09.09断言；S09/AP21.05分栏已结算、估算和未结敞口，不把预算预留当实际费用。没有新增服务、公开任务包、AP或依赖。
+
+本记录为复审设计修订。后续已收集范围/门禁回归退出0、131/131通过，并通过node scripts/check-agent-context.mjs及diff检查（见同日UI视觉规则记录）；未执行真实模型/费用对照，独立审查证据仍缺，不改变F06/F07交接顺序，不关闭AP或full-product门禁。
+
+## 2026-12-10：UI视觉元素审查规则
+
+用户补充关于界面“AI味”的反模式与审美陷阱后，将适用原则写入[UI规范](superpowers/specs/2026-12-05-agent-platform-ui.md) §15.1：视觉元素须有对象识别、真实状态表达或任务减负职责；默认警示覆盖眉标、上下文泄漏、假遥测、无语义渐变/卡片套叠、emoji图标与重复/营销文案；同时明确这不是固定配色/字体禁令，防止反套路固化成另一模板。未改实现，未新增AP或任务包。验证：`node scripts/check-agent-context.mjs` 退出0（55任务包、205 AP、26必需场景绑定，无失败）；`git diff --check` 退出0。此前规格回归 `node --test tests/agent-context-scope.test.mjs tests/platform/runtime/gate-report.test.ts` 为131/131通过。该验证检查文档范围/门禁，不代表界面已完成视觉评审或运行时验收；Fusion独立审查仍因审查Agent服务错误缺少独立证据。
+
+## 2026-12-10：UI审查skill与AgentSkillsHub候选筛选
+
+按用户要求创建项目开发技能 `.agents/skills/ui-purpose-review/SKILL.md` 及 `agents/openai.yaml`。以元素用途和真实状态为审查依据，覆盖八类UI警示及反向模板陷阱；保留用户emoji内容、有效品牌色、工程对象/审批/恢复信息，区分只读审查与已授权修正。它不是新增产品内置skill。
+
+[筛选记录](research/skill-selection-20261210.md)列8项外部候选、用途、项目适配、具体执行风险、固定提交与检查覆盖。原始文本/树及选读helper存于 `artifacts/skill-scout-20261210/`，SHA-256清单为 `snapshot-hashes.json`；未运行外部脚本或安装外部技能，未改hooks/MCP配置。主Agent检查了入口及列明材料，不将部分检查写成整包PASS。独立技能行为复核Agent因服务404未产出报告；主Agent桌面推演见筛选记录。技能结构验证quick_validate退出0；文档/链接与diff最终检查另以本轮工具结果为准，未做UI/硬件/模型效果验收。
+
+最终验证：新技能quick_validate通过；文档检查退出0（629链接、55任务包、205 AP、26必需场景绑定，无失败）；修改文档git diff --check通过；34份来源快照摘要复核一致。此前Fusion回归131/131通过的结果已补入交接及复审记录，独立审查缺口保持。
+
+## 2026-12-10：干净安装与长提示回归修复
+
+按用户复核，修复三处可复现问题：`npm ci` 因 lock 缺少 `@embit/agent-runtime`/`@embit/prompt-system` 工作区链接而失败；`task-worker` 把提示放入 Pi argv，超过 Windows 32K 命令行上限时无法启动；`shutdown.test.ts` 使用 ES2024 `Promise.withResolvers` 而目标库为 ES2023。现在 lock 由 `npm install --package-lock-only` 补齐工作区条目；Pi 以 `--print` 启动并从 stdin 读取提示（`task-worker` 仍先校验摘要）；测试改用显式 deferred。新增 60K 字符提示回归，旧 argv 路径会因 `ENAMETOOLONG` 失败。
+
+验证：`npm ci --ignore-scripts --dry-run` 退出 0；`npx tsc -p tsconfig.base.json --noEmit` 退出 0；`node --test tests/platform/cli/terminal.test.ts` 10/10；`node --test tests/platform/sessions/shutdown.test.ts` 20/20。`taskkill /T` 的整棵树确认与桌面 Tauri 假桥接仍未改变：取消只核验 worker PID，桌面仍按文档标注为未验证，不宣称发布就绪。
 ## 2026-12-09：F07 存活 Host 认证根停止查询
 
 原 `98de9ed` 的 `RootDrainStatus.Observe` 直接打开固定协调存储，生产 ACL 只授予 Administrators、SYSTEM 与服务 SID，非管理员 app 只能被拒绝；其正向测试使用未受保护的 scratch，未覆盖真实 ACL。`629044f` 移除该直读路径：app 只从用户隔离存储读取 owner/claim/descriptor/process 用于定位，随后通过同用户只读命名管道向存活 owning Host 查询；查询服务使用 descriptor endpoint 的 `-Query` 派生端点，与 descriptor 上的 discovery 服务分离，仅接受 `root.queryStatus`，严格绑定原 owner、workspace claim、operation 并仅返回持久回执，不接受 describe、停止或写入命令。查询服务随 `WorkspaceBootstrap` 启动并由 `HostAuthority` 存活持有，writer 退出后仍可用；固定存储 ACL 未改动。CLI 缺少 `--coordination-store` 时返回 `unavailable`/`CoordinationStoreRequired`、退出 4；非法 ID 与 `--path` 仍退出 2。
@@ -3449,3 +3588,11 @@ F10 未知 writer 拒绝恢复（2026-12-10）：`RestoreService` 预览阶段�
 F10 统一 P1 检查点装配（2026-12-10）：`packages/agent-runtime/src/checkpoint.ts` 新增 `createWorkbenchCheckpointRegistry`，在同一同步屏障内注册 `workspace-store`/`operation-journal`/`content`/`session-events`/`pi-session` 五个 writer；Pi writer 直接绑定调用方传入的真实 `piSessionDirectory`。恢复夹具改用该工厂生成备份，恢复后仍逐字节核对 transcript 与 context 快照；临时移除 Pi 注册时首个恢复用例以 `ENOENT sessions/abc.jsonl` 失败（旧装配遗漏）；恢复后 15/15，并拒绝 workspace/events 属于不同根的装配（`OwnerIdentityMismatch`）。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 15/15、pi-session 2/2）、`tsc` 退出 0；证据：`artifacts/platform-check-20261210-085030-460-53aba979f3434877b57383ebbd6fb626/gate-report.json`。限制：产品 Host/bootstrap 仍未实例化该工厂，产品入口调用与真实磁盘写满仍未验证。
 
 F10 已知 writer 载荷路径拒绝（2026-12-10）：恢复预览进一步校验每个可物化 writer 的 schema 1 载荷命名空间：`workspace-store` 仅 `state.json`、`operation-journal` 仅 `journal.json`、`content` 仅 `references.json`/`blobs/<sha256>`、`session-events` 仅 `sessions/<id>.json`、`pi-session` 仅安全的 `pi/...`；未知路径、重复路径及必需引用缺失（`state.json`/`journal.json`/`references.json`）在预览阶段分别以 `BackupIntegrityFailed`/`BackupDependencyMissing` 拒绝，不激活会静默丢弃文件的新根。回归在真实备份复制件中注入未被物化的 `writers/content/journal/extra.bin`，并单独移除 `references.json` 引用；两条断言在临时关闭检查时失败（旧行为接受并准备恢复），恢复后 14/14。`-Suite data-lifecycle` `state=passed`（capacity 11/11、recovery 14/14、pi-session 2/2）；证据：`artifacts/platform-check-20261210-083420-242-01ed01b9780e40d882f5a6aa8b87536c/gate-report.json`。
+
+## 2026-12-10：AP25.02 固定 Pi 提示原样传输
+
+Embit `agent run` 校验冻结输入摘要后，以 `--stdin-raw` 将提示送入 Pi 的 stdin，既避开 Windows 命令行长度限制，也保留前导空格与末尾换行。普通 Pi 调用仍按上游行为 trim。固定 Pi v1.7.0 源码、校验摘要和依赖锁不变；构建只在验证后的暂存副本中应用补丁，发行目录记录适配器与输入/输出摘要，详见 [Pi 补丁账本](../runtime/PI-PATCHES.md)。
+
+真实 Pi 回归以本地模型端点捕获请求：普通 Pi 输入由 45 字节缩至 42 字节，Embit 保留前导空格、斜杠文本、CRLF、中文和末尾 LF 的全部 45 字节，回执摘要匹配。禁用原样模式的对照在字节断言处失败。CLI 超时测试复核任务取消和隔离 Pi 进程退出；门禁夹具仅补齐真实模块导入，未改门禁断言。
+
+本地证据：CLI 定向 21/21、门禁报告/源码固定/包校验/运行时固定 49/49；合入主线后 shutdown 24/24。`scripts/build-cli.ps1` 在 `artifacts/ap25-pi-build-2R6Uxd` 离线构建与冒烟通过；使用同一产物的 Node、CLI 和 Pi 再启本地模型端点，验证 8 个清单文件及上述输入边界。未部署包、未调用真实外部模型。测试增量经用户审阅批准；`task_verify` 未取得操作员基线，未执行已配置检查。PR #45 合并须核对最新头提交的 CI。

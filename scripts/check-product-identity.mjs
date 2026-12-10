@@ -25,7 +25,7 @@ assert.equal(pkg.version, product.version);
 assert.equal(lock.version, product.version);
 assert.equal(lock.packages[''].version, product.version);
 for (const key of ['productName', 'shortName', 'applicationId', 'cliBinary']) assert.equal(product[key], manifest[key], 'Product/brand mismatch: ' + key);
-assert.equal(product.releaseTagPrefix, 'chipdeck-v');
+assert.equal(product.releaseTagPrefix, 'embit-v');
 
 function readAsset(path) {
     assert.equal(isAbsolute(path), false, 'Asset paths must be relative');
@@ -46,7 +46,8 @@ const wordmarks = Object.entries(manifest.wordmarks).map(([theme, file]) => {
     const asset = readAsset('docs/assets/chipdeck/' + file);
     const content = asset.bytes.toString('utf8');
     assert.match(asset.bytes.toString('utf8'), /<svg\b[^>]*viewBox="0 0 360 72"/);
-    assert.match(content, /芯舟 · ChipDeck/);
+    assert.match(content, /<title\b[^>]*>Embit<\/title>/);
+    assert.doesNotMatch(content, /芯舟|ChipArk/);
     assert.match(content, /嵌入式开发 Agent 工作台/);
     assert.equal(asset.sha256, manifest.exports.sourceHashes[asset.path], 'Wordmark differs from export manifest: ' + file);
     return { theme, path: asset.path, sha256: asset.sha256 };

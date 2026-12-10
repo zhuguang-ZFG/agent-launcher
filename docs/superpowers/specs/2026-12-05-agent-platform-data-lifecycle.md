@@ -159,7 +159,7 @@ GC执行前重新核对pin/reader revision、路径身份与文件摘要；新�
 
 卸载产品与擦除用户数据是两个独立操作。由现有DataLifecycleService提供DataErasePlan，不在普通uninstall参数中加入purge开关。已安装时可从设置页发起，产品已卸载或无法启动时，可用同版签名bootstrap的维护命令发起同一计划；两个入口共用HostAuthority和原OperationId，不创建安装器私有删除账本。
 
-计划绑定当前用户SID、rootId、restoreGeneration、HostAuthority身份/epoch、数据根及全部既有祖先的物理身份、逐项清单摘要和预计删除字节。首版DataErasePlan固定为整根受管数据擦除，scope=current-user限定调用者，数据域列表用于解释清单。会话/操作/产物/知识与索引/扩展/提示词/记忆/模型配置/由ChipDeck独占的凭据项/工作区均由各域提供所有权清单。局部缓存清理继续使用§3.3既有GC。外部源码、外部worktree、外部备份、其他SID的数据根及机器Coordinator目录不在范围内。数据根、应用目录或便携目录内的用户工程、worktree、备份和未知文件必须逐项显示并排除。跨根共享凭据只解除本根引用，最后一个引用的删除另核对所有权。只凭路径相同或文件名相似不能证明所有权。计划无法证明选定内容身份或所有权时受阻。
+计划绑定当前用户SID、rootId、restoreGeneration、HostAuthority身份/epoch、数据根及全部既有祖先的物理身份、逐项清单摘要和预计删除字节。首版DataErasePlan固定为整根受管数据擦除，scope=current-user限定调用者，数据域列表用于解释清单。会话/操作/产物/知识与索引/扩展/提示词/记忆/模型配置/由Embit独占的凭据项/工作区均由各域提供所有权清单。局部缓存清理继续使用§3.3既有GC。外部源码、外部worktree、外部备份、其他SID的数据根及机器Coordinator目录不在范围内。数据根、应用目录或便携目录内的用户工程、worktree、备份和未知文件必须逐项显示并排除。跨根共享凭据只解除本根引用，最后一个引用的删除另核对所有权。只凭路径相同或文件名相似不能证明所有权。计划无法证明选定内容身份或所有权时受阻。
 
 apply前冻结预览仍有效，重新核对root/祖先身份和清单摘要。用户须在设置页或有TTY维护入口中再确认显示的根名及不可逆范围；普通--accept-plan不足以授权数据擦除。无TTY数据擦除拒绝并返回InteractiveConfirmationRequired。开始后先持久登记同一数据根的erase intent，停止新写入并排空全部writer、任务和内容派生作业。活动/unknown操作、未完成事务、不可释放的RetentionPin或外部副作用未核对时保持blocked，不删除相关内容。擦除期间将该根标记为erase-pending，普通启动、恢复/导入和备份恢复均拒绝对该根写入，直至原操作完成或明确RecoveryRequired。
 
@@ -167,14 +167,18 @@ apply前冻结预览仍有效，重新核对root/祖先身份和清单摘要。�
 
 全部受管清单项确认不存在后，原记录原子提交完成回执及擦除tombstone并关闭擦除维护owner。tombstone保留原SID、rootId/restoreGeneration、data-root claim身份/令牌及各域删除/撤权水位，防止旧备份或旧路径自动复活。原data-root claim保留为不可执行的recovery-custody绑定。用户数据根目录只有在其内无排除项且所有受管项目已删除后才可移除；原操作记录目录移除意图及expectedAbsent，实际目录仍有排除项时记录retained。新建根计划核对retained物理身份或expectedAbsent的祖先与相对路径，显式分配新restoreGeneration并原子提升rootClaim令牌。擦除不代表外部备份/版本库/云端服务的数据已删除，也不承诺SSD或备份介质的取证级安全擦除。机器Coordinator与公共协调记录仍由单独管理员退役流程处理。
 
-卸载后维护闭包按发行§7随setup/bootstrap交付，同SID的维护进程承载原DataLifecycleService及其固定运行时，并只获得该erase操作的维护准入。erase-pending阻止普通writer，允许同OperationId的维护owner恢复；维护owner仍沿原RootOwner/Job生命周期。机器服务只持有协调与恢复元数据，用户数据删除由原SID执行。缺少匹配维护闭包或schema兼容性时保留诊断，S13/S16须验证完全移除应用payload后的离线擦除和恢复。
+卸载后维护闭包按发行§7随setup/bootstrap交付，同SID的维护进程承载原DataLifecycleService及其固定运行时，并只获得该erase操作的维护准入。erase-pending阻止普通writer，允许同OperationId的维护owner恢复；维护owner仍沿原RootOwner/Job生命周期。机器服务只持有协调与恢复元数据，用户数据删除由原SID执行。缺少匹配维护闭包或schema兼容性时保留诊断。
+
+**S13验收与交接：** 在已交付的F06原语与原DataLifecycleService基础上，完成设置页和服务的真实DataErasePlan，验证writer/RetentionPin/drain协调、同一authority根外记录、逐项删除中断及原OperationId恢复、擦除tombstone和本节身份/范围/数据保护断言。向S16交接同一服务入口、域适配器、schema兼容约束、固定依赖清单和维护接口等可封装材料；不要求S16的真实bootstrap或卸载后独立运行闭包先存在，不以仅有接口/模拟回执替代上述真实服务验证。
+
+**S16验收与发布边界：** S16仍依赖S13并消费上述材料，负责维护包封装、签名/固定运行时与真实TTY bootstrap，验证完全卸载产品payload后的独立离线擦除和恢复，包括根内Journal已删除后的原OperationId恢复。上述安装/维护闭包验收绑定AP13.09/.10，必须在pre-publication完成；公开下载及同版指南smoke仍按已有post-publication边界执行。S13分包通过不等于这些后置AP已通过，既有最终测试与安全条件全部保留，不另建服务或安装器私有删除账本。
 
 
 ## 4. 后台服务的发现、选主与接管
 
 ### 4.1 主机公共权威与根owner
 
-HostAuthority负责本机产品实例之间的公共运行槽位、物理DUT/探针/工程执行权及卷容量预留；RootOwner负责一个数据根内的会话、操作投影与写者协调。两者不是同一身份。RootOwner可以有多个，不能各自创建独立的16槽位计数器、同DUT租约或同卷余额。Windows首版采用下述最小机器协调服务承载同一HostAuthority。setup/bootstrap内置服务及产品必需运行依赖；首次安装由同一安装流程请求一次明确的UAC授权，只以管理员权限运行受限服务部署helper，再自动回到原用户上下文继续每用户安装。服务不成为第二套Job、任务或操作账本。
+HostAuthority负责本机产品实例之间的公共subagent执行许可、实际进程claim、物理DUT/探针/工程执行权及卷容量预留；产品目标为跨根共享的`subagentConcurrency=4`，与进程数及旧启动器实例数分开，计数与让出规则沿公共契约§18.6。RootOwner负责一个数据根内的会话、操作投影与写者协调。两者不是同一身份。RootOwner可以有多个，不能各自创建独立槽位计数器、同DUT租约或同卷余额。Windows首版采用下述最小机器协调服务承载同一HostAuthority。setup/bootstrap内置服务及产品必需运行依赖；首次安装由同一安装流程请求一次明确的UAC授权，只以管理员权限运行受限服务部署helper，再自动回到原用户上下文继续每用户安装。服务不成为第二套Job、任务或操作账本。
 
 | 记录 | 最少字段与作用域 |
 |---|---|
@@ -185,11 +189,11 @@ HostAuthority负责本机产品实例之间的公共运行槽位、物理DUT/探
 | RootRecoveryIntent | 原HostAuthority记录内的operationId/requestDigest、rootId/restoreGeneration/rootClaimId、owner与authority epoch、phase、目标旧包摘要/schema、原与接入账本摘要、execution与resource claim引用、owner文件摘要及最后持久转移；不另建恢复Journal |
 
 `RootOwnerBinding.rootClaimId`与发现描述中的`rootClaimId`指向同一条`SharedResourceClaim.claimId`，其`resourceKind=data-root`、`resourceIdentity`为规范化物理根身份、`claimClass=resource-reservation`。该claim在RootOwner活动期间保持held；owner关闭、根恢复或回滚时不得将它当作execution claim结算或释放。`RootRecoveryIntent`必须保留其原ID、物理身份、fencing token与claim字节摘要；进入`legacy-only`后将其保留为held recovery-custody reservation，直至显式重新接入事务核实旧写者与资源并原子转交给新RootOwner。新绑定使用更高fencing token，旧owner凭据不能恢复写权。
-authorityId与协调存储位置在本机固定并独立于用户选择的数据根，不能使用当前项目路径生成另一个authority。P0冻结发现/命名空间/ACL和原子提交实现，并验证同机器的多个支持实例得到同一公共仲裁身份。执行准入按资源键短事务完成，不能持有全局锁等待构建或设备任务。16-Agent计数覆盖已接入的所有根与受支持用户会话；共享DUT、同一物理工程目录和volume分别按规范资源身份聚合。
+authorityId与协调存储位置在本机固定并独立于用户选择的数据根，不能使用当前项目路径生成另一个authority。P0冻结发现/命名空间/ACL和原子提交实现，并验证同机器的多个支持实例得到同一公共仲裁身份。执行准入按资源键短事务完成，不能持有全局锁等待构建或设备任务。subagent许可与实际进程资源计数分别覆盖已接入的所有根与受支持用户会话；模型请求、构建、Hook、共享DUT、同一物理工程目录和volume分别按规范资源身份与各自容量档案聚合。历史实例仲裁夹具不证明新平台subagent并发，旧桥接的16成员边界只限旧格式兼容。
 
-**Windows首次预置与可信协调者（F06生产契约，待实现）。** 保留Windows ProgramData Known Folder默认位置下的`ChipDeck.Coordinator.v1`作为唯一机器信任锚。普通用户不能自行创建满足SYSTEM/Administrators所有权要求的信任锚。setup/bootstrap内置预置payload并统一安装流程，用户确认机器计划后通过Windows UAC授权启动受限管理员helper；helper只部署机器协调基础，安装器自动回到原用户上下文继续安装应用。应用二进制、数据根、工作区Host及其Job仍属原用户，不能通过“以管理员运行整个工作台”替代此分离。工作台本身、普通业务命令和无TTY入口均不自行提权。
+**Windows首次预置与可信协调者（F06生产契约，待实现）。** 保留Windows ProgramData Known Folder默认位置下的`Embit.Coordinator.v1`作为唯一机器信任锚。普通用户不能自行创建满足SYSTEM/Administrators所有权要求的信任锚。setup/bootstrap内置预置payload并统一安装流程，用户确认机器计划后通过Windows UAC授权启动受限管理员helper；helper只部署机器协调基础，安装器自动回到原用户上下文继续安装应用。应用二进制、数据根、工作区Host及其Job仍属原用户，不能通过“以管理员运行整个工作台”替代此分离。工作台本身、普通业务命令和无TTY入口均不自行提权。
 
-最小Windows服务固定名为`ChipDeck.Coordinator.v1`，使用虚拟服务账户`NT SERVICE\ChipDeck.Coordinator.v1`及受限service SID，自动启动。ImagePath只能指向固定信任锚内`bin/<payloadDigest>/AgentLauncher.Host.exe authority serve`；其自包含运行依赖全部进入同一受保护清单。服务承载原HostAuthority的身份、准入、claim及恢复元数据；它不启动用户Host、Node、模型、终端、编译器或项目脚本，不读取用户凭据，不接受任意可执行路径/argv、任意文件写入或通用提权IPC。同用户Host创建并负责进程/Job及原操作执行；服务只接受按已登记process/job claim绑定的受限查询/同步句柄，并可对该原Job查询或定向终止，不能据此创建进程。所有受管进程树必须启用`KILL_ON_JOB_CLOSE`并禁止breakaway；Host与服务的原句柄同时消失时由OS终止Job成员。无法证明Job成员归属或排空时，恢复保持`RecoveryRequired`。不同SID只得到必要公共占用事实及自己获准的结果。
+最小Windows服务固定名为`Embit.Coordinator.v1`，使用虚拟服务账户`NT SERVICE\Embit.Coordinator.v1`及受限service SID，自动启动。ImagePath只能指向固定信任锚内`bin/<payloadDigest>/AgentLauncher.Host.exe authority serve`；其自包含运行依赖全部进入同一受保护清单。服务承载原HostAuthority的身份、准入、claim及恢复元数据；它不启动用户Host、Node、模型、终端、编译器或项目脚本，不读取用户凭据，不接受任意可执行路径/argv、任意文件写入或通用提权IPC。同用户Host创建并负责进程/Job及原操作执行；服务只接受按已登记process/job claim绑定的受限查询/同步句柄，并可对该原Job查询或定向终止，不能据此创建进程。所有受管进程树必须启用`KILL_ON_JOB_CLOSE`并禁止breakaway；Host与服务的原句柄同时消失时由OS终止Job成员。无法证明Job成员归属或排空时，恢复保持`RecoveryRequired`。不同SID只得到必要公共占用事实及自己获准的结果。
 
 受保护的`provisioning-manifest.json`固定schema、machineIdentity、provisioningId、authorityId、服务名/账户/service SID、固定安装位置与实际物理身份、Host/协议兼容范围、完整机器payload文件摘要、允许的本机client用户/组SID及ACL策略摘要。目录、清单、bin和SCM配置仅SYSTEM/Administrators可修改，普通用户与服务账户不能改所有者、DACL或可执行内容；service SID对bin仅有读取/执行权限，只获原协调记录/锁所需的元数据权限，不获删除信任锚权限。客户端仅可读取必要发现清单、查询SCM状态及连接经允许的本机管道，不直接写机器记录；管道拒绝网络客户端并按实际token鉴权。允许的用户/组范围必须在管理员预览中列明，增补范围需另行预览；不因知道authorityId授予另一SID的根/操作读取权。
 
@@ -233,7 +237,7 @@ F06先交同源最小入口、服务和本地离线行为验证；隔离管理�
 | 仅创建目录、错SCM账户/ImagePath、伪PID/管道、用户可写payload或未授权SID | 不发布authorityReady，不创建私有authority、不执行工具；原记录/其他用户内容不变 |
 | 两次预置并发、每个持久/SCM边界中断、重复ID或改摘要、已有未知claim | 唯一原记录；重复只回查、异摘要拒绝，明确修复只续已知阶段；旧占用保留，未核实不释放 |
 
-**Windows固定存储发现（F06，先于执行准入）。** `AgentLauncher.Host --diagnostics`只核对Windows ProgramData Known Folder默认位置下的`ChipDeck.Coordinator.v1`，不读取环境变量、当前目录或dataRoot来决定机器协调位置，也不创建或修复目录。保留`authorityReady`和`executionAvailable`；路径或ACL不可核对时`coordinationStoreError="HostAuthorityUnavailable"`，通过目录检查时该字段为`null`，不代表已鉴别服务进程或可执行。`start`须在可信服务进程、共享准入和旧执行权边界均已证明后才可开放；仅目录检查通过仍不准入。
+**Windows固定存储发现（F06，先于执行准入）。** `AgentLauncher.Host --diagnostics`只核对Windows ProgramData Known Folder默认位置下的`Embit.Coordinator.v1`，不读取环境变量、当前目录或dataRoot来决定机器协调位置，也不创建或修复目录。保留`authorityReady`和`executionAvailable`；路径或ACL不可核对时`coordinationStoreError="HostAuthorityUnavailable"`，通过目录检查时该字段为`null`，不代表已鉴别服务进程或可执行。`start`须在可信服务进程、共享准入和旧执行权边界均已证明后才可开放；仅目录检查通过仍不准入。
 
 `coordinationStorePath`给出已解析的固定路径；拒绝时`coordinationStoreDetail`提供只读诊断：`missing`表示Windows找不到该路径，`access-denied`表示探测权限不足，`unsupported-path`表示观测到非目录或重解析点，`identity-or-acl-unverified`表示目录存在但未通过信任检查，`path-unavailable`表示无法解析或探测。成功时detail为`null`，但目录通过不代表执行就绪。不以路径属性探针代替按句柄的ACL及身份验证。
 
@@ -256,7 +260,7 @@ F06先交同源最小入口、服务和本地离线行为验证；隔离管理�
 
 `FenceDeviceBatch(binding, operationId)`在同一准入锁内将该批设备/DUT claim持久标为`unknown`，返回原端点及两枚令牌组成的收尾集合。它不调用设备。受信适配器在锁外核实原连接确实关闭、在途动作已排空，再向`SettleDeviceBatch(binding, operationId, confirmedClosed)`提交完整原集合。未设屏障返回`RecoveryConflict`，缺失、重复或错绑证据返回`EvidenceIncomplete`且不释放任何claim。确证后只释放原设备/DUT占用，不触碰槽位、工程或其他根；重放已结算的屏障返回空收尾集合。验收覆盖不完整证据、迟到提交及另一根以更高令牌取得新代际。夹具集合不替代真实适配器的停止证据。
 
-`BeginRootDrain(binding)`用同一准入锁持久发布该根的`draining`，已存在操作回查仍可用，新的资源申请拒绝。测试必须覆盖第16槽位的跨根竞争、同一物理工程别名失败时零追加、同卷拒绝、另一根持续准入及拒绝恢复后原drain字节保持。不在每个根各发16份额度，不在过期时释放未核实的预留，也不把仅停止新申请写作完全停止。
+`BeginRootDrain(binding)`用同一准入锁持久发布该根的`draining`，已存在操作回查仍可用，新的资源申请拒绝。测试覆盖独立subagent许可/进程claim的跨根竞争，并在S10集成后验证当前配置上限个活跃subagent、同一物理工程别名失败时零追加、同卷拒绝、另一根持续准入及拒绝恢复后原drain字节保持。不在每个根各发独立额度，不在过期时释放未核实的预留，也不把仅停止新申请写作完全停止。
 
 仅目标根的排空描述发布失败时，其内存准入保持封闭，报告未持久化并允许原Host显式再次写入屏障；失败不阻断健康根的共同仲裁。每次派发仍先核验机器记录和该目标根自己的身份、锁与元数据。共享协调记录失效则关闭所有新准入，不能误当成单根故障。测试以实际替换失败验证目标根拒绝、另一根仍可取得槽位、原描述字节不变及后续显式排空。
 
@@ -360,7 +364,7 @@ interface OwnerDescriptor {
 }
 ```
 
-发现键为canonical data root身份与用户SID，但创建权由物理数据根的跨进程/跨SID排他claim决定；用户SID不能将同一根分成两个写入域。logonSessionId、bootIdentity、进程身份和epoch用于证明所有者，不按不同登录会话为同一根各开一名写者。不同根独立服务同时绑定第4.1节公共authority，不能绕过同设备排他、16-Agent上限或同卷容量预留。
+发现键为canonical data root身份与用户SID，但创建权由物理数据根的跨进程/跨SID排他claim决定；用户SID不能将同一根分成两个写入域。logonSessionId、bootIdentity、进程身份和epoch用于证明所有者，不按不同登录会话为同一根各开一名写者。不同根独立服务同时绑定第4.1节公共authority，不能绕过同设备排他、subagent许可/实际进程资源准入或同卷容量预留。
 
 OwnerDescriptor只包含发现信息，管道连接仍按当前用户ACL、实际服务进程身份、握手和协议验证。普通文件中自报PID/ready不能证明所有者存在。endpoint、root身份、owner/authority两层epoch与实际Host claim必须对应，连接到未知同名管道不可降级放行。authorityEpoch失效时重新核对公共资源，不能只换RootOwner描述继续派发。
 
@@ -405,6 +409,6 @@ P0固定以上Schema、数据根身份、容量默认值、备份依赖和owner�
 |---|---|---|
 | AP13.05 | 会话/账本/知识引用持续变化时备份；在复制/验证/恢复/激活边界崩溃；破坏依赖文件；跨机器凭据不可解密；备份后撤权；显式预建异卷空目录→复制到另一账户且无catalog记录→外部路径/工程重映射→不存在的新根；Journal含受保护配置前像；预览后换manifest/映射/祖先联接、抢建目标或空目录新增内容、创建与定位映射持久边界中断 | 共同checkpoint和hash可验证，只有完整manifest可恢复；空目录无业务revision仍可用，预览零创建业务根，外部来源不依赖原catalog，源/映射/目标变化在写前拒绝，原op恢复不重复建根；受保护前像仅作声明排除的历史引用，普通备份无秘密正文/保护密文且可恢复历史，精确回滚需原材料/当前授权，源pin保留；新generation不复活运行/批准/claim，撤权不回退，凭据明确重绑定；原根及新增数据保全，恢复后可读原会话/证据。保存冻结请求/目标意向、manifest、检查点、故障位置、引用核对和实际恢复记录 |
 | AP13.06 | 两个数据根的多生产者争用同卷；预留后外部占满磁盘、写失败/卷不可用；公共authority失联；期间取消与状态查询；GC与新引用/备份并发 | 同authority原子预留，无重复可用余额；失联阻止新准入，既有任务受控停止且无无限缓冲，取消不等大日志持久化；失败不假成功，恢复后事实可核对；active/unknown/pinned及用户数据不被删。保存跨根容量/预留轨迹、控制延迟、截断/恢复回执、清理前后摘要 |
-| AP02.07 | GUI/CLI/托盘并发冷启动同根；路径别名；starting崩溃、旧PID复用、无响应owner、版本冲突、旧epoch迟到；两个独立根竞争同DUT、最后一个Agent槽位及同卷容量，使用另一SID/恢复根 | 同物理根只有一个有效owner，受支持实例绑定同公共authority；不同SID无历史数据越权，不支持共同仲裁时拒绝相关执行；16槽位、设备和容量不因另开根重置。未知不接管、不强杀，确认失效后换代核对，恢复不复制活动claim。保存root/authority/Host claim/进程树/两层epoch及执行次数证据 |
+| AP02.07 | GUI/CLI/托盘并发冷启动同根；路径别名；starting崩溃、旧PID复用、无响应owner、版本冲突、旧epoch迟到；两个独立根竞争同DUT、最后一个Agent槽位及同卷容量，使用另一SID/恢复根 | 同物理根只有一个有效owner，受支持实例绑定同公共authority；不同SID无历史数据越权，不支持共同仲裁时拒绝相关执行；subagent许可、实际进程资源、设备和容量不因另开根重置。未知不接管、不强杀，确认失效后换代核对，恢复不复制活动claim。保存root/authority/Host claim/进程树/两层epoch及执行次数证据 |
 
 故障测试使用隔离数据根和可控磁盘故障注入；不得填满用户系统盘或损坏真实备份。测试结果回填[验收矩阵](../../AGENT-PLATFORM-ACCEPTANCE.md)与`docs/IMPLEMENTATION.md`，记录来源版本、原始错误、限制与未执行项。

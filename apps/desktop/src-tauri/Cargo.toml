@@ -1,13 +1,13 @@
 [package]
-name = "chipdeck-desktop"
+name = "embit-desktop"
 version = "0.1.0-alpha.1"
-description = "ChipDeck desktop shell"
-authors = ["ChipDeck"]
+description = "Embit desktop shell"
+authors = ["Embit"]
 edition = "2021"
 rust-version = "1.85.0"
 
 [lib]
-name = "chipdeck_desktop_lib"
+name = "embit_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

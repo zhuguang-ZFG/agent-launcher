@@ -46,7 +46,7 @@ test("AP22.02 JSON queries emit one receipt on stdout with diagnostics kept on s
 
     const prompt = join(root, "prompt.txt");
     writeFileSync(prompt, "检查看门狗复位路径");
-    const agent = run(["agent", "run", "--input-file", prompt, "--json"], { env: { CHIPDECK_PI_BUNDLE: fakeBundle() } });
+    const agent = run(["agent", "run", "--input-file", prompt, "--json"], { env: { EMBIT_PI_BUNDLE: fakeBundle() } });
     assert.equal(agent.status, 0);
     const agentReceipt = singleJson(agent.stdout);
     assert.equal(agentReceipt.kind, "OperationReceipt");
@@ -79,7 +79,7 @@ test("AP22.02 exit codes follow the shared contract for success, approval, inval
 
     const prompt = join(root, "prompt.txt");
     writeFileSync(prompt, "提示");
-    const failed = run(["agent", "run", "--input-file", prompt, "--json"], { env: { CHIPDECK_PI_BUNDLE: fakeBundle({ exit: 7 }) } });
+    const failed = run(["agent", "run", "--input-file", prompt, "--json"], { env: { EMBIT_PI_BUNDLE: fakeBundle({ exit: 7 }) } });
     assert.equal(failed.status, 1);
     assert.equal(singleJson(failed.stdout).error!.code, "OperationFailed");
 });
@@ -92,5 +92,5 @@ test("AP22.02 human mode prints guidance lines instead of receipts", (t) => {
     assert.equal(projects.stdout.trim().startsWith("{"), false);
     const home = run([]);
     assert.equal(home.status, 0);
-    assert.match(home.stdout, /ChipDeck .* 芯舟工作台首页/);
+    assert.match(home.stdout, /Embit .* 嵌入式工作台首页/);
 });
