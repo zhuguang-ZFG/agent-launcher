@@ -8,6 +8,9 @@ namespace AgentLauncher.Host.Protocol;
 public sealed class ContractError(string code, string? message = null) : Exception(message ?? code)
 {
     public string Code { get; } = code;
+    // Set only when a request may already have changed Host state. The CLI uses this
+    // separate signal to keep the frozen operation instead of falling back locally.
+    public bool HostMayHaveMutated { get; init; }
 }
 
 public static class WireJson

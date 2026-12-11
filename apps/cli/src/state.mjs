@@ -7,6 +7,8 @@ import { dirname, join } from "node:path";
 import { ChipdeckError } from "./errors.mjs";
 import { canonicalJson, sha256Hex } from "./args.mjs";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function stateRoot(env = process.env) {
     if (env.EMBIT_CLI_STATE_DIR || env.CHIPDECK_CLI_STATE_DIR) return env.EMBIT_CLI_STATE_DIR || env.CHIPDECK_CLI_STATE_DIR;
     const base = env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
@@ -52,6 +54,44 @@ export function previewPath(root, previewId) {
 
 export function submissionPath(root, rootIdentity, operationId) {
     return join(root, "ClientSubmissions", rootIdentity, `${operationId}.json`);
+}
+
+// The proposed Host session UUID is written before the attach request. If the reply
+// is lost, this record is the only way to probe the same session instead of creating
+// a second one. It is deliberately a sidecar so the frozen submission shape stays stable.
+export function hostSessionPath(root, rootIdentity, operationId) {
+    return `${submissionPath(root, rootIdentity, operationId)}.host.json`;
+}
+
+export function saveHostSession(root, rootIdentity, operationId, sessionId) {
+    const file = hostSessionPath(root, rootIdentity, operationId);
+    const existing = readJson(file, "Host 会话恢复记录");
+    if (existing !== undefined) {
+        if (!existing || existing.schemaVersion !== 1 || existing.operationId !== operationId ||
+            existing.sessionId !== sessionId) {
+            throw new ChipdeckError("OperationConflict", `操作 ${operationId} 已有不同的 Host 会话恢复记录；不覆盖、不重放`);
+        }
+        return { file, existing };
+    }
+    writeJsonAtomic(file, {
+        schemaVersion: 1,
+        operationId,
+        sessionId,
+        proposedAt: new Date().toISOString(),
+    });
+    return { file, existing: undefined };
+}
+
+export function loadHostSession(root, rootIdentity, operationId) {
+    const file = hostSessionPath(root, rootIdentity, operationId);
+    const stored = readJson(file, "Host 会话恢复记录");
+    if (stored === undefined) return undefined;
+    if (!stored || stored.schemaVersion !== 1 || stored.operationId !== operationId ||
+        typeof stored.sessionId !== "string" || !UUID.test(stored.sessionId)) {
+        throw new ChipdeckError("OperationFailed",
+            `Host 会话恢复记录结构不受支持：${file}；保留原文件并人工核对，未覆盖`);
+    }
+    return stored;
 }
 
 export function savePreview(root, preview) {

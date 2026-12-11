@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -14,7 +14,8 @@ import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
 const bundle = join(repository, "vendor", "pi", "packages", "coding-agent", "dist", "bundle", "cli.js");
 
 function receiptOf(stdout: string) {
-    return JSON.parse(stdout) as { error?: { code: string; message: string }; state?: string; operationId?: string; data?: Record<string, unknown> };
+    return JSON.parse(stdout) as { error?: { code: string; message: string; details?: Record<string, unknown> };
+        state?: string; operationId?: string; data?: Record<string, unknown> };
 }
 
 async function withModelServer(t: TestContext, onRequest: (response: ServerResponse, index: number) => void) {
@@ -288,12 +289,73 @@ test("agent run falls back to task-runtime only when the Host owner is unavailab
     assert.equal(sideEffects()[0]?.argv.includes("--session-id"), false);
 });
 
+test("agent run keeps the freeze and starts no Pi when the Host attach reply is lost", async (t) => {
+    const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
+    const log = join(root, "fake-host.jsonl");
+    const hook = write("fake-host.cjs", [
+        'const { appendFileSync } = require("node:fs");',
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        "const args = process.argv.slice(3);",
+        'const sessionId = args[args.indexOf("--session-id") + 1];',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ sessionId, create: args.includes("--create") }) + "\\n");',
+        'if (process.env.FAKE_HOST_MODE === "ack-loss") process.exit(0);',
+        "process.stdout.write(JSON.stringify({ result: { sessionId, created: false,",
+        '    snapshot: { sessionId, revision: 2, phase: "idle" } } }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const operationId = randomUUID();
+    const env = {
+        EMBIT_PI_BUNDLE: fakeBundle({ stdout: "must-not-run" }),
+        CHIPDECK_HOST_EXECUTABLE: process.execPath,
+        NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+        FAKE_HOST_LOG: log,
+        FAKE_HOST_MODE: "ack-loss",
+        PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+    };
+    const first = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input: "回执丢失", env,
+    });
+    assert.equal(first.status, 5, `${first.stdout}\n${first.stderr}`);
+    const firstReceipt = receiptOf(first.stdout);
+    assert.equal(firstReceipt.error?.code, "ResultUnknown");
+    assert.equal(sideEffects().length, 0, "a lost attach reply must not start a local Pi run");
+    const firstCalls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        sessionId: string; create: boolean;
+    });
+    assert.equal(firstCalls.length, 1);
+    const sessionId = firstCalls[0].sessionId;
+    assert.equal(firstReceipt.error?.details?.sessionId, sessionId);
+    const submission = join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`);
+    const hostRecord = `${submission}.host.json`;
+    assert.ok(existsSync(submission), "the frozen submission must survive an uncertain attach");
+    assert.ok(existsSync(hostRecord), "the proposed Host UUID must be persisted before attach");
+    assert.equal((JSON.parse(readFileSync(hostRecord, "utf8")) as { sessionId: string }).sessionId, sessionId);
+
+    const second = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        env: { ...env, FAKE_HOST_MODE: "recover" },
+    });
+    assert.equal(second.status, 5, `${second.stdout}\n${second.stderr}`);
+    const secondReceipt = receiptOf(second.stdout);
+    assert.equal(secondReceipt.error?.code, "ResultUnknown");
+    assert.equal(secondReceipt.error?.details?.sessionId, sessionId);
+    assert.deepEqual((secondReceipt.error?.details?.probe as { state: string }).state, "exists");
+    const retryCalls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        sessionId: string; create: boolean;
+    });
+    assert.equal(retryCalls.length, 2);
+    assert.equal(retryCalls[1].sessionId, sessionId, "retry must probe the original Host session");
+    assert.equal(retryCalls[1].create, false, "retry must never create a second Host session");
+    assert.equal(sideEffects().length, 0, "retry must not start Pi without the frozen prompt");
+});
+
 test("agent run fails closed for an explicit Host session without a trusted owner", async (t) => {
     const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
     const hook = write("fake-host.cjs", [
         'const { basename } = require("node:path");',
         'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
-        'process.stdout.write(JSON.stringify({ error: process.env.FAKE_HOST_ERROR }));',
+        'process.stdout.write(JSON.stringify({ error: process.env.FAKE_HOST_ERROR, hostMayHaveMutated: false }));',
         "process.exit(0);",
     ].join("\n"));
     write(".chipdeck-owner.json", "{}");

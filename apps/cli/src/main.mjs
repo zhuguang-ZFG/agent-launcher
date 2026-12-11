@@ -13,7 +13,7 @@ import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { renderHome } from "./home.mjs";
 import {
     stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
-    loadCompletion, submissionPath,
+    loadCompletion, submissionPath, hostSessionPath, saveHostSession, loadHostSession,
 } from "./state.mjs";
 import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerprint } from "./backends/project.mjs";
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
@@ -695,7 +695,9 @@ function replayLegacyCompletion(completion, operationId, ctx, json) {
     return EXIT.OK;
 }
 
-// 新运行先尝试 Host 会话；仅“Host 不可达/未绑定”回退 task-runtime。
+// 新运行先尝试 Host 会话；只有原生客户端在写出请求前证明 Host 不可达时才回退
+// task-runtime。写出请求后的一切失败（超时、断管、非法回执、Host 拒绝）都可能是
+// 已创建会话的 ACK 丢失，统一保留冻结记录并按 ResultUnknown 退出。
 // 显式 --session 或 owner 身份错误必须失败关闭，不能悄悄换成另一个会话。
 async function attachRunHostSession({ sessionId, create, ctx }) {
     try {
@@ -711,13 +713,64 @@ async function attachRunHostSession({ sessionId, create, ctx }) {
     }
 }
 
-function removeSubmission(root, identity, operationId) {
+async function probeHostSession({ sessionId, ctx }) {
     try {
-        unlinkSync(submissionPath(root, identity, operationId));
+        const attached = await attachHostSession({ sessionId, create: false, cwd: ctx.cwd, env: ctx.env });
+        return {
+            state: "exists",
+            revision: attached.snapshot?.revision ?? null,
+            phase: attached.snapshot?.phase ?? null,
+        };
+    } catch (error) {
+        const code = error instanceof ChipdeckError ? error.code : "OperationFailed";
+        const state = code === "InvalidInput" ? "missing"
+            : code === "HostAuthorityUnavailable" ? "unavailable"
+                : code === "OwnerIdentityMismatch" ? "untrusted" : "unknown";
+        return { state, code };
+    }
+}
+
+function hostResultUnknown({ operationId, sessionId, root, identity, probe, cause }) {
+    const stateText = probe?.state === "exists"
+        ? `Host 会话存在（revision ${probe.revision ?? "?"}，phase ${probe.phase ?? "?"}）`
+        : probe?.state === "missing" ? "Host 报告该会话不存在"
+            : probe?.state === "unavailable" ? "Host 当前不可达"
+                : probe?.state === "untrusted" ? "Host 身份无法验证"
+                    : "Host 附着结果未知";
+    const error = new ChipdeckError("ResultUnknown",
+        `操作 ${operationId} 已冻结；${stateText}（会话 ${sessionId}）。原提示未交给 Pi，不重放、不换 ID。恢复记录：${hostSessionPath(root, identity, operationId)}`,
+        {
+            ...(cause?.details ?? {}),
+            operationId,
+            sessionId,
+            submission: submissionPath(root, identity, operationId),
+            hostSession: hostSessionPath(root, identity, operationId),
+            probe: probe ?? { state: "unknown" },
+        });
+    error.operationId = operationId;
+    return error;
+}
+
+function removeRecord(file) {
+    try {
+        unlinkSync(file);
         return undefined;
     } catch (error) {
         return error?.code === "ENOENT" ? undefined : error;
     }
+}
+
+function removeSubmissionRecord(root, identity, operationId) {
+    return removeRecord(submissionPath(root, identity, operationId));
+}
+
+function removeHostRecord(root, identity, operationId) {
+    return removeRecord(hostSessionPath(root, identity, operationId));
+}
+
+function removeFrozen(root, identity, operationId) {
+    const hostError = removeHostRecord(root, identity, operationId);
+    return removeSubmissionRecord(root, identity, operationId) ?? hostError;
 }
 
 async function runAgentRun(flagArgs, ctx, session) {
@@ -776,6 +829,16 @@ async function runAgentRun(flagArgs, ctx, session) {
             }
             const done = loadCompletion(session.root, identity, operationId);
             if (done) return replayLegacyCompletion(done, operationId, ctx, json);
+            const hostRecord = submission.frozen?.commandId === "agent.run"
+                ? loadHostSession(session.root, identity, operationId) : undefined;
+            if (hostRecord) {
+                // Recovery uses the original operation/session IDs and is deliberately
+                // read-only: create=false can never create a second Host session.
+                const probe = await probeHostSession({ sessionId: hostRecord.sessionId, ctx });
+                throw hostResultUnknown({
+                    operationId, sessionId: hostRecord.sessionId, root: session.root, identity, probe,
+                });
+            }
             throw new ChipdeckError("ResultUnknown", `操作 ${operationId} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, operationId)}`);
         }
     }
@@ -801,16 +864,42 @@ async function runAgentRun(flagArgs, ctx, session) {
         throw new ChipdeckError("ResultUnknown", `操作 ${id} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, id)}`);
     }
 
+    // Persist the candidate UUID before any request can reach the Host. On a lost
+    // reply this sidecar identifies the exact session to probe; it never creates one.
+    try {
+        saveHostSession(session.root, identity, id, hostSessionId);
+    } catch (error) {
+        const cleanup = removeSubmissionRecord(session.root, identity, id);
+        if (cleanup) {
+            throw new ChipdeckError("OperationFailed",
+                `Host 会话恢复记录写入失败（${error?.code ?? "unknown"}），且冻结提交无法回滚（${cleanup?.code ?? cleanup.message}）；先核对 ${submissionPath(session.root, identity, id)}`);
+        }
+        throw error;
+    }
+
     let hostSession;
     try {
         hostSession = await attachRunHostSession({ sessionId: hostSessionId, create: requestedSession === undefined, ctx });
     } catch (error) {
-        const cleanup = removeSubmission(session.root, identity, id);
+        if (error instanceof ChipdeckError && error.code === "ResultUnknown") {
+            throw hostResultUnknown({
+                operationId: id, sessionId: hostSessionId, root: session.root, identity,
+                probe: { state: "unknown" }, cause: error,
+            });
+        }
+        const cleanup = removeFrozen(session.root, identity, id);
         if (cleanup) {
             throw new ChipdeckError("OperationFailed",
-                `Host 会话附着失败（${error?.code ?? "unknown"}），且冻结提交无法回滚（${cleanup?.code ?? cleanup?.message}）；先核对 ${submissionPath(session.root, identity, id)}`);
+                `Host 会话附着失败（${error?.code ?? "unknown"}），且冻结记录无法回滚（${cleanup?.code ?? cleanup.message}）；先核对 ${submissionPath(session.root, identity, id)}`);
         }
         throw error;
+    }
+    if (hostSession === undefined) {
+        const cleanup = removeHostRecord(session.root, identity, id);
+        if (cleanup) {
+            throw new ChipdeckError("OperationFailed",
+                `Host 不可达并回退 task-runtime，但候选 Host 会话记录无法删除（${cleanup?.code ?? cleanup.message}）；未启动 Pi，先核对 ${hostSessionPath(session.root, identity, id)}`);
+        }
     }
 
     ctx.stderr.write(`提交恢复ID：${id}\n`);

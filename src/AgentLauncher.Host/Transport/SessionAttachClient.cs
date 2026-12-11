@@ -52,6 +52,13 @@ internal static class SessionAttachClient
         deadline.CancelAfter(timeout);
         using var pipe = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        // Before the first request byte, an IO failure proves no Host mutation. After it,
+        // the Host may already have created the session, so only an explicit refusal that
+        // cannot create (create=false) is safe; everything else is ResultUnknown upstream.
+        var writeStarted = false;
+        var responseRefusal = false;
+        static ContractError Uncertain(string? detail = null) =>
+            new("SessionAttachUncertain", detail) { HostMayHaveMutated = true };
         try
         {
             NativeIdentity.Verify(trusted);
@@ -61,22 +68,45 @@ internal static class SessionAttachClient
             var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var message = new UserSessionRequest(1, "session.attach", nonce, descriptor.HostAuthorityId,
                 descriptor.AuthorityEpoch, owner, requestElement);
-            await AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(message), deadline.Token).ConfigureAwait(false);
+            var messageBytes = AuthorityJson.Bytes(message);
+            writeStarted = true;
+            await AuthorityPipeFrame.WriteAsync(pipe, messageBytes, deadline.Token).ConfigureAwait(false);
             var bytes = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token).ConfigureAwait(false);
             if (NativeIdentity.PipePeer(pipe, serverSide: false) != trusted)
-                throw new ContractError("OwnerIdentityMismatch");
-            NativeIdentity.Verify(trusted);
+                throw Uncertain();
+            try { NativeIdentity.Verify(trusted); }
+            catch (ContractError) { throw Uncertain(); }
             var response = AuthorityJson.Read<UserSessionResponse>(bytes);
             if (response.ProtocolVersion != 1 || response.Nonce != nonce)
-                throw new ContractError("OwnerIdentityMismatch");
-            if (response.Error is { Length: > 0 } code) throw new ContractError(code);
-            if (response.Result is not { } result) throw new ContractError("InvalidContract");
-            return registry.Validate("SessionAttachResult", result);
+                throw Uncertain();
+            if (response.Error is { Length: > 0 } code)
+            {
+                // create=false cannot create, so even an error reply is a safe refusal.
+                // create=true may have created the session before failing the reply/validation.
+                if (!create)
+                {
+                    responseRefusal = true;
+                    throw new ContractError(code);
+                }
+                throw Uncertain(code);
+            }
+            if (response.Result is not { } result) throw Uncertain();
+            try { return registry.Validate("SessionAttachResult", result); }
+            catch (ContractError) { throw Uncertain(); }
+        }
+        catch (ContractError error) when (writeStarted && !responseRefusal &&
+            error.Code != "SessionAttachUncertain")
+        {
+            throw Uncertain(error.Code);
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or
             Win32Exception or UnauthorizedAccessException)
         {
-            throw new ContractError("HostAuthorityUnavailable");
+            throw writeStarted ? Uncertain() : new ContractError("HostAuthorityUnavailable");
+        }
+        catch (Exception error) when (writeStarted && error is not (OutOfMemoryException or ContractError))
+        {
+            throw Uncertain(error.GetType().Name);
         }
     }
 }

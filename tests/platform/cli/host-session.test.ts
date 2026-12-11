@@ -82,19 +82,32 @@ test("F11 CLI refuses a missing owner descriptor and an unavailable Host client"
         hostExecutable: join(directory, "missing-host.exe") }), { code: "HostAuthorityUnavailable" });
 });
 
-test("F11 CLI preserves native refusal codes and rejects malformed output", async (t) => {
+test("F11 CLI preserves proven pre-send refusal codes and rejects malformed output", async (t) => {
     const { root, cwd } = scenario(t);
-    const first = fakeHost(root, { error: "InvalidInput" });
+    const first = fakeHost(root, { error: "InvalidInput", hostMayHaveMutated: false });
     await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), ...first.options }), { code: "InvalidInput" });
     const badReply = join(root, "bad.json");
     writeFileSync(badReply, "not-json");
     await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), hostExecutable: process.execPath,
-        hostArguments: ["-e", "process.stdout.write('not-json')", badReply] }), { code: "InvalidContract" });
+        hostArguments: ["-e", "process.stdout.write('not-json')", badReply] }), { code: "ResultUnknown" });
+});
+
+test("F11 CLI treats only proven pre-send refusals as safe", async (t) => {
+    const { root, cwd } = scenario(t);
+    const uncertain = fakeHost(root, { error: "SessionAttachUncertain", hostMayHaveMutated: true });
+    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), create: true, ...uncertain.options }),
+        { code: "ResultUnknown" });
+    const preSend = fakeHost(root, { error: "HostAuthorityUnavailable", hostMayHaveMutated: false });
+    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), create: true, ...preSend.options }),
+        { code: "HostAuthorityUnavailable" });
+    const legacy = fakeHost(root, { error: "InvalidInput" });
+    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), ...legacy.options }),
+        { code: "ResultUnknown" });
 });
 
 test("F11 CLI rejects a reply that does not bind the requested session", async (t) => {
     const { root, cwd } = scenario(t);
     const sessionId = randomUUID();
     const host = fakeHost(root, { result: { sessionId: randomUUID(), created: true, snapshot: { phase: "idle" } } });
-    await assert.rejects(attachHostSession({ cwd, sessionId, ...host.options }), { code: "InvalidContract" });
+    await assert.rejects(attachHostSession({ cwd, sessionId, create: true, ...host.options }), { code: "ResultUnknown" });
 });

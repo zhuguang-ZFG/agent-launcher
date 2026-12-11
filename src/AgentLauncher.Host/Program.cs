@@ -166,12 +166,20 @@ internal static class Program
         }
         catch (ContractError error)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { error = error.Code }, AuthorityJson.Options));
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                error = error.Code,
+                hostMayHaveMutated = error.HostMayHaveMutated,
+            }, AuthorityJson.Options));
             return 1;
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { error = "HostAuthorityUnavailable" }, AuthorityJson.Options));
+            Console.WriteLine(JsonSerializer.Serialize(new
+            {
+                error = "HostAuthorityUnavailable",
+                hostMayHaveMutated = false,
+            }, AuthorityJson.Options));
             return 1;
         }
     }

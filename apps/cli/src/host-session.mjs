@@ -59,8 +59,10 @@ function execute(command, args, timeoutMs, env) {
         const stdout = [];
         const stderr = [];
         const child = spawn(command, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-        const timer = setTimeout(() => finish(new ChipdeckError("HostAuthorityUnavailable",
-            "Host 会话客户端在规定时间内没有回执", { command })), timeoutMs);
+        // The helper may already have written the request. A timeout therefore cannot
+        // prove that no Host session was created; the caller must keep the freeze.
+        const timer = setTimeout(() => finish(new ChipdeckError("ResultUnknown",
+            "Host 会话客户端超时；请求可能已发出，结果未知", { command })), timeoutMs);
         function finish(error, value) {
             if (settled) return;
             settled = true;
@@ -71,7 +73,8 @@ function execute(command, args, timeoutMs, env) {
         function collect(target, chunk) {
             bytes += chunk.length;
             if (bytes > MAX_OUTPUT)
-                return finish(new ChipdeckError("InvalidContract", "Host 会话客户端输出超出上限"));
+                return finish(new ChipdeckError("ResultUnknown",
+                    "Host 会话客户端输出超出上限；请求可能已发出，结果未知"));
             target.push(chunk);
         }
         child.stdout.on("data", (chunk) => collect(stdout, chunk));
@@ -104,12 +107,29 @@ export async function attachHostSession({ sessionId, create = false, projectId, 
     try {
         response = JSON.parse(outcome.stdout);
     } catch {
-        throw new ChipdeckError("InvalidContract", "Host 会话客户端没有返回合法 JSON", { exitCode: outcome.code });
+        // A helper that exits without a receipt may have sent the request before dying.
+        // Treat the outcome as unknown, not as a safe pre-send failure.
+        throw new ChipdeckError("ResultUnknown",
+            "Host 会话客户端没有返回可解析回执；Host 可能已创建会话，结果未知",
+            { sessionId, create, exitCode: outcome.code });
     }
-    if (response?.error) throw new ChipdeckError(response.error, "Host 拒绝附着该会话", { code: response.error });
+    if (response?.error) {
+        // The native client must prove that no Host mutation was possible. A missing
+        // flag (older/mismatched helper) is treated as uncertain, never as safe.
+        if (response.error === "SessionAttachUncertain" || response.hostMayHaveMutated !== false) {
+            throw new ChipdeckError("ResultUnknown",
+                "Host 会话附着结果未知；创建可能已发生，不重放",
+                { sessionId, create, nativeCode: response.error,
+                    hostMayHaveMutated: response.hostMayHaveMutated ?? null, exitCode: outcome.code });
+        }
+        throw new ChipdeckError(response.error, "Host 拒绝附着该会话",
+            { code: response.error, sessionId, create, exitCode: outcome.code });
+    }
     const result = response?.result;
     if (!result || result.sessionId !== sessionId || typeof result.created !== "boolean" ||
         !result.snapshot || result.snapshot.sessionId !== sessionId)
-        throw new ChipdeckError("InvalidContract", "Host 会话回执缺少权威快照", { exitCode: outcome.code });
+        throw new ChipdeckError("ResultUnknown",
+            "Host 会话回执不完整；Host 可能已创建会话，结果未知",
+            { sessionId, create, exitCode: outcome.code });
     return result;
 }

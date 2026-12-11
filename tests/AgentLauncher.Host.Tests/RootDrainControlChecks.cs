@@ -189,6 +189,56 @@ internal static class RootDrainControlChecks
             }
         });
 
+        Check("F11 session attach separates pre-send unavailability from a lost post-send reply", evidence =>
+        {
+            var scope = NewDirectory(run, "session-attach-ack-loss");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            using var owner = authority.ClaimRoot(root);
+            var ownerPath = Path.Combine(root, ".chipdeck-owner.json");
+            var sessionId = Id();
+
+            var preSend = false;
+            try
+            {
+                SessionAttachClient.AttachAsync(ownerPath, sessionId, true, null, null, registry,
+                    TimeSpan.FromSeconds(1)).GetAwaiter().GetResult();
+            }
+            catch (ContractError error) when (error.Code == "HostAuthorityUnavailable" && !error.HostMayHaveMutated)
+            {
+                preSend = true;
+            }
+            Require(preSend, "A connect failure before send was not classified as a safe HostAuthorityUnavailable.");
+
+            var endpoint = "ChipDeck-Session-" + owner.Binding.RootClaimId;
+            using var server = new NamedPipeServerStream(endpoint, PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            var served = Task.Run(async () =>
+            {
+                await server.WaitForConnectionAsync();
+                var frame = await AuthorityPipeFrame.ReadAsync(server, CancellationToken.None);
+                var request = AuthorityJson.Read<UserSessionRequest>(frame);
+                server.Dispose();
+                return request.Nonce;
+            });
+            var uncertain = false;
+            try
+            {
+                SessionAttachClient.AttachAsync(ownerPath, sessionId, true, null, null, registry,
+                    TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            }
+            catch (ContractError error) when (error.Code == "SessionAttachUncertain" && error.HostMayHaveMutated)
+            {
+                uncertain = true;
+            }
+            var nonce = served.GetAwaiter().GetResult();
+            Require(uncertain && nonce.Length == 64,
+                "A lost reply after the request was sent was not classified as uncertain.");
+            evidence["preSendUnavailable"] = true;
+            evidence["uncertainAfterSend"] = true;
+        });
+
         Check("F07 Host root.stop sender binds the owner tuple and returns the workspace outcome", evidence =>
         {
             var scope = NewDirectory(run, "root-stop");
