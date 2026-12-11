@@ -8,7 +8,7 @@
 
 附着结果仍走 `serve()` 的有界分页，不是未分页 `inspect()`；130 条终态回执回归保持通过。生产 Host 启动路径尚未调用 `WorkspaceBootstrap.BindAsync`，权威 `agent run → SessionService` 接线、真实模型回合与 CLI 打包保持开放，默认继续走 `task-runtime`，不建立第二 authority。
 
-实际验证：pinned .NET 10.0.404 Host 构建 0 警告/0 错误；原生 `--root-drain-checks` 24/24（含新增 F11 同用户附着、重附着、缺失会话拒绝、外来 owner 拒绝）；`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts tests/platform/host/root-drain.test.ts tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts tests/platform/cli/host-session.test.ts` 67/67；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
+实际验证：pinned .NET 10.0.404 Host 构建 0 警告/0 错误；原生 `--root-drain-checks` 24/24（含新增 F11 同用户附着、重附着、缺失会话拒绝、外来 owner 拒绝）；完整 Host 原生套件 306/313，F11 通过，7 项失败与 2026-12-09 基线 `artifacts/local-host-native-session-fix.json` 完全相同（6 项 planned rollback 与 1 项 authority status 负路径受本机固定协调存储/服务在位影响），非本片回归；`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts tests/platform/host/root-drain.test.ts tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts tests/platform/cli/host-session.test.ts` 67/67；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
 
 ## 2026-12-09 工具合同、本机验收、升级与内置提示词来源选编
 
