@@ -81,6 +81,24 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+  # Documentation navigation, packet graph, and the AGENTS.md budget are repository policy.
+  # They run on the pinned platform Node without installing dependencies.
+  context:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Agent context and plan graph
+        shell: pwsh
+        run: |
+          node scripts/check-agent-context.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs tests/agent-boundary.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   # The firmware inspection parsers are pure byte algorithms; they run on the pinned platform Node
   # without installing dependencies so a parser regression cannot merge while the WPF gate is green.
   embedded-tools:

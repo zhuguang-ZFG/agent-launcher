@@ -13,6 +13,7 @@
   ],
   "scripts": {
     "platform:identity": "node scripts/check-product-identity.mjs",
+    "platform:context": "node scripts/check-agent-context.mjs && node --test tests/agent-context-scope.test.mjs tests/agent-plan-dependencies.test.mjs tests/agent-boundary.test.mjs",
     "platform:typecheck": "tsc -p tsconfig.base.json",
     "platform:test": "powershell -NoProfile -File scripts/test-platform.ps1",
     "platform:test:desktop": "powershell -NoProfile -File scripts/test-platform.ps1 -Suite desktop",
