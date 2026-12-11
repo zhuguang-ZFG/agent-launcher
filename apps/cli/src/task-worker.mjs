@@ -13,6 +13,7 @@ import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment } from "./r
 const root = process.env.EMBIT_TASK_ROOT;
 const operationId = process.env.EMBIT_TASK_OPERATION;
 if (!root || !operationId) process.exit(5);
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function now() {
     return new Date().toISOString();
@@ -65,6 +66,13 @@ try {
 } catch (error) {
     await failAccepted(error.code ?? "CapabilityUnavailable", error.message, error.exitCode ?? 4);
 }
+
+// Host 附着成功时把同一会话语义交给 Pi；没有 Host 会话则维持 Pi 自行生成。
+const hostSessionId = record.hostSessionId;
+if (hostSessionId !== undefined && (typeof hostSessionId !== "string" || !SESSION_ID.test(hostSessionId))) {
+    await failAccepted("OperationFailed", "任务记录的 Host 会话 ID 无效；未运行代理", 1);
+}
+const sessionArguments = hostSessionId === undefined ? [] : ["--session-id", hostSessionId];
 
 const claim = await updateTask(root, operationId, (current) => {
     if (!current || current.state !== "accepted") return undefined;
@@ -126,7 +134,8 @@ async function finalize(patch) {
 }
 
 try {
-    child = spawn(process.execPath, [piBundlePath(process.env), "--print", "--stdin-raw", ...runtimeArguments(runtimeProfile)], {
+    child = spawn(process.execPath, [piBundlePath(process.env), "--print", "--stdin-raw",
+        ...runtimeArguments(runtimeProfile), ...sessionArguments], {
         cwd: process.cwd(),
         env: runtimeEnvironment(runtimeProfile, piEnv(process.env), process.cwd()),
         stdio: ["pipe", stdoutFd, stderrFd],

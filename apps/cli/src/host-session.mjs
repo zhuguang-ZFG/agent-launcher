@@ -13,7 +13,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function requireUuid(value, name) {
     if (typeof value !== "string" || !UUID.test(value))
         throw new ChipdeckError("InvalidInput", `${name} 不是合法 UUID`, { field: name });
-    return value;
+    return value.toLowerCase();
 }
 
 /** @param {string} [start] @returns {{ path: string, descriptor: any }} */
@@ -41,22 +41,24 @@ export function findHostOwner(start = process.cwd()) {
     }
 }
 
-function hostCommand(explicit) {
+function hostCommand(explicit, env) {
     if (explicit) return explicit;
-    if (process.env.CHIPDECK_HOST_EXECUTABLE) return process.env.CHIPDECK_HOST_EXECUTABLE;
-    const sibling = join(dirname(process.execPath), "ChipDeck.Host.exe");
-    if (existsSync(sibling)) return sibling;
+    if (env.CHIPDECK_HOST_EXECUTABLE) return env.CHIPDECK_HOST_EXECUTABLE;
+    for (const name of ["AgentLauncher.Host.exe", "ChipDeck.Host.exe"]) {
+        const sibling = join(dirname(process.execPath), name);
+        if (existsSync(sibling)) return sibling;
+    }
     throw new ChipdeckError("HostAuthorityUnavailable",
-        "找不到 ChipDeck Host 可执行文件；设置 CHIPDECK_HOST_EXECUTABLE 后重试，不用 Node 直接信任同名管道");
+        "找不到 Host 可执行文件（AgentLauncher.Host.exe/ChipDeck.Host.exe）；设置 CHIPDECK_HOST_EXECUTABLE 后重试，不用 Node 直接信任同名管道");
 }
 
-function execute(command, args, timeoutMs) {
+function execute(command, args, timeoutMs, env) {
     return new Promise((resolvePromise, reject) => {
         let settled = false;
         let bytes = 0;
         const stdout = [];
         const stderr = [];
-        const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(command, args, { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
         const timer = setTimeout(() => finish(new ChipdeckError("HostAuthorityUnavailable",
             "Host 会话客户端在规定时间内没有回执", { command })), timeoutMs);
         function finish(error, value) {
@@ -83,11 +85,12 @@ function execute(command, args, timeoutMs) {
 
 /**
  * @param {{ sessionId: string, create?: boolean, projectId?: string, targetId?: string, cwd?: string,
- *     ownerPath?: string, hostExecutable?: string, hostArguments?: string[], timeoutMs?: number }} options
+ *     ownerPath?: string, hostExecutable?: string, hostArguments?: string[], env?: Record<string, string | undefined>,
+ *     timeoutMs?: number }} options
  * @returns {Promise<any>}
  */
 export async function attachHostSession({ sessionId, create = false, projectId, targetId, cwd = process.cwd(),
-    ownerPath, hostExecutable, hostArguments = [], timeoutMs = 8000 } = {}) {
+    ownerPath, hostExecutable, hostArguments = [], env = process.env, timeoutMs = 8000 } = {}) {
     requireUuid(sessionId, "sessionId");
     if (projectId !== undefined) requireUuid(projectId, "projectId");
     if (targetId !== undefined) requireUuid(targetId, "targetId");
@@ -96,7 +99,7 @@ export async function attachHostSession({ sessionId, create = false, projectId, 
     if (create) args.push("--create");
     if (projectId !== undefined) args.push("--project-id", projectId);
     if (targetId !== undefined) args.push("--target-id", targetId);
-    const outcome = await execute(hostCommand(hostExecutable), args, timeoutMs);
+    const outcome = await execute(hostCommand(hostExecutable, env), args, timeoutMs, env);
     let response;
     try {
         response = JSON.parse(outcome.stdout);
@@ -105,7 +108,8 @@ export async function attachHostSession({ sessionId, create = false, projectId, 
     }
     if (response?.error) throw new ChipdeckError(response.error, "Host 拒绝附着该会话", { code: response.error });
     const result = response?.result;
-    if (!result || result.sessionId !== sessionId || typeof result.created !== "boolean" || !result.snapshot)
+    if (!result || result.sessionId !== sessionId || typeof result.created !== "boolean" ||
+        !result.snapshot || result.snapshot.sessionId !== sessionId)
         throw new ChipdeckError("InvalidContract", "Host 会话回执缺少权威快照", { exitCode: outcome.code });
     return result;
 }

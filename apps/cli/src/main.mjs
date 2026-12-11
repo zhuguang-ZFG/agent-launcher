@@ -24,6 +24,7 @@ import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv, produc
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
 import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoot } from "./runtime-profile.mjs";
+import { attachHostSession } from "./host-session.mjs";
 
 export function defaultContext() {
     return {
@@ -592,6 +593,10 @@ function taskData(record, view, extra = {}) {
         recordState: view.state,
         commandId: record.commandId,
         promptDigest: record.promptDigest,
+        sessionId: record.hostSessionId ?? null,
+        hostSessionCreated: record.hostSessionCreated ?? null,
+        hostSessionRevision: record.hostSessionRevision ?? null,
+        hostSessionPhase: record.hostSessionPhase ?? null,
         createdAt: record.createdAt,
         startedAt: record.startedAt,
         finishedAt: record.finishedAt,
@@ -690,11 +695,37 @@ function replayLegacyCompletion(completion, operationId, ctx, json) {
     return EXIT.OK;
 }
 
+// 新运行先尝试 Host 会话；仅“Host 不可达/未绑定”回退 task-runtime。
+// 显式 --session 或 owner 身份错误必须失败关闭，不能悄悄换成另一个会话。
+async function attachRunHostSession({ sessionId, create, ctx }) {
+    try {
+        const attached = await attachHostSession({ sessionId, create, cwd: ctx.cwd, env: ctx.env });
+        ctx.stderr.write(`Host 会话：${attached.sessionId}（${attached.created ? "新建" : "已有"}）\n`);
+        return attached;
+    } catch (error) {
+        if (create && error instanceof ChipdeckError && error.code === "HostAuthorityUnavailable") {
+            ctx.stderr.write(`Host 会话不可用，回退 task-runtime：${error.message}\n`);
+            return undefined;
+        }
+        throw error;
+    }
+}
+
+function removeSubmission(root, identity, operationId) {
+    try {
+        unlinkSync(submissionPath(root, identity, operationId));
+        return undefined;
+    } catch (error) {
+        return error?.code === "ENOENT" ? undefined : error;
+    }
+}
+
 async function runAgentRun(flagArgs, ctx, session) {
     let inputFile;
     let operationId;
     let json = false;
     let detach = false;
+    let requestedSession;
     let mode;
     let domain;
     const skills = [];
@@ -706,13 +737,15 @@ async function runAgentRun(flagArgs, ctx, session) {
         else if (token.startsWith("--input-file=")) inputFile = token.slice("--input-file=".length);
         else if (token === "--operation-id") operationId = assertUuid(requireValue(flagArgs[++index], "--operation-id"), "--operation-id");
         else if (token.startsWith("--operation-id=")) operationId = assertUuid(token.slice("--operation-id=".length), "--operation-id");
+        else if (token === "--session") requestedSession = assertUuid(requireValue(flagArgs[++index], "--session"), "--session").toLowerCase();
+        else if (token.startsWith("--session=")) requestedSession = assertUuid(token.slice("--session=".length), "--session").toLowerCase();
         else if (token === "--mode") mode = requireValue(flagArgs[++index], "--mode");
         else if (token.startsWith("--mode=")) mode = token.slice("--mode=".length);
         else if (token === "--domain") domain = requireValue(flagArgs[++index], "--domain");
         else if (token.startsWith("--domain=")) domain = token.slice("--domain=".length);
         else if (token === "--skill") skills.push(requireValue(flagArgs[++index], "--skill"));
         else if (token.startsWith("--skill=")) skills.push(token.slice("--skill=".length));
-        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --mode、--domain、--skill、--input-file、--operation-id、--detach、--json（提示走 stdin）`);
+        else throw new ChipdeckError("InvalidInput", `agent run 不接受参数「${token}」；支持 --session、--mode、--domain、--skill、--input-file、--operation-id、--detach、--json（提示走 stdin）`);
     }
     if (mode !== undefined && mode.length === 0) throw new ChipdeckError("InvalidInput", "--mode 不能为空");
     if (domain !== undefined && domain.length === 0) throw new ChipdeckError("InvalidInput", "--domain 不能为空");
@@ -756,6 +789,7 @@ async function runAgentRun(flagArgs, ctx, session) {
     const runtimeProfile = resolveRuntimeProfile({ mode, domain, skills }, ctx.env);
     const prompt = inputFile !== undefined ? readPromptFile(inputFile) : await readPromptStdin(ctx);
     const id = operationId ?? newOperationId();
+    const hostSessionId = requestedSession ?? newOperationId();
     const promptDigest = `sha256:${sha256Hex(prompt)}`;
     const frozen = { commandId: "agent.run", promptDigest };
     const { existing } = saveSubmission(session.root, identity, id, frozen);
@@ -765,6 +799,18 @@ async function runAgentRun(flagArgs, ctx, session) {
         const done = loadCompletion(session.root, identity, id);
         if (done) return replayLegacyCompletion(done, id, ctx, json);
         throw new ChipdeckError("ResultUnknown", `操作 ${id} 已冻结但没有权威终态记录；不重放、不换 ID 重跑，先核对 ${submissionPath(session.root, identity, id)}`);
+    }
+
+    let hostSession;
+    try {
+        hostSession = await attachRunHostSession({ sessionId: hostSessionId, create: requestedSession === undefined, ctx });
+    } catch (error) {
+        const cleanup = removeSubmission(session.root, identity, id);
+        if (cleanup) {
+            throw new ChipdeckError("OperationFailed",
+                `Host 会话附着失败（${error?.code ?? "unknown"}），且冻结提交无法回滚（${cleanup?.code ?? cleanup?.message}）；先核对 ${submissionPath(session.root, identity, id)}`);
+        }
+        throw error;
     }
 
     ctx.stderr.write(`提交恢复ID：${id}\n`);
@@ -785,6 +831,12 @@ async function runAgentRun(flagArgs, ctx, session) {
                 domain: runtimeProfile.domain,
                 skills: runtimeProfile.skills,
             },
+            ...(hostSession ? {
+                hostSessionId: hostSession.sessionId,
+                hostSessionCreated: hostSession.created,
+                hostSessionRevision: hostSession.snapshot?.revision ?? null,
+                hostSessionPhase: hostSession.snapshot?.phase ?? null,
+            } : {}),
         },
     });
     if (!started.spawned) return settleTask(session.root, started.record, ctx, json, true);

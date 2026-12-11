@@ -234,3 +234,80 @@ test("interactive entries inherit or select the product runtime profile", async 
     assert.match(rejected.stderr, /--mode/u);
     assert.equal(readFileSync(record, "utf8").trim().split("\n").length, 5, "invalid selection must not launch Pi");
 });
+
+test("agent run attaches a Host session and binds Pi to that same session", async (t) => {
+    const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
+    const log = join(root, "fake-host.jsonl");
+    const hook = write("fake-host.cjs", [
+        'const { appendFileSync } = require("node:fs");',
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        "const args = process.argv.slice(3);",
+        'const sessionId = args[args.indexOf("--session-id") + 1];',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ sessionId, create: args.includes("--create") }) + "\\n");',
+        "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
+        '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const bundle = fakeBundle({ stdout: "host-session-output" });
+    const operationId = randomUUID();
+    const result = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input: "绑定 Host 会话",
+        env: {
+            EMBIT_PI_BUNDLE: bundle,
+            CHIPDECK_HOST_EXECUTABLE: process.execPath,
+            NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+            FAKE_HOST_LOG: log,
+            PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+        },
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const receipt = receiptOf(result.stdout);
+    const request = JSON.parse(readFileSync(log, "utf8").trim()) as { sessionId: string; create: boolean };
+    assert.equal(request.create, true);
+    assert.equal(receipt.data?.sessionId, request.sessionId);
+    assert.equal(receipt.data?.hostSessionCreated, true);
+    assert.equal(receipt.data?.hostSessionRevision, 1);
+    assert.equal(receipt.data?.hostSessionPhase, "idle");
+    assert.match(result.stderr, /Host 会话：/u);
+    const call = sideEffects()[0];
+    assert.ok(call, "the task runtime must still execute the prompt");
+    assert.deepEqual(call.argv.slice(-2), ["--session-id", request.sessionId]);
+});
+
+test("agent run falls back to task-runtime only when the Host owner is unavailable", async (t) => {
+    const { runAsync, fakeBundle, sideEffects } = fixture(t);
+    const result = await runAsync(["agent", "run", "--operation-id", randomUUID(), "--json"], {
+        input: "无 Host 的本地运行",
+        env: { EMBIT_PI_BUNDLE: fakeBundle({ stdout: "local-fallback" }), PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" },
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(receiptOf(result.stdout).data?.sessionId, null);
+    assert.match(result.stderr, /回退 task-runtime/u);
+    assert.equal(sideEffects()[0]?.argv.includes("--session-id"), false);
+});
+
+test("agent run fails closed for an explicit Host session without a trusted owner", async (t) => {
+    const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
+    const hook = write("fake-host.cjs", [
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        'process.stdout.write(JSON.stringify({ error: process.env.FAKE_HOST_ERROR }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const result = await runAsync(["agent", "run", "--session", randomUUID(), "--operation-id", randomUUID(), "--json"], {
+        input: "不得回退",
+        env: {
+            EMBIT_PI_BUNDLE: fakeBundle({ stdout: "must-not-run" }),
+            CHIPDECK_HOST_EXECUTABLE: process.execPath,
+            NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+            FAKE_HOST_ERROR: "OwnerIdentityMismatch",
+            PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+        },
+    });
+    assert.equal(result.status, 4, `${result.stdout}\n${result.stderr}`);
+    assert.equal(receiptOf(result.stdout).error?.code, "OwnerIdentityMismatch");
+    assert.equal(sideEffects().length, 0, "an untrusted Host must not fall back to a local run");
+});

@@ -217,7 +217,7 @@ embit command project.files --workspace <工作区ID> --project <工程ID> --wor
 
 完整CLI产品要求见[命令专项§2.6](superpowers/specs/2026-12-05-commands-build-simulation-performance.md#26-cli产品形态首次使用与终端合同)。目标包含交互终端、多轮Agent、单次调用和无TTY脚本；本手册不是单纯的命令ID目录。裸`embit`在TTY进入终端首页，`embit setup`引导首配，`embit project list`/`embit agent sessions`发现当前可见对象；这些是待实现合同，不代表当前可发行。核心任务能纯终端完成，不先启动GUI。
 
-F11保留`embit project inspect --path <path>`、`embit agent run`、`embit agent status --operation <id>`、`embit agent cancel --operation <id>`、`embit agent resume --session <id>`、`embit doctor`。`agent run`首次输入通过stdin或`--input-file`二选一，沿公共prompt schema和内容引用预检；不要求把长提示/秘密放argv。便捷入口也支持同一operation-id/冻结提交文件，恢复时不再读取stdin或输入文件。具体参数从同一JSON Schema产生。`--detach`仅在持久化accepted后返回操作ID；终端EOF不等于取消。
+F11保留`embit project inspect --path <path>`、`embit agent run`、`embit agent status --operation <id>`、`embit agent cancel --operation <id>`、`embit agent resume --session <id>`、`embit doctor`。`agent run`首次输入通过stdin或`--input-file`二选一，沿公共prompt schema和内容引用预检；不要求把长提示/秘密放argv。`agent run --session <uuid>`显式续接已存在的 Host 会话；未给该参数时先尝试创建 Host 会话，只有 Host 未绑定/不可达才回退本地`task-runtime`，owner 身份错误或显式会话缺失不回退。便捷入口也支持同一operation-id/冻结提交文件，恢复时不再读取stdin或输入文件。具体参数从同一JSON Schema产生。`--detach`仅在持久化accepted后返回操作ID；终端EOF不等于取消。
 
 | 退出码 | 含义 | 接下来怎么做 |
 |---|---|---|
