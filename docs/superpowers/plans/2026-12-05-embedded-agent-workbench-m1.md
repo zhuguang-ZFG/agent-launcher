@@ -2,9 +2,11 @@
 
 > **接口示例与原M1设计参考，不是第二条执行队列。** 当前执行次序和完成状态仅由HANDOFF及F/S/E任务包决定；下文Task1–7/checklist保留为来源与接口说明，不单独领取。按当前会话授权并行分工，依赖与验收以对应F任务包为准。
 
-**Goal:** 交付从固定 Pi 源码构建的自有运行时，以及共用后台服务的桌面/CLI；验证流式、只读工程工具、取消、恢复、提示词和扩展契约基础。
+**Goal:** 交付从固定 Pi 源码构建的自有运行时，以及由 CLI-first 验证、随后供桌面复用的共用后台服务；验证流式、只读工程工具、取消、恢复、提示词和扩展契约基础。CLI 先形成可用协议闭环，桌面 UI 不另建执行引擎或账本。
 
 **Architecture:** Tauri 2/React 与 CLI 都调用同一 workspace-service；薄 Rust shell仅暴露窗口限定的类型化命令并管理应用生命周期。workspace-service协调由同一HostAuthority管理的Pi Node sidecar与Windows Host；Pi SDK的资源、工具、会话和模型显式配置，产品维护自己的协议与源码派生补丁。
+
+**Delivery order:** 先交付 CLI/协议基础壳（帮助、版本、诊断、只读发现、输入校验、JSON 与退出码），再在 F09/F10/F06/F07 依赖满足后接入权威 `agent run`、回执、状态、取消和恢复；最后由桌面 UI 接入同一 CommandRegistry、SessionService 和 OperationJournal。基础壳的通过不关闭 F11 整包，也不改变 F11 对真实 runtime/备份/Host 的依赖。
 
 **Tech Stack:** Windows x64；Node24、TypeScript/npm、Tauri 2/Rust shell/React；随包固定WebView2 runtime；Pi v1.7.0；新.NET10 LTS Host（旧模块仍.NET8）；Node行为测试、C# console harness、Tauri/WebView2实包E2E。Electron F03 probe作为历史兼容数据保留，不作为本壳门禁。
 
