@@ -1,7 +1,9 @@
-// 本地状态：预览冻结、客户端提交记录与工程关联。写入原子（同目录 tmp + rename），
+// 本地状态：预览冻结、客户端提交记录与工程关联。普通写入用同目录 tmp + rename；
+// 客户端提交认领额外用硬链接保证“目标已存在即失败”，并发同 ID 只有一个赢家。
 // 损坏或未知既存数据只报错不覆盖为空。
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { ChipdeckError } from "./errors.mjs";
@@ -48,6 +50,23 @@ export function writeJsonAtomic(filePath, value) {
     }
 }
 
+// 原子认领：先写进程唯一临时文件，再用硬链接以“目标已存在即失败”的方式发布。
+// 两个进程同时认领同一操作时，只有一个 link 成功，另一个得到 EEXIST，绝不覆盖。
+function writeJsonExclusive(filePath, value) {
+    ensure(filePath);
+    const temp = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+        writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf-8", flag: "wx" });
+        linkSync(temp, filePath);
+        return true;
+    } catch (error) {
+        if (error.code === "EEXIST") return false;
+        throw new ChipdeckError("OperationFailed", `原子认领失败（${error.code ?? "unknown"}）：${filePath}`);
+    } finally {
+        try { unlinkSync(temp); } catch { /* 发布成功后只保留目标硬链接 */ }
+    }
+}
+
 export function previewPath(root, previewId) {
     return join(root, "ClientPreviews", `${previewId}.json`);
 }
@@ -56,34 +75,14 @@ export function submissionPath(root, rootIdentity, operationId) {
     return join(root, "ClientSubmissions", rootIdentity, `${operationId}.json`);
 }
 
-// The proposed Host session UUID is written before the attach request. If the reply
-// is lost, this record is the only way to probe the same session instead of creating
-// a second one. It is deliberately a sidecar so the frozen submission shape stays stable.
-export function hostSessionPath(root, rootIdentity, operationId) {
+// 079bfce 曾把候选 Host UUID 写在冻结提交旁的 sidecar 里，与冻结记录分成两次写入。
+// 新记录把 UUID 并入同一条原子认领；这里只读旧 sidecar，供仍在途的旧操作恢复。
+export function legacyHostSessionPath(root, rootIdentity, operationId) {
     return `${submissionPath(root, rootIdentity, operationId)}.host.json`;
 }
 
-export function saveHostSession(root, rootIdentity, operationId, sessionId) {
-    const file = hostSessionPath(root, rootIdentity, operationId);
-    const existing = readJson(file, "Host 会话恢复记录");
-    if (existing !== undefined) {
-        if (!existing || existing.schemaVersion !== 1 || existing.operationId !== operationId ||
-            existing.sessionId !== sessionId) {
-            throw new ChipdeckError("OperationConflict", `操作 ${operationId} 已有不同的 Host 会话恢复记录；不覆盖、不重放`);
-        }
-        return { file, existing };
-    }
-    writeJsonAtomic(file, {
-        schemaVersion: 1,
-        operationId,
-        sessionId,
-        proposedAt: new Date().toISOString(),
-    });
-    return { file, existing: undefined };
-}
-
-export function loadHostSession(root, rootIdentity, operationId) {
-    const file = hostSessionPath(root, rootIdentity, operationId);
+export function loadLegacyHostSession(root, rootIdentity, operationId) {
+    const file = legacyHostSessionPath(root, rootIdentity, operationId);
     const stored = readJson(file, "Host 会话恢复记录");
     if (stored === undefined) return undefined;
     if (!stored || stored.schemaVersion !== 1 || stored.operationId !== operationId ||
@@ -119,21 +118,51 @@ export function loadPreview(root, previewId, digest) {
     return stored;
 }
 
-export function saveSubmission(root, rootIdentity, operationId, frozen) {
+function validateSubmission(stored, file, operationId) {
+    if (!stored || stored.schemaVersion !== 1 || stored.operationId !== operationId ||
+        !stored.frozen || typeof stored.frozen !== "object") {
+        throw new ChipdeckError("OperationFailed",
+            `客户端提交记录结构不受支持：${file}；保留原文件并人工核对，未覆盖`);
+    }
+    if (stored.hostSessionId !== undefined &&
+        (typeof stored.hostSessionId !== "string" || !UUID.test(stored.hostSessionId))) {
+        throw new ChipdeckError("OperationFailed",
+            `客户端提交记录中的 Host 会话 ID 不受支持：${file}；保留原文件并人工核对，未覆盖`);
+    }
+    return stored;
+}
+
+// 冻结提交与候选 Host UUID 必须一次认领成功，否则两个进程可能各自生成 UUID，
+// 其中一个还会删掉另一个的冻结记录。硬链接发布保证只有一个认领者能继续向 Host 发请求。
+// 返回值：existing 未定义表示本进程赢得认领；否则 record 是赢家的记录，只能复用、不能改写。
+export function saveSubmission(root, rootIdentity, operationId, frozen, hostSessionId) {
     const file = submissionPath(root, rootIdentity, operationId);
-    const existing = readJson(file, "客户端提交记录");
-    if (existing) {
+    const record = {
+        schemaVersion: 1,
+        operationId,
+        savedAt: new Date().toISOString(),
+        frozen,
+        ...(hostSessionId !== undefined ? { hostSessionId } : {}),
+    };
+    // 认领者可能在本进程 EEXIST 与读取之间安全回滚并删除记录；重试一次即可重新竞争。
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (writeJsonExclusive(file, record)) return { file, existing: undefined, record };
+        const existing = readJson(file, "客户端提交记录");
+        if (existing === undefined) continue;
+        validateSubmission(existing, file, operationId);
         if (canonicalJson(existing.frozen) !== canonicalJson(frozen)) {
             throw new ChipdeckError("OperationConflict", `操作 ${operationId} 已冻结为不同提交；不覆盖、不重放`);
         }
-        return { file, existing };
+        return { file, existing, record: existing };
     }
-    writeJsonAtomic(file, { schemaVersion: 1, operationId, savedAt: new Date().toISOString(), frozen });
-    return { file, existing: undefined };
+    throw new ChipdeckError("OperationFailed",
+        `操作 ${operationId} 的提交认领在并发回滚中反复消失；未继续，先核对 ${file}`);
 }
 
 export function loadSubmission(root, rootIdentity, operationId) {
-    return readJson(submissionPath(root, rootIdentity, operationId), "客户端提交记录");
+    const file = submissionPath(root, rootIdentity, operationId);
+    const stored = readJson(file, "客户端提交记录");
+    return stored === undefined ? undefined : validateSubmission(stored, file, operationId);
 }
 
 export function completionPath(root, rootIdentity, operationId) {

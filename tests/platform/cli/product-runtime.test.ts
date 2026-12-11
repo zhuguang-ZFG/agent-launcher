@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
-import { fixture, repository, runInProcess } from "./harness.ts";
+import { cliEntry, fixture, repository, runInProcess } from "./harness.ts";
 import { sharedExtensionPath, sharedRuntime } from "./runtime-assets.ts";
 import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
 
@@ -328,10 +328,12 @@ test("agent run keeps the freeze and starts no Pi when the Host attach reply is 
     const sessionId = firstCalls[0].sessionId;
     assert.equal(firstReceipt.error?.details?.sessionId, sessionId);
     const submission = join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`);
-    const hostRecord = `${submission}.host.json`;
     assert.ok(existsSync(submission), "the frozen submission must survive an uncertain attach");
-    assert.ok(existsSync(hostRecord), "the proposed Host UUID must be persisted before attach");
-    assert.equal((JSON.parse(readFileSync(hostRecord, "utf8")) as { sessionId: string }).sessionId, sessionId);
+    assert.equal(existsSync(`${submission}.host.json`), false, "new claims must not write a sidecar");
+    const claim = JSON.parse(readFileSync(submission, "utf8")) as { hostSessionId: string; frozen: unknown };
+    assert.equal(claim.hostSessionId, sessionId, "the candidate UUID must be part of the atomic claim");
+    assert.equal(firstReceipt.error?.details?.submission, submission);
+    assert.equal(firstReceipt.error?.details?.hostSession, undefined);
 
     const second = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
         env: { ...env, FAKE_HOST_MODE: "recover" },
@@ -348,6 +350,82 @@ test("agent run keeps the freeze and starts no Pi when the Host attach reply is 
     assert.equal(retryCalls[1].sessionId, sessionId, "retry must probe the original Host session");
     assert.equal(retryCalls[1].create, false, "retry must never create a second Host session");
     assert.equal(sideEffects().length, 0, "retry must not start Pi without the frozen prompt");
+});
+
+test("concurrent agent runs with one operation id create one Host session and one Pi run", async (t) => {
+    const { root, env, write, fakeBundle, sideEffects } = fixture(t);
+    const log = join(root, "fake-host.jsonl");
+    const hook = write("fake-host.cjs", [
+        'const { appendFileSync } = require("node:fs");',
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        "const args = process.argv.slice(3);",
+        'const sessionId = args[args.indexOf("--session-id") + 1];',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ sessionId, create: args.includes("--create") }) + "\\n");',
+        "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);",
+        "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
+        '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const operationId = randomUUID();
+    const childEnv: Record<string, string | undefined> = {
+        ...env,
+        EMBIT_PI_BUNDLE: fakeBundle({ stdout: "dual-claim" }),
+        CHIPDECK_HOST_EXECUTABLE: process.execPath,
+        NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+        FAKE_HOST_LOG: log,
+        PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+    };
+    delete childEnv.NODE_TEST_CONTEXT;
+
+    function launch() {
+        const child = spawn(process.execPath, [cliEntry, "agent", "run", "--operation-id", operationId, "--json"], {
+            cwd: root, env: childEnv, stdio: ["pipe", "pipe", "pipe"], windowsHide: true,
+        });
+        let stdout = "";
+        let stderr = "";
+        child.stdout.setEncoding("utf8");
+        child.stderr.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => { stdout += chunk; });
+        child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+        child.stdin.on("error", () => { /* close supplies the authoritative outcome */ });
+        child.stdin.end("并发认领");
+        const closed = new Promise<{ status: number; stdout: string; stderr: string }>((resolve) => {
+            child.once("close", (code) => resolve({ status: code ?? -1, stdout, stderr }));
+        });
+        return { child, closed };
+    }
+
+    const children = [launch(), launch()];
+    t.after(() => {
+        for (const { child } of children) {
+            if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+        }
+    });
+    const results = await Promise.all(children.map(({ closed }) => closed));
+    const statuses = results.map(({ status }) => status);
+    const report = results.map(({ status, stdout, stderr }) => `${status}\n${stdout}\n${stderr}`).join("\n---\n");
+    assert.ok(statuses.every((status) => status === 0 || status === 5), report);
+    assert.ok(statuses.includes(0), report);
+
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        sessionId: string; create: boolean;
+    });
+    const creating = calls.filter((call) => call.create);
+    assert.equal(creating.length, 1, "only the claim winner may send create=true");
+    assert.ok(calls.every((call) => call.sessionId === creating[0].sessionId),
+        "every Host request must use the winner's session UUID");
+    const effects = sideEffects();
+    assert.equal(effects.length, 1, "the losing process must not start a second Pi run");
+    assert.deepEqual(effects[0].argv.slice(-2), ["--session-id", creating[0].sessionId]);
+
+    const claim = JSON.parse(readFileSync(
+        join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`), "utf8")) as {
+        hostSessionId: string; frozen: { commandId: string };
+    };
+    assert.equal(claim.hostSessionId, creating[0].sessionId, "the frozen claim must keep the winning UUID");
+    assert.equal(claim.frozen.commandId, "agent.run");
 });
 
 test("agent run fails closed for an explicit Host session without a trusted owner", async (t) => {

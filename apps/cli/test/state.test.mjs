@@ -46,6 +46,24 @@ test("CLI24 same operation id with different frozen content conflicts", (t) => {
         (error) => error instanceof ChipdeckError && error.code === "OperationConflict");
 });
 
+test("CLI24 submission claim keeps the winner's Host UUID and never overwrites it", (t) => {
+    const root = tempRoot();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const id = "123e4567-e89b-42d3-a456-426614174000";
+    const firstUuid = "123e4567-e89b-42d3-a456-426614174001";
+    const secondUuid = "123e4567-e89b-42d3-a456-426614174002";
+    const frozen = { commandId: "agent.run", promptDigest: "sha256:aa" };
+    const first = saveSubmission(root, "rootless", id, frozen, firstUuid);
+    assert.equal(first.existing, undefined);
+    assert.equal(first.record.hostSessionId, firstUuid);
+    assert.equal(existsSync(`${first.file}.host.json`), false, "new claims must not write a sidecar");
+
+    const second = saveSubmission(root, "rootless", id, frozen, secondUuid);
+    assert.ok(second.existing);
+    assert.equal(second.record.hostSessionId, firstUuid, "the loser must reuse the winner's UUID");
+    assert.equal(loadSubmission(root, "rootless", id).hostSessionId, firstUuid);
+});
+
 test("CLI24 corrupt project records are reported, never overwritten", (t) => {
     const root = tempRoot();
     t.after(() => rmSync(root, { recursive: true, force: true }));
