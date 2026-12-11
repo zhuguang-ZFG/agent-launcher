@@ -83,7 +83,7 @@ internal sealed class RootOwner : IDisposable
             var restoreGeneration = Guid.NewGuid().ToString("D");
             var binding = new RootOwnerBinding(dataRoot.RootId, restoreGeneration, Guid.NewGuid().ToString("D"),
                 Guid.NewGuid().ToString("D"), process.UserSid, authority.AuthorityId, authority.AuthorityEpoch,
-                Guid.NewGuid().ToString("D"));
+                Guid.NewGuid().ToString("D"), process.LogonSessionId);
             var descriptor = new OwnerDescriptor(binding.OwnerId, dataRoot, process.UserSid, process.LogonSessionId,
                 process.BootIdentity, process.Identity, binding.OwnerEpoch, restoreGeneration, authority.AuthorityId,
                 authority.AuthorityEpoch, binding.RootClaimId, 1, productVersion, authority.Endpoint, "starting");

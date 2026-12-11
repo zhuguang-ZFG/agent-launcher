@@ -1,4 +1,5 @@
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
 
@@ -25,10 +26,14 @@ internal static class RootAdmissionChecks
             var rootPath = NewDirectory(run, "data-root");
             using var authority = HostAuthority.Open(coordination, registry, ProductVersion);
             using var root = DirectoryLease.Open(rootPath);
-            var request = Request(authority, root);
             var before = Directory.EnumerateFileSystemEntries(rootPath).ToArray();
+            var request = Request(authority, root);
+            var ownerLogonSessionId = NativeIdentity.Current().LogonSessionId;
+            Require(request.Owner.OwnerLogonSessionId == ownerLogonSessionId, "Root owner identity lost the authenticated logon session.");
             var admitted = authority.AdmitRoot(request, NativeIdentity.Current());
-            Require(admitted.Owner == request.Owner && admitted.RecordDigest.Length == 64, "Admission returned another binding or digest.");
+            Require(admitted.Owner == request.Owner && admitted.RecordDigest.Length == 64,
+                "Admission returned another binding or digest.");
+
             var bytes = File.ReadAllBytes(Path.Combine(coordination, RecordFile));
             var record = System.Text.Json.Nodes.JsonNode.Parse(bytes)!;
             Require(record["rootAdmissionStarted"]!.GetValue<bool>(), "Admission did not persist its root fence.");
@@ -88,6 +93,22 @@ internal static class RootAdmissionChecks
             evidence["recordStable"] = true;
         });
 
+        Check("F06 workspace process identity binds to the authenticated root owner session", evidence =>
+        {
+            var ownerProcess = NativeIdentity.Current();
+            var owner = new RootOwnerBinding(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"),
+                Guid.NewGuid().ToString("D"), ownerProcess.UserSid, Guid.NewGuid().ToString("D"),
+                Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), ownerProcess.LogonSessionId);
+            var coordinator = ownerProcess with { LogonSessionId = ownerProcess.LogonSessionId == "0" ? "1" : "0" };
+            RootProcess.ValidateOwnerProcess(ownerProcess, owner, coordinator);
+            var wrongOwner = owner with { OwnerLogonSessionId = ownerProcess.LogonSessionId == "0" ? "1" : "0" };
+            ExpectRefusal(() => RootProcess.ValidateOwnerProcess(ownerProcess, wrongOwner, coordinator), "OwnerIdentityMismatch");
+            var legacyOwner = owner with { OwnerLogonSessionId = null };
+            ExpectRefusal(() => RootProcess.ValidateOwnerProcess(ownerProcess, legacyOwner, coordinator), "OwnerIdentityMismatch");
+            evidence["ownerSessionVerified"] = true;
+            evidence["coordinatorSessionDifferent"] = true;
+        });
+
         Check("F06 root admission binds the request to the authenticated process and authority identity", evidence =>
         {
             var run = NewDirectory(parent, "root-identity");
@@ -99,8 +120,12 @@ internal static class RootAdmissionChecks
             var request = Request(authority, root);
             var foreign = NativeIdentity.Current() with { UserSid = "S-1-5-32-544" };
             ExpectRefusal(() => authority.AdmitRoot(request, foreign), "OwnerIdentityMismatch");
+            var wrongOwnerLogonSessionId = request.Owner.OwnerLogonSessionId == "0" ? "1" : "0";
+            var wrongLogonSession = request with { Owner = request.Owner with { OwnerLogonSessionId = wrongOwnerLogonSessionId } };
+            ExpectRefusal(() => authority.AdmitRoot(wrongLogonSession, NativeIdentity.Current()), "OwnerIdentityMismatch");
             var wrongEpoch = request with { Owner = request.Owner with { AuthorityEpoch = Guid.NewGuid().ToString("D") } };
             ExpectRefusal(() => authority.AdmitRoot(wrongEpoch, NativeIdentity.Current()), "OwnerIdentityMismatch");
+
             var wrongPath = request with { RootPath = "relative\\root" };
             ExpectRefusal(() => authority.AdmitRoot(wrongPath, NativeIdentity.Current()), "InvalidInput");
             var wrongIdentity = request with { PhysicalIdentity = "not-a-physical-identity" };
@@ -112,7 +137,7 @@ internal static class RootAdmissionChecks
             Require(!Directory.EnumerateFileSystemEntries(rootPath).Any(), "A refused admission wrote the root directory.");
             Require(!File.Exists(Path.Combine(coordination, RecordFile)) || File.ReadAllText(Path.Combine(coordination, RecordFile)).Length > 0,
                 "A refused admission corrupted the authority record.");
-            evidence["identityRefusals"] = 5;
+            evidence["identityRefusals"] = 7;
             evidence["rootFilesCreated"] = 0;
         });
 
@@ -218,11 +243,14 @@ internal static class RootAdmissionChecks
         }
     }
 
-    private static RootAdmissionRequest Request(HostAuthority authority, DirectoryLease root) =>
-        new(new RootOwnerBinding(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"),
-            Guid.NewGuid().ToString("D"), authority.Process.UserSid, authority.Descriptor.AuthorityId,
-            authority.Descriptor.AuthorityEpoch, Guid.NewGuid().ToString("D")),
+    private static RootAdmissionRequest Request(HostAuthority authority, DirectoryLease root)
+    {
+        var process = NativeIdentity.Current();
+        return new(new RootOwnerBinding(Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"), Guid.NewGuid().ToString("D"),
+            Guid.NewGuid().ToString("D"), process.UserSid, authority.Descriptor.AuthorityId,
+            authority.Descriptor.AuthorityEpoch, Guid.NewGuid().ToString("D"), process.LogonSessionId),
             root.Path, root.IdentityKey, @"\\?\volume{" + Guid.NewGuid().ToString("D").ToLowerInvariant() + "}\\|fileid128:" + HashHex()[..32], Guid.NewGuid().ToString("D"));
+    }
 
     private static string HashHex() => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Guid.NewGuid().ToByteArray()));
 

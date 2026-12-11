@@ -3663,3 +3663,21 @@ Host 启动的 workspace 进程（`packages/workspace-service/src/bootstrap.ts`�
 验证：`AgentLauncher.Host.Tests.dll --root-drain-checks` 23/23 通过，新增 F07 发送方检查覆盖未附加/非法操作号本地拒绝、真实 `root.beginDrain` 冲突回执与 writer 存活；`node --test tests/platform/host/root-drain.test.ts` 44/44；pinned SDK 10.0.404 构建 0 警告 0 错误。新增测试属测试改动，待用户审阅；`task_verify` 未取得操作员基线，未执行已配置检查。
 
 限制：F12 关窗调用方尚未接线；本发送方只建立 Host 协议边界，不宣称产品关窗闭环或停写完成。
+
+## 2026-12-11 F06 root owner logon-session identity
+
+`RootOwnerBinding` 新增可选 `ownerLogonSessionId`（1–20 位十进制 Windows AuthenticationId）；省略值继续读取旧 binding，序列化旧 binding 时省略 null。`RootOwner.Prepare` 以其已验证的当前进程证据填入此值；`HostAuthority.ValidateRootAdmissionRequest` 必须匹配认证命名管道 peer 的实际 SID 与 LogonSessionId，不能接受客户端自报的其他 session。`RootProcess.Identify` 与持久 process-claim recovery 校验改为绑定根 owner session，只有旧 binding 缺字段时才沿用原 authority session。新增回归覆盖旧 binding 读取、有效/空/非数字/超长字段、伪造 admission session 拒绝，以及 Coordinator 与 root owner session 不同时仍按 root binding 校验进程。
+
+验证：`node --test tests/platform/host/owner-binding.test.ts` 4/4；`npm run platform:typecheck` 退出 0；pinned `dotnet-10.0.404` 构建 `tests/AgentLauncher.Host.Tests` 0 警告/0 错误；隔离 Host root admission 7/7、root claim 5/5、真实 Host/Node root-drain 23/23、provisioning/restart 41/41。所有原生检查仅使用 `%TEMP%/AgentLauncher-tests-*` 与当前 pinned Node；未启动 SCM/ProgramData 服务、UAC、生产配置或外部模型。Provisioning harness 使用绝对 schema 路径运行，修正的是测试工作目录解析，不是产品代码。
+
+限制：这只补 F06 root-owner 与 child process 身份契约，不创建 user-token Host/Job 注册服务 API，不接 `WorkspaceBootstrap` 产品调用方或 `session.attach`，更未把 CLI `agent run` 接到 F07 SessionService/F11 CommandDispatcher。F06、F11/AP22.01、F13/S16 及 CLI public release 仍未完成；禁止把本机包 smoke 当上线。
+
+## 2026-12-11 F06 外部进程注册发布失败清理与 CLI 路由
+
+静态复核发现一个 P2 资源/恢复缺陷：`RegisterExternalRootProcess` 在 `PublishExternalProcessClaims` 前已把新 `ExternalRootProcessCustody` 放入内存字典；发布或后续核验异常会将 authority 标记为 faulted，但旧 catch 只在尚未加入字典时才释放。现在失败路径只移除本次新加入的 claim 并释放其重复 child/Job handles，不修改 Host 保留的原始句柄，也不把不确定持久状态伪报为成功。新增隔离回归锁定原 authority record 强制发布失败，核对 `OwnerRecoveryRequired`、record 字节不变、child 未 resume、claim 未持久化且 coordinator 不再保留该 custody。
+
+CLI 路由调查：当前 `AuthorityPipe` 的 `root.admit`/`root.process.*` 认证要求精确 RootOwner pipe peer；`root.queryStatus` 只查询 root-drain 回执，不是 SessionService 状态/运行/取消 API。`WorkspaceBootstrap` 使用只继承给 Node child 的私有匿名管道，root pipe endpoint 随机且只通过 `root.attach` 发送给该 child；源码中 `WorkspaceBootstrap.BindAsync` 目前只有测试调用方。`workspace-service/src/bootstrap.ts` 尚无 `session.attach/run/status/cancel`，CLI 仍由 `task-store.mjs`/`task-runtime.mjs`/`task-worker.mjs` 管理独立任务记录和进程。最小安全接线应由现有 user Host 提供经过 OS peer/root 绑定认证的 typed session 命令，再沿该私有 bootstrap 通道调用共享 `SessionService`；复用同一 SessionEventStore、BoundRootControl、operation ledger、gate，并显式提供 F08 egress/budget 与 Pi runtime。当前尚无可被 CLI 发现的该 session endpoint，因此只加 Node pipe client不足以完成切换；本轮未改 CLI，也未保留 task-store 作为新实现的权威。
+
+验证：pinned .NET 10.0.404 Host/Host.Tests Release build 0 warnings、0 errors；隔离 `--root-admission-checks` 12/12（含新发布失败回归）；原生 `--root-drain-checks` 23/23。此前同批次 root-claim 5/5、provisioning/record-recovery 41/41、Node root-drain 44/44。首轮 root-admission 执行中一个既有两根测试在 `WaitForFile` 检测到 `result-003.json` 后、writer 关闭前读取而遇到共享冲突；事后文件内容为正确 `sequence: 3`，未改测试 helper；新 scratch 重跑 12/12。`task_verify` 仍为 unverified：project-or-git-baseline-unavailable。
+
+限制：本轮未接 CLI 到 Host/SessionService；F06 生产 user-Host 启动/会话命令 endpoint、F11/AP22.01/AP25.01 端到端 CLI，以及 F13/S16 发布验收仍未完成。未运行 SCM、ProgramData、UAC、生产配置或公开发布。

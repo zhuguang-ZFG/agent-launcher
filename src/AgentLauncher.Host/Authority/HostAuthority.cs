@@ -19,7 +19,7 @@ internal sealed record RootDrainResult(string? FenceError, TerminalTarget[] Stop
 internal sealed partial class HostAuthority : IDisposable
 {
     private const string LockFile = ".chipdeck-authority.lock";
-    private const int RecordVersion = 16;
+    private const int RecordVersion = 17;
     private const string RecordFile = ".chipdeck-authority.json";
     private readonly object sync = new();
     private readonly DirectoryLease directory;
@@ -29,6 +29,8 @@ internal sealed partial class HostAuthority : IDisposable
     private readonly string productVersion;
     private readonly Dictionary<string, RootOwner> owners = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RootOwnerBinding> admittedRoots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProcessEvidence> rootOwnerProcesses = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ExternalRootProcessCustody> externalProcesses = new(StringComparer.Ordinal);
     private readonly Dictionary<RootOwnerBinding, List<ConPtySession>> terminalsByRoot = [];
     private readonly Dictionary<string, RootProcess> liveProcesses = new(StringComparer.Ordinal);
     private RootProcessClaim[] processClaims = [];
@@ -65,7 +67,8 @@ internal sealed partial class HostAuthority : IDisposable
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ProductInstallRegistration[]? ProductInstallRegistrations = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RetentionPin[]? RetentionPins = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DecommissionIntent? DecommissionIntent = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UpgradeIntent? UpgradeIntent = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] UpgradeIntent? UpgradeIntent = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RootOwnerProcessBinding[]? RootOwnerProcesses = null);
 
     private sealed record EmptyRecovery(ReadOnlyMemory<byte> Record, NativeIdentity.ExitWitness Exit);
 
@@ -242,6 +245,7 @@ internal sealed partial class HostAuthority : IDisposable
             DirectoryLease? root = DirectoryLease.Open(rootDirectory);
             RootOwner? prepared = null;
             var retained = false;
+            var rootProcessAdded = false;
             try
             {
                 enrollment?.VerifyPreparation(this, root);
@@ -257,6 +261,8 @@ internal sealed partial class HostAuthority : IDisposable
                 var preparedDirectory = root;
                 root = null; // Prepare owns the directory on both success and failure.
                 prepared = RootOwner.Prepare(preparedDirectory, registry, Descriptor, Process, productVersion, FenceRootRecovery, enrollment);
+                rootOwnerProcesses.Add(prepared.Binding.RootId, Process);
+                rootProcessAdded = true;
                 enrollment?.Bind(prepared.Binding);
                 afterRootIntent?.Invoke();
                 var nextRecord = RecordBytes(owners.Values.Select(owner => owner.Binding).Append(prepared.Binding).ToArray(), resourceClaims, volumeReservations);
@@ -288,9 +294,13 @@ internal sealed partial class HostAuthority : IDisposable
             finally
             {
                 root?.Dispose();
-                if (!retained) prepared?.Dispose();
-            }
+                if (!retained)
+                {
+                    if (rootProcessAdded && prepared is not null) rootOwnerProcesses.Remove(prepared.Binding.RootId);
+                    prepared?.Dispose();
+                }
         }
+    }
     }
 
     private void FenceRootRecovery()
@@ -341,6 +351,8 @@ internal sealed partial class HostAuthority : IDisposable
                     prior.RootId != existing.RootId || prior.RestoreGeneration != existing.RestoreGeneration)
                     throw new ContractError("OperationConflict");
                 if (prior.State != "held") throw new ContractError("OwnerRecoveryRequired");
+                if (!rootOwnerProcesses.TryGetValue(existing.RootId, out var priorProcess) || priorProcess != client)
+                    throw new ContractError("OwnerIdentityMismatch");
                 return new(existing, ProvisioningRecordDigest());
             }
             if (admittedRoots.Values.Any(binding => binding.OwnerId == request.Owner.OwnerId ||
@@ -358,15 +370,22 @@ internal sealed partial class HostAuthority : IDisposable
                 request.Owner.RestoreGeneration, request.OperationId, request.Owner.UserSid, token,
                 "resource-reservation", "held");
             AuthorityJson.Validate(registry, "SharedResourceClaim", claim);
-            var nextRoots = admittedRoots.Values.Append(request.Owner).ToArray();
+            var nextRootBindings = owners.Values.Select(owner => owner.Binding).Concat(admittedRoots.Values)
+                .Append(request.Owner).ToDictionary(binding => binding.RootId, StringComparer.Ordinal);
+            var nextRoots = nextRootBindings.Values.ToArray();
+            var nextOwnerProcesses = rootOwnerProcesses.Append(new KeyValuePair<string, ProcessEvidence>(
+                request.Owner.RootId, client)).ToArray();
             var nextClaims = resourceClaims.Append(claim).ToArray();
             rootAdmissionStarted = true;
             try
             {
-                var bytes = RecordBytes(nextRoots, nextClaims, volumeReservations);
+                var bytes = RecordBytes(nextRoots, nextClaims, volumeReservations,
+                    ownerProcesses: nextOwnerProcesses.Select(item => new RootOwnerProcessBinding(
+                        nextRootBindings[item.Key], item.Value)).ToArray());
                 _ = ValidatePrevious(bytes, directory, registry, productVersion);
                 directory.Publish(RecordFile, bytes);
                 publishedRecord = bytes;
+                rootOwnerProcesses.Add(request.Owner.RootId, client);
                 admittedRoots.Add(request.Owner.RootId, request.Owner);
                 resourceClaims = nextClaims;
                 VerifyCurrent();
@@ -392,7 +411,9 @@ internal sealed partial class HostAuthority : IDisposable
             RequireUsable();
             if (readOnlyQueryServer is not null) return;
             readOnlyQueryServer = new AuthorityPipeServer(this, [Process], allowSameUserReadOnly: true,
-                rootAdmit: (peer, request) => AdmitRoot(request, peer));
+                rootAdmit: (peer, request) => AdmitRoot(request, peer),
+                rootProcessRegister: (peer, request) => RegisterExternalRootProcess(peer, request.Claim, request.JobHandle),
+                rootProcessCommand: DispatchExternalRootProcessCommand);
         }
     }
 
@@ -424,6 +445,7 @@ internal sealed partial class HostAuthority : IDisposable
         try { AuthorityJson.Validate(registry, "RootOwnerBinding", request.Owner); }
         catch (ContractError) { throw new ContractError("InvalidInput"); }
         if (!StringComparer.OrdinalIgnoreCase.Equals(request.Owner.UserSid, client.UserSid) ||
+            request.Owner.OwnerLogonSessionId != client.LogonSessionId ||
             request.Owner.HostAuthorityId != Descriptor.AuthorityId ||
             request.Owner.AuthorityEpoch != Descriptor.AuthorityEpoch)
             throw new ContractError("OwnerIdentityMismatch");
@@ -989,6 +1011,7 @@ internal sealed partial class HostAuthority : IDisposable
                 try
                 {
                     foreach (var process in liveProcesses.Values) process.Dispose();
+                    foreach (var process in externalProcesses.Values) process.Dispose();
                     foreach (var terminal in terminalsByRoot.Values.SelectMany(sessions => sessions)) terminal.ReleaseCustody();
                     foreach (var project in legacyProjects.Values) project.Dispose();
                     foreach (var owner in owners.Values) owner.Dispose();
@@ -1069,11 +1092,14 @@ internal sealed partial class HostAuthority : IDisposable
     private byte[] RecordBytes(RootOwnerBinding[] roots, SharedResourceClaim[] claims, VolumeReservation[] reservations,
         RootProcessClaim[]? processes = null, DeviceTopologyClaim[]? topology = null, LegacyAttemptRecord[]? attempts = null,
         RootDrainIntent[]? drains = null, ProductInstallRegistration[]? installs = null, RetentionPin[]? pins = null,
-        DecommissionIntent? decommission = null, UpgradeIntent? upgrade = null)
+        DecommissionIntent? decommission = null, UpgradeIntent? upgrade = null, RootOwnerProcessBinding[]? ownerProcesses = null)
     {
         var allRoots = roots.Concat(admittedRoots.Values.Where(binding =>
             roots.All(root => root.RootId != binding.RootId))).ToArray();
         foreach (var binding in allRoots) AuthorityJson.Validate(registry, "RootOwnerBinding", binding);
+        ownerProcesses ??= rootOwnerProcesses.Select(pair => new RootOwnerProcessBinding(
+            allRoots.Single(binding => binding.RootId == pair.Key), pair.Value)).ToArray();
+        ValidateRootOwnerProcesses(ownerProcesses, allRoots, Descriptor, registry);
         ValidateLegacyAttempts(attempts ?? legacyAttempts, allRoots.ToDictionary(root => root.RootId, StringComparer.Ordinal),
             claims, processes ?? processClaims, reservations);
         installs ??= productInstallRegistrations;
@@ -1090,7 +1116,7 @@ internal sealed partial class HostAuthority : IDisposable
             processes ?? processClaims, topology ?? deviceTopology, attempts ?? legacyAttempts, rootAdmissionStarted, lockIdentity.Key,
             kind, drains ?? rootDrainIntents, rootRecoveryIntent,
             machineProvisioningIntent, installs.Length == 0 ? null : installs, pins.Length == 0 ? null : pins, decommission,
-            upgrade);
+            upgrade, ownerProcesses.Length == 0 ? null : ownerProcesses);
         ValidateRootDrainIntents(record, registry);
         return AuthorityJson.Bytes(record);
     }
@@ -1102,7 +1128,9 @@ internal sealed partial class HostAuthority : IDisposable
         ContractRegistry registry, string productVersion)
     {
         var json = ReadMetadata(bytes);
-        RequireVersion(json, "schemaVersion", RecordVersion);
+        if (!json.TryGetProperty("schemaVersion", out var schemaVersion) || schemaVersion.ValueKind != JsonValueKind.Number ||
+            !schemaVersion.TryGetInt32(out var version) || version is < 16 or > RecordVersion)
+            throw new ContractError("OwnerVersionConflict");
         if (!json.TryGetProperty("rootAdmissionStarted", out var admission) ||
             admission.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) throw Recovery();
         var descriptorJson = RequiredObject(json, "descriptor");
@@ -1137,6 +1165,7 @@ internal sealed partial class HostAuthority : IDisposable
                 !StringComparer.OrdinalIgnoreCase.Equals(binding.UserSid, rootUserSid) || !rootIds.Add(binding.RootId) ||
                 !ownerIds.Add(binding.OwnerId) || !rootClaimIds.Add(binding.RootClaimId)) throw Recovery();
         }
+        ValidateRootOwnerProcesses(previous.RootOwnerProcesses ?? [], previous.Roots, previous.Descriptor, registry);
         var byRoot = previous.Roots.ToDictionary(binding => binding.RootId, StringComparer.Ordinal);
         var rootReservations = new HashSet<string>(StringComparer.Ordinal);
         long lastToken = 0;
@@ -1197,8 +1226,18 @@ internal sealed partial class HostAuthority : IDisposable
             AuthorityJson.Validate(registry, "Uuid", claim.ClaimId);
             AuthorityJson.Validate(registry, "Uuid", claim.OperationId);
             ValidateProcess(claim.Process, registry);
+            var ownerLogonSessionId = binding.OwnerLogonSessionId ?? previous.Process.LogonSessionId;
             if (claim.Process.UserSid != binding.UserSid || claim.Process.BootIdentity != previous.Process.BootIdentity ||
-                claim.Process.LogonSessionId != previous.Process.LogonSessionId) throw Recovery();
+                claim.Process.LogonSessionId != ownerLogonSessionId) throw Recovery();
+            if (claim.RootOwnerProcess is { } ownerProcess)
+            {
+                if (claim.ExternalStage is not ("not-started" or "resume-intent" or "resume-reported" or "stop-intent" or "stopped") ||
+                    !(previous.RootOwnerProcesses ?? []).Any(entry => entry.Owner == binding && entry.Process == ownerProcess) ||
+                    (claim.State == "stopped") != (claim.ExternalStage == "stopped"))
+                    throw Recovery();
+                ValidateProcess(ownerProcess, registry);
+            }
+            else if (claim.ExternalStage is not null) throw Recovery();
             if (claim.Terminal is { } terminal)
             {
                 AuthorityJson.Validate(registry, "TerminalTarget", terminal);
@@ -1228,6 +1267,22 @@ internal sealed partial class HostAuthority : IDisposable
             throw Recovery();
         if (DateTime.FromFileTimeUtc(fileTime).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture) !=
             process.Identity.StartedAt) throw Recovery();
+    }
+
+    private static void ValidateRootOwnerProcesses(RootOwnerProcessBinding[] hosts, RootOwnerBinding[] roots,
+        HostAuthorityDescriptor descriptor, ContractRegistry registry)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var host in hosts)
+        {
+            if (host is null || host.Owner is null || host.Process is null ||
+                !seen.Add(host.Owner.RootId) || !roots.Any(binding => binding == host.Owner)) throw Recovery();
+            ValidateProcess(host.Process, registry);
+            if (host.Owner.HostAuthorityId != descriptor.AuthorityId || host.Owner.AuthorityEpoch != descriptor.AuthorityEpoch ||
+                host.Process.UserSid != host.Owner.UserSid || host.Process.BootIdentity != descriptor.BootIdentity ||
+                host.Owner.OwnerLogonSessionId is not { } session || host.Process.LogonSessionId != session)
+                throw Recovery();
+        }
     }
 
     internal static void RequirePristine(DirectoryLease directory, params string[] allowedFiles)

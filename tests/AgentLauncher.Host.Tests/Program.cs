@@ -24,6 +24,12 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        if (args is ["--external-root-process-host-child", var hostState])
+            return ExternalRootProcessChecks.RunHostChild(hostState);
+        if (args is ["--external-root-process-peer-child", var peerState])
+            return ExternalRootProcessChecks.RunPeerChild(peerState);
+        if (args is ["--external-root-process-marker-child", var markerPath])
+            return ExternalRootProcessChecks.RunMarkerChild(markerPath);
         if (args is ["--root-drain-recovery-child", "--scratch", var recoveryScratch, "--schemas", var recoverySchemas,
             "--node", var recoveryNode])
             return RootDrainControlChecks.RunRecoveryChild(ValidateScratch(recoveryScratch), recoverySchemas, recoveryNode);
@@ -135,13 +141,15 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--provisioning-child") return AuthorityProvisioningChecks.RunChild(args[1..]);
         if (args is ["--root-admission-checks", "--scratch", var rootAdmissionScratch, "--schemas", var rootAdmissionSchemas])
         {
-            var admissionChecks = RootAdmissionChecks.Run(ValidateScratch(rootAdmissionScratch), rootAdmissionSchemas);
+            var scratch = ValidateScratch(rootAdmissionScratch);
+            var admissionChecks = RootAdmissionChecks.Run(scratch, rootAdmissionSchemas)
+                .Concat(ExternalRootProcessChecks.Run(scratch, rootAdmissionSchemas)).ToArray();
             var admissionFailures = admissionChecks.Count(check => !check.Passed);
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = admissionChecks.Count,
-                passed = admissionChecks.Count - admissionFailures, failed = admissionFailures, skipped = 0,
-                setupError = (string?)null, exitCode = admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1,
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = admissionChecks.Length,
+                passed = admissionChecks.Length - admissionFailures, failed = admissionFailures, skipped = 0,
+                setupError = (string?)null, exitCode = admissionFailures == 0 && admissionChecks.Length > 0 ? 0 : 1,
                 checks = admissionChecks }, Json));
-            return admissionFailures == 0 && admissionChecks.Count > 0 ? 0 : 1;
+            return admissionFailures == 0 && admissionChecks.Length > 0 ? 0 : 1;
         }
         if (args is ["--root-claim-checks", "--scratch", var claimScratch, "--schemas", var claimSchemas])
         {

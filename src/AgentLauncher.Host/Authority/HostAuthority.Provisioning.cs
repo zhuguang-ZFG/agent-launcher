@@ -499,7 +499,9 @@ internal sealed partial class HostAuthority
             if (intent.FrozenPlan.Policy.ClientSids.Length != 1) throw Recovery();
             readOnlyQueryServer = new AuthorityPipeServer(this, [],
                 provisioningUserSid: intent.FrozenPlan.Policy.ClientSids[0], provisioningQuery: QueryFixedProvisioningStatus,
-                rootAdmit: (peer, request) => AdmitRoot(request, peer));
+                rootAdmit: (peer, request) => AdmitRoot(request, peer),
+                rootProcessRegister: (peer, request) => RegisterExternalRootProcess(peer, request.Claim, request.JobHandle),
+                rootProcessCommand: DispatchExternalRootProcessCommand);
         }
     }
 
@@ -782,6 +784,7 @@ internal sealed partial class HostAuthority
         authority.upgradeIntent = upgrade;
         authority.admittedRoots.Clear();
         foreach (var binding in record.Roots) authority.admittedRoots.Add(binding.RootId, binding);
+        foreach (var host in record.RootOwnerProcesses ?? []) authority.rootOwnerProcesses.Add(host.Owner.RootId, host.Process);
         authority.resourceClaims = record.ResourceClaims;
         authority.volumeReservations = record.VolumeReservations;
         authority.processClaims = record.ProcessClaims;

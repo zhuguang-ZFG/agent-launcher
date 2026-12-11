@@ -33,6 +33,17 @@ function directory(t: TestContext): string {
     return path;
 }
 
+
+test("F06 RootOwnerBinding optionally binds the authenticated owner logon session", () => {
+    assert.equal(validateContract("RootOwnerBinding", owner).rootId, owner.rootId,
+        "legacy roots without a logon-session field remain readable");
+    const bound = validateContract("RootOwnerBinding", { ...owner, ownerLogonSessionId: "1234567890" });
+    assert.equal(bound.ownerLogonSessionId, "1234567890");
+    for (const ownerLogonSessionId of ["", "interactive-session", "1".repeat(21)]) {
+        assert.throws(() => validateContract("RootOwnerBinding", { ...owner, ownerLogonSessionId }),
+            { code: "InvalidContract" });
+    }
+});
 test("F06 validated RootOwnerBinding shares the F05 durable operation identity across owner epochs", async t => {
     const path = join(directory(t), "workspace.sqlite");
     const request: OperationRequest = {

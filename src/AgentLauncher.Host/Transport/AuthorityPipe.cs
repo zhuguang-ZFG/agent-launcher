@@ -41,6 +41,14 @@ internal sealed record ProvisioningQueryStatus(string OperationId, string Phase,
 internal sealed record RootAdmitRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
     RootOwnerBinding Owner, string RootPath, string PhysicalIdentity, string LockIdentity, string OperationId);
 internal sealed record RootAdmitResponse(int ProtocolVersion, string Nonce, RootOwnerBinding? Owner, string? RecordDigest, string? Error);
+internal sealed record RootProcessRegistrationRequest(int ProtocolVersion, string Name, string Nonce,
+    string AuthorityId, string AuthorityEpoch, RootProcessClaim Claim, long JobHandle);
+internal sealed record RootProcessCommandRequest(int ProtocolVersion, string Name, string Nonce,
+    string AuthorityId, string AuthorityEpoch, RootOwnerBinding Owner, string ClaimId, string OperationId,
+    string? WorkspaceClaimId = null);
+internal sealed record RootProcessCommandOutcome(RootProcessClaim? Claim = null, RootDrainIntent? Drain = null);
+internal sealed record RootProcessResponse(int ProtocolVersion, string Nonce, string ClaimId, string OperationId,
+    RootProcessClaim? Claim, RootDrainIntent? Drain, string? Error);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -51,6 +59,8 @@ internal sealed class AuthorityPipeServer : IDisposable
     private readonly Func<string, ProvisioningQueryStatus>? provisioningQuery;
     private readonly string? provisioningUserSid;
     private readonly Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit;
+    private readonly Func<ProcessEvidence, RootProcessRegistrationRequest, RootProcessClaim>? rootProcessRegister;
+    private readonly Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand;
     private readonly TerminalPipeBinding? terminal;
     private readonly RootPipeBinding? root;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
@@ -68,16 +78,22 @@ internal sealed class AuthorityPipeServer : IDisposable
         RootPipeBinding? root = null, Func<string, CancellationToken, Task>? dropRootReply = null,
         bool allowSameUserReadOnly = false, Func<string, ProvisioningQueryStatus>? provisioningQuery = null,
         string? provisioningUserSid = null,
-        Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit = null)
+        Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit = null,
+        Func<ProcessEvidence, RootProcessRegistrationRequest, RootProcessClaim>? rootProcessRegister = null,
+        Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand = null)
     {
         this.authority = authority;
         if ((provisioningQuery is null) != (provisioningUserSid is null) ||
             provisioningQuery is not null && (allowSameUserReadOnly || terminal is not null || root is not null || allowedClients.Count != 0) ||
-            rootAdmit is not null && (terminal is not null || root is not null || provisioningQuery is null && !allowSameUserReadOnly))
+            rootAdmit is not null && (terminal is not null || root is not null || provisioningQuery is null && !allowSameUserReadOnly) ||
+            (rootProcessRegister is null) != (rootProcessCommand is null) ||
+            rootProcessRegister is not null && (rootAdmit is null || provisioningQuery is null && !allowSameUserReadOnly))
             throw new ContractError("OwnerIdentityMismatch");
         this.provisioningQuery = provisioningQuery;
         this.provisioningUserSid = provisioningUserSid;
         this.rootAdmit = rootAdmit;
+        this.rootProcessRegister = rootProcessRegister;
+        this.rootProcessCommand = rootProcessCommand;
         this.allowedClients = provisioningQuery is null ? allowedClients.ToArray() : [];
         if (allowSameUserReadOnly && (terminal is not null || root is not null))
             throw new ContractError("OwnerIdentityMismatch");
@@ -132,11 +148,15 @@ internal sealed class AuthorityPipeServer : IDisposable
                 accepted = true;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(2));
-                var peer = provisioningQuery is null ? NativeIdentity.PipePeer(pipe, serverSide: true) : null;
+                var peer = provisioningQuery is null || rootProcessRegister is not null
+                    ? NativeIdentity.PipePeer(pipe, serverSide: true) : null;
                 if (peer is not null)
                 {
                     var readOnlyPeer = allowSameUserReadOnly && peer.UserSid == authority.Process.UserSid;
-                    if (!allowedClients.Contains(peer) && !readOnlyPeer) throw new ContractError("OwnerIdentityMismatch");
+                    var provisionedPeer = provisioningUserSid is not null &&
+                        StringComparer.OrdinalIgnoreCase.Equals(peer.UserSid, provisioningUserSid);
+                    if (!allowedClients.Contains(peer) && !readOnlyPeer && !provisionedPeer)
+                        throw new ContractError("OwnerIdentityMismatch");
                 }
                 string? expectedNonce = null;
                 var launchKey = peer is null ? null :
@@ -185,6 +205,52 @@ internal sealed class AuthorityPipeServer : IDisposable
                     {
                         response = AuthorityJson.Bytes(new ProvisioningQueryResponse(1, request.Nonce, request.OperationId,
                             null, 0, null, false, error.Code));
+                    }
+                }
+                else if (name.GetString() == "root.process.register" && rootProcessRegister is { } register &&
+                    peer is not null && frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<RootProcessRegistrationRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    if (request.Name != name.GetString()) throw new ContractError("InvalidContract");
+                    try
+                    {
+                        var registrationPeer = NativeIdentity.PipePeer(pipe, serverSide: true);
+                        if (registrationPeer != peer || provisioningUserSid is not null &&
+                            !StringComparer.OrdinalIgnoreCase.Equals(registrationPeer.UserSid, provisioningUserSid))
+                            throw new ContractError("OwnerIdentityMismatch");
+                        var claim = register(registrationPeer, request);
+                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, claim.ClaimId,
+                            claim.OperationId, claim, null, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, request.Claim.ClaimId,
+                            request.Claim.OperationId, null, null, error.Code));
+                    }
+                }
+                else if (name.GetString() is { } commandName && commandName.StartsWith("root.process.", StringComparison.Ordinal) &&
+                    commandName != "root.process.register" && rootProcessCommand is { } command && peer is not null &&
+                    frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<RootProcessCommandRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    if (request.Name != commandName) throw new ContractError("InvalidContract");
+                    try
+                    {
+                        var commandPeer = NativeIdentity.PipePeer(pipe, serverSide: true);
+                        if (commandPeer != peer || provisioningUserSid is not null &&
+                            !StringComparer.OrdinalIgnoreCase.Equals(commandPeer.UserSid, provisioningUserSid))
+                            throw new ContractError("OwnerIdentityMismatch");
+                        var result = command(commandPeer, request);
+                        if ((result.Claim is null) == (result.Drain is null)) throw new ContractError("InvalidContract");
+                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce,
+                            result.Claim?.ClaimId ?? request.ClaimId, request.OperationId, result.Claim, result.Drain, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, request.ClaimId,
+                            request.OperationId, null, null, error.Code));
                     }
                 }
                 else if (name.GetString() == "root.admit" && rootAdmit is { } admit && frame.Length <= AuthorityJson.MaxBytes)
@@ -502,6 +568,84 @@ internal static class AuthorityPipeClient
                     throw new ContractError(code);
                 throw new ContractError("InvalidContract");
             }, cancellationToken, crossUser: crossUser);
+
+    internal static Task<RootProcessClaim> RegisterRootProcessAsync(HostAuthorityDescriptor expected, ProcessEvidence trustedServer,
+        RootProcessClaim claim, long jobHandle, TimeSpan timeout, CancellationToken cancellationToken = default) =>
+        ExchangeAsync(expected with { Endpoint = AuthorityPipeServer.QueryEndpoint(expected.Endpoint) }, trustedServer, timeout,
+            (pipe, nonce, token) => AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new RootProcessRegistrationRequest(
+                1, "root.process.register", nonce, expected.AuthorityId, expected.AuthorityEpoch, claim, jobHandle)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<RootProcessResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.ClaimId != claim.ClaimId ||
+                    response.OperationId != claim.OperationId) throw new ContractError("OwnerIdentityMismatch");
+                if (response.Error is { Length: > 0 } code) throw new ContractError(code);
+                var registered = response.Claim ?? throw new ContractError("InvalidContract");
+                if (registered.Owner != claim.Owner || registered.Process != claim.Process ||
+                    registered.RootOwnerProcess != NativeIdentity.Current() || registered.OperationId != claim.OperationId ||
+                    registered.WorkspaceWriter != claim.WorkspaceWriter || registered.Terminal != claim.Terminal ||
+                    !registered.ExecutionResourceClaimIds.SequenceEqual(claim.ExecutionResourceClaimIds))
+                    throw new ContractError("OwnerIdentityMismatch");
+                return registered;
+            }, cancellationToken, crossUser: true);
+
+    internal static Task<RootProcessClaim> BeginExternalProcessResumeAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
+        "root.process.beginResume", owner, claimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootProcessClaim> CompleteExternalProcessResumeAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
+        "root.process.completeResume", owner, claimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootProcessClaim> QueryExternalProcessAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
+        "root.process.query", owner, claimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootProcessClaim> StopExternalProcessAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
+        "root.process.stop", owner, claimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootDrainIntent> BeginExternalRootDrainAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string workspaceClaimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalDrainCommandAsync(expected, trustedServer,
+        "root.process.beginDrain", owner, workspaceClaimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootDrainIntent> QueryExternalRootDrainAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string workspaceClaimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalDrainCommandAsync(expected, trustedServer,
+        "root.process.queryDrain", owner, workspaceClaimId, operationId, timeout, cancellationToken);
+
+    private static Task<RootProcessClaim> ReadExternalProcessCommandAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, string name, RootOwnerBinding owner, string claimId, string operationId,
+        TimeSpan timeout, CancellationToken cancellationToken) =>
+        ExchangeExternalProcessCommandAsync(expected, trustedServer, name, owner, claimId, operationId, timeout,
+            response => response.Claim ?? throw new ContractError("InvalidContract"), cancellationToken);
+
+    private static Task<RootDrainIntent> ReadExternalDrainCommandAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, string name, RootOwnerBinding owner, string workspaceClaimId, string operationId,
+        TimeSpan timeout, CancellationToken cancellationToken) =>
+        ExchangeExternalProcessCommandAsync(expected, trustedServer, name, owner, workspaceClaimId, operationId, timeout,
+            response => response.Drain ?? throw new ContractError("InvalidContract"), cancellationToken);
+
+    private static Task<T> ExchangeExternalProcessCommandAsync<T>(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, string name, RootOwnerBinding owner, string claimId, string operationId,
+        TimeSpan timeout, Func<RootProcessResponse, T> select, CancellationToken cancellationToken) =>
+        ExchangeAsync(expected with { Endpoint = AuthorityPipeServer.QueryEndpoint(expected.Endpoint) }, trustedServer, timeout,
+            (pipe, nonce, token) => AuthorityPipeFrame.WriteAsync(pipe, AuthorityJson.Bytes(new RootProcessCommandRequest(
+                1, name, nonce, expected.AuthorityId, expected.AuthorityEpoch, owner, claimId, operationId)), token),
+            (bytes, nonce) =>
+            {
+                var response = AuthorityJson.Read<RootProcessResponse>(bytes);
+                if (response.ProtocolVersion != 1 || response.Nonce != nonce || response.ClaimId != claimId ||
+                    response.OperationId != operationId) throw new ContractError("OwnerIdentityMismatch");
+                if (response.Error is { Length: > 0 } code) throw new ContractError(code);
+                if (response.Claim is not null && response.Drain is not null) throw new ContractError("InvalidContract");
+                return select(response);
+            }, cancellationToken, crossUser: true);
 
     private static TerminalWriteResult ReadTerminalResponse(ContractRegistry registry, PendingTerminalWrite reservation, byte[] bytes, string nonce)
     {

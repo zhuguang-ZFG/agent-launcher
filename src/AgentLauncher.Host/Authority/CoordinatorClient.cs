@@ -1,3 +1,4 @@
+using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
 
@@ -59,4 +60,62 @@ internal sealed class CoordinatorClient
             prepared?.Dispose();
         }
     }
+
+    internal Task<RootProcessClaim> RegisterRootProcessAsync(RootProcess process,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        if (process.Claim.RootOwnerProcess != NativeIdentity.Current())
+            throw new ContractError("OwnerIdentityMismatch");
+        return AuthorityPipeClient.RegisterRootProcessAsync(authority, server, process.Claim,
+            process.LeafHandleValue, timeout, cancellationToken);
+    }
+
+    internal async Task<RootProcessClaim> ResumeRootProcessAsync(RootProcess process,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        var claim = process.Claim;
+        var stage = await AuthorityPipeClient.BeginExternalProcessResumeAsync(authority, server, claim.Owner,
+            claim.ClaimId, claim.OperationId, timeout, cancellationToken).ConfigureAwait(false);
+        if (stage.ExternalStage == "resume-reported") return stage;
+        if (stage.ExternalStage != "resume-intent") throw HostAuthority.Recovery();
+        if (!process.ResumeAttempted) process.ResumeExternalAfterIntent(stage);
+        if (!process.HasResumed) throw HostAuthority.Recovery();
+        return await AuthorityPipeClient.CompleteExternalProcessResumeAsync(authority, server, claim.Owner,
+            claim.ClaimId, claim.OperationId, timeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal Task<RootProcessClaim> QueryRootProcessAsync(RootProcessClaim claim,
+        CancellationToken cancellationToken = default) =>
+        AuthorityPipeClient.QueryExternalProcessAsync(authority, server, claim.Owner, claim.ClaimId,
+            claim.OperationId, timeout, cancellationToken);
+
+    internal Task<RootProcessClaim> StopRootProcessAsync(RootProcess process,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(process);
+        process.FenceExternalStop();
+        var claim = process.Claim;
+        return AuthorityPipeClient.StopExternalProcessAsync(authority, server, claim.Owner, claim.ClaimId,
+            claim.OperationId, timeout, cancellationToken);
+    }
+
+    internal async Task<RootDrainIntent> BeginRootDrainAsync(RootOwner owner, RootProcessClaim workspace,
+        string operationId, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(workspace);
+        if (workspace.Owner != owner.Binding || !workspace.WorkspaceWriter)
+            throw new ContractError("OperationConflict");
+        var intent = await AuthorityPipeClient.BeginExternalRootDrainAsync(authority, server, owner.Binding,
+            workspace.ClaimId, operationId, timeout, cancellationToken).ConfigureAwait(false);
+        _ = owner.BeginDrain(registry);
+        return intent;
+    }
+
+    internal Task<RootDrainIntent> QueryRootDrainAsync(RootOwnerBinding owner, RootProcessClaim workspace,
+        string operationId, CancellationToken cancellationToken = default) =>
+        AuthorityPipeClient.QueryExternalRootDrainAsync(authority, server, owner, workspace.ClaimId,
+            operationId, timeout, cancellationToken);
 }

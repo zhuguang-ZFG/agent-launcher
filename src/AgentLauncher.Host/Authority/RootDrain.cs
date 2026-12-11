@@ -57,6 +57,9 @@ internal sealed partial class HostAuthority
                 RequireOriginalDrain(existing, workspace, operationId);
                 return CopyDrain(existing);
             }
+            if (processClaims.Any(claim => claim.Owner == workspace.Owner && claim.State == "registered" &&
+                    (claim.ExternalStage is "resume-intent" or "stop-intent")))
+                throw new ContractError("ResourceBusy");
             // A failed prior publication or an older drain cannot be claimed by a new operation.
             if (owner.DrainRequested) throw Recovery();
             RequireUnusedDrainOperation(operationId);

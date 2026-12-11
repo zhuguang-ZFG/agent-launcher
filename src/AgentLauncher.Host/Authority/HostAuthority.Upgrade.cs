@@ -205,6 +205,8 @@ internal sealed partial class HostAuthority
     {
         admittedRoots.Clear();
         foreach (var binding in record.Roots) admittedRoots.Add(binding.RootId, binding);
+        rootOwnerProcesses.Clear();
+        foreach (var host in record.RootOwnerProcesses ?? []) rootOwnerProcesses.Add(host.Owner.RootId, host.Process);
         resourceClaims = record.ResourceClaims;
         volumeReservations = record.VolumeReservations;
         processClaims = record.ProcessClaims;

@@ -113,6 +113,8 @@ export interface RootOwnerBinding {
     hostAuthorityId: Uuid;
     authorityEpoch: Uuid;
     rootClaimId: Uuid;
+    /** Windows AuthenticationId of the authenticated process that claimed this root. */
+    ownerLogonSessionId?: string;
 }
 
 export interface SharedResourceClaim {

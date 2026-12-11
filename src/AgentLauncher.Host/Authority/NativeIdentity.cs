@@ -63,6 +63,24 @@ internal static class NativeIdentity
             throw new ContractError("OwnerIdentityMismatch", "The operating system process identity differs from its trusted evidence.");
     }
 
+    internal static SafeProcessHandle OpenVerifiedProcess(ProcessEvidence expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        var pid = expected.Identity.Pid;
+        var handle = OpenProcess(0x00101000, false, pid); // SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        try
+        {
+            if (handle.IsInvalid || Inspect(handle, pid) != expected)
+                throw new ContractError("OwnerIdentityMismatch");
+            return handle;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
     // Acquired while the original process is verifiably live; never reconstructed from a PID after exit.
     internal sealed class ExitWitness : IDisposable
     {
@@ -127,11 +145,17 @@ internal static class NativeIdentity
         {
             if (handle.IsClosed || Inspect(handle, identity.Identity.Pid) != identity) throw HostAuthority.Recovery();
         }
-        internal AgentLauncher.Windows.Job DuplicateJob(long sourceHandle)
+        internal AgentLauncher.Windows.Job DuplicateJob(long sourceHandle) => DuplicateJob(sourceHandle, 0, sameAccess: true);
+
+        internal AgentLauncher.Windows.Job DuplicateJob(long sourceHandle, uint desiredAccess) =>
+            DuplicateJob(sourceHandle, desiredAccess, sameAccess: false);
+
+        private AgentLauncher.Windows.Job DuplicateJob(long sourceHandle, uint desiredAccess, bool sameAccess)
         {
             RequireLive();
             if (sourceHandle <= 0) throw HostAuthority.Recovery();
-            Check(DuplicateHandle(handle, new IntPtr(sourceHandle), new IntPtr(-1), out var duplicate, 0, false, 2));
+            Check(DuplicateHandle(handle, new IntPtr(sourceHandle), new IntPtr(-1), out var duplicate, desiredAccess,
+                false, sameAccess ? 2u : 0u));
             try { RequireLive(); return new AgentLauncher.Windows.Job(duplicate); }
             catch { duplicate.Dispose(); throw; }
         }
