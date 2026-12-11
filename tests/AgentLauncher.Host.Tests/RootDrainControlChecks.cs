@@ -125,8 +125,68 @@ internal static class RootDrainControlChecks
             var foreign = Send(owner with { RootId = Id() }, new { sessionId });
             Require(foreign.Error == "OperationConflict" && foreign.Result is null,
                 "A foreign owner tuple reached the workspace instead of failing at the Host.");
+            var helperSession = Id();
+            var helperResult = SessionAttachClient.AttachAsync(Path.Combine(root, ".chipdeck-owner.json"), helperSession,
+                true, null, null, registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            Require(helperResult.GetProperty("created").GetBoolean() &&
+                helperResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == helperSession,
+                "The native CLI client did not attach through the verified Host process.");
+            evidence["nativeClient"] = true;
             evidence["created"] = true;
             evidence["foreignOwnerRefused"] = true;
+        });
+
+        Check("F11 session attach client refuses a same-name pipe server with a foreign process", evidence =>
+        {
+            var scope = NewDirectory(run, "session-attach-foreign");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            var ready = Path.Combine(scope, "fake-ready");
+            var seen = Path.Combine(scope, "fake-seen");
+            var script = """
+                const net = require("node:net");
+                const fs = require("node:fs");
+                const [endpoint, ready, seen] = process.argv.slice(1);
+                const server = net.createServer((socket) => {
+                    socket.on("data", () => {
+                        try { fs.writeFileSync(seen, "1"); } catch { }
+                    });
+                    socket.resume();
+                });
+                server.listen(endpoint, () => fs.writeFileSync(ready, "1"));
+                setTimeout(() => process.exit(0), 15000);
+                """;
+            var start = new ProcessStartInfo(node) { UseShellExecute = false, CreateNoWindow = true };
+            start.ArgumentList.Add("-e");
+            start.ArgumentList.Add(script);
+            start.ArgumentList.Add(@"\\.\pipe\ChipDeck-Session-" + owner.RootClaimId);
+            start.ArgumentList.Add(ready);
+            start.ArgumentList.Add(seen);
+            var fake = Process.Start(start) ?? throw new InvalidOperationException("The fake session pipe server did not start.");
+            try
+            {
+                var until = DateTime.UtcNow.AddSeconds(5);
+                while (!File.Exists(ready) && DateTime.UtcNow < until) Thread.Sleep(20);
+                Require(File.Exists(ready), "The fake session pipe server did not become ready.");
+                var rejected = false;
+                try
+                {
+                    SessionAttachClient.AttachAsync(Path.Combine(root, ".chipdeck-owner.json"), Id(), true, null, null,
+                        registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                }
+                catch (ContractError error) when (error.Code == "OwnerIdentityMismatch") { rejected = true; }
+                Require(rejected, "The native client accepted a same-name pipe server with a foreign process.");
+                Require(!File.Exists(seen), "The native client sent bytes before verifying the pipe server.");
+                evidence["foreignServerRefused"] = true;
+            }
+            finally
+            {
+                try { if (!fake.HasExited) fake.Kill(true); } catch (Exception error) when (error is not OutOfMemoryException) { }
+                fake.WaitForExit(2000);
+                fake.Dispose();
+            }
         });
 
         Check("F07 Host root.stop sender binds the owner tuple and returns the workspace outcome", evidence =>

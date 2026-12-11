@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 
 namespace AgentLauncher.Host;
 
@@ -26,6 +28,7 @@ internal static class Program
             Console.WriteLine("authority apply --plan <文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan；authority resume --plan-digest <SHA-256> --operation-id <UUID> --accept-plan。");
             Console.WriteLine("authority repair --plan <修复计划文件> --plan-digest <SHA-256> --operation-id <UUID> --accept-plan：只沿原 OperationId/原计划摘要继续已知安全预置阶段，不新建操作或重置 claim。");
             Console.WriteLine("authority root-drain status --operation-id <UUID> [--coordination-store <目录>]：仅从用户隔离存储定位存活 Host，经同用户认证管道读取原根停止记录中的子/写者回执；不停止、不重发、不写入固定存储。缺省存储时返回 unavailable/4。");
+            Console.WriteLine("session attach --owner <.chipdeck-owner.json> --session-id <UUID> [--create] [--project-id <UUID>] [--target-id <UUID>]：经实际 Host 进程身份核验的同用户管道附着会话；不启动 workspace，不写第二会话存储。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
             Console.WriteLine("apply/resume/repair 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划；repair 必须另行批准 action=repair 计划，并沿原 OperationId/原计划摘要继续已知安全阶段。");
             Console.WriteLine("bootstrap provision --plan-digest <SHA-256> [--operation-id <UUID>] --accept-machine-plan：仅在原用户交互上下文预览机器计划并经一次可见 UAC 调用固定 apply 辅助进程；拒绝授权返回 MachineProvisioningRequired 与操作 ID。无交互会话不弹窗。");
@@ -65,6 +68,7 @@ internal static class Program
         }
         if (args is ["authority", "claim-root", ..]) return RunClaimRoot(args, version);
         if (args is ["authority", "root-drain", "status", ..]) return RunRootDrainStatus(args, version);
+        if (args is ["session", "attach", ..]) return RunSessionAttach(args, version);
         if (args is ["authority", "apply" or "resume" or "repair", ..]) return RunApplyOrResume(args, version);
         if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
         if (args is ["authority", "serve"]) return CoordinatorServiceRuntime.Run(version);
@@ -113,6 +117,68 @@ internal static class Program
         Console.WriteLine(outcome.Json);
         return outcome.ExitCode;
     }
+
+    private static int RunSessionAttach(string[] args, string version)
+    {
+        string? ownerPath = null, sessionId = null, projectId = null, targetId = null;
+        var create = false;
+        for (var index = 2; index < args.Length; index++)
+        {
+            switch (args[index])
+            {
+                case "--owner" when ownerPath is null && index + 1 < args.Length:
+                    ownerPath = args[++index];
+                    break;
+                case "--session-id" when sessionId is null && index + 1 < args.Length:
+                    sessionId = args[++index];
+                    break;
+                case "--create" when !create:
+                    create = true;
+                    break;
+                case "--project-id" when projectId is null && index + 1 < args.Length:
+                    projectId = args[++index];
+                    break;
+                case "--target-id" when targetId is null && index + 1 < args.Length:
+                    targetId = args[++index];
+                    break;
+                default:
+                    Console.Error.WriteLine("未知、重复或缺少取值的选项：" + args[index]);
+                    return 2;
+            }
+        }
+        if (ownerPath is null || !Path.IsPathFullyQualified(ownerPath))
+        {
+            Console.Error.WriteLine("--owner 必须是绝对路径。");
+            return 2;
+        }
+        if (!CanonicalUuid(sessionId) || (projectId is not null && !CanonicalUuid(projectId)) ||
+            (targetId is not null && !CanonicalUuid(targetId)))
+        {
+            Console.Error.WriteLine("会话、工程和目标 ID 必须是非空、小写的标准 UUID。");
+            return 2;
+        }
+        try
+        {
+            var result = SessionAttachClient.AttachAsync(ownerPath, sessionId!, create, projectId, targetId,
+                Protocol.ContractRegistry.LoadEmbedded(), TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            Console.WriteLine(JsonSerializer.Serialize(new { result }, AuthorityJson.Options));
+            return 0;
+        }
+        catch (ContractError error)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { error = error.Code }, AuthorityJson.Options));
+            return 1;
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { error = "HostAuthorityUnavailable" }, AuthorityJson.Options));
+            return 1;
+        }
+    }
+
+    private static bool CanonicalUuid(string? value) =>
+        value is not null && Guid.TryParseExact(value, "D", out var parsed) && parsed != Guid.Empty &&
+        parsed.ToString("D") == value;
 
     private static int RunRootDrainStatus(string[] args, string version)
     {

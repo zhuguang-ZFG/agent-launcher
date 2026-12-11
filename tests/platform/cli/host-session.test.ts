@@ -1,13 +1,30 @@
-// F11：CLI 会话附着只经 Host 同一用户管道；owner 字段映射、nonce 绑定和拒绝路径都有明确回执。
+// F11：CLI 会话附着只经 Host 原生客户端；owner 发现、参数映射、结构化错误和回执校验都有回归。
+// 管道对端身份验证由 Host 原生 SessionAttachClient 完成（见 RootDrainControlChecks 的 F11 检查）。
 
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { createServer, type Socket } from "node:net";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { attachHostSession, findHostOwner, ownerBinding } from "../../../apps/cli/src/host-session.mjs";
+import process from "node:process";
+import { attachHostSession, findHostOwner } from "../../../apps/cli/src/host-session.mjs";
+
+const helper = `
+const fs = require("node:fs");
+const [log, result] = process.argv.slice(1);
+fs.writeFileSync(log, JSON.stringify(process.argv.slice(3)));
+process.stdout.write(fs.readFileSync(result, "utf8"));
+`;
+
+function scenario(t: TestContext, owner = descriptor()) {
+    const root = mkdtempSync(join(tmpdir(), "chipdeck-host-session-"));
+    const cwd = join(root, "nested", "deeper");
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(join(root, ".chipdeck-owner.json"), JSON.stringify(owner));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    return { root, cwd, owner };
+}
 
 function descriptor() {
     return {
@@ -29,124 +46,55 @@ function descriptor() {
     };
 }
 
-type Owner = ReturnType<typeof descriptor>;
-type WireRequest = Record<string, any>;
-
-function scenario(t: TestContext, owner: Owner = descriptor()) {
-    const root = mkdtempSync(join(tmpdir(), "chipdeck-host-session-"));
-    const cwd = join(root, "nested", "deeper");
-    mkdirSync(cwd, { recursive: true });
-    writeFileSync(join(root, ".chipdeck-owner.json"), JSON.stringify(owner));
-    t.after(() => rmSync(root, { recursive: true, force: true }));
-    return { root, cwd, owner };
+function fakeHost(root: string, result: unknown) {
+    const log = join(root, "helper.json");
+    const reply = join(root, "reply.json");
+    writeFileSync(reply, JSON.stringify(result));
+    return {
+        read: () => JSON.parse(readFileSync(log, "utf8")) as string[],
+        options: { hostExecutable: process.execPath, hostArguments: ["-e", helper, log, reply] },
+    };
 }
 
-function pipe(owner: Owner) {
-    return `\\\\.\\pipe\\ChipDeck-Session-${owner.hostClaimId}`;
-}
-
-function listen(t: TestContext, endpoint: string, handler: (request: WireRequest, socket: Socket) => void): Promise<WireRequest[]> {
-    const requests: WireRequest[] = [];
-    const server = createServer((socket) => {
-        let buffer = Buffer.alloc(0);
-        let expected = -1;
-        socket.on("data", (chunk) => {
-            buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
-            if (expected < 0) {
-                if (buffer.length < 4) return;
-                expected = buffer.readUInt32LE(0);
-                buffer = buffer.subarray(4);
-            }
-            if (buffer.length < expected) return;
-            const request = JSON.parse(buffer.subarray(0, expected).toString("utf8"));
-            requests.push(request);
-            handler(request, socket);
-        });
-    });
-    return new Promise((resolve, reject) => {
-        server.once("error", reject);
-        server.listen(endpoint, () => {
-            t.after(() => server.close());
-            resolve(requests);
-        });
-    });
-}
-
-function reply(socket: Socket, value: unknown) {
-    const body = Buffer.from(JSON.stringify(value));
-    const header = Buffer.allocUnsafe(4);
-    header.writeUInt32LE(body.length, 0);
-    socket.end(Buffer.concat([header, body]));
-}
-
-test("F11 CLI maps the owner descriptor and attaches through the Host pipe", async (t) => {
-    const { cwd, owner } = scenario(t);
+test("F11 CLI discovers the owner file and invokes the native Host client", async (t) => {
+    const { root, cwd, owner } = scenario(t);
     const sessionId = randomUUID();
     const projectId = randomUUID();
     const targetId = randomUUID();
     const found = findHostOwner(cwd);
+    assert.equal(found.path, join(root, ".chipdeck-owner.json"));
     assert.equal(found.descriptor.hostClaimId, owner.hostClaimId);
-    assert.deepEqual(ownerBinding(owner), {
-        rootId: owner.dataRoot.rootId,
-        restoreGeneration: owner.restoreGeneration,
-        ownerId: owner.ownerId,
-        ownerEpoch: owner.ownerEpoch,
-        userSid: owner.userSid,
-        hostAuthorityId: owner.hostAuthorityId,
-        authorityEpoch: owner.authorityEpoch,
-        rootClaimId: owner.hostClaimId,
-        ownerLogonSessionId: owner.logonSessionId,
-    });
-    const requests = await listen(t, pipe(owner), (request, socket) => {
-        assert.equal(request.protocolVersion, 1);
-        assert.equal(request.name, "session.attach");
-        assert.equal(request.authorityId, owner.hostAuthorityId);
-        assert.equal(request.authorityEpoch, owner.authorityEpoch);
-        assert.equal(request.owner.rootId, owner.dataRoot.rootId);
-        assert.equal(request.owner.rootClaimId, owner.hostClaimId);
-        assert.equal(request.owner.ownerLogonSessionId, owner.logonSessionId);
-        assert.equal(request.request.sessionId, sessionId);
-        assert.equal(request.request.create, true);
-        assert.equal(request.request.projectId, projectId);
-        assert.equal(request.request.targetId, targetId);
-        reply(socket, { protocolVersion: 1, nonce: request.nonce, error: null,
-            result: { sessionId, created: true, snapshot: { sessionId, phase: "idle" } } });
-    });
-    const result = await attachHostSession({ cwd, sessionId, create: true, projectId, targetId });
+    const host = fakeHost(root, { result: { sessionId, created: true, snapshot: { sessionId, phase: "idle" } } });
+    const result = await attachHostSession({ cwd, sessionId, create: true, projectId, targetId, ...host.options });
+    assert.deepEqual(host.read(), ["session", "attach", "--owner", found.path, "--session-id", sessionId,
+        "--create", "--project-id", projectId, "--target-id", targetId]);
     assert.equal(result.sessionId, sessionId);
     assert.equal(result.created, true);
     assert.equal(result.snapshot.phase, "idle");
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].nonce.length, 64);
 });
 
-test("F11 CLI refuses a missing owner descriptor and an unbound root", (t) => {
+test("F11 CLI refuses a missing owner descriptor and an unavailable Host client", async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "chipdeck-host-session-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     assert.throws(() => findHostOwner(directory), { code: "HostAuthorityUnavailable" });
-    assert.throws(() => ownerBinding({ protocolVersion: 1 }), { code: "HostAuthorityUnavailable" });
+    writeFileSync(join(directory, ".chipdeck-owner.json"), "{}");
+    await assert.rejects(attachHostSession({ cwd: directory, sessionId: randomUUID(),
+        hostExecutable: join(directory, "missing-host.exe") }), { code: "HostAuthorityUnavailable" });
 });
 
-test("F11 CLI preserves Host refusal codes and rejects a foreign nonce", async (t) => {
-    const { cwd, owner } = scenario(t);
-    const requests = await listen(t, pipe(owner), (request, socket) => {
-        if (requests.length === 1) {
-            reply(socket, { protocolVersion: 1, nonce: request.nonce, result: null, error: "InvalidInput" });
-            return;
-        }
-        reply(socket, { protocolVersion: 1, nonce: "0".repeat(64), result: null, error: null });
-    });
-    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID() }), { code: "InvalidInput" });
-    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID() }), { code: "OwnerIdentityMismatch" });
-    assert.equal(requests.length, 2);
+test("F11 CLI preserves native refusal codes and rejects malformed output", async (t) => {
+    const { root, cwd } = scenario(t);
+    const first = fakeHost(root, { error: "InvalidInput" });
+    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), ...first.options }), { code: "InvalidInput" });
+    const badReply = join(root, "bad.json");
+    writeFileSync(badReply, "not-json");
+    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID(), hostExecutable: process.execPath,
+        hostArguments: ["-e", "process.stdout.write('not-json')", badReply] }), { code: "InvalidContract" });
 });
 
-test("F11 CLI rejects an oversized reply frame", async (t) => {
-    const { cwd, owner } = scenario(t);
-    await listen(t, pipe(owner), (_request, socket) => {
-        const header = Buffer.allocUnsafe(4);
-        header.writeUInt32LE(65_537, 0);
-        socket.end(header);
-    });
-    await assert.rejects(attachHostSession({ cwd, sessionId: randomUUID() }), { code: "InvalidContract" });
+test("F11 CLI rejects a reply that does not bind the requested session", async (t) => {
+    const { root, cwd } = scenario(t);
+    const sessionId = randomUUID();
+    const host = fakeHost(root, { result: { sessionId: randomUUID(), created: true, snapshot: { phase: "idle" } } });
+    await assert.rejects(attachHostSession({ cwd, sessionId, ...host.options }), { code: "InvalidContract" });
 });
