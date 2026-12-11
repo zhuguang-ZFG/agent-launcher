@@ -134,6 +134,7 @@ internal sealed partial class HostAuthority : IDisposable
     private ProcessEvidence RecordedProcess => recordedProcessOverride ?? Process;
 
     internal HostAuthorityDescriptor Descriptor { get; private set; }
+    internal ContractRegistry Registry => registry;
     internal ProcessEvidence Process { get; }
     internal bool ExecutionAvailable => false;
     internal bool IsFixedStore() => StringComparer.OrdinalIgnoreCase.Equals(directory.Path,

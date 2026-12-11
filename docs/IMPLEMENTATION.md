@@ -4,11 +4,11 @@
 
 新增公共 `SessionAttachRequest`/`SessionAttachResult`：请求只携 `sessionId` 与可选 `create`/`projectId`/`targetId`（调用者身份仍由 Host 传输层认证，不进入契约字段），结果返回 `created` 与权威 `SessionSnapshot`；schema、TypeScript 类型与 `ContractTypes` 同步登记。`SessionService.attach` 仅在显式 `create=true` 时创建缺失会话，避免拼错 ID 静默新建；bootstrap 新增 `session.attach` 分支，要求已附着 root，逐项校验请求/结果，并用 fail-closed 的 attach-only 运行时返回快照，不启动 prompt、不连接模型。
 
-本片未完成 F11/AP25.02：CLI 仍无 user-token 认证的 Host 管道客户端，`agent run` 继续走 `task-runtime`，尚未调用该 Host 命令；权威 `agent run → SessionService` 接线、Host 转发与真实模型回合保持开放。
+本片补齐 Host 同用户传输与 CLI 客户端：`AuthorityPipeServer` 新增 `userSession` 模式，端点固定为 `ChipDeck-Session-<rootClaimId>`，仅接受与 authority 同一 SID、同登录会话的 peer；`session.attach` 在 Host 校验 envelope、owner 与本机 registry 后转发给已附着的 workspace。CLI 新增 `apps/cli/src/host-session.mjs`，从 cwd 向上读取 `.chipdeck-owner.json`，映射 `dataRoot.rootId`/`hostClaimId` 等字段，绑定 nonce 与协议版本，并把 Host 拒绝码原样返回。端点改按根 claim 派生，是因为 owner 文件只公开根 claim，不公开 workspace 进程 claim；Host 仍只把请求转发到唯一已绑定的 workspace。
 
-附着返回的快照使用 `serve()` 的默认分页（每列表 64 项，附 `nextPage` 与同一游标），不是未分页的 `inspect()`；130 条终态回执回归验证首屏受限、后续页可拼回全部 130 条。
+附着结果仍走 `serve()` 的有界分页，不是未分页 `inspect()`；130 条终态回执回归保持通过。生产 Host 启动路径尚未调用 `WorkspaceBootstrap.BindAsync`，权威 `agent run → SessionService` 接线、真实模型回合与 CLI 打包保持开放，默认继续走 `task-runtime`，不建立第二 authority。
 
-实际验证：`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts` 13/13；`node --test tests/platform/host/root-drain.test.ts` 45/45；`node --test tests/platform/sessions/reconnect.test.ts` 6/6；`node --test tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts` 5/5；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
+实际验证：pinned .NET 10.0.404 Host 构建 0 警告/0 错误；原生 `--root-drain-checks` 24/24（含新增 F11 同用户附着、重附着、缺失会话拒绝、外来 owner 拒绝）；`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts tests/platform/host/root-drain.test.ts tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts tests/platform/cli/host-session.test.ts` 67/67；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
 
 ## 2026-12-09 工具合同、本机验收、升级与内置提示词来源选编
 

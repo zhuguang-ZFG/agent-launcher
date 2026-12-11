@@ -17,6 +17,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
     private AuthorityPipeServer? terminalPipe;
     private byte[]? launchKey;
     private AuthorityPipeServer? rootPipe;
+    private AuthorityPipeServer? sessionPipe;
     private byte[]? rootLaunchKey;
     private readonly SemaphoreSlim commands = new(1);
     private sealed record Startup(int ProtocolVersion, RootOwnerBinding Owner, string ClaimId, string Nonce,
@@ -152,6 +153,13 @@ internal sealed class WorkspaceBootstrap : IDisposable
         }
     }
 
+    internal void AttachSession(HostAuthority authority)
+    {
+        if (sessionPipe is not null) throw new ContractError("OperationConflict");
+        sessionPipe = new AuthorityPipeServer(authority, [], userSession: new(Claim,
+            request => ExchangeControlAsync(new { name = "session.attach", request })));
+    }
+
     /// <summary>
     /// Sends the single public root.stop command over the authenticated bootstrap channel. The
     /// owner tuple comes from the bound claim, never the caller, so a foreign root cannot be
@@ -176,8 +184,12 @@ internal sealed class WorkspaceBootstrap : IDisposable
     {
         try
         {
-            try { Interlocked.Exchange(ref terminalPipe, null)?.Dispose(); }
-            finally { Interlocked.Exchange(ref rootPipe, null)?.Dispose(); }
+            try
+            {
+                try { Interlocked.Exchange(ref terminalPipe, null)?.Dispose(); }
+                finally { Interlocked.Exchange(ref rootPipe, null)?.Dispose(); }
+            }
+            finally { Interlocked.Exchange(ref sessionPipe, null)?.Dispose(); }
         }
         finally
         {

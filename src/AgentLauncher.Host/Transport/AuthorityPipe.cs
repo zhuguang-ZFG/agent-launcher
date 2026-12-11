@@ -49,6 +49,10 @@ internal sealed record RootProcessCommandRequest(int ProtocolVersion, string Nam
 internal sealed record RootProcessCommandOutcome(RootProcessClaim? Claim = null, RootDrainIntent? Drain = null);
 internal sealed record RootProcessResponse(int ProtocolVersion, string Nonce, string ClaimId, string OperationId,
     RootProcessClaim? Claim, RootDrainIntent? Drain, string? Error);
+internal sealed record UserSessionRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId,
+    string AuthorityEpoch, RootOwnerBinding Owner, JsonElement Request);
+internal sealed record UserSessionResponse(int ProtocolVersion, string Nonce, JsonElement? Result, string? Error);
+internal sealed record UserSessionBinding(RootProcessClaim Workspace, Func<JsonElement, Task<JsonElement>> Attach);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -63,6 +67,7 @@ internal sealed class AuthorityPipeServer : IDisposable
     private readonly Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand;
     private readonly TerminalPipeBinding? terminal;
     private readonly RootPipeBinding? root;
+    private readonly UserSessionBinding? userSession;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
     private readonly NamedPipeServerStream pipe;
     private readonly CancellationTokenSource stop = new();
@@ -80,12 +85,16 @@ internal sealed class AuthorityPipeServer : IDisposable
         string? provisioningUserSid = null,
         Func<ProcessEvidence, RootAdmissionRequest, RootAdmissionOutcome>? rootAdmit = null,
         Func<ProcessEvidence, RootProcessRegistrationRequest, RootProcessClaim>? rootProcessRegister = null,
-        Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand = null)
+        Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand = null,
+        UserSessionBinding? userSession = null)
     {
         this.authority = authority;
         if ((provisioningQuery is null) != (provisioningUserSid is null) ||
             provisioningQuery is not null && (allowSameUserReadOnly || terminal is not null || root is not null || allowedClients.Count != 0) ||
             rootAdmit is not null && (terminal is not null || root is not null || provisioningQuery is null && !allowSameUserReadOnly) ||
+            userSession is not null && (allowSameUserReadOnly || terminal is not null || root is not null ||
+                provisioningQuery is not null || rootAdmit is not null || rootProcessRegister is not null ||
+                rootProcessCommand is not null || allowedClients.Count != 0) ||
             (rootProcessRegister is null) != (rootProcessCommand is null) ||
             rootProcessRegister is not null && (rootAdmit is null || provisioningQuery is null && !allowSameUserReadOnly))
             throw new ContractError("OwnerIdentityMismatch");
@@ -94,11 +103,12 @@ internal sealed class AuthorityPipeServer : IDisposable
         this.rootAdmit = rootAdmit;
         this.rootProcessRegister = rootProcessRegister;
         this.rootProcessCommand = rootProcessCommand;
+        this.userSession = userSession;
         this.allowedClients = provisioningQuery is null ? allowedClients.ToArray() : [];
-        if (allowSameUserReadOnly && (terminal is not null || root is not null))
+        if (allowSameUserReadOnly && (terminal is not null || root is not null || userSession is not null))
             throw new ContractError("OwnerIdentityMismatch");
         this.allowSameUserReadOnly = allowSameUserReadOnly;
-        if (provisioningQuery is null &&
+        if (provisioningQuery is null && userSession is null &&
             (this.allowedClients.Length == 0 || this.allowedClients.Any(client => client.UserSid != authority.Process.UserSid)))
             throw new ContractError("HostAuthorityUnavailable");
         if (terminal is not null && (!this.allowedClients.Contains(terminal.Workspace) || !terminal.Session.BelongsTo(authority)))
@@ -115,6 +125,7 @@ internal sealed class AuthorityPipeServer : IDisposable
         this.dropWriteReply = dropWriteReply;
         if (provisioningQuery is null) authority.VerifyDiscovery();
         Endpoint = provisioningQuery is not null || allowSameUserReadOnly ? QueryEndpoint(authority.Descriptor.Endpoint) :
+            userSession is not null ? "ChipDeck-Session-" + userSession.Workspace.Owner.RootClaimId :
             root is not null ? "ChipDeck-Root-" + Guid.NewGuid().ToString("N") :
             terminal?.LaunchKey is null ? authority.Descriptor.Endpoint : "ChipDeck-Terminal-" + Guid.NewGuid().ToString("N");
         if (provisioningQuery is not null)
@@ -152,10 +163,18 @@ internal sealed class AuthorityPipeServer : IDisposable
                     ? NativeIdentity.PipePeer(pipe, serverSide: true) : null;
                 if (peer is not null)
                 {
+                    var userSessionPeer = userSession is not null;
+                    if (userSessionPeer)
+                    {
+                        if (peer.UserSid != authority.Process.UserSid ||
+                            userSession!.Workspace.Owner.OwnerLogonSessionId is { Length: > 0 } expectedLogon &&
+                            peer.LogonSessionId != expectedLogon)
+                            throw new ContractError("OwnerIdentityMismatch");
+                    }
                     var readOnlyPeer = allowSameUserReadOnly && peer.UserSid == authority.Process.UserSid;
                     var provisionedPeer = provisioningUserSid is not null &&
                         StringComparer.OrdinalIgnoreCase.Equals(peer.UserSid, provisioningUserSid);
-                    if (!allowedClients.Contains(peer) && !readOnlyPeer && !provisionedPeer)
+                    if (!allowedClients.Contains(peer) && !readOnlyPeer && !provisionedPeer && !userSessionPeer)
                         throw new ContractError("OwnerIdentityMismatch");
                 }
                 string? expectedNonce = null;
@@ -273,6 +292,31 @@ internal sealed class AuthorityPipeServer : IDisposable
                     catch (ContractError error)
                     {
                         response = AuthorityJson.Bytes(new RootAdmitResponse(1, request.Nonce, null, null, error.Code));
+                    }
+                }
+                else if (name.GetString() == "session.attach" && userSession is { } session &&
+                    frame.Length <= AuthorityJson.MaxBytes)
+                {
+                    var request = AuthorityJson.Read<UserSessionRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    if (request.Name != name.GetString()) throw new ContractError("InvalidContract");
+                    var sessionPeer = NativeIdentity.PipePeer(pipe, serverSide: true);
+                    if (sessionPeer != peer || sessionPeer.UserSid != authority.Process.UserSid ||
+                        session.Workspace.Owner.OwnerLogonSessionId is { Length: > 0 } expectedLogon &&
+                        sessionPeer.LogonSessionId != expectedLogon)
+                        throw new ContractError("OwnerIdentityMismatch");
+                    try
+                    {
+                        if (request.Owner != session.Workspace.Owner)
+                            throw new ContractError("OperationConflict");
+                        var attachRequest = authority.Registry.Validate("SessionAttachRequest", request.Request);
+                        var result = await session.Attach(attachRequest).ConfigureAwait(false);
+                        response = AuthorityJson.Bytes(new UserSessionResponse(1, request.Nonce,
+                            authority.Registry.Validate("SessionAttachResult", result), null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new UserSessionResponse(1, request.Nonce, null, error.Code));
                     }
                 }
                 else if (name.GetString() == "describe" && provisioningQuery is null && !allowSameUserReadOnly &&

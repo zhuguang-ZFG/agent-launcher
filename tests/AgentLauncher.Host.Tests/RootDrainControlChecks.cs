@@ -78,6 +78,57 @@ internal static class RootDrainControlChecks
             evidence["writerAliveAfterStops"] = true;
         });
 
+        Check("F11 session attach over the same-user Host pipe returns one authoritative snapshot", evidence =>
+        {
+            var scope = NewDirectory(run, "session-attach");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, [], true).GetAwaiter().GetResult();
+            workspace.AttachRootControlAsync(authority).GetAwaiter().GetResult();
+            workspace.AttachSession(authority);
+            var endpoint = "ChipDeck-Session-" + owner.RootClaimId;
+
+            UserSessionResponse Send(RootOwnerBinding requestOwner, object request)
+            {
+                using var client = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
+                client.Connect(3000);
+                var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+                var message = new UserSessionRequest(1, "session.attach", nonce, authority.Descriptor.AuthorityId,
+                    authority.Descriptor.AuthorityEpoch, requestOwner,
+                    JsonSerializer.SerializeToElement(request, AuthorityJson.Options));
+                AuthorityPipeFrame.WriteAsync(client, AuthorityJson.Bytes(message), CancellationToken.None)
+                    .GetAwaiter().GetResult();
+                var response = AuthorityJson.Read<UserSessionResponse>(
+                    AuthorityPipeFrame.ReadAsync(client, CancellationToken.None).GetAwaiter().GetResult());
+                Require(response.ProtocolVersion == 1 && response.Nonce == nonce,
+                    "The session pipe did not bind the reply to the request nonce.");
+                return response;
+            }
+
+            var sessionId = Id();
+            var created = Send(owner, new { sessionId, create = true });
+            Require(created.Error is null && created.Result is { } createdResult &&
+                createdResult.GetProperty("created").GetBoolean() &&
+                createdResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
+                "Creating a session through the user pipe did not return the authoritative snapshot.");
+            var again = Send(owner, new { sessionId });
+            Require(again.Error is null && again.Result is { } againResult &&
+                !againResult.GetProperty("created").GetBoolean() &&
+                againResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
+                "Re-attaching an existing session reported a second creation.");
+            var missing = Send(owner, new { sessionId = Id() });
+            Require(missing.Error == "InvalidInput" && missing.Result is null,
+                "Attaching a missing session without create=true did not fail explicitly.");
+            var foreign = Send(owner with { RootId = Id() }, new { sessionId });
+            Require(foreign.Error == "OperationConflict" && foreign.Result is null,
+                "A foreign owner tuple reached the workspace instead of failing at the Host.");
+            evidence["created"] = true;
+            evidence["foreignOwnerRefused"] = true;
+        });
+
         Check("F07 Host root.stop sender binds the owner tuple and returns the workspace outcome", evidence =>
         {
             var scope = NewDirectory(run, "root-stop");
