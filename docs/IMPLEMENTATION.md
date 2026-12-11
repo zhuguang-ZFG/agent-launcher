@@ -6,7 +6,9 @@
 
 本片未完成 F11/AP25.02：CLI 仍无 user-token 认证的 Host 管道客户端，`agent run` 继续走 `task-runtime`，尚未调用该 Host 命令；权威 `agent run → SessionService` 接线、Host 转发与真实模型回合保持开放。
 
-实际验证：`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts` 13/13；`node --test tests/platform/host/root-drain.test.ts` 45/45；`node --test tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts` 5/5；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
+附着返回的快照使用 `serve()` 的默认分页（每列表 64 项，附 `nextPage` 与同一游标），不是未分页的 `inspect()`；130 条终态回执回归验证首屏受限、后续页可拼回全部 130 条。
+
+实际验证：`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts` 13/13；`node --test tests/platform/host/root-drain.test.ts` 45/45；`node --test tests/platform/sessions/reconnect.test.ts` 6/6；`node --test tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts` 5/5；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
 
 ## 2026-12-09 工具合同、本机验收、升级与内置提示词来源选编
 

@@ -109,7 +109,7 @@ export class SessionService {
             this.#store.createSession(sessionId, attributes);
             this.#store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
         }
-        return this.#store.inspect(sessionId);
+        return this.snapshot(sessionId);
     }
 
     /**

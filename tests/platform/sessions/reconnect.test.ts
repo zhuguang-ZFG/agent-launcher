@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { canonicalize, SessionReceiver } from "../../../packages/contracts/src/index.ts";
 import type { OperationReceipt, Uuid } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
+import { SessionService } from "../../../packages/workspace-service/src/sessions.ts";
 
 const binding = { rootId: "172f6310-4569-435d-9a22-c88dd4cc6f17", restoreGeneration: "44444444-4444-4444-8444-444444444444" };
 const sha = "a".repeat(64);
@@ -149,6 +150,37 @@ test("AP02.06 replay is contiguous, byte-bounded and never yields a gap to the r
     }
     assert.equal(applied, 12);
     assert.equal(receiver.snapshot.revision, 13);
+});
+
+test("F11 attach returns a bounded first page for an existing session with many receipts", (t) => {
+    const store = setup(t);
+    const sessionId = randomUUID();
+    store.createSession(sessionId);
+    store.append(sessionId, [{ kind: "ready", payload: { revision: 1, phase: "idle" } }]);
+    const attemptId = randomUUID();
+    store.append(sessionId, [{ kind: "state", attemptId, payload: { revision: 2, phase: "running" } }]);
+    for (let index = 0; index < 130; index++) {
+        const operationId = randomUUID();
+        store.append(sessionId, [{ kind: "settled", attemptId, operationId, payload: { receipt: succeeded(operationId) } }]);
+    }
+    const service = new SessionService(store, {
+        start: async () => { throw new Error("attach must not start a prompt"); },
+        cancel: async () => undefined,
+    });
+    const attached = service.attach(sessionId, false);
+    assert.equal(attached.created, false);
+    assert.equal(attached.snapshot.terminalReceipts.items.length, 64);
+    let next = attached.snapshot.terminalReceipts.nextPage;
+    assert.ok(next);
+    assert.deepEqual(next.atCursor, attached.snapshot.cursor);
+    let total = attached.snapshot.terminalReceipts.items.length;
+    while (next) {
+        const page = service.page(next.ref, next.digest);
+        total += page.items.length;
+        next = page.nextPage;
+    }
+    assert.equal(total, 130);
+    assert.ok(Buffer.byteLength(canonicalize(attached.snapshot), "utf8") <= 1024 * 1024);
 });
 
 test("AP02.06 terminal receipts past one page freeze at the same cursor and each frame stays bounded", (t) => {
