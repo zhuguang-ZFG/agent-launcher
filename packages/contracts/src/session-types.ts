@@ -17,6 +17,21 @@ export interface SnapshotPageReference {
     atCursor: EventCursor;
 }
 
+export interface SessionAttachRequest {
+    /** Session to attach to; the server authenticates the caller's root separately. */
+    sessionId: Uuid;
+    /** Create the session when it does not exist yet; absent sessions otherwise fail. */
+    create?: boolean;
+    projectId?: Uuid;
+    targetId?: Uuid;
+}
+
+export interface SessionAttachResult {
+    sessionId: Uuid;
+    created: boolean;
+    snapshot: SessionSnapshot;
+}
+
 export interface SessionSnapshot {
     sessionId: Uuid;
     attemptId?: Uuid;

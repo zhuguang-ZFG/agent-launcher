@@ -39,6 +39,8 @@ export interface ContractTypes {
     ApprovalSummary: session_types.ApprovalSummary;
     SnapshotPageReference: session_types.SnapshotPageReference;
     SessionSnapshot: session_types.SessionSnapshot;
+    SessionAttachRequest: session_types.SessionAttachRequest;
+    SessionAttachResult: session_types.SessionAttachResult;
     SessionEvent: session_types.SessionEvent;
     ContentRef: context.ContentRef;
     PromptRequest: context.PromptRequest;

@@ -6,7 +6,9 @@ import { bindWorkspaceOwner } from "./lifecycle/owner.ts";
 import { bindTerminal } from "./lifecycle/terminal.ts";
 import type { BoundTerminal } from "./lifecycle/terminal.ts";
 import { bindRootControl, type BoundRootControl, type RootDrainIntent } from "./lifecycle/root-drain.ts";
-import type { StopRootAndExitRequest } from "../../contracts/src/index.ts";
+import type { StopRootAndExitRequest, SessionAttachRequest } from "../../contracts/src/index.ts";
+import type { SessionAttributes } from "./events.ts";
+import { SessionService, type PromptRuntime } from "./sessions.ts";
 import type { WorkbenchWorkspace } from "../../agent-runtime/src/workbench-workspace.ts";
 import { RootAdmissionGate } from "./lifecycle/shutdown.ts";
 import { workspaceRootOperationLedger } from "./lifecycle/operation-ledger.ts";
@@ -55,6 +57,12 @@ try {
     let terminal: BoundTerminal | undefined;
     let root: BoundRootControl | undefined;
     let workspace: WorkbenchWorkspace | undefined;
+    let sessionService: SessionService | undefined;
+    // Attach never starts a turn; a later runtime attachment replaces this fail-closed stub.
+    const attachOnlyRuntime: PromptRuntime = {
+        async start() { throw new ContractError("HostAuthorityUnavailable"); },
+        async cancel() { throw new ContractError("HostAuthorityUnavailable"); },
+    };
     try {
         respond({ protocolVersion: 1, nonce, owner: binding, claimId, pid: process.pid });
         for (;;) {
@@ -74,6 +82,18 @@ try {
                     if (terminal) throw new ContractError("OperationConflict");
                     terminal = bindTerminal(request, binding, store, gate, id => reservedIds.has(id));
                     result = { result: null };
+                } else if (name === "session.attach") {
+                    if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    const attachRequest = validateContract("SessionAttachRequest",
+                        (request as Record<string, unknown>).request) as SessionAttachRequest;
+                    const attributes: SessionAttributes = {};
+                    if (attachRequest.projectId !== undefined) attributes.projectId = attachRequest.projectId;
+                    if (attachRequest.targetId !== undefined) attributes.targetId = attachRequest.targetId;
+                    sessionService ??= new SessionService(sessions, attachOnlyRuntime, gate);
+                    const attached = sessionService.attach(attachRequest.sessionId, attachRequest.create === true, attributes);
+                    result = { result: validateContract("SessionAttachResult", {
+                        sessionId: attachRequest.sessionId, created: attached.created, snapshot: attached.snapshot,
+                    }) };
                 } else if (name === "root.beginDrain" || name === "root.queryDrain") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     // The Host cannot see the workspace journal; refuse a reused operation id before

@@ -98,6 +98,30 @@ test("AP12.04 a workspace accepts root control attachment without requiring a te
     assert.equal(runtime.child.exitCode, null);
 });
 
+test("F11 session.attach creates only on request and returns the durable snapshot", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
+        launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    const sessionId = randomUUID();
+
+    assert.deepEqual(await runtime.exchange({ name: "session.attach", request: { sessionId } }),
+        { error: "InvalidInput" });
+    const created = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
+    assert.equal(created.result.created, true);
+    assert.equal(created.result.snapshot.sessionId, sessionId);
+    assert.equal(created.result.snapshot.phase, "idle");
+    assert.equal(created.result.snapshot.revision, 1);
+
+    const again = await runtime.exchange({ name: "session.attach", request: { sessionId } });
+    assert.equal(again.result.created, false);
+    assert.equal(again.result.snapshot.sessionId, sessionId);
+    assert.deepEqual(again.result.snapshot, created.result.snapshot);
+
+    assert.deepEqual(await runtime.exchange({ name: "session.attach",
+        request: { sessionId, ownerSid: binding.userSid } }), { error: "InvalidContract" });
+    assert.equal(runtime.child.exitCode, null);
+});
+
 test("AP12.04 bootstrap root.stop drives the workspace stop orchestration without faking a terminal tail", { timeout: 10_000 }, async t => {
     const runtime = await workspace(t);
     const host = await authority(t, runtime.claimId);

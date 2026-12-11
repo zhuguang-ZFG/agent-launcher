@@ -112,6 +112,16 @@ export class SessionService {
         return this.#store.inspect(sessionId);
     }
 
+    /**
+     * Attach to a durable session without starting a runtime. Creation is explicit so a
+     * mistyped session id cannot silently become a new empty session.
+     */
+    attach(sessionId: Uuid, create: boolean, attributes?: SessionAttributes): { created: boolean; snapshot: SessionSnapshot } {
+        const existed = this.#store.hasSession(sessionId);
+        if (!existed && !create) throw new ContractError("InvalidInput", "session does not exist; pass create=true to create it");
+        return { created: !existed, snapshot: this.open(sessionId, attributes) };
+    }
+
     /** 历史列表为只读投影：不恢复任务、不连接模型/设备，归档不清理工程与证据。 */
     listSessions(access: SessionHistoryAccess, query: SessionHistoryQuery = {}): SessionHistoryPage {
         if (access === undefined || access === null) throw new ContractError("OwnerIdentityMismatch");

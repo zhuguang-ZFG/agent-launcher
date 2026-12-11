@@ -223,6 +223,47 @@
       ],
       "additionalProperties": false
     },
+    "SessionAttachRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "projectId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "targetId": {
+          "$ref": "#/$defs/Uuid"
+        }
+      },
+      "required": [
+        "sessionId"
+      ],
+      "additionalProperties": false
+    },
+    "SessionAttachResult": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "created": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/SessionSnapshot"
+        }
+      },
+      "required": [
+        "sessionId",
+        "created",
+        "snapshot"
+      ],
+      "additionalProperties": false
+    },
     "SessionEvent": {
       "oneOf": [
         {

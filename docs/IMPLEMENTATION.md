@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-11 F11 session.attach 公共契约与 Host 附着入口
+
+新增公共 `SessionAttachRequest`/`SessionAttachResult`：请求只携 `sessionId` 与可选 `create`/`projectId`/`targetId`（调用者身份仍由 Host 传输层认证，不进入契约字段），结果返回 `created` 与权威 `SessionSnapshot`；schema、TypeScript 类型与 `ContractTypes` 同步登记。`SessionService.attach` 仅在显式 `create=true` 时创建缺失会话，避免拼错 ID 静默新建；bootstrap 新增 `session.attach` 分支，要求已附着 root，逐项校验请求/结果，并用 fail-closed 的 attach-only 运行时返回快照，不启动 prompt、不连接模型。
+
+本片未完成 F11/AP25.02：CLI 仍无 user-token 认证的 Host 管道客户端，`agent run` 继续走 `task-runtime`，尚未调用该 Host 命令；权威 `agent run → SessionService` 接线、Host 转发与真实模型回合保持开放。
+
+实际验证：`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts` 13/13；`node --test tests/platform/host/root-drain.test.ts` 45/45；`node --test tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts` 5/5；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
+
 ## 2026-12-09 工具合同、本机验收、升级与内置提示词来源选编
 
 本次连续规格修订补公共§6.2 firmware.inspect请求/溯源/限额/取消恢复、总spec§6.1.2首条真实工程冻结与文件owner、§6.1.3软件内工具链管理和升级回退、§10本机/远端/模型/实板分栏验收。原F04/E04/E12/F09/F11/F12增加7个必需场景，S12/E03增加2个并排更新/项目pin场景，登记原AP和gate-requirements；fullProduct.requirements仍null，不宣称可执行产品门禁通过。前两轮基线及136项回归日志在`artifacts/spec-firmware-contract-20261209/`和`artifacts/spec-toolchain-upgrades-20261209/`。
