@@ -34,6 +34,19 @@ powershell -NoProfile -File scripts/build.ps1
 
 源码构建不保证该提交所有功能已验收，查看[实现记录](IMPLEMENTATION.md)。不要把新平台的`embit`、`platform:*`或`build-platform.ps1`设计入口当成当前已有安装命令。
 
+### 1.1 命令行预览包（embit）
+
+`cli` 工作流会构建自包含的 `embit-<版本>-windows-x64-portable-preview.zip`。main 推送的构建作为 Actions 附件保留 30 天；推送 `embit-v*` 标签时同一构建创建**草稿** Release，需维护者核对后发布。附件下载通常需要登录 GitHub，过期后从源码重新构建。
+
+解压到独立目录后：
+
+```powershell
+.\embit.cmd --version
+.\embit.cmd doctor
+```
+
+包内自带固定 Node、Pi bundle 与自包含 Windows Host，不要求机器级 Node 或 .NET。当前预览尚未交付模型首配（`embit setup`）、Host 会话 prompt/取消/恢复和安装器；`doctor` 通过只证明包内依赖就绪，不代表模型可用或可以按正式安装包使用。
+
 ## 2. 正式 Embit 发布后怎样下载
 
 以下步骤为待交付版本的使用约定。发布时维护者必须按真实安装界面核对本页并将它放进Release。

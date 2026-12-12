@@ -1,5 +1,15 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-12 CLI 便携预览构建与草稿发行流水线
+
+新增 `.github/workflows/cli.yml`：在 main 推送、`embit-v*` 标签和手动触发时，用固定 Node 24.14.0、固定 .NET SDK 10.0.404 与 vendored Pi 依赖构建自包含 `embit` 包；产物打成 `embit-<版本>-windows-x64-portable-preview.zip`，写入 `SHA256SUMS.txt` 并作为 Actions 附件保留 30 天。标签构建额外用 `gh release create --draft` 创建草稿 Release，可由维护者核对后发布，工作流不会自动公开。
+
+README 与 `docs/INSTALL.md` 增加预览包取得方式、`embit.cmd --version`/`doctor` 启动步骤，并明确模型首配、Host 会话 prompt/取消/恢复、安装器与签名仍未交付。
+
+实际验证：本机用同一构建脚本从空 `ArtifactDirectory` 重建，退出 0、用时 87 秒；smoke 输出 `version=embit 0.1.0-alpha.1`、`host=ChipDeck Host 0.1.0-alpha.1+1d56785…`、`doctor=ok`、`commands=32`、`mcp=ok`。对产物执行工作流同款 `tar.exe -a -c` 打包，生成 74 MiB zip 且可直接解出 `embit/embit.cmd`。工作流 YAML 可解析，5 个 PowerShell `run` 块经本机解析器检查无语法错误（含中文发行说明的块仅因本机 Windows PowerShell 输出编码无法回读，未改脚本）。`node scripts/check-agent-context.mjs` 退出 0：45 份文件、630 个链接、0 失败。
+
+限制：本轮只建立构建、附件与草稿发行路径；未创建或发布任何 Release，未在 GitHub Actions runner 实际执行，也未覆盖模型首配（`embit setup`）、Host 会话 prompt/取消/恢复、安装器、签名或干净机安装。不能据此宣称 F13/S16 或 CLI 公开上线完成。
+
 ## 2026-12-11 F11 session.attach 公共契约与 Host 附着入口
 
 新增公共 `SessionAttachRequest`/`SessionAttachResult`：请求只携 `sessionId` 与可选 `create`/`projectId`/`targetId`（调用者身份仍由 Host 传输层认证，不进入契约字段），结果返回 `created` 与权威 `SessionSnapshot`；schema、TypeScript 类型与 `ContractTypes` 同步登记。`SessionService.attach` 仅在显式 `create=true` 时创建缺失会话，避免拼错 ID 静默新建；bootstrap 新增 `session.attach` 分支，要求已附着 root，逐项校验请求/结果，并用 fail-closed 的 attach-only 运行时返回快照，不启动 prompt、不连接模型。

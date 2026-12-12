@@ -43,6 +43,8 @@ Embit 基于 Pi 源码构建，面向 MCU、嵌入式 Linux、FPGA/CPLD 与 PLC 
 
 现有 Actions 构建附件保留 30 天，仅供开发验证。GitHub 的 Source code 归档用于源码开发。当前 WPF 预览的运行方式与依赖见[旧预览使用说明](docs/development/legacy-readme.md)。
 
+`cli` 工作流会构建自包含的 `embit-<版本>-windows-x64-portable-preview.zip`：main 推送的构建作为 Actions 附件保留 30 天；推送 `embit-v*` 标签时同一构建创建**草稿** Release，需维护者核对后发布。预览包解压即可运行，不要求机器级 Node 或 .NET；模型首配、Host 会话 prompt/取消/恢复、安装器与签名尚未交付，只用于开发验证。
+
 ## 面向工程的工作流程
 
 **理解工程 → 规划任务 → 受控修改 → 构建与验证 → 定位修复 → 经验确认**
