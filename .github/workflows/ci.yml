@@ -214,6 +214,14 @@ jobs:
           if ((Get-Item -LiteralPath $archive).Length -ne $pin.archiveByteLength) { throw 'Host SDK archive length mismatch' }
           if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $pin.archiveSha512) { throw 'Host SDK archive SHA512 mismatch' }
           Expand-Archive -LiteralPath $archive -DestinationPath "artifacts/toolchains/dotnet-$($pin.sdkVersion)"
+      - name: Install pinned workspace dependencies
+        shell: pwsh
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      # The frozen transitive schema digests and cross-runtime vectors must run on the pinned
+      # Host SDK and Node; without this step a schema change can stale the digest unnoticed.
+      - name: Contract fixtures, canonical vectors and frozen schema digests
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite contracts --scope development --artifacts artifacts/contracts-gate
       - name: Authenticated root control client
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite host-control --scope development --artifacts artifacts/host-control-gate
@@ -263,6 +271,7 @@ jobs:
         with:
           name: host-foundation-diagnostics
           path: |
+            artifacts/contracts-gate/
             artifacts/host-control-gate/
             artifacts/host-foundation-launcher/
             artifacts/host-foundation-gate/*.json
