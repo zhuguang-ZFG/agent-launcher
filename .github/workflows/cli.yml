@@ -22,6 +22,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.14.0"
+      - name: Install root workspace dependencies
+        shell: pwsh
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Install the vendored Pi dependencies
         shell: pwsh
         run: npm ci --prefix vendor/pi --ignore-scripts --no-audit --no-fund --omit=dev
