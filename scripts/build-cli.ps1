@@ -28,7 +28,8 @@ foreach($w in $workspaces){$workspaceArgs+='-w';$workspaceArgs+=$w}
 
 if(-not(Test-Path -LiteralPath (Join-Path $vendor 'node_modules/.package-lock.json'))){
     Push-Location $vendor
-    try{& npm ci --prefer-offline --cache $CacheDirectory --ignore-scripts --no-audit --no-fund @workspaceArgs;if($LASTEXITCODE -ne 0){throw 'npm ci failed'}}finally{Pop-Location}
+    # Workspace filters skip the monorepo root, but every build script needs root TypeScript.
+    try{& npm ci --prefer-offline --cache $CacheDirectory --ignore-scripts --no-audit --no-fund --include-workspace-root @workspaceArgs;if($LASTEXITCODE -ne 0){throw 'npm ci failed'}}finally{Pop-Location}
 }
 Push-Location $vendor
 try{& npm run build:offline;if($LASTEXITCODE -ne 0){throw 'Pi build:offline failed'}}finally{Pop-Location}
@@ -84,6 +85,46 @@ Copy-Item -Path (Join-Path $vendor 'packages/coding-agent/dist/*') -Destination 
 if(-not(Test-Path -LiteralPath (Join-Path $product 'dist/bundle/cli.js'))){throw 'dist/bundle/cli.js missing after assembly'}
 Copy-Item -LiteralPath $stagedNode -Destination (Join-Path $product 'runtime/node.exe')
 Copy-Item -LiteralPath (Join-Path $root 'runtime/product.json') -Destination (Join-Path $product 'runtime/product.json')
+$dotnetPin=Get-Content -LiteralPath (Join-Path $root 'runtime/dotnet-host.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$pinnedDotnet=Join-Path $root ('artifacts/toolchains/dotnet-'+$dotnetPin.sdkVersion+'/dotnet.exe')
+if(-not(Test-Path -LiteralPath $pinnedDotnet -PathType Leaf)){throw 'The pinned .NET SDK is missing; run scripts/prepare-dotnet-host.ps1 first.'}
+$dotnetPath=(Resolve-Path -LiteralPath $pinnedDotnet).Path
+$dotnetDigest=(Get-FileHash -LiteralPath $dotnetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+if($dotnetDigest -ne $dotnetPin.executableSha256){throw 'Pinned .NET executable digest mismatch.'}
+$hostPublish=Join-Path $stagingParent ('host-'+[guid]::NewGuid().ToString('N'))
+$hostPackageFiles=@()
+try{
+    Push-Location $root
+    try{
+        $sdkVersion=(& $dotnetPath --version | Out-String).Trim()
+        if($LASTEXITCODE -ne 0 -or $sdkVersion -ne $dotnetPin.sdkVersion){throw 'The selected .NET SDK does not match runtime/dotnet-host.json.'}
+        $hostBuildArtifacts=Join-Path $stagingParent ('host-build-'+[guid]::NewGuid().ToString('N'))
+        & $dotnetPath publish (Join-Path $root 'src/AgentLauncher.Host/AgentLauncher.Host.csproj') -c Release -r win-x64 --self-contained true --artifacts-path $hostBuildArtifacts -o $hostPublish -p:UseAppHost=true -p:DebugSymbols=false -p:DebugType=None
+        if($LASTEXITCODE -ne 0){throw 'Host publish failed'}
+    }finally{Pop-Location}
+    $hostExecutable=Join-Path $hostPublish 'AgentLauncher.Host.exe'
+    if(-not(Test-Path -LiteralPath $hostExecutable -PathType Leaf)){throw 'Host apphost missing after publish'}
+    $hostRuntimeConfig=Get-Content -LiteralPath (Join-Path $hostPublish 'AgentLauncher.Host.runtimeconfig.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $hostRuntimeOptions=$hostRuntimeConfig.runtimeOptions
+    $hostRuntimeOptionNames=@($hostRuntimeOptions.PSObject.Properties.Name)
+    if(($hostRuntimeOptionNames -contains 'framework') -or ($hostRuntimeOptionNames -contains 'frameworks')){throw 'Host publish still requires an installed shared .NET runtime'}
+    if($hostRuntimeOptions.tfm -ne 'net10.0'){throw 'Host publish does not target net10.0'}
+    foreach($requiredRuntimeFile in @('AgentLauncher.Host.dll','AgentLauncher.Host.deps.json','hostfxr.dll','hostpolicy.dll','coreclr.dll','System.Private.CoreLib.dll','clrjit.dll')){
+        $requiredRuntimePath=Join-Path $hostPublish $requiredRuntimeFile
+        if(-not(Test-Path -LiteralPath $requiredRuntimePath -PathType Leaf) -or (Get-Item -LiteralPath $requiredRuntimePath).Length -eq 0){throw "Required self-contained Host file is missing: $requiredRuntimeFile"}
+    }
+    $hostDepsText=Get-Content -LiteralPath (Join-Path $hostPublish 'AgentLauncher.Host.deps.json') -Raw -Encoding UTF8
+    if(-not [regex]::IsMatch($hostDepsText,'"runtimeTarget"\s*:\s*\{\s*"name"\s*:\s*"[^"]*/win-x64"')){throw 'Host publish does not select the win-x64 runtime'}
+    foreach($file in Get-ChildItem -LiteralPath $hostPublish -Recurse -File | Where-Object { $_.Extension -ne '.pdb' }){
+        $relative=$file.FullName.Substring($hostPublish.Length+1).Replace('\','/')
+        $packageRelative='runtime/'+$relative
+        Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $product $packageRelative) -Force
+        $hostPackageFiles+=$packageRelative
+    }
+}finally{
+    if(Test-Path -LiteralPath $hostPublish){Remove-Item -LiteralPath $hostPublish -Recurse -Force}
+}
+if(-not($hostPackageFiles -contains 'runtime/AgentLauncher.Host.exe')){throw 'Host apphost missing from CLI runtime package'}
 Copy-Item -LiteralPath (Join-Path $vendor 'pi-runtime-patches.json') -Destination (Join-Path $product 'runtime/pi-runtime-patches.json')
 $shim="@echo off`r`n`"%~dp0runtime\node.exe`" `"%~dp0app\bin\embit.mjs`" %*`r`n"
 foreach($entryName in @('embit.cmd','chipdeck.cmd')){[IO.File]::WriteAllText((Join-Path $product $entryName),$shim,$utf8)}
@@ -136,6 +177,9 @@ Copy-Item -LiteralPath $jitiSource -Destination (Join-Path $nodeModules 'jiti') 
 foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packages/package.json','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+foreach($rel in $hostPackageFiles){
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
 # jiti 是扩展装载的硬依赖：逐文件纳入 product-files.json，缺失或被替换都能在核对时暴露。
 $jitiRoot=Join-Path $nodeModules 'jiti'
 $jitiPrefixLength=$jitiRoot.Length+1
@@ -164,6 +208,9 @@ try{
     $nodeVersion=& $nodeExe --version
     if($LASTEXITCODE -ne 0 -or $nodeVersion -ne "v$($deps.node.version)"){throw "Smoke failed: bundled node printed [$nodeVersion]"}
     $cli=Join-Path $product 'app/bin/embit.mjs'
+    $hostExecutable=Join-Path $product 'runtime/AgentLauncher.Host.exe'
+    $hostVersion=& $hostExecutable --version
+    if($LASTEXITCODE -ne 0 -or $hostVersion -notmatch '^ChipDeck Host '){throw "Smoke failed: packaged Host printed [$hostVersion]"}
     $version=& $nodeExe $cli --version
     if($LASTEXITCODE -ne 0 -or $version -notmatch "^embit $escapedVersion"){throw "Smoke failed: --version printed [$version]"}
     foreach($entryName in @('embit.cmd','chipdeck.cmd')){
@@ -200,7 +247,7 @@ try{
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
     & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
-    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=32 mcp=ok product=$product smokeRoot=$smokeRoot")
+    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=32 mcp=ok product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding
     $env:EMBIT_CLI_STATE_DIR=$previousState

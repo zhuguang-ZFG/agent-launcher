@@ -323,10 +323,10 @@ internal static class ScenarioChecks
     {
         Require(registry.SchemaDigest("CommandEnvelope") == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
             "Command envelope manifest digest differs");
-        // 7414bee added the session attach contract without refreshing this frozen digest, so the
-        // contracts gate went red on main while CI did not run it. Bind the digest to the same
-        // checked-in schema files rather than loosening the assertion.
-        Require(registry.SchemaDigest("SessionSnapshot") == "24aeb9717575b0a91103b4777cd620246fbd284e7eb5f4a4eba7fba48726c4af",
+        // 2026-12-12: SessionStateRequest/SessionState/SessionSnapshotRequest joined the
+        // session schema, so the transitive manifest moved. Recompute from the same files
+        // rather than loosening the assertion.
+        Require(registry.SchemaDigest("SessionSnapshot") == "a9124c386cf4b66eca9988bc5ccf3a7562a3935ceb209cb65724e93191cc21ee",
             "Session snapshot manifest digest differs");
         Require(registry.SchemaDigest("CommandAvailabilityRequest") == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
             "Command availability request manifest digest differs");
