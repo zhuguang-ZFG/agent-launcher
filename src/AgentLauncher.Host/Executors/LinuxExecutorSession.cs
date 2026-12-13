@@ -73,6 +73,9 @@ internal sealed class LinuxExecutorControlSession : IAsyncDisposable
             authority = binding.AuthorityBinding,
         });
 
+    internal Task<JsonElement> InspectAsync() =>
+        InvokeAsync("inspect", new { remoteRoot });
+
     internal Task<JsonElement> RunAsync(ExecutorRunBinding binding) =>
         InvokeAsync("run", new { remoteRoot, remoteRunId = binding.RemoteRunId });
 
@@ -171,12 +174,18 @@ internal static class LinuxExecutorDispatch
         if (args is null) throw new ContractError("InvalidContract", "args must not be null");
         if (timeout <= TimeSpan.Zero) throw new ContractError("InvalidContract", "timeout must be positive");
 
+        // Capture caller-owned mutable input before the first asynchronous
+        // boundary so a concurrent caller cannot change the dispatched argv.
+        var frozenArgs = args.ToArray();
+
         var connection = BuildConnection(profile, installation, resolver);
         Func<DateTimeOffset> clock = now ?? (() => DateTimeOffset.UtcNow);
         Func<int, Task> wait = delay ?? (milliseconds => Task.Delay(milliseconds));
         await using var session = new LinuxExecutorControlSession(exchange, profile.RemoteRoot);
         await session.OpenAsync(connection).ConfigureAwait(false);
-        await session.PrepareAsync(binding, executable, args).ConfigureAwait(false);
+        var inspect = await session.InspectAsync().ConfigureAwait(false);
+        LinuxExecutorBridge.ValidateConnectedExecutorIdentity(profile, inspect);
+        await session.PrepareAsync(binding, executable, frozenArgs).ConfigureAwait(false);
         await session.RunAsync(binding).ConfigureAwait(false);
 
         var deadline = clock() + timeout;

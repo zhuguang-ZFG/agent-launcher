@@ -16,7 +16,7 @@ import { HardwareSourceError } from "./sources.ts";
 const MAX_MESSAGE = 512;
 const REQUEST_KEYS = new Set([
     "storeDirectory", "authorityEpoch", "reviewer", "operation", "sourceId", "edgeObjectId",
-    "expectedAssertionRevision", "contextRevision", "state", "decidedAt", "reason",
+    "expectedAssertionRevision", "contextRevision", "contextDigest", "state", "decidedAt", "reason",
 ]);
 const REVIEWER_KEYS = new Set(["rootId", "principalIdentity"]);
 
@@ -124,7 +124,8 @@ export function runHardwareReviewCommand(request: unknown): ReviewCommandResult 
                     ...(input.reason === undefined ? {} : { reason: input.reason as string }),
                 };
                 const assertion = operation === "decide"
-                    ? store.decide({ ...common, contextRevision: input.contextRevision as number, state: input.state as "confirmed" | "rejected" })
+                    ? store.decide({ ...common, contextRevision: input.contextRevision as number,
+                        contextDigest: input.contextDigest as string, state: input.state as "confirmed" | "rejected" })
                     : store.withdraw({ ...common, reason: input.reason as string });
                 return { ok: true, operation, assertion };
             }

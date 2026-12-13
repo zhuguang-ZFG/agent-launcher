@@ -22,14 +22,14 @@ AP02.07/AP05.05真实旧任务与恢复账本子范围（2026-12-06）：`artifa
 
 AP02.07/AP05.05全新根冻结批量及同批共享子范围（2026-12-06）：`artifacts/codex-F06-batch-shared-20261206/public-green-01/host-foundation/host-foundation-report.json`退出0、79/79、零失败/跳过，307份输入摘要一致、清理通过。新增10项覆盖完整批次原子准入与容量拒绝、原字节重放、成员独立Job/恢复、丢回执不重放、账本发布失败、根屏障、共享工程最后释放及未创建成员占用保护；通用进程借BatchId挂接共享claim的78/79反例已修，最终创建前拒绝且原Job/字节不变。旧.NET8切换1/1、停止11/11、归档12/12通过。范围仅同SID全新根与冻结同批共享，已填充旧根批量、跨批次共享、旧发行入口/回滚、可信固定存储、跨SID及操作员基线仍未验证；公开门禁`blocked`、退出1，F06及AP整项保持开放。
 
-日期：2026-12-06。以下是平台产品验收矩阵，共33组205项（原189项加FPGA/PLC各8项）。产品整项尚未关闭；F03源码、F04协议与F05操作账本子范围已通过。F06已有进程基础、隔离所有权、固定目录只读诊断、ConPTY及全新根/显式排空旧根共同准入子范围证据；公开共享执行、完整终端服务与根任务排空仍未交付。允许状态：未执行/通过/失败/受阻。一个模块的所有必需子项通过且旧责任项处理完毕，才可标模块完成。
+日期：2026-12-06。以下是平台产品验收矩阵，当前共33组208项（按下文稳定 ID 去重）。产品整项尚未关闭；F03源码、F04协议与F05操作账本子范围已通过。F06已有进程基础、隔离所有权、固定目录只读诊断、ConPTY及全新根/显式排空旧根共同准入子范围证据；公开共享执行、完整终端服务与根任务排空仍未交付。允许状态：未执行/通过/失败/受阻。一个模块的所有必需子项通过且旧责任项处理完毕，才可标模块完成。
 
 AP02.07/AP05.05已填充旧根子范围（2026-12-06）：`artifacts/codex-F06-populated-root-20261206/public-green-01/host-foundation/host-foundation-report.json`退出0、69/69、零跳过，源码一致性与清理通过。实际原Job句柄从经验证的Monitor复制并延续，待接入禁止准入；schema8完整保留fence、历史和claim，原进程退出且原Job排空才启动新桥接Monitor。七项新增覆盖正常执行一次、大历史分页、未结尝试/旧epoch/归档身份冲突拒绝、发布失败、退役后中断。分页反例`integration-03`68/69已修，2,445,673字节历史和702条状态完整返回；独立`review-02.md`批准。旧版切换1/1、停止11/11、归档12/12。证据限同SID真实预约撤销与合成历史claim，不证明此前真实运行旧Agent迁移、旧发行包/回滚或批量共享目录。公开门禁仍`blocked`、退出1；F06/AP整项保持开放。
 
 AP02.07/AP05.05共同准入子范围（2026-12-06）：`artifacts/codex-F06-spec-completion-20261206/public-green-01/host-foundation/host-foundation-report.json`退出0、62/62、零失败/跳过，源码一致性和清理通过。实际同SID Monitor经原Host保留旧Job祖先，单个全新根尝试共享16槽位及物理工程排他；挂起零执行、恢复一次、丢回执原ID回查、根屏障、原树停止和另一根重领均有实际证据。旧账本预约发布失败保留Host占用；停止时旧账本或Host记录替换失败仍排空原树并保持对应旧记录，解锁后原查询补记停止投影。`stop-red-01`为61/62反例，`review-02.md`独立复审通过；旧版切换1/1、停止11/11通过。两项ACL夹具仅去除冗余所有者写入并验证前后所有者不变，原生产信任断言保留。公开`public-green-01/gate-report.json`仍退出1、`blocked`：可信固定目录缺失，跨SID、旧包/已有根和其余旧入口未证实；AP整项与F06保持开放。
 AP02.07/AP05.05已填充旧根冻结批量与跨批次共享拒绝子范围（2026-12-06）：`artifacts/codex-F06-drained-batch-20261206/gate-04/host-foundation-report.json`退出0、83/83、零失败/跳过，清理通过。协议v4在bootstrap/marker中同时携带enrollment批次与顶层批次并顺序等值核对；退役后schema8保留fence、历史、留存claim、归档与冻结批次；整批一次准入、乱序重放返回原记录、部分/篡改拒绝；跨批次共享工程或同批挂接在创建前被`ResourceBusy`拒绝且权威记录字节不变；各成员独立Job与恢复，共享工程到最后成员停止才释放，另一根随后以更高令牌重领。未结成员与归档身份冲突在发布所有权marker前拒绝，原Monitor保持唯一写者；退役后中断保留schema8并拒绝普通回退。`gate-02`79/83、`gate-03`81/83反例保留；旧版切换1/1、停止11/11、归档12/12通过；`review-01.md`独立批准。仅同SID、撤销预约与合成历史claim，不证明此前实际运行旧Agent迁移、旧入口/旧包/回滚、可信固定存储或跨SID；公开门禁仍`blocked`、退出1，F06/AP整项开放。
 
-范围依2026-12-05及2026-12-06最新用户决定收敛。2026-12-06用户进一步确认：New API/CCS替代、管理、全量迁移/客户端接管及全部模型反代移出（user-removed），包括API proxy、Agent登录来源桥、agent-runtime桥、本机网关监听、外部客户端接线及账号池转发。ChipDeck专注Agent开发，保留自身模型直连配置（地址、凭据、模型、连接测试）、项目/角色/子Agent绑定、用量预算、MCP/skills/插件和嵌入式工程闭环；必要HTTP/SOCKS出站连接与自身工程/工作区备份恢复保留。用户已有外部网关只作为普通兼容API端点，不托管、不管理、不接管其配置。旧代码、数据、配置与历史证据保留，移出项不计通过、不阻发行、不因恢复重新激活。 205项稳定ID继续记录保留能力和排除检查；具体功能子场景处置与测试状态分列，不重写历史通过。
+范围依2026-12-05及2026-12-06最新用户决定收敛。2026-12-06用户进一步确认：New API/CCS替代、管理、全量迁移/客户端接管及全部模型反代移出（user-removed），包括API proxy、Agent登录来源桥、agent-runtime桥、本机网关监听、外部客户端接线及账号池转发。ChipDeck专注Agent开发，保留自身模型直连配置（地址、凭据、模型、连接测试）、项目/角色/子Agent绑定、用量预算、MCP/skills/插件和嵌入式工程闭环；必要HTTP/SOCKS出站连接与自身工程/工作区备份恢复保留。用户已有外部网关只作为普通兼容API端点，不托管、不管理、不接管其配置。旧代码、数据、配置与历史证据保留，移出项不计通过、不阻发行、不因恢复重新激活。稳定ID继续记录保留能力和排除检查；具体功能子场景处置与测试状态分列，不重写历史通过。
 
 范围分类使用core-required与user-removed；本次New API/CCS及反代退出覆盖此前可选运营接入安排。保留四类工程、自身模型直连/角色/预算、任务与工具调用；外部客户端配置及业务数据不迁移。工具入口并入编辑器/任务/设置，旧WPF仅维护保留能力和退出检查。
 
@@ -250,7 +250,7 @@ AP06.01/.02/.03通信监控与虚拟串口必需增量（2026-12-08，待实现�
 
 Copilot Fusion借鉴增量（2026-12-09）：以下四场景沿原owner/suite交付，分别由模型配置§3.1、模式§7.4a及提示词§8.2定义，不新增AP或前置依赖。动态逐轮路由、多个reviewer和力度档位仅为对照达标后的候选；不将其列为基础单模型闭环前置。夹具通过不表示模型效果通过，原full-product完整requirements未登记时仍受阻。
 
-以下均细化现有AP，稳定ID仍为205项，覆盖原Hook/并发及总spec§6.1.2工程工具场景。`suite/owner/AP/scenario`必须同时存在于任务包和`tests/platform/gate-requirements.json`的`fullProduct.requiredScenarios`。该集合只是完整发行清单的必需子集，S16未登记全部requirements前full-product继续失败，不将后置Hook/并发/工程能力加入foundation前置。场景测试需实际注册、非零执行及同版证据；解析算法通过不能替代工具注册、真实CLI/UI或模型调用，声明存在不代表实际通过。
+以下均细化现有AP，沿用既有稳定ID，覆盖原Hook/并发及总spec§6.1.2工程工具场景。`suite/owner/AP/scenario`必须同时存在于任务包和`tests/platform/gate-requirements.json`的`fullProduct.requiredScenarios`。该集合只是完整发行清单的必需子集，S16未登记全部requirements前full-product继续失败，不将后置Hook/并发/工程能力加入foundation前置。场景测试需实际注册、非零执行及同版证据；解析算法通过不能替代工具注册、真实CLI/UI或模型调用，声明存在不代表实际通过。
 
 | AP / owner / suite | 必需 scenario | 场景与判据 |
 |---|---|---|
@@ -327,7 +327,7 @@ Copilot Fusion借鉴增量（2026-12-09）：以下四场景沿原owner/suite交
 
 ## 门禁与执行要求
 
-历史扩展记录（FPGA/PLC纳入前）：原27组132项保留，当时增加AP28记忆10项、AP29系统集成14项、AP30文件依赖6项、AP23.04–.09维护/选型/研究6项、AP21.05–.07提示词与补全3项、AP09.07–.12模型配置/核验6项、AP13.08–.10 GitHub发行3项、AP31项目接入6项、AP16.04–.06模式3项，当时总计31组189项，新增时均未执行。当前稳定编号为33组205项，范围分类与实际子范围状态以本页说明和HANDOFF为准，本段不覆盖后续实测。复审来源与优先级见 [复审记录](AGENT-PLATFORM-REVIEW.md)；专项按 [命令/编译/仿真/性能](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)、[数据生命周期](superpowers/specs/2026-12-05-agent-platform-data-lifecycle.md)、[工程生命周期](superpowers/specs/2026-12-05-agent-platform-project-lifecycle.md)、[记忆](superpowers/specs/2026-12-05-agent-platform-memory.md)、[模型配置](superpowers/specs/2026-12-05-model-configuration.md)、[发行](superpowers/specs/2026-12-05-github-distribution.md)、[项目接入](superpowers/specs/2026-12-05-local-project-integration.md)、[模式](superpowers/specs/2026-12-05-agent-modes.md)与UI规范执行。
+历史扩展记录（FPGA/PLC纳入前）：原27组132项保留，当时增加AP28记忆10项、AP29系统集成14项、AP30文件依赖6项、AP23.04–.09维护/选型/研究6项、AP21.05–.07提示词与补全3项、AP09.07–.12模型配置/核验6项、AP13.08–.10 GitHub发行3项、AP31项目接入6项、AP16.04–.06模式3项，当时总计31组189项，新增时均未执行。当前数量以本页矩阵开头及文档检查结果为准，范围分类与实际子范围状态以本页说明和HANDOFF为准，本段不覆盖后续实测。复审来源与优先级见 [复审记录](AGENT-PLATFORM-REVIEW.md)；专项按 [命令/编译/仿真/性能](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)、[数据生命周期](superpowers/specs/2026-12-05-agent-platform-data-lifecycle.md)、[工程生命周期](superpowers/specs/2026-12-05-agent-platform-project-lifecycle.md)、[记忆](superpowers/specs/2026-12-05-agent-platform-memory.md)、[模型配置](superpowers/specs/2026-12-05-model-configuration.md)、[发行](superpowers/specs/2026-12-05-github-distribution.md)、[项目接入](superpowers/specs/2026-12-05-local-project-integration.md)、[模式](superpowers/specs/2026-12-05-agent-modes.md)与UI规范执行。
 
 | ID | 场景/输入 | 必须观察到的结果 |
 |---|---|---|
@@ -466,7 +466,7 @@ AP13.09/.10擦除验收分层：S13先交设置页/原DataLifecycleService、wri
 
 ## AP29：嵌入式系统集成
 
-执行依据：[系统集成专项](superpowers/specs/2026-12-05-embedded-system-integration.md)，E18/E19/E20；裸机、FreeRTOS/ESP-IDF、RT-Thread、Zephyr、Linux/Yocto/Buildroot全部为用户要求范围，每类独立验收。所有条目未执行；缺真实工程/设备/构建环境时该分支受阻，不能借其他系统通过关闭。
+执行依据：[系统集成专项](superpowers/specs/2026-12-05-embedded-system-integration.md)，E18/E19/E20；裸机、FreeRTOS/ESP-IDF、RT-Thread、Zephyr、Linux/Yocto/Buildroot全部为用户要求范围，每类独立验收。AP29.15 按系统集成 §6.2.1 的 G0–G4 分阶段保留证据，E19 负责逐项交付。缺真实工程/设备/构建环境时该分支受阻，不能借其他系统通过关闭。
 
 | ID | 场景/输入 | 必须观察到的结果 |
 |---|---|---|

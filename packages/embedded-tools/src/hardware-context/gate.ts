@@ -1,6 +1,6 @@
 // E17 downstream gate: a parsed context may be consumed only when every edge
 // is confirmed by its source revision and has a current confirmed review
-// assertion at that same context revision. A receipt is returned so callers
+// assertion at that same context revision and digest. A receipt is returned so callers
 // can bind the exact context digest they admitted.
 
 import { hardwareContextDigestMatches, type HardwareContext } from "./context.ts";
@@ -75,12 +75,15 @@ export function assertContextReviewed(
             throw new HardwareGateError("ContextIncomplete", `edge ${edge.source.objectId} is duplicated`);
         }
         seen.add(edge.source.objectId);
-        const assertion = reviews.current(context.source.sourceId, edge.source.objectId, reviewer);
-        if (!assertion || assertion.state !== "confirmed") {
-            throw new HardwareGateError("ReviewIncomplete", `edge ${edge.source.objectId} has no confirmed review`);
+    }
+    for (const edgeObjectId of seen) {
+        const assertion = reviews.current(context.source.sourceId, edgeObjectId, reviewer);
+        if (!assertion || assertion.state !== "confirmed" || assertion.sourceId !== context.source.sourceId ||
+            assertion.edgeObjectId !== edgeObjectId) {
+            throw new HardwareGateError("ReviewIncomplete", `edge ${edgeObjectId} has no matching confirmed review`);
         }
-        if (assertion.contextRevision !== context.revision) {
-            throw new HardwareGateError("ReviewIncomplete", `edge ${edge.source.objectId} review is stale`);
+        if (assertion.contextRevision !== context.revision || assertion.contextDigest !== context.digest) {
+            throw new HardwareGateError("ReviewIncomplete", `edge ${edgeObjectId} review is stale or unbound`);
         }
     }
     return {

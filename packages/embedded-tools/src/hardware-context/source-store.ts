@@ -239,6 +239,18 @@ export class FileHardwareSourceStore {
         return this.#registry.get(sourceId);
     }
 
+    /** Re-read a source record without acquiring the write-side lock domain. */
+    readCurrent(sourceId: string): HardwareSourceSnapshot | undefined {
+        const id = requireText(sourceId, "sourceId", 256);
+        const durable = this.#readDurable(id);
+        if (durable === undefined) {
+            if (this.#registry.get(id) !== undefined) invalid(`source ${id} record is missing from the library`);
+            return undefined;
+        }
+        this.#ensureLoaded(durable);
+        return this.#registry.get(id);
+    }
+
     /**
      * Re-read one record under the per-source lock so a caller about to write
      * a derived fact never authorizes a snapshot another instance revoked.

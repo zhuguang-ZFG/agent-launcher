@@ -5,7 +5,11 @@ import type {
 import type { RunRecordView } from "../../../linux-executor/src/index.ts";
 import type { ContentStore } from "../content/store.ts";
 import { ExecutorClientError, type ExecutorClient } from "./client.ts";
-import { loadSealedLinuxProfile, validateExecutorRunBinding } from "./profiles.ts";
+import {
+    loadSealedLinuxProfile,
+    validateConnectedExecutorIdentity,
+    validateExecutorRunBinding,
+} from "./profiles.ts";
 
 export interface DispatchLinuxRunSpec {
     executable: string;
@@ -41,8 +45,9 @@ const TERMINAL_STATUSES: Partial<Record<RunRecordView["status"], true>> = {
 /**
  * Dispatches one Linux executor run end to end: validates the binding
  * (frozen schema, non-empty fields, fencing equality with the live claim
- * token), loads and revalidates the sealed executor profile, then drives
- * prepare/run and polls status until a terminal state or the timeout.
+ * token), loads the sealed executor profile and rechecks the connected
+ * helper identity, then drives prepare/run and polls status until a terminal
+ * state or the timeout.
  * A timeout returns the last non-terminal view with timedOut=true and
  * leaves the remote process running; cancellation stays an explicit
  * client.cancel call by the owner.
@@ -55,31 +60,54 @@ export async function dispatchLinuxRun(
     options: DispatchLinuxRunOptions,
 ): Promise<DispatchLinuxRunResult> {
     const validated = validateExecutorRunBinding(binding);
-    if (validated.authorityBinding.fencingToken !== options.expectedFencingToken) {
+    // Snapshot every caller-owned mutable input before the first await so the
+    // inspected root and the subsequently authorized run cannot drift apart.
+    const remoteRoot = options.remoteRoot;
+    const expectedFencingToken = options.expectedFencingToken;
+    const executorBootId = validated.executorBootId;
+    const remoteRunId = validated.remoteRunId;
+    const authority = { ...validated.authorityBinding };
+    const executable = spec.executable;
+    const args = [...spec.args];
+    if (authority.fencingToken !== expectedFencingToken) {
         throw new ExecutorClientError(
             "OperationConflict",
             "ExecutorRunBinding fencing token does not match the current claim",
         );
     }
     const profile = loadSealedLinuxProfile(store, validated.executorProfileRef);
+    if (executorBootId !== profile.identity.bootId) {
+        throw new ExecutorClientError(
+            "ExecutorIdentityMismatch",
+            "ExecutorRunBinding bootId does not match the sealed executor profile",
+        );
+    }
+    if (remoteRoot !== profile.remoteRoot) {
+        throw new ExecutorClientError(
+            "ExecutorIdentityMismatch",
+            "dispatch remoteRoot does not match the sealed executor profile",
+        );
+    }
+    const connectedFacts = await client.inspect(remoteRoot);
+    validateConnectedExecutorIdentity(profile, connectedFacts);
     await client.prepare({
-        remoteRoot: options.remoteRoot,
-        remoteRunId: validated.remoteRunId,
-        executable: spec.executable,
-        args: spec.args,
-        authority: validated.authorityBinding,
+        remoteRoot,
+        remoteRunId,
+        executable,
+        args,
+        authority,
     });
-    await client.run(options.remoteRoot, validated.remoteRunId);
+    await client.run(remoteRoot, remoteRunId);
     const sleep = options.sleep ?? ((milliseconds: number) =>
         new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
     const now = options.now ?? (() => Date.now());
     const timeoutMs = options.timeoutMs ?? 600_000;
     const pollIntervalMs = options.pollIntervalMs ?? 250;
     const deadline = now() + timeoutMs;
-    let view = await client.status(options.remoteRoot, validated.remoteRunId);
+    let view = await client.status(remoteRoot, remoteRunId);
     while (!TERMINAL_STATUSES[view.status] && now() < deadline) {
         await sleep(pollIntervalMs);
-        view = await client.status(options.remoteRoot, validated.remoteRunId);
+        view = await client.status(remoteRoot, remoteRunId);
     }
     return { profile, final: view, timedOut: TERMINAL_STATUSES[view.status] !== true };
 }

@@ -165,17 +165,20 @@ function countingTransport(inner: ExecutorTransport): ExecutorTransport & { call
     return wrapper;
 }
 
-function sealedProfileStore(t: TestContext) {
+function sealedProfileStore(t: TestContext, bindRemoteRoot = false, omitDistributionId = false) {
     const root = makeRoot(t);
     const store = ContentStore.create(join(root, "content"));
     t.after(() => store.close());
+    const profileFacts = omitDistributionId
+        ? { ...facts, identity: { ...facts.identity, distributionId: undefined } }
+        : facts;
     const profile = assembleLinuxProfile({
         id: "profile-1",
         revision: 1,
         kind: "linux-connector",
-        facts,
+        facts: profileFacts,
         agentBinaryDigest: "b".repeat(64),
-        remoteRoot: "/srv/chipdeck/runs",
+        remoteRoot: bindRemoteRoot ? root : "/srv/chipdeck/runs",
         environmentRef: ref,
         networkPolicyRef: ref,
         supportedFamilies: ["yocto"],
@@ -191,7 +194,7 @@ function dispatchBinding(sealedRef: typeof ref): ExecutorRunBinding {
         remoteRunId: "run-dispatch-1",
         executorBootId: "boot-1",
         processClaimId: "claim-1",
-        authorityBinding: authority,
+        authorityBinding: { ...authority },
         inputManifestRef: ref,
     };
 }
@@ -708,7 +711,7 @@ test("inspect composes, seals and reloads a Linux profile", async (t) => {
 });
 
 test("dispatch runs echo to completion through the sealed profile", async (t) => {
-    const { root, store, profile, sealed } = sealedProfileStore(t);
+    const { root, store, profile, sealed } = sealedProfileStore(t, true);
     const transport = countingTransport(inProcessTransport(root));
     const client = new ExecutorClient(transport);
     const result = await dispatchLinuxRun(
@@ -724,8 +727,202 @@ test("dispatch runs echo to completion through the sealed profile", async (t) =>
     assert.equal(transport.calls > 0, true);
 });
 
+test("dispatch inspects the connected executor before prepare and run", async (t) => {
+    const { root, store, profile, sealed } = sealedProfileStore(t, true, true);
+    const methods: string[] = [];
+    const liveFacts = {
+        ...facts,
+        identity: { ...facts.identity, distributionId: undefined },
+        filesystem: { ...facts.filesystem, freeBytes: facts.filesystem.freeBytes - 4096 },
+    };
+    const transport: ExecutorTransport = {
+        request: async (line) => {
+            const { id, method } = JSON.parse(line) as { id: string; method: string };
+            methods.push(method);
+            const result = method === "inspect"
+                ? liveFacts
+                : method === "status"
+                    ? { status: "succeeded", exitCode: 0 }
+                    : { status: method === "prepare" ? "prepared" : "running" };
+            return JSON.stringify({ id, ok: true, result });
+        },
+        close: async () => {},
+    };
+    const result = await dispatchLinuxRun(
+        new ExecutorClient(transport),
+        store,
+        dispatchBinding(sealed),
+        { executable: "/bin/echo", args: [] },
+        { remoteRoot: root, expectedFencingToken: "token-1", sleep: async () => {} },
+    );
+    assert.equal(result.profile.id, profile.id);
+    assert.deepEqual(methods, ["inspect", "prepare", "run", "status"]);
+});
+
+test("dispatch snapshots binding, command and root before inspect awaits", async (t) => {
+    const { root, store, sealed } = sealedProfileStore(t, true);
+    const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+    const transport: ExecutorTransport = {
+        request: async (line) => {
+            const request = JSON.parse(line) as { id: string; method: string; params: Record<string, unknown> };
+            requests.push(request);
+            const result = request.method === "inspect"
+                ? facts
+                : request.method === "status"
+                    ? { status: "succeeded", exitCode: 0 }
+                    : { status: request.method === "prepare" ? "prepared" : "running" };
+            return JSON.stringify({ id: request.id, ok: true, result });
+        },
+        close: async () => {},
+    };
+    const runBinding = dispatchBinding(sealed);
+    const runSpec = { executable: "/bin/echo", args: ["original"] };
+    const options = { remoteRoot: root, expectedFencingToken: "token-1", sleep: async () => {} };
+    const pending = dispatchLinuxRun(new ExecutorClient(transport), store, runBinding, runSpec, options);
+    runBinding.remoteRunId = "mutated-run";
+    runBinding.authorityBinding.fencingToken = "mutated-token";
+    runSpec.executable = "/bin/sh";
+    runSpec.args[0] = "mutated";
+    options.remoteRoot = `${root}/mutated`;
+    await pending;
+
+    assert.deepEqual(requests.map(request => request.method), ["inspect", "prepare", "run", "status"]);
+    assert.equal(requests[0]?.params.remoteRoot, root);
+    assert.equal(requests[1]?.params.remoteRoot, root);
+    assert.equal(requests[1]?.params.remoteRunId, "run-dispatch-1");
+    assert.equal(requests[1]?.params.executable, "/bin/echo");
+    assert.deepEqual(requests[1]?.params.args, ["original"]);
+    assert.equal(requests[1]?.params.authority && (requests[1].params.authority as { fencingToken: string }).fencingToken, "token-1");
+    assert.equal(requests[2]?.params.remoteRoot, root);
+    assert.equal(requests[2]?.params.remoteRunId, "run-dispatch-1");
+    assert.equal(requests[3]?.params.remoteRoot, root);
+    assert.equal(requests[3]?.params.remoteRunId, "run-dispatch-1");
+});
+
+test("dispatch rejects connected identity and filesystem drift before prepare or run", async (t) => {
+    const { root, store, sealed } = sealedProfileStore(t, true);
+    const mutations: Array<[string, (current: InspectFacts) => InspectFacts]> = [
+        ["protocol", (current) => ({ ...current, agentProtocolVersion: "2" })],
+        ["hostId", (current) => ({ ...current, identity: { ...current.identity, hostId: "other-host" } })],
+        ["bootId", (current) => ({ ...current, identity: { ...current.identity, bootId: "other-boot" } })],
+        ["userId", (current) => ({ ...current, identity: { ...current.identity, userId: "other-user" } })],
+        ["changed distributionId", (current) => ({ ...current, identity: { ...current.identity, distributionId: "other-distro" } })],
+        ["distributionId", (current) => ({ ...current, identity: { ...current.identity, distributionId: undefined } })],
+        ["empty distributionId", (current) => ({ ...current, identity: { ...current.identity, distributionId: "" } })],
+        ["filesystem identity", (current) => ({ ...current, filesystem: { ...current.filesystem, identity: "other-fs" } })],
+        ["case sensitivity", (current) => ({ ...current, filesystem: { ...current.filesystem, caseSensitive: false } })],
+        ["symlink support", (current) => ({ ...current, filesystem: { ...current.filesystem, symlinks: false } })],
+        ["unix modes", (current) => ({ ...current, filesystem: { ...current.filesystem, unixModes: false } })],
+        ["missing filesystem semantic", (current) => {
+            const changed = structuredClone(current);
+            Reflect.deleteProperty(changed.filesystem, "symlinks");
+            return changed;
+        }],
+    ];
+    for (const field of ["hostId", "bootId", "userId"]) {
+        mutations.push([`missing ${field}`, (current) => {
+            const changed = structuredClone(current);
+            Reflect.deleteProperty(changed.identity, field);
+            return changed;
+        }]);
+    }
+
+    for (const [label, mutate] of mutations) {
+        const methods: string[] = [];
+        const changedFacts = mutate(facts);
+        const transport: ExecutorTransport = {
+            request: async (line) => {
+                const { id, method } = JSON.parse(line) as { id: string; method: string };
+                methods.push(method);
+                return JSON.stringify({ id, ok: true, result: changedFacts });
+            },
+            close: async () => {},
+        };
+        await assert.rejects(
+            dispatchLinuxRun(
+                new ExecutorClient(transport),
+                store,
+                dispatchBinding(sealed),
+                { executable: "/bin/echo", args: [] },
+                { remoteRoot: root, expectedFencingToken: "token-1", sleep: async () => {} },
+            ),
+            (error: unknown) => error instanceof ExecutorClientError && error.code === (
+                label === "protocol" ? "UnsupportedAgentProtocol"
+                    : label.includes("filesystem") || label.includes("sensitivity") || label.includes("symlink") || label === "unix modes"
+                        ? "FilesystemSemanticsUnsupported"
+                        : "ExecutorIdentityMismatch"
+            ),
+            label,
+        );
+        assert.deepEqual(methods, ["inspect"], `${label} must fail before prepare/run`);
+    }
+
+    const missingFactsMethods: string[] = [];
+    const missingFactsTransport: ExecutorTransport = {
+        request: async (line) => {
+            const { id, method } = JSON.parse(line) as { id: string; method: string };
+            missingFactsMethods.push(method);
+            return JSON.stringify({ id, ok: true, result: null });
+        },
+        close: async () => {},
+    };
+    await assert.rejects(
+        dispatchLinuxRun(
+            new ExecutorClient(missingFactsTransport),
+            store,
+            dispatchBinding(sealed),
+            { executable: "/bin/echo", args: [] },
+            { remoteRoot: root, expectedFencingToken: "token-1", sleep: async () => {} },
+        ),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ProtocolMismatch",
+    );
+    assert.deepEqual(missingFactsMethods, ["inspect"], "missing inspect facts must fail before prepare/run");
+
+    const methods: string[] = [];
+    const transport: ExecutorTransport = {
+        request: async (line) => {
+            const { id, method } = JSON.parse(line) as { id: string; method: string };
+            methods.push(method);
+            return JSON.stringify({ id, ok: true, result: facts });
+        },
+        close: async () => {},
+    };
+    await assert.rejects(
+        dispatchLinuxRun(
+            new ExecutorClient(transport),
+            store,
+            { ...dispatchBinding(sealed), executorBootId: "stale-boot" },
+            { executable: "/bin/echo", args: [] },
+            { remoteRoot: root, expectedFencingToken: "token-1", sleep: async () => {} },
+        ),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.deepEqual(methods, [], "binding boot mismatch must fail before inspect/prepare/run");
+
+    const rootMethods: string[] = [];
+    const rootTransport: ExecutorTransport = {
+        request: async (line) => {
+            const { id, method } = JSON.parse(line) as { id: string; method: string };
+            rootMethods.push(method);
+            return JSON.stringify({ id, ok: true, result: facts });
+        },
+        close: async () => {},
+    };
+    await assert.rejects(
+        dispatchLinuxRun(
+            new ExecutorClient(rootTransport),
+            store,
+            dispatchBinding(sealed),
+            { executable: "/bin/echo", args: [] },
+            { remoteRoot: `${root}/different-root`, expectedFencingToken: "token-1", sleep: async () => {} },
+        ),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.deepEqual(rootMethods, [], "root mismatch must fail before inspect/prepare/run");
+});
+
 test("dispatch rejects fencing mismatch and tampered profile references before touching the transport", async (t) => {
-    const { root, store, sealed } = sealedProfileStore(t);
+    const { root, store, sealed } = sealedProfileStore(t, true);
     const transport = countingTransport(inProcessTransport(root));
     const client = new ExecutorClient(transport);
     await assert.rejects(
@@ -752,7 +949,7 @@ test("dispatch rejects fencing mismatch and tampered profile references before t
 });
 
 test("dispatch surfaces an unregistered executable as ExecutorUnsupported", async (t) => {
-    const { root, store, sealed } = sealedProfileStore(t);
+    const { root, store, sealed } = sealedProfileStore(t, true);
     const transport = countingTransport(inProcessTransport(root));
     const client = new ExecutorClient(transport);
     await assert.rejects(
@@ -765,11 +962,11 @@ test("dispatch surfaces an unregistered executable as ExecutorUnsupported", asyn
         ),
         (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorUnsupported",
     );
-    assert.equal(transport.calls, 1);
+    assert.equal(transport.calls, 2);
 });
 
 test("dispatch reports timeout with the run still running", async (t) => {
-    const { root, store, sealed } = sealedProfileStore(t);
+    const { root, store, sealed } = sealedProfileStore(t, true);
     const runner = new HangingRunner();
     const client = new ExecutorClient(inProcessTransport(root, runner));
     let nowMs = 0;

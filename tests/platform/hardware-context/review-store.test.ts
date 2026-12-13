@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { buildHardwareContext } from "../../../packages/embedded-tools/src/hardware-context/context.ts";
+import { assertContextReviewed, HardwareGateError } from "../../../packages/embedded-tools/src/hardware-context/gate.ts";
 import { runHardwareReviewCommand } from "../../../packages/embedded-tools/src/hardware-context/review-command.ts";
 import { FileEdgeReviewStore } from "../../../packages/embedded-tools/src/hardware-context/review-store.ts";
 import { ReviewError } from "../../../packages/embedded-tools/src/hardware-context/review.ts";
@@ -45,6 +49,7 @@ function decision(overrides: Record<string, unknown> = {}) {
         edgeObjectId: edge,
         expectedAssertionRevision: 0,
         contextRevision: 1,
+        contextDigest: "b".repeat(64),
         state: "confirmed" as const,
         reviewer,
         authorityEpoch: 7,
@@ -66,12 +71,15 @@ test("decisions survive reopening and remain append-only", () => {
         const second = open(root);
         try {
             assert.equal(second.store.current("source-1", edge, reviewer)?.state, "confirmed");
+            assert.equal(second.store.current("source-1", edge, reviewer)?.contextDigest, "b".repeat(64));
             assert.equal(second.store.history("source-1", edge, reviewer).length, 1);
+            conflict(() => second.store.decide(decision({ expectedAssertionRevision: 0, contextDigest: "c".repeat(64) })));
             assert.equal(second.store.decide(decision({
                 expectedAssertionRevision: 1, state: "rejected", reason: "net name contradicts the datasheet",
             })).assertionRevision, 2);
             assert.deepEqual(second.store.history("source-1", edge, reviewer).map(entry => entry.state),
                 ["confirmed", "rejected"]);
+            assert.ok(second.store.history("source-1", edge, reviewer).every(entry => entry.contextDigest === "b".repeat(64)));
         } finally {
             second.store.close();
         }
@@ -116,6 +124,7 @@ test("withdrawal requires a reason and keeps the full history", () => {
                 reviewer, authorityEpoch: 7, decidedAt: at, reason: "schematic superseded",
             });
             assert.equal(withdrawn.assertionRevision, 2);
+            assert.equal(withdrawn.contextDigest, "b".repeat(64));
             assert.equal(store.current("source-1", edge, reviewer), undefined);
             assert.deepEqual(store.history("source-1", edge, reviewer).map(entry => entry.state),
                 ["confirmed", "withdrawn"]);
@@ -143,6 +152,38 @@ test("stale authority epoch and out-of-scope reviewers fail closed", () => {
             assert.deepEqual(store.history("source-1", edge, { rootId: "root-1", principalIdentity: "mallory" }), []);
         } finally {
             store.close();
+        }
+    });
+});
+
+test("open review readers and the gate observe another instance's committed revocation without a write", () => {
+    withRoot((root) => {
+        const content = new TextEncoder().encode(`(export (version D)
+            (components (comp (ref U1) (value MCU) (footprint QFP)))
+            (nets (net (code 1) (name VCC) (node (ref U1) (pin 1)))))`);
+        const sources = new FileHardwareSourceStore(root);
+        const source = sources.register(input({ contentDigest: createHash("sha256").update(content).digest("hex") }), at);
+        const context = buildHardwareContext({ source, content, fileName: "board.net", revision: 1 });
+        const edgeObjectId = context.edges[0]!.source.objectId;
+        const writer = new FileEdgeReviewStore(root, sources, 7);
+        const reader = () => new FileEdgeReviewStore(root, new FileHardwareSourceStore(root, { create: false }), 7, { create: false });
+        const historyReader = reader();
+        const gateReader = reader();
+        try {
+            writer.decide(decision({ edgeObjectId, contextDigest: context.digest }));
+            assert.equal(writer.current(source.sourceId, edgeObjectId, reviewer)?.state, "confirmed");
+            assert.equal(historyReader.history(source.sourceId, edgeObjectId, reviewer).length, 1);
+            assert.equal(assertContextReviewed(context, gateReader, reviewer).contextDigest, context.digest);
+
+            new FileHardwareSourceStore(root).revoke(source.sourceId, at, "license withdrawn");
+            assert.throws(() => assertContextReviewed(context, gateReader, reviewer),
+                (error: unknown) => error instanceof HardwareGateError && error.code === "ReviewIncomplete");
+            assert.deepEqual(historyReader.history(source.sourceId, edgeObjectId, reviewer), []);
+            assert.equal(writer.current(source.sourceId, edgeObjectId, reviewer), undefined);
+        } finally {
+            gateReader.close();
+            historyReader.close();
+            writer.close();
         }
     });
 });
@@ -178,16 +219,141 @@ test("a corrupt database fails closed instead of inventing an empty store", () =
     });
 });
 
+function legacyStore(root: string, changeSchema?: string) {
+    const sources = new FileHardwareSourceStore(root);
+    sources.register(input(), at);
+    const path = join(root, "reviews.sqlite");
+    const database = new DatabaseSync(path);
+    try {
+        database.exec(`CREATE TABLE edge_reviews (
+            source_id TEXT NOT NULL,
+            edge_object_id TEXT NOT NULL,
+            revision INTEGER NOT NULL CHECK (revision >= 1),
+            context_revision INTEGER NOT NULL CHECK (context_revision >= 1),
+            state TEXT NOT NULL CHECK (state IN ('confirmed', 'rejected', 'withdrawn')),
+            reviewer_root TEXT NOT NULL,
+            reviewer_identity TEXT NOT NULL,
+            authority_epoch INTEGER NOT NULL CHECK (authority_epoch >= 1),
+            decided_at TEXT NOT NULL,
+            reason TEXT,
+            supersedes INTEGER,
+            PRIMARY KEY (source_id, edge_object_id, revision)
+        ) STRICT;
+        PRAGMA user_version = 1;`);
+        database.prepare(`INSERT INTO edge_reviews (
+            source_id, edge_object_id, revision, context_revision, state, reviewer_root,
+            reviewer_identity, authority_epoch, decided_at, reason, supersedes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+            "source-1", edge, 1, 1, "confirmed", reviewer.rootId, reviewer.principalIdentity, 7, at, null, null,
+        );
+        if (changeSchema) database.exec(changeSchema);
+    } finally {
+        database.close();
+    }
+    return { sources, path };
+}
+
+test("shared read commands show v1 history without migrating or admitting the old confirmation", () => {
+    withRoot((root) => {
+        const { path } = legacyStore(root);
+        const before = readFileSync(path);
+        const entries = readdirSync(root);
+        const request = { storeDirectory: root, authorityEpoch: 7, reviewer, sourceId: "source-1", edgeObjectId: edge };
+        const history = runHardwareReviewCommand({ ...request, operation: "history" });
+        assert.ok(history.ok && history.operation === "history");
+        assert.deepEqual(history.assertions, [{
+            sourceId: "source-1", edgeObjectId: edge, assertionRevision: 1, contextRevision: 1,
+            reviewer, authorityEpoch: 7, decidedAt: at, state: "confirmed",
+        }]);
+        assert.deepEqual(runHardwareReviewCommand({ ...request, operation: "current" }),
+            { ok: true, operation: "current", assertion: null });
+        const sourceEntries = readdirSync(join(root, "sources"));
+        assert.deepEqual(runHardwareReviewCommand({ ...request, sourceId: "missing", operation: "history" }),
+            { ok: true, operation: "history", assertions: [] });
+        assert.deepEqual(readdirSync(join(root, "sources")), sourceEntries, "no lock file for a missing source");
+        assert.deepEqual(readFileSync(path), before);
+        assert.deepEqual(readdirSync(root), entries);
+    });
+});
+
+test("malformed and future schemas are rejected without rewriting the database", () => {
+    for (const change of ["PRAGMA user_version = 3", "PRAGMA user_version = 0",
+        "ALTER TABLE edge_reviews RENAME COLUMN revision TO other_revision",
+        "ALTER TABLE edge_reviews ADD COLUMN context_digest INTEGER; PRAGMA user_version = 2"]) {
+        withRoot((root) => {
+            const { sources, path } = legacyStore(root, change);
+            const before = readFileSync(path);
+            for (const create of [false, true]) {
+                assert.throws(() => new FileEdgeReviewStore(root, sources, 7, { create }),
+                    (error: unknown) => error instanceof ReviewError && error.code === "ReviewInvalid", change);
+                assert.deepEqual(readFileSync(path), before);
+            }
+        });
+    }
+});
+
+test("a blocked migration commit rolls back schema and data before a retry", () => {
+    withRoot((root) => {
+        const { path, sources } = legacyStore(root);
+        const before = readFileSync(path);
+        const reader = new DatabaseSync(path, { readOnly: true });
+        try {
+            reader.exec("BEGIN; SELECT * FROM edge_reviews;");
+            conflict(() => new FileEdgeReviewStore(root, sources, 7));
+        } finally {
+            reader.close();
+        }
+        assert.deepEqual(readFileSync(path), before);
+        const retry = new FileEdgeReviewStore(root, sources, 7);
+        try {
+            assert.equal(retry.history("source-1", edge, reviewer).length, 1);
+            assert.equal(retry.current("source-1", edge, reviewer), undefined);
+        } finally { retry.close(); }
+    });
+});
+
+test("SQLite v1 history is preserved as unbound when migrated to v2", () => {
+    withRoot((root) => {
+        const { sources } = legacyStore(root);
+        const reader = new FileEdgeReviewStore(root, sources, 7, { create: false });
+        const migrated = new FileEdgeReviewStore(root, sources, 7);
+        try {
+            const history = migrated.history("source-1", edge, reviewer);
+            assert.equal(history.length, 1);
+            assert.equal(history[0]?.state, "confirmed");
+            assert.equal(history[0]?.contextDigest, undefined);
+            assert.equal(migrated.current("source-1", edge, reviewer), undefined);
+            conflict(() => migrated.decide(decision()));
+            assert.equal(migrated.decide(decision({ expectedAssertionRevision: 1 })).contextDigest, "b".repeat(64));
+            assert.equal(reader.current("source-1", edge, reviewer)?.contextDigest, "b".repeat(64));
+        } finally {
+            reader.close();
+            migrated.close();
+        }
+
+        const reopened = new FileEdgeReviewStore(root, sources, 7);
+        try {
+            const history = reopened.history("source-1", edge, reviewer);
+            assert.equal(history.length, 2);
+            assert.equal(history[0]?.contextDigest, undefined, "migration must not guess a digest for legacy evidence");
+            assert.equal(history[1]?.contextDigest, "b".repeat(64));
+        } finally {
+            reopened.close();
+        }
+    });
+});
+
 test("the shared command decides, reads and rejects malformed requests", () => {
     withRoot((root) => {
         new FileHardwareSourceStore(root).register(input(), at);
         const base = {
             storeDirectory: root, authorityEpoch: 7, reviewer, sourceId: "source-1", edgeObjectId: edge,
-            expectedAssertionRevision: 0, contextRevision: 1, state: "confirmed", decidedAt: at,
+            expectedAssertionRevision: 0, contextRevision: 1, contextDigest: "b".repeat(64), state: "confirmed", decidedAt: at,
         };
         const decided = runHardwareReviewCommand({ ...base, operation: "decide" });
         assert.equal(decided.ok, true);
         assert.equal(decided.ok && decided.operation === "decide" ? decided.assertion.assertionRevision : 0, 1);
+        assert.equal(decided.ok && decided.operation === "decide" ? decided.assertion.contextDigest : undefined, "b".repeat(64));
 
         const current = runHardwareReviewCommand({ ...base, operation: "current" });
         assert.equal(current.ok && current.operation === "current" ? current.assertion?.state : undefined, "confirmed");
@@ -211,6 +377,9 @@ test("the shared command decides, reads and rejects malformed requests", () => {
 
         const unknown = runHardwareReviewCommand({ ...base, operation: "decide", extra: true });
         assert.equal(unknown.ok === false ? unknown.code : undefined, "ReviewCommandInvalid");
+
+        const badDigest = runHardwareReviewCommand({ ...base, operation: "decide", contextDigest: "invalid" });
+        assert.equal(badDigest.ok === false ? badDigest.code : undefined, "ReviewInvalid");
 
         const relative = runHardwareReviewCommand({ ...base, operation: "decide", storeDirectory: "relative" });
         assert.equal(relative.ok === false ? relative.code : undefined, "ReviewCommandInvalid");

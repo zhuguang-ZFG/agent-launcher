@@ -31,6 +31,7 @@ function decision(overrides: Partial<Parameters<EdgeReviewStore["decide"]>[0]> =
         edgeObjectId: "edge:VCC:U1:1",
         expectedAssertionRevision: 0,
         contextRevision: 1,
+        contextDigest: "b".repeat(64),
         state: "confirmed" as const,
         reviewer,
         authorityEpoch: 7,
@@ -44,6 +45,7 @@ test("a first decision is visible and history is append-only", () => {
     const assertion = store.decide(decision());
     assert.equal(assertion.assertionRevision, 1);
     assert.equal(assertion.state, "confirmed");
+    assert.equal(assertion.contextDigest, "b".repeat(64));
     assert.equal("supersedes" in assertion, false);
     assert.equal(store.current("source-1", "edge:VCC:U1:1", reviewer)?.state, "confirmed");
     assert.equal(store.history("source-1", "edge:VCC:U1:1", reviewer).length, 1);
@@ -121,6 +123,7 @@ test("withdrawal is CAS-guarded and leaves an auditable history", () => {
         reason: "source revision superseded",
     });
     assert.equal(withdrawn.state, "withdrawn");
+    assert.equal(withdrawn.contextDigest, "b".repeat(64));
     assert.equal(withdrawn.assertionRevision, 2);
     assert.equal(store.current("source-1", "edge:VCC:U1:1", reviewer), undefined);
     const history = store.history("source-1", "edge:VCC:U1:1", reviewer);
@@ -159,6 +162,7 @@ test("NUL-containing ids cannot collide across sources", () => {
         edgeObjectId: "edge\u0000x",
         expectedAssertionRevision: 0,
         contextRevision: 1,
+        contextDigest: "b".repeat(64),
         state: "confirmed",
         reviewer,
         authorityEpoch: 7,
@@ -171,6 +175,7 @@ test("NUL-containing ids cannot collide across sources", () => {
         edgeObjectId: "x",
         expectedAssertionRevision: 0,
         contextRevision: 1,
+        contextDigest: "c".repeat(64),
         state: "confirmed",
         reviewer: other,
         authorityEpoch: 7,
@@ -184,6 +189,8 @@ test("malformed decisions fail closed", () => {
     const bad = [
         decision({ expectedAssertionRevision: -1 }),
         decision({ contextRevision: 0 }),
+        decision({ contextDigest: "bad-digest" }),
+        decision({ contextDigest: "B".repeat(64) }),
         decision({ state: "unreviewed" as never }),
         decision({ reviewer: { rootId: "", principalIdentity: "dev" } }),
         decision({ decidedAt: " " }),

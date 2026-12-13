@@ -56,6 +56,7 @@ function review(
             edgeObjectId: edge.source.objectId,
             expectedAssertionRevision: 0,
             contextRevision,
+            contextDigest: context.digest,
             state,
             reviewer,
             authorityEpoch: 7,
@@ -200,5 +201,19 @@ test("gate rejects stale or inconsistently bound contexts before review lookup",
     assert.throws(
         () => assertContextReviewed(foreignTarget, reviews, reviewer),
         (error: unknown) => error instanceof HardwareGateError && error.code === "GateInvalid",
+    );
+});
+
+test("a review of an earlier digest cannot admit a changed context at the same revision", () => {
+    const { context, reviews } = fixture();
+    review(reviews, context, "confirmed");
+    const changed = resignContext(context, {
+        components: [{ ...context.components[0]!, value: "Different MCU" }],
+    });
+    assert.equal(changed.revision, context.revision);
+    assert.notEqual(changed.digest, context.digest);
+    assert.throws(
+        () => assertContextReviewed(changed, reviews, reviewer),
+        (error: unknown) => error instanceof HardwareGateError && error.code === "ReviewIncomplete",
     );
 });

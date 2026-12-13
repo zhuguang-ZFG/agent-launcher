@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Protocol;
@@ -22,6 +23,15 @@ internal sealed record LinuxExecutorIdentity(
     string UserId);
 
 internal sealed record LinuxFilesystemFacts(string Identity, bool CaseSensitive, bool Symlinks, bool UnixModes, long FreeBytes);
+
+internal sealed record LinuxExecutorInspectFacts(
+    string AgentProtocolVersion,
+    LinuxExecutorInspectIdentity Identity,
+    LinuxFilesystemFacts Filesystem,
+    string[] Capabilities);
+
+internal sealed record LinuxExecutorInspectIdentity(
+    string? HostId, string? BootId, string? DistributionId, string? UserId);
 
 internal sealed record LinuxBuildExecutorProfile(
     string Id, int Revision, string Kind, LinuxExecutorIdentity Identity,
@@ -54,6 +64,130 @@ internal sealed record ExecutorSshConnection(string Destination, int? Port, stri
 
 internal static class LinuxExecutorBridge
 {
+    /// <summary>
+    /// Validates the unwrapped InspectFacts returned by executor.session.invoke
+    /// and binds stable identity/filesystem semantics to the sealed profile.
+    /// Free capacity is validated as a fact but intentionally not compared.
+    /// </summary>
+    internal static void ValidateConnectedExecutorIdentity(LinuxBuildExecutorProfile profile, JsonElement receipt)
+    {
+        var facts = ParseInspectFacts(receipt);
+        if (facts.AgentProtocolVersion != "1" || facts.AgentProtocolVersion != profile.AgentProtocolVersion)
+            throw new ContractError("UnsupportedAgentProtocol", "connected executor helper protocol does not match the sealed profile");
+
+        RequireInspectIdentity(profile.Identity.HostId, facts.Identity.HostId, "hostId");
+        RequireInspectIdentity(profile.Identity.BootId, facts.Identity.BootId, "bootId");
+        RequireInspectIdentity(profile.Identity.UserId, facts.Identity.UserId, "userId");
+        var expectedDistribution = profile.Identity.DistributionId;
+        var actualDistribution = facts.Identity.DistributionId;
+        if (expectedDistribution is not null || actualDistribution is not null)
+            RequireInspectIdentity(expectedDistribution, actualDistribution, "distributionId");
+
+        var expectedFs = profile.Filesystem;
+        var actualFs = facts.Filesystem;
+        if (!string.Equals(expectedFs.Identity, actualFs.Identity, StringComparison.Ordinal)
+            || expectedFs.CaseSensitive != actualFs.CaseSensitive
+            || expectedFs.Symlinks != actualFs.Symlinks
+            || expectedFs.UnixModes != actualFs.UnixModes)
+            throw new ContractError("FilesystemSemanticsUnsupported", "connected executor filesystem does not match the sealed profile");
+    }
+
+    private static LinuxExecutorInspectFacts ParseInspectFacts(JsonElement receipt)
+    {
+        if (receipt.ValueKind != JsonValueKind.Object)
+            throw new ContractError("InvalidContract", "executor inspect reply must be an object");
+        RequireKeys(receipt, "agentProtocolVersion", "identity", "filesystem", "capabilities");
+        var protocol = RequiredString(receipt, "agentProtocolVersion", "inspect.agentProtocolVersion");
+
+        var identity = receipt.GetProperty("identity");
+        if (identity.ValueKind != JsonValueKind.Object)
+            throw new ContractError("InvalidContract", "inspect.identity must be an object");
+        RequireKeys(identity, "hostId", "bootId", "userId", "distributionId");
+        var hostId = IdentityString(identity, "hostId");
+        var bootId = IdentityString(identity, "bootId");
+        var userId = IdentityString(identity, "userId");
+        var distributionId = OptionalString(identity, "distributionId", "inspect.identity.distributionId");
+
+        var filesystem = receipt.GetProperty("filesystem");
+        if (filesystem.ValueKind != JsonValueKind.Object)
+            throw new ContractError("InvalidContract", "inspect.filesystem must be an object");
+        RequireKeys(filesystem, "identity", "caseSensitive", "symlinks", "unixModes", "freeBytes");
+        var fsIdentity = RequiredString(filesystem, "identity", "inspect.filesystem.identity");
+        var caseSensitive = RequiredBoolean(filesystem, "caseSensitive", "inspect.filesystem.caseSensitive");
+        var symlinks = RequiredBoolean(filesystem, "symlinks", "inspect.filesystem.symlinks");
+        var unixModes = RequiredBoolean(filesystem, "unixModes", "inspect.filesystem.unixModes");
+        var freeBytesElement = filesystem.GetProperty("freeBytes");
+        if (freeBytesElement.ValueKind != JsonValueKind.Number
+            || !freeBytesElement.TryGetInt64(out var freeBytes) || freeBytes < 0)
+            throw new ContractError("InvalidContract", "inspect.filesystem.freeBytes must be a non-negative integer");
+
+        var capabilitiesElement = receipt.GetProperty("capabilities");
+        if (capabilitiesElement.ValueKind != JsonValueKind.Array)
+            throw new ContractError("InvalidContract", "inspect.capabilities must be an array");
+        var capabilities = new List<string>();
+        foreach (var capability in capabilitiesElement.EnumerateArray())
+        {
+            if (capability.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(capability.GetString()))
+                throw new ContractError("InvalidContract", "inspect.capabilities entries must be non-empty strings");
+            capabilities.Add(capability.GetString()!);
+        }
+
+        return new LinuxExecutorInspectFacts(protocol,
+            new LinuxExecutorInspectIdentity(hostId, bootId, distributionId, userId),
+            new LinuxFilesystemFacts(fsIdentity, caseSensitive, symlinks, unixModes, freeBytes),
+            capabilities.ToArray());
+    }
+
+    private static void RequireKeys(JsonElement value, params string[] allowed)
+    {
+        var set = new HashSet<string>(allowed, StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var property in value.EnumerateObject())
+            if (!set.Contains(property.Name) || !seen.Add(property.Name))
+                throw new ContractError("InvalidContract", $"executor inspect reply has an unknown or duplicate field {property.Name}");
+        foreach (var key in allowed)
+            if (!seen.Contains(key) && !(key == "distributionId"))
+                throw new ContractError("InvalidContract", $"executor inspect reply is missing {key}");
+    }
+
+    private static string RequiredString(JsonElement value, string key, string name)
+    {
+        if (!value.TryGetProperty(key, out var property) || property.ValueKind != JsonValueKind.String
+            || string.IsNullOrEmpty(property.GetString()) || property.GetString()!.Contains('\0'))
+            throw new ContractError("InvalidContract", $"{name} must be a non-empty string");
+        return property.GetString()!;
+    }
+
+    private static string? IdentityString(JsonElement value, string key)
+    {
+        if (!value.TryGetProperty(key, out var property) || property.ValueKind != JsonValueKind.String)
+            return null;
+        var result = property.GetString();
+        return string.IsNullOrEmpty(result) || result!.Contains('\0') ? null : result;
+    }
+
+    private static string? OptionalString(JsonElement value, string key, string name)
+    {
+        if (!value.TryGetProperty(key, out var property)) return null;
+        if (property.ValueKind != JsonValueKind.String || property.GetString()!.Contains('\0'))
+            throw new ContractError("InvalidContract", $"{name} must be a string when present");
+        return property.GetString();
+    }
+
+    private static bool RequiredBoolean(JsonElement value, string key, string name)
+    {
+        if (!value.TryGetProperty(key, out var property)
+            || property.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new ContractError("InvalidContract", $"{name} must be a boolean");
+        return property.GetBoolean();
+    }
+
+    private static void RequireInspectIdentity(string? expected, string? actual, string field)
+    {
+        if (string.IsNullOrEmpty(expected) || string.IsNullOrEmpty(actual) || expected != actual)
+            throw new ContractError("ExecutorIdentityMismatch", $"connected executor {field} does not match the sealed profile");
+    }
+
     /// <summary>
     /// Dispatch assertion against live authority state: the binding epoch
     /// must equal the current descriptor epoch and its fencing token must
