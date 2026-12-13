@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -61,7 +61,15 @@ test('F12 fixed WebView2 runtime is declared and fail-closed until provisioned',
     assert.equal(pin.runtime.architecture, 'x64');
     const observed = evaluateWebView2(repository);
     if (pin.runtime.state === 'provisioned') {
-        assert.equal(observed.state, 'ready');
+        // The 258-file payload is not in version control: a clean checkout has no
+        // runtime directory and must fail closed as invalid, while a provisioned
+        // working tree (payload present) must evaluate ready.
+        if (existsSync(join(repository, pin.directory))) {
+            assert.equal(observed.state, 'ready');
+        } else {
+            assert.equal(observed.state, 'invalid');
+            assert.match(observed.reason, /runtime directory missing/);
+        }
     } else {
         assert.equal(observed.state, 'blocked');
         assert.match(observed.reason, /not provisioned/);
