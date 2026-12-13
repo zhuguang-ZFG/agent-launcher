@@ -2426,7 +2426,7 @@ test("F10 AP13.05 backup refuses foreign writers, a replaced source and new work
     assert.equal((await stop).complete, true, "the test Host receipts and the shared F05 ledger allow the drain to complete");
 });
 
-test("AP02.01 firmware-inspect scripted-receiver tool roundtrip (canonical real-model scenario blocked)", { timeout: 120_000 }, async (t) => {
+test("scripted Pi receiver round-trips firmware_inspect result and provenance", { timeout: 120_000 }, async (t) => {
     const fixtureBytes = minimalElf32();
     const fixtureSha256 = createHash("sha256").update(fixtureBytes).digest("hex");
     const requests: CapturedRequest[] = [];
