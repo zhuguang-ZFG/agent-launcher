@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 只读 Pi 历史投影（F09/F11③）
+
+新增 `packages/agent-runtime/src/history.ts` 的 `projectPiHistory(messages)`：把已记录的 Pi 消息（user/assistant/toolResult，内容块按 Pi SDK 类型核对）映射为有序历史条目与保守的 settled 前缀。规则：assistant 文本逐块保留；toolCall 与其 toolResult 按 `toolCallId` 配对（`isError` → failed）；尾部未配对调用、游离结果、`stopReason=error/aborted`、`toolUse` 无调用、未知角色都会把 `settledThrough` 冻结在前一稳定点并记入 `divergences`，绝不把未完成尾部当历史。纯投影：不写库、不重放工具、不请求模型、不修改输入（深冻结输入重复调用结果一致）。
+
+决策（按授权）：Host `SessionEventStore` 保持唯一权威索引；Pi 投影只作历史显示输入，不做写入、合并或迁移，因此不引入未定义的权威源/分歧算法。§16.7 的 fork preview/apply、索引与 UI 仍归 F12。
+
+验证：`node --test tests/platform/runtime/history-boundary.test.ts` 直接运行退出 0、8/8；`platform:typecheck` 退出 0。新测试已在 `scripts/lib/platform-test.mjs` 的 runtime 套件登记（runner 输入变更待独立审阅）。限制：未接 SessionService/UI/CLI 调用方，未实现走查真实 Pi JSONL 文件（投影输入为会话已加载消息）；真实模型端到端未验证。
+
 ## 2026-12-13 Pi 会话存储接缝（F08/F10 端到端）
 
 `DeploymentConfig` 新增必填 `projectRoot`（TS 契约 + JSON schema）：Pi 以该目录为运行根（cwd），会话转录仍固定为 `<dataRoot>/sessions`（data-lifecycle §87），不为备份开设调用方可选目录。`bootstrap` 的 `deployment.configure` 拒绝相对 `projectRoot`，也拒绝它与 `<dataRoot>/sessions` 任一向包含（等于、位于其内、包含它）；产品组装把真实 `projectRoot` 交给 Pi、把 `sessionDirectory=<dataRoot>/sessions` 传给 `createWorkbenchSession`，并在组装时确保该目录存在。Pi 适配器在 SDK 加载后、真正打开存储前再次解析并核对预期目录（bootstrap 以规范根表达期望），目录被换成 junction 的窗口同样被拒。转录目录还会在组装与每次 attach 前按 `realpath` 复核必须物理位于数据根内：即使备份未绑定（无 `productVersion`），`<dataRoot>/sessions` 也不能经 junction 把 Pi 写入重定向到根外。`projectRoot` 必须解析为真实目录，并与转录目录物理不相交（junction 别名同样被拒）；该检查在缓存产品组装之前执行，因此不可用的绝对路径只退回 stub attach，不会冻结部署，纠正后的 `deployment.configure` 仍被接受。未传部署或没有 `model`/绝对 `projectRoot` 时保持失败关闭的 stub attach，不发明会话存储。

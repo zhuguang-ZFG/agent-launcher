@@ -102,6 +102,7 @@ const suites = new Map([
         'tests/platform/prompts/composition.test.ts',
         'tests/platform/prompts/runtime-context-versions.test.ts',
         'tests/platform/prompts/profile.test.ts',
+        'tests/platform/runtime/history-boundary.test.ts',
     ]],
     ['data-lifecycle', [
         'tests/platform/storage/capacity.test.ts',
@@ -448,6 +449,7 @@ try {
             ['tests/platform/runtime/session.test.ts', 'runtime-session.tap'],
             ['tests/platform/runtime/session-host.test.ts', 'runtime-session-host.tap'],
             ['tests/platform/runtime/workbench-workspace.test.ts', 'runtime-workbench-workspace.tap'],
+            ['tests/platform/runtime/history-boundary.test.ts', 'runtime-history-boundary.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Pi runtime session, tool, prompt and mode probes', timeout: 600_000 });
             report.checks.push(check);
