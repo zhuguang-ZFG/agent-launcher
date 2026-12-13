@@ -112,6 +112,12 @@ jobs:
       - name: Embedded firmware inspection suite
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite embedded-tools --scope development --artifacts artifacts/embedded-tools-gate
+      - name: Preserve embedded-tools gate diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: embedded-tools-gate
+          path: artifacts/embedded-tools-gate
 
   # The ChipDeck CLI is plain Node without runtime dependencies; its behavior probes run on the
   # pinned platform Node so CLI regressions cannot merge while the WPF gate is green.
