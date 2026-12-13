@@ -12,7 +12,11 @@
 
 验证：`node --test tests/platform/package/workspace-runtime.test.mjs` 直接运行退出 0、4/4（必需文件、确定性摘要、篡改检测、非空目标拒绝、越界拒绝）；`node --test tests/platform/runtime/sdk-locator.test.ts` 3/3；两者均已登记对应套件（runner 输入变更待独立审阅）。`powershell -NoProfile -File scripts/build-cli.ps1 > log; echo $?` 捕获到 **exit 0**（不经管道）：生成 112 文件清单、`manifestSha256=efb44b94…`，`verifyWorkspaceRuntime` 复核通过，产品清单钉住 113 项；产品 smoke（version/host/doctor/commands=32/mcp）通过；打包 TS 树以 `PI_PACKAGE_DIR` 解析 SDK 到 `<product>/dist/index.js`。
 
-限制：产品启动器仍未接——没有 CLI/桌面代码调用 `Host start --node/--runtime/--manifest-digest`；`workspace-runtime.sha256` 只是清单字节摘要，包完整性仍依赖后续签名/审批。
+新增产品启动器：`apps/cli/src/host-launcher.mjs`（`packagedProductRoot`/`packagedHostSupply`/`hostStartInvocation`/`startPackagedHost`）与 `agent host` 动作。供应校验：Host exe、包内 node、`workspace-runtime.json`、`dist/index.js` 必须存在；清单摘要重算并与 `runtime/workspace-runtime.sha256` 比对（不一致 `OwnerIdentityMismatch`）；启动参数固定 `start --root --operation-id --node --node-digest --runtime --manifest-digest`，环境注入 `PI_PACKAGE_DIR`/`EMBIT_PI_SDK_ENTRY`，等待 owner 出现，Host 提前退出或超时失败关闭。
+
+验证：`tests/platform/cli/host-launcher.test.ts` 4/4（供应摘要/参数、摘要不符、缺包、Host 退出无 owner、CLI 无包拒绝），登记 commands-cli 套件（runner 输入待审）。真实打包产物执行 `agent host --root D:/temp/...`：第一次因 POSIX 路径被 Host 拒绝（exit 2），改用 Windows 绝对路径后 Host 接受全部供应参数并在固定存储门以 exit 4 停止（本机 F06 限制），CLI 结构化返回 `HostAuthorityUnavailable` 且无 owner/进程残留。
+
+限制：本机无法验证 Host 启动的正路径（固定存储门 ACL，见 F06）；`workspace-runtime.sha256` 只是清单字节摘要，包完整性仍依赖后续签名/审批。
 
 ## 2026-12-13 只读 Pi 历史投影（F09/F11③）
 

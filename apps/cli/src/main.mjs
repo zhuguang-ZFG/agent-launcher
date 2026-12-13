@@ -2,7 +2,7 @@
 // 未识别的子命令或旗标沿用 Pi 底座进入代理运行（interactive/print）。
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { ChipdeckError, EXIT } from "./errors.mjs";
 import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
 import { parseFlags, contextIdentity, newOperationId, assertUuid, takeSessionFlags, assertSessionFlags, sha256Hex } from "./args.mjs";
@@ -25,6 +25,7 @@ import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, tas
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
 import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoot } from "./runtime-profile.mjs";
 import { attachHostSession, probeHostOwner, queryHostSessionState, queryHostSessions, submitHostPrompt } from "./host-session.mjs";
+import { hostStartInvocation, packagedHostSupply, packagedProductRoot, startPackagedHost } from "./host-launcher.mjs";
 import { inspectHardwareNetlist } from "./backends/hardware.mjs";
 
 export function defaultContext() {
@@ -545,6 +546,34 @@ async function runAgentSessions(args, ctx) {
     return EXIT.OK;
 }
 
+async function runAgentHost(rest, ctx) {
+    const json = rest.includes("--json");
+    const values = new Map();
+    for (let index = 0; index < rest.length; index += 1) {
+        const token = rest[index];
+        if (token === "--json") continue;
+        if (token === "--root" || token === "--operation-id") {
+            const value = rest[++index];
+            if (value === undefined || value.startsWith("--"))
+                throw new ChipdeckError("InvalidInput", `${token} 缺少取值`);
+            values.set(token.slice(2), value);
+            continue;
+        }
+        throw new ChipdeckError("InvalidInput",
+            `agent host 不接受参数「${token}」；用法 embit agent host [--root <目录>] [--operation-id <UUID>] [--json]`);
+    }
+    const root = resolve(ctx.cwd, values.get("root") ?? ".");
+    const operationId = values.has("operation-id")
+        ? assertUuid(values.get("operation-id"), "--operation-id") : newOperationId();
+    const supply = packagedHostSupply(packagedProductRoot(ctx.env));
+    const started = await startPackagedHost(supply, { rootPath: root, operationId });
+    emit(ctx, json,
+        queryResult({ commandId: "agent.host", action: "start", operationId,
+            data: { root, pid: started.pid, ownerPath: started.ownerPath, manifestDigest: supply.manifestDigest } }),
+        [`Host 已启动：pid ${started.pid}`, `owner：${started.ownerPath}`, `运行时清单：${supply.manifestDigest.slice(0, 12)}…`]);
+    return EXIT.OK;
+}
+
 async function runAgent(rest, ctx, session) {
     const [action, ...flagArgs] = rest;
     if (action === "run") return await runAgentRun(flagArgs, ctx, session);
@@ -556,7 +585,8 @@ async function runAgent(rest, ctx, session) {
         return await runResume(session.root, parseAgentResume(selected.rest), new Set(), ctx, flagArgs.includes("--json"), "rootless", selected.selection);
     }
     if (action === "sessions") return await runAgentSessions(flagArgs, ctx);
-    throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/status/cancel`);
+    if (action === "host") return await runAgentHost(flagArgs, ctx);
+    throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/host/status/cancel`);
 }
 
 function parseAgentResume(flagArgs) {

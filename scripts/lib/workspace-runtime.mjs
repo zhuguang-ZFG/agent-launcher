@@ -1,7 +1,7 @@
 // F11① 供应形态（已定）：产品包携带 lease 能校验的固定 TS 源树与 workspace-runtime.json，
 // 而不是编译后的 JS 图谱。清单逐文件 SHA-256，根摘要 = 清单字节的 SHA-256。
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const workspaceRuntimeEntry = "packages/workspace-service/src/bootstrap.ts";
@@ -61,8 +61,15 @@ export function buildWorkspaceRuntime({ sourceRoot, targetDirectory }) {
     if (manifestBytes.length > workspaceRuntimeLimits.maxManifestBytes) {
         throw new Error(`workspace runtime manifest exceeds the lease size limit: ${manifestBytes.length} > ${workspaceRuntimeLimits.maxManifestBytes}`);
     }
-    if (statSync(targetDirectory, { throwIfNoEntry: false }) !== undefined) {
-        throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
+    // Reserve the target exclusively; a concurrent writer must never be merged into
+    // or cleaned up as if this build owned it.
+    try {
+        mkdirSync(targetDirectory);
+    } catch (error) {
+        if (error?.code === "EEXIST") {
+            throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
+        }
+        throw error;
     }
     try {
         for (const { relativePath, bytes } of sources) {

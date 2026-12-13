@@ -222,6 +222,10 @@ export function startRun(remoteRoot: string, remoteRunId: string, deps: RunDeps)
     inFlight.add(key);
     void spawned.exited
         .then((outcome) => finishRun(remoteRoot, remoteRunId, outcome, deps))
+        // Persistence failure keeps the record running; after a restart the helper
+        // reports unknown, which is the honest observation. Never surface it as an
+        // unhandled rejection that would take the helper down.
+        .catch(() => {})
         .finally(() => inFlight.delete(key));
     return view(record, deps, remoteRoot);
 }
