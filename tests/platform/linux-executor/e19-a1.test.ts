@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -407,6 +407,36 @@ test("engineering-E19 E19-A1 distribution rejects tampered bundles and busy targ
     );
     assert.equal(readFileSync(join(busyTarget, "keep.txt"), "utf8"), "keep");
     assert.equal(existsSync(join(root, "tampered")), false);
+});
+
+test("engineering-E19 E19-A1 distribution accepts output and target roots on another drive", (t) => {
+    // Windows relative() returns the absolute target across drives; the
+    // outside-root check must not mistake that for a nested path (CI checks
+    // out on one drive while TEMP lives on another). Build crosses from the
+    // checkout drive to a writable root on another drive, and install crosses
+    // back, so both checks run cross-drive in every environment. Skips only
+    // when no second writable filesystem root exists.
+    const sourceRoot = join(repoRoot, "packages/linux-executor");
+    const sourceDrive = parse(repoRoot).root;
+    let outputRoot: string | undefined;
+    for (const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+        const candidate = `${letter}:\\`;
+        if (candidate.toLowerCase() === sourceDrive.toLowerCase() || !existsSync(candidate)) continue;
+        try {
+            const probe = mkdtempSync(join(candidate, "chipdeck-xdrive-"));
+            rmSync(probe, { recursive: true, force: true });
+            outputRoot = `${probe}-dist`;
+            break;
+        } catch { /* unwritable root: try the next drive */ }
+    }
+    if (outputRoot === undefined) { t.skip("needs a second writable filesystem root"); return; }
+    t.after(() => rmSync(outputRoot, { recursive: true, force: true }));
+    buildHelperDistribution({ sourceRoot, outputRoot, platform: "linux-x64", nodeVersion: "24.14.0" });
+    const targetBase = mkdtempSync(join(repoRoot, "chipdeck-xdrive-target-"));
+    t.after(() => rmSync(targetBase, { recursive: true, force: true }));
+    assert.notEqual(parse(outputRoot).root.toLowerCase(), parse(targetBase).root.toLowerCase());
+    const receipt = installHelperDistribution({ distributionRoot: outputRoot, targetRoot: join(targetBase, "installed-xdrive"), abi: "glibc-test" });
+    assert.equal(existsSync(receipt.manifestPath), true);
 });
 
 test("engineering-E19 E19-A1 signed distributions verify and tampering is rejected", (t) => {

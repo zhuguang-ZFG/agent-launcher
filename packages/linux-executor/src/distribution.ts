@@ -354,6 +354,16 @@ export function verifyHelperDistributionSignature(distributionRoot: string, publ
 }
 
 /**
+ * True when child is the same path as parent or nested inside it. On Windows,
+ * relative() returns the absolute target across drives, which is never nested
+ * inside a path on another drive (CI checks out on one drive, TEMP on another).
+ */
+function isSameOrNested(child: string, parent: string): boolean {
+    const rel = relative(parent, child);
+    return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+/**
  * Builds a deterministic helper bundle and digest manifest. No timestamps,
  * network access or install-root paths are embedded; install writes the
  * absolute helper manifest. Rebuilding the same source yields the same
@@ -362,8 +372,7 @@ export function verifyHelperDistributionSignature(distributionRoot: string, publ
 export function buildHelperDistribution(options: BuildDistributionOptions): DistributionReceipt {
     const sourceRoot = realpathSync(options.sourceRoot);
     const outputRoot = resolve(options.outputRoot);
-    const sourceRelative = relative(sourceRoot, outputRoot);
-    if (sourceRelative === "" || !sourceRelative.startsWith(`..${sep}`) && sourceRelative !== "..") {
+    if (isSameOrNested(outputRoot, sourceRoot)) {
         invalid("output root must be outside the source root");
     }
     if (existsSync(outputRoot)) {
@@ -429,8 +438,7 @@ export function installHelperDistribution(options: InstallDistributionOptions): 
     const distribution = readDistribution(distributionRoot);
     const targetRoot = resolve(options.targetRoot);
     if (basename(targetRoot) === "" || dirname(targetRoot) === targetRoot) invalid("target root must not be a filesystem root");
-    const targetRelative = relative(distributionRoot, targetRoot);
-    if (targetRelative === "" || !targetRelative.startsWith(`..${sep}`) && targetRelative !== "..") {
+    if (isSameOrNested(targetRoot, distributionRoot)) {
         invalid("target root must be outside the distribution root");
     }
     if (existsSync(targetRoot)) {
