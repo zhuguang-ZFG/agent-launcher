@@ -101,6 +101,13 @@ test("hardware.review refuses self-asserted decisions without a Host authority c
     assert.equal(outcome.exitCode, 3);
     assert.equal(json(outcome.stdout).error.code, "PermissionDenied");
     assert.match(outcome.stderr, /Host authority/);
+
+    const withdrawal = join(root, "review-withdraw.json");
+    writeFileSync(withdrawal, JSON.stringify({ ...json(readFileSync(request, "utf8")), operation: "withdraw", reason: "superseded" }));
+    const denied = await run(["command", "hardware.review", "--request", withdrawal, "--json"]);
+    assert.equal(denied.exitCode, 3);
+    assert.equal(json(denied.stdout).error.code, "PermissionDenied");
+    assert.equal(existsSync(join(root, "reviews.sqlite")), false);
 });
 
 test("CLI26 version and structured catalog", async (t) => {

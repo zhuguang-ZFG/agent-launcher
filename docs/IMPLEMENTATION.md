@@ -20,7 +20,7 @@ Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `har
 
 `review-command.ts` 提供库层与未来 UI/Host 共用的结构化命令（`decide`/`withdraw`/`history`/`current`；未知字段、相对库路径与非法操作结构化拒绝）。CLI 新增 `command hardware.review --request <abs>`，当前仅开放只读 `history`/`current`：请求文件不能自证 reviewer 与 authorityEpoch，`decide`/`withdraw` 在无 Host authority 证明时以 `PermissionDenied`（exit 3）失败关闭；请求文件经单一 fd 的 fstat 与 256 KiB+1 有界读取（不先 stat 再整读，文件增长不能绕过上限），JSON 解析失败 exit 2。只读命令在根、`sources/` 或 `reviews.sqlite` 缺失时直接返回空历史/`null`；存在时以 `create:false` 打开来源库、以 SQLite `readOnly` 打开审核库，且读取只用已加载快照（不取来源锁），不创建目录、锁文件或审核库。
 
-验证：`review-store.test.ts` 7/7（重开持久化、双实例 CAS、撤回理由、authority/scope、跨实例撤权、损坏库 fail closed、命令层）；相邻 review/gate/source-store 21/21、CLI registry/main 20/20、help/output 11/11、`platform:typecheck` 退出 0。真实 CLI：`command hardware.review` 的 decide 被拒绝 exit 3（`PermissionDenied`，未创建审核库），只读 history 对已存在库返回 assertionRevision；库层 decide/withdraw 由 `review-store.test.ts` 直接覆盖。CLI 回归 18/18（含超限请求与只读零创建）。runner 输入与测试新增待独立审阅，未作为已审阅基线。限制：UI 未接；审核写入需 Host authority 上下文证明 reviewer/authorityEpoch，尚未接通，CLI 保持只读。
+验证：`review-store.test.ts` 7/7（重开持久化、双实例 CAS、撤回理由、authority/scope、跨实例撤权、损坏库 fail closed、命令层）；相邻 review/gate/source-store 21/21、CLI registry/main 20/20、help/output 11/11、`platform:typecheck` 退出 0。真实 CLI：`command hardware.review` 的 decide 被拒绝 exit 3（`PermissionDenied`，未创建审核库），只读 history 对已存在库返回 assertionRevision；库层 decide/withdraw 由 `review-store.test.ts` 直接覆盖。CLI 回归 18/18（含超限请求与只读零创建）。runner 输入与测试新增待独立审阅，未作为已审阅基线。限制：UI 未接；审核写入需 Host authority 上下文证明 reviewer/authorityEpoch，尚未接通，CLI 保持只读；审核库当前是包内实现 seam，尚未纳入 F10 备份/恢复或产品权威存储定义。
 
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 
