@@ -1,0 +1,171 @@
+// F09 firmware.inspect：根内固件探查返回结构化事实+字节级 provenance；超限/逃逸/未知格式为结构化错误。
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { createProjectTools } from "../../../packages/agent-runtime/src/main.ts";
+import { inspectFirmwareTool } from "../../../packages/agent-runtime/src/tools/firmware-inspect.ts";
+import { MAX_FIRMWARE_BYTES } from "../../../packages/embedded-tools/src/index.ts";
+
+function tempDir(t: TestContext): { root: string; project: string; outside: string } {
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-fw-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const project = join(root, "project");
+    const outside = join(root, "outside");
+    mkdirSync(project);
+    mkdirSync(outside);
+    return { root, project, outside };
+}
+
+function write(project: string, relativePath: string, data: string | Buffer | Uint8Array): string {
+    const target = join(project, relativePath);
+    mkdirSync(join(target, ".."), { recursive: true });
+    writeFileSync(target, data);
+    return target;
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+    return createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Minimal ELF32 LE, ARM, ET_EXEC, one PT_LOAD segment covering the whole file. */
+function minimalElf32(): Buffer {
+    const buf = Buffer.alloc(84, 0);
+    // ident
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x01, 0x01, 0x01, 0x00]).copy(buf, 0);
+    // type ET_EXEC=2, machine ARM=40
+    buf.writeUInt16LE(2, 16);
+    buf.writeUInt16LE(40, 18);
+    // version
+    buf.writeUInt32LE(1, 20);
+    // entry
+    buf.writeUInt32LE(0x1000, 24);
+    // phoff
+    buf.writeUInt32LE(52, 28);
+    // shoff
+    buf.writeUInt32LE(0, 32);
+    // flags
+    buf.writeUInt32LE(0, 36);
+    // ehsize, phentsize, phnum, shentsize, shnum, shstrndx
+    buf.writeUInt16LE(52, 40);
+    buf.writeUInt16LE(32, 42);
+    buf.writeUInt16LE(1, 44);
+    buf.writeUInt16LE(40, 46);
+    buf.writeUInt16LE(0, 48);
+    buf.writeUInt16LE(0, 50);
+    // program header (PT_LOAD)
+    buf.writeUInt32LE(1, 52);      // type
+    buf.writeUInt32LE(0, 56);      // offset
+    buf.writeUInt32LE(0, 60);      // vaddr
+    buf.writeUInt32LE(0, 64);      // paddr
+    buf.writeUInt32LE(84, 68);     // filesz
+    buf.writeUInt32LE(84, 72);     // memsz
+    buf.writeUInt32LE(5, 76);      // flags PF_R|PF_X
+    buf.writeUInt32LE(0x1000, 80); // align
+    return buf;
+}
+
+test("firmware_inspect returns ELF facts and byte provenance", (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+
+    const raw = inspectFirmwareTool(project, { path: "fw/app.elf" });
+    if ("error" in raw) {
+        assert.fail(`unexpected error: ${raw.error.code}: ${raw.error.message}`);
+    }
+    const result = raw as import("../../../packages/agent-runtime/src/tools/firmware-inspect.ts").FirmwareInspectToolResult;
+    assert.equal(result.format, "elf");
+    if (result.format !== "elf") {
+        assert.fail(`expected elf, got ${String((result as { format?: unknown }).format)}`);
+    }
+    assert.equal(result.fileBytes, bytes.byteLength);
+    assert.equal(result.bitness, 32);
+    assert.equal(result.endianness, "little");
+    assert.equal(result.machine, 40);
+    assert.equal(result.entryPoint, "0x1000");
+    assert.equal(result.sectionCount, 0);
+    assert.equal(result.loadSegments.length, 1);
+    assert.equal(result.loadSegments[0].fileSize, 84);
+    assert.equal(result.loadSegments[0].memorySize, "0x54");
+    assert.deepEqual(result.provenance, {
+        sha256: sha256Hex(bytes),
+        sizeBytes: bytes.byteLength,
+        path: "fw/app.elf",
+    });
+});
+
+test("firmware_inspect tool wrapper returns structured facts with toolCallId", async (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "app.elf", bytes);
+    const tools = createProjectTools(project);
+    const tool = tools.find(entry => entry.name === "firmware_inspect");
+    assert.ok(tool, "firmware_inspect tool registered");
+    assert.deepEqual(tools.map(entry => entry.name), ["project_inspect", "project_read", "firmware_inspect"]);
+
+    const out = await tool.execute("call-fw-1", { path: "app.elf" }, undefined, undefined, {}) as {
+        isError?: boolean;
+        details: { toolCallId: string; format: string; provenance: { sha256: string; sizeBytes: number; path: string } };
+        structuredContent: { toolCallId: string; provenance: { sha256: string } };
+    };
+    assert.notEqual(out.isError, true);
+    assert.equal(out.details.toolCallId, "call-fw-1");
+    assert.equal(out.details.format, "elf");
+    assert.equal(out.details.provenance.sha256, sha256Hex(bytes));
+    assert.equal(out.details.provenance.sizeBytes, bytes.byteLength);
+    assert.equal(out.details.provenance.path, "app.elf");
+    assert.equal(out.structuredContent.toolCallId, "call-fw-1");
+});
+
+test("firmware_inspect rejects oversize with FirmwareTooLarge", (t) => {
+    const { project } = tempDir(t);
+    // Create a sparse-ish large buffer marker by writing a file just over limit is expensive;
+    // instead test the boundary via direct call with a crafted oversized buffer written to disk.
+    // 16MiB+1 is 16,777,217 bytes - write once.
+    const big = Buffer.alloc(MAX_FIRMWARE_BYTES + 1, 0);
+    // Make it look like ELF so format detection wouldn't be the reason.
+    big[0] = 0x7f; big[1] = 0x45; big[2] = 0x4c; big[3] = 0x46;
+    write(project, "big.elf", big);
+
+    const result = inspectFirmwareTool(project, { path: "big.elf" });
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "FirmwareTooLarge");
+});
+
+test("firmware_inspect rejects path escape", (t) => {
+    const { project, outside } = tempDir(t);
+    write(outside, "secret.bin", minimalElf32());
+    const result = inspectFirmwareTool(project, { path: "../outside/secret.bin" });
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "PermissionDenied");
+});
+
+test("firmware_inspect returns structured error for unknown format", (t) => {
+    const { project } = tempDir(t);
+    write(project, "random.bin", Buffer.from([0x00, 0x01, 0x02, 0x03, 0x04]));
+    const result = inspectFirmwareTool(project, { path: "random.bin" });
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "UnsupportedFirmware");
+    // provenance present when bytes were read
+    assert.ok(result.provenance);
+    assert.equal(result.provenance?.path, "random.bin");
+    assert.equal(result.provenance?.sizeBytes, 5);
+});
+
+test("firmware_inspect missing file returns structured error", (t) => {
+    const { project } = tempDir(t);
+    const result = inspectFirmwareTool(project, { path: "nope.elf" });
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "InvalidInput");
+});
+
+test("firmware_inspect malformed input returns structured error instead of throwing", (t) => {
+    const { project } = tempDir(t);
+    const result = inspectFirmwareTool(project, null as never);
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "InvalidInput");
+});

@@ -22,6 +22,7 @@ import { createWorkbenchPromptRuntime } from "./prompt-runtime.ts";
 import type { PiToolDefinition } from "./sdk.ts";
 import { inspectTool } from "./tools/inspect.ts";
 import { readTool } from "./tools/read.ts";
+import { inspectFirmwareTool } from "./tools/firmware-inspect.ts";
 import type { WorkbenchBackupOptions } from "./workbench-backup.ts";
 import { WorkbenchWorkspace } from "./workbench-workspace.ts";
 import type { WorkbenchSessionPrompt, WorkbenchWorkspaceOptions } from "./workbench-workspace.ts";
@@ -43,6 +44,7 @@ export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessio
 const logicalToolIds: Record<string, string> = Object.freeze({
     project_inspect: "project.inspect",
     project_read: "project.read",
+    firmware_inspect: "firmware.inspect",
 });
 const allowedToolNames = new Set(Object.keys(logicalToolIds));
 
@@ -141,16 +143,47 @@ export function createProjectTools(projectRoot: string): PiToolDefinition[] {
             }
         },
     };
-    return [inspect, read];
+    const firmwareInspect: PiToolDefinition = {
+        name: "firmware_inspect",
+        label: "Inspect firmware",
+        description: "Inspect a firmware file inside the project root and return parsed facts with byte-level provenance (sha256, sizeBytes, project-relative path).",
+        promptSnippet: "firmware_inspect {path} - inspect firmware bytes inside the project root",
+        parameters: {
+            type: "object",
+            properties: {
+                path: { type: "string", minLength: 1, maxLength: 4096, description: "Firmware file path relative to the project root." },
+            },
+            required: ["path"],
+            additionalProperties: false,
+        },
+        async execute(toolCallId, params, signal) {
+            try {
+                aborted(signal);
+                const result = inspectFirmwareTool(projectRoot, { path: params.path as string });
+                const structuredContent = { toolCallId, ...result };
+                const isError = "error" in result;
+                return {
+                    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+                    details: structuredContent,
+                    structuredContent,
+                    ...(isError ? { isError: true } : {}),
+                };
+            } catch (error) {
+                return toolError(toolCallId, error);
+            }
+        },
+    };
+    return [inspect, read, firmwareInspect];
 }
 
 function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
+    const expected = [...allowedToolNames].sort().join(", ");
     if (!Array.isArray(value) || value.length !== allowedToolNames.size) {
-        invalid("customTools must contain exactly project_inspect and project_read");
+        invalid(`customTools must contain exactly ${expected}`);
     }
     const names = new Set(value.map(tool => tool.name));
     if (names.size !== allowedToolNames.size || [...names].some(name => !allowedToolNames.has(name))) {
-        invalid("customTools may only contain project_inspect and project_read");
+        invalid(`customTools may only contain ${expected}`);
     }
     return value;
 }

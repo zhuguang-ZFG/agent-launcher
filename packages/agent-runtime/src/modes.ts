@@ -47,7 +47,7 @@ const maxToolIdLength = 128;
 const maxToolIdCount = 256;
 
 // P1 只有根内只读能力：ask/plan/build 均不得写工程、构建或执行命令；build 在 E02/E03 前只提案/只读。
-const readOnlyToolAllowlist: readonly string[] = Object.freeze(["project.inspect", "project.read"]);
+const readOnlyToolAllowlist: readonly string[] = Object.freeze(["project.inspect", "project.read", "firmware.inspect"]);
 
 // 已发布受管 bundle packages/prompt-system/resources/modes-v2/manifest.json 的字面常量（LF 规范化后的字节摘要）；
 // runtime 不读取 docs 或磁盘，只在测试中与受管清单逐字复核。
