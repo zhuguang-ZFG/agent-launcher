@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -104,4 +104,34 @@ test("E17 parse worker entry reads one request file and prints one JSON result",
     const malformed = spawnSync(process.execPath, [workerPath, requestPath], { encoding: "utf8", windowsHide: true });
     assert.equal(malformed.status, 2);
     assert.equal(JSON.parse(malformed.stdout.trim()).code, "WorkerRequestInvalid");
+});
+
+test("E17 parse worker registers a source before parsing", t => {
+    const directory = scratch(t);
+    const store = join(directory, "source-store");
+    const first = runParseWorker(request({ sourceStoreDirectory: store }));
+    assert.equal(first.ok, true);
+    if (!first.ok) return;
+    assert.equal(first.registered, true);
+    assert.equal(first.context.source.sourceId, "src-worker-1");
+    assert.ok(existsSync(join(store, "sources")));
+    const again = runParseWorker(request({ sourceStoreDirectory: store }));
+    assert.equal(again.ok, true);
+    if (!again.ok) return;
+    assert.equal(again.registered, true, "an identical re-registration is idempotent");
+});
+
+test("E17 parse worker rejects conflicting registrations and relative store roots", t => {
+    const directory = scratch(t);
+    const store = join(directory, "source-store");
+    assert.equal(runParseWorker(request({ sourceStoreDirectory: store })).ok, true);
+    const conflicting = runParseWorker(request({
+        sourceStoreDirectory: store,
+        source: { ...request().source as object, contentDigest: "a".repeat(64) },
+    }));
+    assert.equal(conflicting.ok, false);
+    if (!conflicting.ok) assert.equal(conflicting.code, "SourceConflict");
+    const relative = runParseWorker(request({ sourceStoreDirectory: "source-store" }));
+    assert.equal(relative.ok, false);
+    if (!relative.ok) assert.equal(relative.code, "WorkerRequestInvalid");
 });

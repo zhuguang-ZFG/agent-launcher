@@ -64,6 +64,14 @@ internal static class HardwareParseWorker
             Console.Error.WriteLine("解析 worker 超时，已终止。");
             return 5;
         }
+        // The worker can exit while a descendant still holds the inherited stdout/stderr
+        // handles; an unbounded drain would bypass the timeout above.
+        if (!Task.WaitAll([stdout, stderr], TimeoutMilliseconds))
+        {
+            try { child.Kill(entireProcessTree: true); } catch { /* already gone */ }
+            Console.Error.WriteLine("解析 worker 输出通道未在限定时间内关闭。");
+            return 5;
+        }
         var output = stdout.GetAwaiter().GetResult();
         var error = stderr.GetAwaiter().GetResult();
         if (Encoding.UTF8.GetByteCount(output) > MaxStdoutBytes || Encoding.UTF8.GetByteCount(error) > MaxStderrBytes)

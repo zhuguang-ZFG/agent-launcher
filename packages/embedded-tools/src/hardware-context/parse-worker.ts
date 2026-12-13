@@ -3,11 +3,13 @@
 // 抛异常，也不读写来源字节以外的文件。宿主（Host）后续可把该入口作为受控 sidecar。
 
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateContract } from "../../../contracts/src/index.ts";
 import { buildHardwareContext, HardwareContextError } from "./context.ts";
 import type { HardwareContext } from "./context.ts";
+import { FileHardwareSourceStore } from "./source-store.ts";
+import { HardwareSourceError } from "./sources.ts";
 import type { HardwareSourceSnapshot } from "./sources.ts";
 
 export type ParseWorkerErrorCode =
@@ -16,10 +18,13 @@ export type ParseWorkerErrorCode =
     | "WorkerRequestUnreadable"
     | "WorkerCrashed"
     | "ContextInvalid"
-    | "ContextMismatch";
+    | "ContextMismatch"
+    | "SourceInvalid"
+    | "SourceConflict"
+    | "SourceNotFound";
 
 export type ParseWorkerResult =
-    | { ok: true; context: HardwareContext }
+    | { ok: true; context: HardwareContext; registered?: true }
     | { ok: false; code: ParseWorkerErrorCode; message: string };
 
 /** Base64 transport guard: the kicad parser itself bounds decoded text at 4 MiB. */
@@ -53,7 +58,10 @@ function snapshotOf(value: unknown): HardwareSourceSnapshot {
         boardRevision: source.boardRevision,
         scope: source.scope,
     }) as Omit<HardwareSourceSnapshot, "status" | "registeredAt">;
-    return { ...projection, status: "active" } as HardwareSourceSnapshot;
+    if (typeof source.registeredAt !== "string" || source.registeredAt.length === 0) {
+        throw new HardwareContextError("ContextInvalid", "registeredAt is required for an active source");
+    }
+    return { ...projection, status: "active", registeredAt: source.registeredAt } as HardwareSourceSnapshot;
 }
 
 /** Parse one registered source revision. Never throws for any request value. */
@@ -75,13 +83,32 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
         if (typeof input.fileName !== "string" || input.fileName.length === 0) {
             return fail("WorkerRequestInvalid", "fileName is required");
         }
-        const source = snapshotOf(input.source);
+        let source = snapshotOf(input.source);
+        let registered = false;
+        if (input.sourceStoreDirectory !== undefined) {
+            if (typeof input.sourceStoreDirectory !== "string" || !isAbsolute(input.sourceStoreDirectory)) {
+                return fail("WorkerRequestInvalid", "sourceStoreDirectory must be an absolute path");
+            }
+            const store = new FileHardwareSourceStore(input.sourceStoreDirectory);
+            source = store.register({
+                sourceId: source.sourceId,
+                contentDigest: source.contentDigest,
+                format: source.format,
+                parserVersion: source.parserVersion,
+                project: source.project,
+                target: source.target,
+                boardRevision: source.boardRevision,
+                scope: source.scope,
+            }, source.registeredAt);
+            registered = true;
+        }
         const content = Buffer.from(input.contentBase64, "base64");
         const context = buildHardwareContext({
             source, revision: input.revision as number, fileName: input.fileName, content,
         });
-        return { ok: true, context };
+        return { ok: true, context, ...(registered ? { registered: true as const } : {}) };
     } catch (error) {
+        if (error instanceof HardwareSourceError) return fail(error.code, error.message);
         if (error instanceof HardwareContextError) return fail(error.code, error.message);
         const message = error instanceof Error ? error.message : "the parse worker failed";
         return fail("WorkerCrashed", message);
