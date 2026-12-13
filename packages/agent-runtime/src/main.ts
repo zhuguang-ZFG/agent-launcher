@@ -156,22 +156,22 @@ export function createProjectTools(projectRoot: string): PiToolDefinition[] {
             required: ["path"],
             additionalProperties: false,
         },
-        async execute(toolCallId, params, signal) {
-            try {
-                aborted(signal);
-                const result = inspectFirmwareTool(projectRoot, { path: params.path as string });
-                const structuredContent = { toolCallId, ...result };
-                const isError = "error" in result;
-                return {
-                    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
-                    details: structuredContent,
-                    structuredContent,
-                    ...(isError ? { isError: true } : {}),
-                };
-            } catch (error) {
-                return toolError(toolCallId, error);
-            }
-        },
+         async execute(toolCallId, params, signal) {
+             try {
+                 aborted(signal);
+                const result = inspectFirmwareTool(projectRoot, { path: params.path as string }, signal);
+                 const structuredContent = { toolCallId, ...result };
+                 const isError = "error" in result;
+                 return {
+                     content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+                     details: structuredContent,
+                     structuredContent,
+                     ...(isError ? { isError: true } : {}),
+                 };
+             } catch (error) {
+                 return toolError(toolCallId, error);
+             }
+         },
     };
     return [inspect, read, firmwareInspect];
 }

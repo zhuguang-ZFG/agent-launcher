@@ -303,6 +303,63 @@ internal static class LinuxExecutorBridgeChecks
             evidence["closeCount"] = closeCount;
         });
 
+        Check("E19 sealed profile content store loads only bound verified records", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var registry = ContractRegistry.Load(schemas);
+            var fixture = Profile();
+            WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, root =>
+            {
+                var loaded = SealedProfileStore.LoadVerifiedProfile(root, sealedProfile.Ref, registry);
+                Require(loaded.Id == fixture.Id && loaded.Revision == fixture.Revision && loaded.Kind == fixture.Kind
+                    && loaded.Identity == fixture.Identity && loaded.AgentProtocolVersion == fixture.AgentProtocolVersion
+                    && loaded.AgentBinaryDigest == fixture.AgentBinaryDigest && loaded.CredentialRef == fixture.CredentialRef
+                    && loaded.RemoteRoot == fixture.RemoteRoot && loaded.Filesystem == fixture.Filesystem
+                    && loaded.EnvironmentRef == fixture.EnvironmentRef && loaded.NetworkPolicyRef == fixture.NetworkPolicyRef
+                    && loaded.SupportedFamilies.SequenceEqual(fixture.SupportedFamilies), "loaded profile differs from fixture");
+            });
+            evidence["validProfile"] = true;
+        });
+        Check("E19 sealed profile content store rejects missing or mismatched record", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var registry = ContractRegistry.Load(schemas);
+            WithContentStore(sealedProfile, null, sealedProfile.Bytes, root =>
+                ExpectContract("AttachmentInvalid", () => SealedProfileStore.LoadVerifiedProfile(root, sealedProfile.Ref, registry)));
+            WithContentStore(sealedProfile, new string('c', 64), sealedProfile.Bytes, root =>
+                ExpectContract("AttachmentInvalid", () => SealedProfileStore.LoadVerifiedProfile(root, sealedProfile.Ref, registry)));
+            evidence["rejected"] = 2;
+        });
+        Check("E19 sealed profile content store rejects tampered blob bytes", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var registry = ContractRegistry.Load(schemas);
+            var tampered = TamperSealedString(sealedProfile.Bytes, "\"remoteRoot\":\"/srv/chipdeck/runs\"", "\"remoteRoot\":\"/srv/evil/runs\"");
+            WithContentStore(sealedProfile, sealedProfile.Ref.Digest, tampered, root =>
+                ExpectContract("AttachmentInvalid", () => SealedProfileStore.LoadVerifiedProfile(root, sealedProfile.Ref, registry)));
+            evidence["tamperedBlob"] = true;
+        });
+        Check("E19 sealed profile content store rejects a symlink blob where supported", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var registry = ContractRegistry.Load(schemas);
+            var root = Path.Combine(Path.GetTempPath(), "sealed-profile-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "blobs"));
+            try
+            {
+                File.WriteAllBytes(Path.Combine(root, "outside"), sealedProfile.Bytes);
+                File.WriteAllBytes(Path.Combine(root, "state.json"), ContentStoreState(sealedProfile, sealedProfile.Ref.Digest));
+                try { File.CreateSymbolicLink(Path.Combine(root, "blobs", sealedProfile.Ref.Digest), Path.Combine(root, "outside")); }
+                catch (Exception error) when (error is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+                {
+                    evidence["skipped"] = "Symlink creation unavailable: " + error.GetType().Name;
+                    return;
+                }
+                ExpectContract("InvalidContract", () => SealedProfileStore.LoadVerifiedProfile(root, sealedProfile.Ref, registry));
+                evidence["symlinkRejected"] = true;
+            }
+            finally { Directory.Delete(root, true); }
+        });
         Check("E19 sealed profile bytes verify and dispatch proceeds before exchange", evidence =>
         {
             var sealedProfile = SealedProfile(Profile());
@@ -440,6 +497,37 @@ internal static class LinuxExecutorBridgeChecks
         var index = json.IndexOf(original, StringComparison.Ordinal);
         if (index < 0) throw new InvalidOperationException($"Missing sealed fragment: {original}");
         return Encoding.UTF8.GetBytes(json.Replace(original, replacement, StringComparison.Ordinal));
+    }
+
+    private static void WithContentStore((byte[] Bytes, ImmutableReference Ref) profile, string? recordDigest, byte[] blob,
+        Action<string> action)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "sealed-profile-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, "blobs"));
+        try
+        {
+            File.WriteAllBytes(Path.Combine(root, "state.json"), ContentStoreState(profile, recordDigest));
+            File.WriteAllBytes(Path.Combine(root, "blobs", profile.Ref.Digest), blob);
+            action(root);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    private static byte[] ContentStoreState((byte[] Bytes, ImmutableReference Ref) profile, string? recordDigest)
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            schemaVersion = 1,
+            lastSequence = 0,
+            entries = recordDigest is null ? Array.Empty<object>() : new object[]
+            {
+                new { artifactId = profile.Ref.Id, version = profile.Ref.Version, digest = recordDigest, state = "sealed" }
+            }
+        }, AuthorityJson.Options);
+        var checksum = WireJson.Digest(payload);
+        using var payloadDocument = JsonDocument.Parse(payload);
+        var state = JsonSerializer.SerializeToUtf8Bytes(new { payload = payloadDocument.RootElement, checksum }, AuthorityJson.Options);
+        return WireJson.Canonicalize(state);
     }
 
     private static void ExpectZeroExchangeDispatch(
