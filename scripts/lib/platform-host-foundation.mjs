@@ -101,6 +101,8 @@ const requiredTests = [
     'F06 step2 harness crash drains Node descendants and preserves another tree',
 ];
 const requiredOwnershipTests = [
+    'F06 authenticated user-Host workspace bootstrap binds, refuses bad input, and drains only the owned writer',
+    'F06 session control disconnect releases the runtime without joining its own handler',
     'F06 root drain persists original operation and freezes exact claims without stopping writer',
     'F06 root drain rejects identity and operation collisions while other roots remain available',
     'F06 root drain owner publication failure preserves barrier and original control',
@@ -301,6 +303,16 @@ const requiredOwnershipTests = [
     'F07 writer stop recovery refuses an invalid persisted writer stop unchanged',
     'F07 writer stop authenticated transport rejects altered tuples without mutation',
     'F07 stopped bootstrap writer leaves the durable receipt to surviving Host inspection',
+];
+const requiredCredentialTests = [
+    'credential create persists DPAPI-protected metadata and secret',
+    'credential rotation advances only secret version and rejects stale binding',
+    'credential revocation deletes secrets and remains idempotent',
+    'credential validation and missing IDs return stable error codes',
+    'credential metadata and secret corruption fail closed',
+    'credential metadata ID must match its filename and default path is local',
+    'credential secret ciphertext is bound to its record',
+    'credential store serializes cross-instance mutations',
 ];
 const hash = path => createHash('sha256').update(readFileSync(path)).digest('hex');
 const canonicalTextHash = path => createHash('sha256').update(readFileSync(path, 'utf8').replaceAll('\r\n', '\n')).digest('hex');
@@ -555,6 +567,20 @@ try {
             requiredTests.some(name => !summary.checks.some(check => check.name === name))) throw new Error('Host foundation tests did not all execute and pass');
         return summary;
     }, 0, 600_000);
+    const credentialScratch = join(scratch, 'AgentLauncher-tests-credential');
+    mkdirSync(credentialScratch);
+    run('host-credential-tests', hostSdk, [join(hostOutput, 'AgentLauncher.Host.Tests.dll'),
+        '--credential-service-checks', '--scratch', credentialScratch], hostStage, text => {
+        const summary = JSON.parse(text);
+        if (summary.schemaVersion !== 1 || summary.total !== requiredCredentialTests.length ||
+            summary.passed !== summary.total || summary.failed !== 0 || summary.skipped !== 0 ||
+            summary.setupError !== null || summary.exitCode !== 0 || !Array.isArray(summary.checks) ||
+            summary.checks.length !== summary.total || summary.checks.some(check => check.passed !== true) ||
+            new Set(summary.checks.map(check => check.name)).size !== summary.checks.length ||
+            requiredCredentialTests.some(name => !summary.checks.some(check => check.name === name)))
+            throw new Error('Host credential tests did not all execute and pass');
+        return summary;
+    }, 0, 120_000);
     preserveNativeEvidence();
     const current = inputs();
     const beforeByPath = new Map(frozen.map(input => [input.path, input.sha256]));

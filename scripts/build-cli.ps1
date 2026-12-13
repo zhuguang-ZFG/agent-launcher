@@ -229,7 +229,7 @@ try{
     $catalogRaw=& $nodeExe $cli command command.help --json
     $catalogExit=$LASTEXITCODE
     $catalog=($catalogRaw -join "`n") | ConvertFrom-Json
-    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 32){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 32"}
+    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 33){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 33"}
     $mcpRaw=& $nodeExe $cli command extension.mcp --action list --json
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json

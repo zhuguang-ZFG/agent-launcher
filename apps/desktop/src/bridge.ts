@@ -8,7 +8,7 @@ export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 
 const browserIdentity: PlatformIdentity = {
     product: "Embit",
-    version: "0.1.0-alpha.1",
+    version: "0.1.0-1",
     shell: "browser-preview",
     host: "not-connected",
 };

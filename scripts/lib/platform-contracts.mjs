@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { testCounts } from './platform-build.mjs';
 
 export const contractTests = ['canonical', 'command-availability', 'compatibility', 'envelope',
-    'hardware', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport']
+    'hardware', 'hardware-context', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport']
     .map(name => `tests/platform/contracts/${name}.test.ts`);
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -33,6 +33,11 @@ export function contractCoverage(root) {
         'command-availability': ['availability binds the exact view and input digests'],
         compatibility: [...scenarios.compatibility, 'upgrade preserves exact status and cancel for in-flight operations'],
         envelope: fixtures,
+        'hardware-context': [
+            'the wire schema accepts the embedded-tools context and coverage projection',
+            'the schema rejects malformed context and coverage payloads',
+            'schema bundle includes the hardware-context file and its sha256 dependency',
+        ],
         hardware: ['hardware catalog contracts accept a source-backed catalog and exact identity',
             'hardware catalog contracts reject unknown fields and missing user-local owner',
             'mixed catalogs containing root-local sources require a matching root and principal owner',

@@ -6,7 +6,7 @@
   "tagline": "懂工程、能动手、有证据、长经验",
   "applicationId": "io.embit.desktop",
   "cliBinary": "embit",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-1",
   "channel": "alpha",
   "buildNumber": 1,
   "windowsFileVersion": "0.1.0.1",

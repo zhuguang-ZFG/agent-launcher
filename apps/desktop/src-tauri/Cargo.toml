@@ -1,6 +1,6 @@
 [package]
 name = "embit-desktop"
-version = "0.1.0-alpha.1"
+version = "0.1.0-1"
 description = "Embit desktop shell"
 authors = ["Embit"]
 edition = "2021"

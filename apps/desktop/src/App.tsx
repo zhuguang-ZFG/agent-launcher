@@ -93,7 +93,7 @@ export default function App() {
         <>
             <a id="skip-workspace" className="skip-link" href="#workspace">跳到工程内容</a>
             <header className="appbar">
-                <button className="brand" aria-label="关于 Embit" onClick={() => announce("Embit · 桌面壳脚手架 0.1.0-alpha.1")}>
+                <button className="brand" aria-label="关于 Embit" onClick={() => announce("Embit · 桌面壳脚手架 0.1.0-1")}>
                     <img id="brand-icon" src={theme === "dark" ? iconDark : iconLight} alt="" width="32" height="32" />
                     <span><b>Embit</b></span>
                 </button>
@@ -150,14 +150,14 @@ export default function App() {
                     <div id="target-list" className="target-list">
                         {TARGETS.map((item, index) => (
                             <button key={item.id} className={`target ${target === item.id ? "selected" : ""}`} data-target={item.id} aria-pressed={target === item.id} onClick={() => setTarget(item.id)}>
-                                <span className="target-icon">{TARGET_ICONS[index]}</span>
+                                <span className="target-icon" aria-hidden="true">{TARGET_ICONS[index]}</span>
                                 <span><strong>{item.name}</strong><small>{item.detail}</small></span>
-                                {item.id === "linux" ? <span className="target-warning" aria-label="存在超时记录">●</span> : null}
+                                {item.id === "linux" ? <span className="target-warning" role="img" aria-label="存在超时记录">●</span> : null}
                             </button>
                         ))}
                     </div>
                     <div className="sidebar-heading files-heading">关联文件<span>{CHANGES.length + 1}</span></div>
-                    <button id="file-frame-reader" className="file-link" data-document="frame_reader" onClick={() => { setView("code"); setPane("workspace"); }}><span className="file-type">C</span>frame_reader.c<span className="file-alert">●</span></button>
+                    <button id="file-frame-reader" className="file-link" data-document="frame_reader" onClick={() => { setView("code"); setPane("workspace"); }}><span className="file-type">C</span>frame_reader.c<span className="file-alert" role="img" aria-label="存在未决变更">●</span></button>
                     <button id="file-trace" className="file-link" data-document="trace" onClick={() => { setView("code"); setPane("workspace"); }}><span className="file-type">C</span>trace.c</button>
                     <button id="file-line-mapping" className="file-link" data-document="line_mapping" onClick={() => { setView("io"); setPane("workspace"); }}><span className="file-type">IO</span>line_mapping.csv</button>
                     <div className="sidebar-footer"><span className="environment-indicator" /><div><strong>离线设计环境</strong><small>无需模型与硬件连接</small></div></div>
@@ -180,7 +180,7 @@ export default function App() {
                     <div className="agent-scroll" id="agent-scroll">
                         <div id="agent-content">
                             <div className="agent-intro"><strong>任务目标</strong><br />找到偶发超时的可验证原因，保留现场控制逻辑。</div>
-                            <div className="agent-meta"><span className="agent-avatar">✦</span><span><strong>工程 Agent</strong><small>预编写示例回应 · 未调用模型</small></span></div>
+                            <div className="agent-meta"><span className="agent-avatar" aria-hidden="true">✦</span><span><strong>工程 Agent</strong><small>预编写示例回应 · 未调用模型</small></span></div>
                             <div className="agent-copy">
                                 <p><strong>{CHANGES.length} 个文件的建议已准备好，已选 {selectedChanges.length} 项。</strong>{CHANGES.map(change => change.title).join("；")}。</p>
                                 <p>仅列出当前源码尚未包含的改动。接受后会创建新的模拟源码对象；拒绝会保留现有状态。</p>
@@ -224,7 +224,7 @@ export default function App() {
             <footer className="statusbar">
                 <span><span className="status-dot" />离线原型 <span className="status-divider">|</span>真实设备未连接</span>
                 <span id="status-context">{identity ? `${identity.product} ${identity.version} · ${identity.shell === "tauri" ? "Tauri 桌面壳" : "浏览器预览"} · Host 未连接` : "正在读取壳层标识…"}</span>
-                <button onClick={() => announce("0.1.0-alpha.1 · 壳层脚手架，未连接 Host")}>0.1.0-alpha.1</button>
+                <button onClick={() => announce("0.1.0-1 · 壳层脚手架，未连接 Host")}>0.1.0-1</button>
             </footer>
 
             <div id="notice" className="toast" role="status" aria-live="polite" hidden={!notice}>{notice}</div>
@@ -288,7 +288,7 @@ function SystemView() {
     const parts = ["STM32H743", "Artix-7", "Linux Gateway", "PLC / IEC 61131-3"];
     return (
         <>
-            <CanvasHeader kicker="SYSTEM OVERVIEW" title="从信号到动作，看见整条链路" description="同一任务里关联代码、接口与证据。选择节点可查看目标上下文。" badge={<span className="badge neutral">示例工程</span>} />
+            <CanvasHeader kicker="整条链路" title="从信号到动作，看见整条链路" description="同一任务里关联代码、接口与证据。选择节点可查看目标上下文。" badge={<span className="badge neutral">示例工程</span>} />
             <div className="diagram">
                 <div className="node-row">
                     {TARGETS.slice(1).map((item, index) => (
@@ -315,7 +315,7 @@ function SystemView() {
 function ProfileView({ onJump }: { onJump: (view: ViewId) => void }) {
     return (
         <>
-            <CanvasHeader kicker="PROJECT PROFILE" title="先知道工程里有什么" description="画像来自固定示例元数据；识别、推断和未知分别呈现。" />
+            <CanvasHeader kicker="工程画像" title="先知道工程里有什么" description="画像来自固定示例元数据；识别、推断和未知分别呈现。" />
             <table className="info-table">
                 <thead><tr><th>对象</th><th>工程画像</th><th>确定程度</th></tr></thead>
                 <tbody>
@@ -344,7 +344,7 @@ function PlanView() {
     ];
     return (
         <>
-            <CanvasHeader kicker={`TASK / ${PROJECT.taskId}`} title="只做与这次超时有关的事" description="任务固定绑定整条链路与原始失败；浏览其他目标不会重新绑定执行对象。" />
+            <CanvasHeader kicker={`任务 ${PROJECT.taskId}`} title="只做与这次超时有关的事" description="任务固定绑定整条链路与原始失败；浏览其他目标不会重新绑定执行对象。" />
             <ol className="plan-list">
                 {steps.map((step, index) => (
                     <li key={step.title}><span className="plan-number">{String(index + 1).padStart(2, "0")}</span><div><h3>{step.title}</h3><p>{step.copy}</p></div><span className="badge neutral">{index === 3 ? "受阻" : statuses[index]}</span></li>
@@ -375,7 +375,7 @@ function CodeView() {
     ];
     return (
         <>
-            <CanvasHeader kicker="SOURCE / LINUX" title="frame_reader.c" description={`gateway/src · ${PROJECT.subject} · 当前模拟源码`} />
+            <CanvasHeader kicker="源码" title="frame_reader.c" description={`gateway/src · ${PROJECT.subject} · 当前模拟源码`} />
             <pre className="code-block">
                 {lines.map(([number, text, tone]) => (
                     <span className={`code-line ${tone}`} key={number}><span className="line-number">{number}</span>{text}</span>
@@ -389,7 +389,7 @@ function CodeView() {
 function WaveformView() {
     return (
         <>
-            <CanvasHeader kicker="DIAGNOSTIC / E-02" title="完整帧晚于接收截止时间" description={`${PROJECT.subject} · 当前对象 · 执行目标：整条采集链路 / 事件资源：Linux`} badge={<span className="badge warning">37 次模拟超时</span>} />
+            <CanvasHeader kicker="诊断 · E-02" title="完整帧晚于接收截止时间" description={`${PROJECT.subject} · 当前对象 · 执行目标：整条采集链路 / 事件资源：Linux`} badge={<span className="badge warning">37 次模拟超时</span>} />
             <div className="waveform">
                 <svg viewBox="0 0 560 220" role="img" aria-labelledby="wave-title wave-desc">
                     <title id="wave-title">固定夹具模拟接收时序</title>
@@ -413,7 +413,7 @@ function WaveformView() {
 function IoView() {
     return (
         <>
-            <CanvasHeader kicker="I/O / PLC" title="只读映射，保留现场边界" description="映射用于解释数据如何进入控制逻辑；当前示例没有任何设备输出动作。" badge={<span className="badge neutral">未连接</span>} />
+            <CanvasHeader kicker="I/O 映射" title="只读映射，保留现场边界" description="映射用于解释数据如何进入控制逻辑；当前示例没有任何设备输出动作。" badge={<span className="badge neutral">未连接</span>} />
             <table className="info-table">
                 <thead><tr><th>源信号</th><th>目标映射</th><th>当前含义</th></tr></thead>
                 <tbody>
@@ -438,7 +438,7 @@ function ReviewView({ status, selected, onToggle, onDecide }: { status: PatchSta
     ];
     return (
         <>
-            <CanvasHeader kicker="CHANGE REVIEW / P-01" title="审阅变更，再决定是否采用" description={`预览对象 ${PROJECT.subject} · 当前对象 ${PROJECT.subject}`} badge={<span className={`badge ${tone}`}>{badge}</span>} />
+            <CanvasHeader kicker="变更审阅 · P-01" title="审阅变更，再决定是否采用" description={`预览对象 ${PROJECT.subject} · 当前对象 ${PROJECT.subject}`} badge={<span className={`badge ${tone}`}>{badge}</span>} />
             <p className="subtle">可选择变更子集。接收窗口修复与诊断日志各自独立；仅添加日志不会修复超时。</p>
             {CHANGES.map(change => (
                 <section className="review-item" key={change.id}>
@@ -472,7 +472,7 @@ function ReviewView({ status, selected, onToggle, onDecide }: { status: PatchSta
 function MemoryView() {
     return (
         <>
-            <CanvasHeader kicker="EXPERIENCE CANDIDATE" title="复验通过前只是候选" description="经验候选限定适用版本、证据与共享范围；确认前不会保存。" />
+            <CanvasHeader kicker="经验候选" title="复验通过前只是候选" description="经验候选限定适用版本、证据与共享范围；确认前不会保存。" />
             <div className="callout info">当前任务尚未通过复验，没有可确认的经验候选。此处仅展示空态语义。</div>
         </>
     );

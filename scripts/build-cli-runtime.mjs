@@ -41,7 +41,7 @@ const config = {
         types: ["node"],
         moduleDetection: "force",
     },
-    include: ["contracts", "model-router/src", "prompt-system", "agent-runtime/src/tools", "cli-runtime/src"].map((tree) =>
+    include: ["contracts", "model-router/src", "embedded-tools/src", "prompt-system", "agent-runtime/src/tools", "cli-runtime/src"].map((tree) =>
         join(repository, "packages", tree, "**", "*.ts").replaceAll("\\", "/"),
     ),
 };

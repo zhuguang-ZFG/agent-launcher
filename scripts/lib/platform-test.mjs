@@ -38,6 +38,20 @@ const suites = new Map([
         'tests/platform/embedded-tools/elf.test.ts',
         'tests/platform/embedded-tools/intel-hex.test.ts',
         'tests/platform/embedded-tools/inspect.test.ts',
+        'tests/platform/embedded-tools/yocto.test.ts',
+        'tests/platform/embedded-tools/buildroot.test.ts',
+        'tests/platform/embedded-tools/kicad-netlist.test.ts',
+        'tests/platform/hardware-context/sources.test.ts',
+        'tests/platform/hardware-context/context.test.ts',
+        'tests/platform/hardware-context/projection.test.ts',
+        'tests/platform/hardware-context/review.test.ts',
+        'tests/platform/hardware-context/gate.test.ts',
+        'tests/platform/hardware-context/coverage.test.ts',
+        'tests/platform/hardware-context/source-store.test.ts',
+        'tests/platform/linux-executor/inspect.test.ts',
+        'tests/platform/linux-executor/runs.test.ts',
+        'tests/platform/linux-executor/e19-a1.test.ts',
+        'tests/platform/executors/bridge.test.ts',
     ]],
     ['commands-cli', [
         'tests/platform/commands/parser.test.ts',
@@ -70,6 +84,9 @@ const suites = new Map([
         'tests/platform/runtime/context.test.ts',
         'tests/platform/egress/dispatch.test.ts',
         'tests/platform/budgets/reservation.test.ts',
+        'tests/platform/model-router/credentials.test.ts',
+        'tests/platform/model-router/configuration.test.ts',
+        'tests/platform/model-router/egress.test.ts',
     ]],
     ['runtime', [
         'tests/platform/runtime/session.test.ts',
@@ -101,7 +118,7 @@ function verifyProduct(path, expected) {
     return { directory: receipt.directory, digest: receipt.manifestDigest, consumed: false };
 }
 
-function runSourceCheck(artifactDirectory, { file, tap, name, timeout }) {
+function runSourceCheck(artifactDirectory, { file, tap, name, timeout, expected }) {
     const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', join(root, file)], {
         cwd: root, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024, windowsHide: true,
     });
@@ -109,7 +126,8 @@ function runSourceCheck(artifactDirectory, { file, tap, name, timeout }) {
     writeFileSync(join(artifactDirectory, tap), stdout + (child.stderr ?? ''), { flag: 'wx' });
     let counts = null;
     try { counts = testCounts(stdout); } catch { /* A crash before the summary is still a failed check. */ }
-    const passed = child.status === 0 && counts !== null && counts.total === counts.passed;
+    const passed = child.status === 0 && counts !== null && counts.total === counts.passed &&
+        (expected === undefined || (counts.total === expected && counts.passed === expected));
     return { file, state: passed ? 'passed' : 'failed', exitCode: child.status, counts, tap,
         error: passed ? null : child.error?.message ?? `${name} did not pass every discovered test` };
 }
@@ -300,11 +318,36 @@ try {
             ['tests/platform/embedded-tools/elf.test.ts', 'embedded-tools-elf.tap'],
             ['tests/platform/embedded-tools/intel-hex.test.ts', 'embedded-tools-intel-hex.tap'],
             ['tests/platform/embedded-tools/inspect.test.ts', 'embedded-tools-inspect.tap'],
+            ['tests/platform/embedded-tools/yocto.test.ts', 'embedded-tools-yocto.tap'],
+            ['tests/platform/embedded-tools/buildroot.test.ts', 'embedded-tools-buildroot.tap'],
+            ['tests/platform/embedded-tools/kicad-netlist.test.ts', 'embedded-tools-kicad-netlist.tap'],
+            ['tests/platform/hardware-context/sources.test.ts', 'hardware-context-sources.tap'],
+            ['tests/platform/hardware-context/context.test.ts', 'hardware-context-context.tap'],
+            ['tests/platform/hardware-context/projection.test.ts', 'hardware-context-projection.tap'],
+            ['tests/platform/hardware-context/review.test.ts', 'hardware-context-review.tap'],
+            ['tests/platform/hardware-context/gate.test.ts', 'hardware-context-gate.tap'],
+            ['tests/platform/hardware-context/coverage.test.ts', 'hardware-context-coverage.tap'],
+            ['tests/platform/hardware-context/source-store.test.ts', 'hardware-context-source-store.tap'],
         ]) {
-            const check = runSourceCheck(artifactDir, { file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000 });
+            const check = runSourceCheck(artifactDir, {
+                file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000,
+                expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 8 : undefined,
+            });
             report.checks.push(check);
             if (check.state !== 'passed') throw new Error(check.error);
         }
+        const executorCheck = runSourceCheck(artifactDir, { file: 'tests/platform/linux-executor/inspect.test.ts', tap: 'linux-executor-inspect.tap', name: 'Linux executor inspect probes', timeout: 30_000 });
+        report.checks.push(executorCheck);
+        if (executorCheck.state !== 'passed') throw new Error(executorCheck.error);
+        const runsCheck = runSourceCheck(artifactDir, { file: 'tests/platform/linux-executor/runs.test.ts', tap: 'linux-executor-runs.tap', name: 'Linux executor run lifecycle probes', timeout: 30_000 });
+        report.checks.push(runsCheck);
+        if (runsCheck.state !== 'passed') throw new Error(runsCheck.error);
+        const bridgeCheck = runSourceCheck(artifactDir, { file: 'tests/platform/executors/bridge.test.ts', tap: 'executor-bridge.tap', name: 'Workspace executor bridge probes', timeout: 30_000 });
+        report.checks.push(bridgeCheck);
+        if (bridgeCheck.state !== 'passed') throw new Error(bridgeCheck.error);
+        const e19FreezeCheck = runSourceCheck(artifactDir, { file: 'tests/platform/linux-executor/e19-a1.test.ts', tap: 'engineering-e19-e19-a1.tap', name: 'engineering-E19 E19-A1 error-sample and dependency-plan freeze', timeout: 30_000 });
+        report.checks.push(e19FreezeCheck);
+        if (e19FreezeCheck.state !== 'passed') throw new Error(e19FreezeCheck.error);
         report.embeddedTools = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'embedded-tools');
     }
@@ -376,6 +419,9 @@ try {
             ['tests/platform/runtime/context.test.ts', 'context-egress-runtime-context.tap'],
             ['tests/platform/egress/dispatch.test.ts', 'context-egress-egress-dispatch.tap'],
             ['tests/platform/budgets/reservation.test.ts', 'context-egress-budgets-reservation.tap'],
+            ['tests/platform/model-router/credentials.test.ts', 'context-egress-model-credentials.tap'],
+            ['tests/platform/model-router/configuration.test.ts', 'context-egress-model-configuration.tap'],
+            ['tests/platform/model-router/egress.test.ts', 'context-egress-model-egress.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Sealed context, egress dispatch and budget ledger probes', timeout: 120_000 });
             report.checks.push(check);

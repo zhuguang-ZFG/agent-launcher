@@ -34,3 +34,6 @@ NuGet/
 /apps/desktop/src-tauri/target/
 /apps/desktop/src-tauri/gen/
 /apps/desktop/src-tauri/gen/
+
+# Fixed WebView2 runtime payload (digests pinned in runtime/webview2-fixed.json)
+/apps/desktop/resources/webview2-fixed/

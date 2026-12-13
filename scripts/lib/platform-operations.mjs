@@ -50,6 +50,16 @@ const cases = {
         'F05 one large result cannot consume another admitted operation recovery budget',
         'F05 protected capacity permits revocation and cancellation before uncertain recovery',
     ],
+    'credential-source': [
+        'live credential source drives usedSecretVersion instead of the persisted snapshot',
+        'live rebind, revocation and disappearance deny dispatch',
+    ],
+    'credential-projection': [
+        'credential projection exposes non-secret fields only',
+        'rotation keeps the binding and dispatch uses the projected secretVersion',
+        'revocation keeps the binding and denies dispatch as CredentialExpired',
+        'projection fails closed on mismatched ids and rethrows unknown failures',
+    ],
     dispatcher: [
         'F05 effect sees frozen inputs only after approval consumption and holds are committed',
         'F05 historical exact replay rechecks reading rights and keeps transport out of operation identity',
@@ -126,7 +136,8 @@ export function runOperations(root, output, allChecks) {
         const compiler = join(root, 'node_modules/typescript');
         if (JSON.parse(readFileSync(join(compiler, 'package.json'), 'utf8')).version !== pins.packages.typescript.version) throw new Error('Pinned TypeScript is required');
         run('operations-typescript', [join(compiler, 'bin/tsc'), '-p', join(root, 'tsconfig.base.json'), '--pretty', 'false']);
-        for (const name of ['store', 'digests', 'revocation', 'authorization', 'capacity', 'dispatcher', 'journal', 'owner-binding']) {
+        for (const name of ['store', 'digests', 'revocation', 'authorization', 'credential-source', 'credential-projection',
+            'capacity', 'dispatcher', 'journal', 'owner-binding']) {
             const path = join(root, `tests/platform/${name === 'owner-binding' ? 'host' : 'operations'}/${name}.test.ts`);
             if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('Missing required operations file: ' + name);
             run('operations-' + name, ['--test', '--test-reporter=tap', path], cases[name]);
