@@ -246,7 +246,7 @@ try{
     $catalogRaw=& $nodeExe $cli command command.help --json
     $catalogExit=$LASTEXITCODE
     $catalog=($catalogRaw -join "`n") | ConvertFrom-Json
-    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 33){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 33"}
+    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 34){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 34"}
     $mcpRaw=& $nodeExe $cli command extension.mcp --action list --json
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
@@ -268,7 +268,7 @@ try{
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
     & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
-    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=32 mcp=ok product=$product smokeRoot=$smokeRoot")
+    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=34 mcp=ok product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding
     $env:EMBIT_CLI_STATE_DIR=$previousState
