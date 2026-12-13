@@ -12,6 +12,7 @@ import type * as hardware from "./hardware.ts";
 import type * as hardware_context from "./hardware-context.ts";
 import type * as modes from "./modes.ts";
 import type * as prompts from "./prompts.ts";
+import type * as system_integration from "./system-integration.ts";
 
 export interface ContractTypes {
     ModelRequestLink: operations.ModelRequestLink;
@@ -152,4 +153,7 @@ export interface ContractTypes {
     ChipDeckRuntimePromptContextV1: prompts.ChipDeckRuntimePromptContextV1;
     ChipDeckRuntimePromptContextV2: prompts.ChipDeckRuntimePromptContextV2;
     ChipDeckRuntimePromptContext: prompts.ChipDeckRuntimePromptContext;
+    ExecutorRunBinding: system_integration.ExecutorRunBinding;
+    ExecutorDispatchRequest: system_integration.ExecutorDispatchRequest;
+    ExecutorDispatchResult: system_integration.ExecutorDispatchResult;
 }

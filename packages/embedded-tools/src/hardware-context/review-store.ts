@@ -23,10 +23,13 @@ import type { HardwareSourcePrincipal, HardwareSourceSnapshot } from "./sources.
 
 const DATABASE_NAME = "reviews.sqlite";
 const LOCK_TIMEOUT_MS = 2_000;
-const COLUMNS = [
+const V1_COLUMNS = [
     "source_id", "edge_object_id", "revision", "context_revision", "state", "reviewer_root",
     "reviewer_identity", "authority_epoch", "decided_at", "reason", "supersedes",
 ] as const;
+const COLUMNS = [...V1_COLUMNS, "context_digest"] as const;
+const INTEGER_COLUMNS = new Set(["revision", "context_revision", "authority_epoch", "supersedes"]);
+const NULLABLE_COLUMNS = new Set(["reason", "supersedes", "context_digest"]);
 const STATES = new Set(["confirmed", "rejected", "withdrawn"]);
 
 function invalid(message: string): never {
@@ -47,6 +50,7 @@ interface Row {
     readonly edge_object_id: unknown;
     readonly revision: unknown;
     readonly context_revision: unknown;
+    readonly context_digest?: unknown;
     readonly state: unknown;
     readonly reviewer_root: unknown;
     readonly reviewer_identity: unknown;
@@ -103,19 +107,22 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
         this.#database = database;
         try {
             database.exec("PRAGMA busy_timeout = 250;");
-            this.#ensureSchema();
+            // Acquire the write lock before reading the version: another opener
+            // may be creating or migrating this database at the same time.
+            this.#transaction(() => this.#ensureSchema());
         } catch (error) {
             try { database.close(); } catch { /* Nothing further is required. */ }
             if (error instanceof ReviewError) throw error;
             invalid("review database schema is invalid");
         }
-        database.prepare("SELECT 1").get();
     }
 
-    #ensureSchema(): void {
+    #ensureSchema(): 1 | 2 {
         const version = Number((this.#database.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined)?.user_version);
         if (version === 0) {
-            if (!this.#writable) invalid("review database has no schema");
+            if (!this.#writable || this.#database.prepare("SELECT 1 FROM sqlite_schema LIMIT 1").get()) {
+                invalid("review database has no recognized schema");
+            }
             this.#database.exec(`CREATE TABLE edge_reviews (
                 source_id TEXT NOT NULL,
                 edge_object_id TEXT NOT NULL,
@@ -128,15 +135,32 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
                 decided_at TEXT NOT NULL,
                 reason TEXT,
                 supersedes INTEGER,
+                context_digest TEXT,
                 PRIMARY KEY (source_id, edge_object_id, revision)
             ) STRICT;
-            PRAGMA user_version = 1;`);
-        } else if (version !== 1) {
+            PRAGMA user_version = 2;`);
+        } else if (version === 1) {
+            this.#verifyTable(V1_COLUMNS);
+            if (!this.#writable) return 1;
+            this.#database.exec("ALTER TABLE edge_reviews ADD COLUMN context_digest TEXT; PRAGMA user_version = 2;");
+        } else if (version !== 2) {
             invalid("unsupported review database schema");
         }
-        const columns = (this.#database.prepare("PRAGMA table_info(edge_reviews)").all() as Array<{ name?: unknown }>)
-            .map(column => column.name);
-        if (columns.length !== COLUMNS.length || columns.some((name, index) => name !== COLUMNS[index])) {
+        this.#verifyTable(COLUMNS);
+        return 2;
+    }
+
+    #verifyTable(expected: readonly string[]): void {
+        const table = this.#database.prepare("PRAGMA main.table_list(edge_reviews)").get();
+        const columns = this.#database.prepare("PRAGMA main.table_xinfo(edge_reviews)").all();
+        if (table?.type !== "table" || table.strict !== 1 || columns.length !== expected.length ||
+            columns.some((column, index) => {
+                const name = expected[index]!;
+                return column.name !== name || column.hidden !== 0 || column.dflt_value !== null ||
+                    column.type !== (INTEGER_COLUMNS.has(name) ? "INTEGER" : "TEXT") ||
+                    column.notnull !== (NULLABLE_COLUMNS.has(name) ? 0 : 1) ||
+                    column.pk !== (index < 3 ? index + 1 : 0);
+            })) {
             invalid("review database table does not match the pinned schema");
         }
     }
@@ -145,7 +169,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
         const deadline = Date.now() + LOCK_TIMEOUT_MS;
         for (;;) {
             try {
-                this.#database.exec("BEGIN IMMEDIATE;");
+                this.#database.exec(this.#writable ? "BEGIN IMMEDIATE;" : "BEGIN;");
                 break;
             } catch (error) {
                 if (!busy(error)) invalid("review database cannot be locked");
@@ -158,6 +182,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
             return value;
         } catch (error) {
             try { this.#database.exec("ROLLBACK;"); } catch { /* Closing rolls back. */ }
+            if (busy(error)) throw new ReviewError("ReviewConflict", "review database is busy");
             throw error;
         }
     }
@@ -171,11 +196,16 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
         const decidedAt = text(row.decided_at);
         const revision = Number(row.revision);
         const contextRevision = Number(row.context_revision);
+        const contextDigest = row.context_digest === null || row.context_digest === undefined
+            ? undefined
+            : text(row.context_digest);
         const authorityEpoch = Number(row.authority_epoch);
         if (sourceId === undefined || edgeObjectId === undefined || state === undefined || !STATES.has(state) ||
             reviewerRoot === undefined || reviewerIdentity === undefined || decidedAt === undefined ||
             !Number.isSafeInteger(revision) || revision < 1 ||
             !Number.isSafeInteger(contextRevision) || contextRevision < 1 ||
+            (row.context_digest !== null && row.context_digest !== undefined &&
+                (contextDigest === undefined || !/^[0-9a-f]{64}$/u.test(contextDigest))) ||
             !Number.isSafeInteger(authorityEpoch) || authorityEpoch < 1) {
             invalid("review record is corrupt");
         }
@@ -189,6 +219,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
             sourceId,
             edgeObjectId,
             contextRevision,
+            ...(contextDigest === undefined ? {} : { contextDigest }),
             assertionRevision: revision,
             state: state as EdgeReviewAssertion["state"],
             reviewer: { rootId: reviewerRoot, principalIdentity: reviewerIdentity },
@@ -200,10 +231,18 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
     }
 
     #rows(sourceId: string, edgeObjectId: string): EdgeReviewAssertion[] {
+        // Bind the projection to the same read snapshot as the version. A
+        // reader opened on v1 can outlive a migration on another connection.
+        if (!this.#writable) {
+            return this.#transaction(() => this.#readRows(sourceId, edgeObjectId, this.#ensureSchema()));
+        }
+        return this.#readRows(sourceId, edgeObjectId, 2);
+    }
+
+    #readRows(sourceId: string, edgeObjectId: string, version: 1 | 2): EdgeReviewAssertion[] {
+        const columns = version === 1 ? V1_COLUMNS : COLUMNS;
         const rows = this.#database.prepare(
-            `SELECT source_id, edge_object_id, revision, context_revision, state, reviewer_root,
-                reviewer_identity, authority_epoch, decided_at, reason, supersedes
-             FROM edge_reviews WHERE source_id = ? AND edge_object_id = ? ORDER BY revision ASC`,
+            `SELECT ${columns.join(", ")} FROM edge_reviews WHERE source_id = ? AND edge_object_id = ? ORDER BY revision ASC`,
         ).all(sourceId, edgeObjectId) as unknown as Row[];
         const assertions = rows.map(row => this.#assertion(row));
         for (let index = 0; index < assertions.length; index += 1) {
@@ -228,12 +267,13 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
             try {
                 this.#database.prepare(
                     `INSERT INTO edge_reviews (source_id, edge_object_id, revision, context_revision, state,
-                        reviewer_root, reviewer_identity, authority_epoch, decided_at, reason, supersedes)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        reviewer_root, reviewer_identity, authority_epoch, decided_at, reason, supersedes, context_digest)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 ).run(
                     assertion.sourceId, assertion.edgeObjectId, assertion.assertionRevision, assertion.contextRevision,
                     assertion.state, assertion.reviewer.rootId, assertion.reviewer.principalIdentity,
                     assertion.authorityEpoch, assertion.decidedAt, assertion.reason ?? null, assertion.supersedes ?? null,
+                    assertion.contextDigest ?? null,
                 );
             } catch (error) {
                 if ((error as { errcode?: unknown }).errcode === 19) {
@@ -254,12 +294,13 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
             try {
                 this.#database.prepare(
                     `INSERT INTO edge_reviews (source_id, edge_object_id, revision, context_revision, state,
-                        reviewer_root, reviewer_identity, authority_epoch, decided_at, reason, supersedes)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                        reviewer_root, reviewer_identity, authority_epoch, decided_at, reason, supersedes, context_digest)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 ).run(
                     assertion.sourceId, assertion.edgeObjectId, assertion.assertionRevision, assertion.contextRevision,
                     assertion.state, assertion.reviewer.rootId, assertion.reviewer.principalIdentity,
                     assertion.authorityEpoch, assertion.decidedAt, assertion.reason ?? null, assertion.supersedes ?? null,
+                    assertion.contextDigest ?? null,
                 );
             } catch (error) {
                 if ((error as { errcode?: unknown }).errcode === 19) {
@@ -278,7 +319,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
             return undefined;
         }
         const latest = this.#rows(sourceId, edgeObjectId).at(-1);
-        return latest === undefined || latest.state === "withdrawn" ? undefined : clone(latest);
+        return latest?.contextDigest === undefined || latest.state === "withdrawn" ? undefined : clone(latest);
     }
 
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[] {

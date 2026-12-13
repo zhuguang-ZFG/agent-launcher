@@ -2,7 +2,7 @@
 
 ## 2026-12-05 自有 Pi 嵌入式 Agent 平台验收入口（对齐现行 AP 矩阵）
 
-现行平台验收以 [AGENT-PLATFORM-ACCEPTANCE.md](AGENT-PLATFORM-ACCEPTANCE.md) 与 [HANDOFF](AGENT-PLATFORM-HANDOFF.md) 为准：**共 33 组、205 项**（AP01–AP33；原 27 组 132 项仅为历史扩展前口径，勿再当现行）。[总 spec](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md) 同步该数量。New API / CCS 管理、迁移接管与全部模型反代等已 **user-removed**，保留决定与历史证据，不计通过、不阻发行。
+现行平台验收以 [AGENT-PLATFORM-ACCEPTANCE.md](AGENT-PLATFORM-ACCEPTANCE.md) 与 [HANDOFF](AGENT-PLATFORM-HANDOFF.md) 为准：**共 33 组**（AP01–AP33；原 27 组 132 项仅为历史扩展前口径，勿再当现行）。[总 spec](superpowers/specs/2026-12-05-embedded-agent-workbench-design.md) 按组映射，子项数以平台验收矩阵为准。New API / CCS 管理、迁移接管与全部模型反代等已 **user-removed**，保留决定与历史证据，不计通过、不阻发行。
 
 分项证据不要抹掉：F03 源码底座、F04 双端协议、F05 操作账本等子范围已有通过记录；F06 等仍有子范围证据但整项开放——细节与「未执行/通过/失败/受阻」只写在 AP 矩阵与 HANDOFF，本文不另维护第二份状态表。文档设计本身不计实现通过。
 

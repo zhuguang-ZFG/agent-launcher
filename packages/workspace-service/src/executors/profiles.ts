@@ -91,6 +91,67 @@ export function validateExecutorRunBinding(binding: unknown): ExecutorRunBinding
     return record;
 }
 
+/**
+ * Rechecks the connected helper against the immutable profile before a run
+ * can be prepared. Capacity is intentionally live data and may change; the
+ * filesystem identity and semantics must remain the same.
+ */
+export function validateConnectedExecutorIdentity(
+    profile: LinuxBuildExecutorProfile,
+    facts: InspectFacts,
+): void {
+    if (facts === null || typeof facts !== "object") {
+        throw new ExecutorClientError("ProtocolMismatch", "connected executor inspect facts are missing");
+    }
+    if (facts.agentProtocolVersion !== profile.agentProtocolVersion) {
+        throw new ExecutorClientError(
+            "UnsupportedAgentProtocol",
+            "connected executor helper protocol does not match the sealed profile",
+        );
+    }
+
+    const expectedIdentity = profile.identity;
+    const actualIdentity = facts.identity;
+    const identityFields: Array<[string, unknown, unknown]> = [
+        ["hostId", expectedIdentity.hostId, actualIdentity?.hostId],
+        ["bootId", expectedIdentity.bootId, actualIdentity?.bootId],
+        ["userId", expectedIdentity.userId, actualIdentity?.userId],
+    ];
+    for (const [name, expected, actual] of identityFields) {
+        if (typeof expected !== "string" || expected === "" || typeof actual !== "string" || actual === "" || expected !== actual) {
+            throw new ExecutorClientError(
+                "ExecutorIdentityMismatch",
+                `connected executor ${name} does not match the sealed profile`,
+            );
+        }
+    }
+    const expectedDistribution = expectedIdentity.distributionId;
+    const actualDistribution = actualIdentity?.distributionId;
+    if (expectedDistribution !== undefined || actualDistribution !== undefined) {
+        if (typeof expectedDistribution !== "string" || expectedDistribution === "" ||
+            typeof actualDistribution !== "string" || actualDistribution === "" ||
+            expectedDistribution !== actualDistribution) {
+            throw new ExecutorClientError(
+                "ExecutorIdentityMismatch",
+                "connected executor distributionId does not match the sealed profile",
+            );
+        }
+    }
+
+    const expectedFilesystem = profile.filesystem;
+    const actualFilesystem = facts.filesystem;
+    if (!actualFilesystem ||
+        expectedFilesystem.identity !== actualFilesystem.identity ||
+        expectedFilesystem.caseSensitive !== actualFilesystem.caseSensitive ||
+        expectedFilesystem.symlinks !== actualFilesystem.symlinks ||
+        expectedFilesystem.unixModes !== actualFilesystem.unixModes) {
+        throw new ExecutorClientError(
+            "FilesystemSemanticsUnsupported",
+            "connected executor filesystem does not match the sealed profile",
+        );
+    }
+}
+
 export interface ExecutorInspectSource {
     inspect(remoteRoot: string): Promise<InspectFacts>;
 }

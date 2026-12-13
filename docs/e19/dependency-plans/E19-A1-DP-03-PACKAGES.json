@@ -7,7 +7,7 @@
     "no approved exact package list or per-package digests for any registered node",
     "privileged execution is not integrated with the product approval flow",
     "sudo policy and non-interactive elevation scope are not frozen",
-    "tencent-hermes identity and environment remain unverified"
+    "tencent-hermes still needs independent host identity confirmation and an approved package transaction"
   ],
   "source": {
     "kind": "distribution-package-repositories",
@@ -60,12 +60,13 @@
     "basis": [
       "2026-12-12 VPS baseline receipts for lima, us and jdcloud",
       "docs/e19/E19-A1-NODE-REGISTRY.json records current distro and tool versions on jdcloud/us/lima",
+      "docs/e19/E19-A1-BASELINE-RECEIPT.json records Node and helper observations on tencent-hermes via hermes",
       "E19 plan requires separate review for system package/privilege plans"
     ],
     "notProven": [
       "no product-driven package installation",
       "no exact digest or license approval",
-      "no verified tencent-hermes identity or package set"
+      "no out-of-band node verification or approved system package set for tencent-hermes"
     ]
   }
 }

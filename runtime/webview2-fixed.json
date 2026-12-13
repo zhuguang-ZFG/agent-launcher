@@ -4,7 +4,7 @@
   "runtime": {
     "kind": "webview2-fixed-version",
     "architecture": "x64",
-    "state": "provisioned",
+    "state": "unprovisioned",
     "version": "158.0.4370.61",
     "sha256": "318b73b7afedb38b35f7020fc3e0b6b208820b8c9891d5ba2c7ed79b60e2e0a8",
     "files": [

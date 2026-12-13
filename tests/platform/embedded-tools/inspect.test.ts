@@ -60,3 +60,33 @@ test("firmware inspection errors do not echo binary or text payloads", () => {
         assert.equal(error.message.includes("TOKEN-DO-NOT-ECHO"), false);
     }
 });
+
+test("AP18.03 limits: oversized firmware is rejected with FirmwareTooLarge and no partial success", () => {
+    const oversized = new Uint8Array(MAX_FIRMWARE_BYTES + 1);
+    oversized[0] = 0x7f; oversized[1] = 0x45; oversized[2] = 0x4c; oversized[3] = 0x46;
+    let caught: unknown;
+    try {
+        inspectFirmware(oversized);
+    } catch (error) {
+        caught = error;
+    }
+    assert.ok(caught instanceof FirmwareInspectionError);
+    assert.equal((caught as FirmwareInspectionError).code, "FirmwareTooLarge");
+});
+
+test("AP18.03 recovery: after failed inspect, subsequent valid inspect succeeds cleanly (stateless)", () => {
+    // Failed/invalid attempts must not poison later inspections (pure function, no cancel/state API).
+    assert.throws(() => inspectFirmware(new Uint8Array(MAX_FIRMWARE_BYTES + 1)), errorCode("FirmwareTooLarge"));
+    assert.throws(() => inspectFirmware(text("TOKEN-DO-NOT-ECHO")), errorCode("UnsupportedFirmware"));
+    assert.throws(() => inspectFirmware(text(":00000001FF\n"), "elf"), errorCode("InvalidFirmware"));
+
+    const elf = inspectFirmware(elfHeader());
+    assert.equal(elf.format, "elf");
+    if (elf.format !== "elf") return;
+    assert.equal(elf.entryPoint, "0x8000001");
+
+    const hex = inspectFirmware(text(":0400000001020304F2\r\n:00000001FF\r\n"));
+    assert.equal(hex.format, "intel-hex");
+    if (hex.format !== "intel-hex") return;
+    assert.deepEqual(hex.segments, [{ address: "0x0", bytes: 4 }]);
+});

@@ -4,10 +4,9 @@
   "kind": "helper-runtime-install",
   "status": "blocked",
   "blockedBy": [
-    "no published/signed helper distribution artifact; build/install tooling is local-only and unsigned",
+    "no approved signed release bundle, signing key custody or published trust root",
     "startup manifest publication/approval is not implemented",
-    "typed Host dispatch and the S02 credential resolver seam now exist, but the production credential store, per-node install and real SSH evidence are missing",
-    "E19-A-2 fixed-distribution cross-process inspect/prepare validation has not run on a registered node"
+    "production Host/S02 integration, controlled per-node activation and non-root operation remain unverified"
   ],
   "source": {
     "kind": "fixed-helper-bundle",
@@ -38,7 +37,7 @@
     "free space measured for the helper plus verified runtime",
     "small-build workspace floor from the probe is a precheck only (2 GiB RAM / 10 GiB disk), not an installation threshold"
   ],
-  "verificationCommand": "sha256sum of helper and runtime archives; manifest entry digest; node --version; in-process inspect/prepare roundtrip against the fixed bundle",
+  "verificationCommand": "sha256sum of helper and runtime archives; manifest entry digest; node --version; cross-process inspect/prepare roundtrip against the fixed bundle",
   "failureRollback": "keep the previous helper generation; stage and verify the new one before an atomic switch; never activate a partial manifest; failed staging is discarded without touching the active generation",
   "review": {
     "owner": "E19-A",
@@ -53,13 +52,14 @@
       "workspace-service executors/control.ts validates executor.inspect/prepare plus executor.session.open/invoke/close; bootstrap.ts dispatches them after root attach and closes sessions on root stop",
       "Host Executors/LinuxExecutorSession.cs validates profile/binding, resolves ssh/local control connections, opens one session for prepare/run/status and always closes it",
       "docs/e19/E19-A1-NODE-REGISTRY.json records the pinned Node 24.14.0 runtime on jdcloud/us/lima",
-      "VPS baseline installed Node 24.14.0 with the recorded SHA-256"
+      "docs/e19/E19-A1-BASELINE-RECEIPT.json records pinned Node 24.14.0 and unsigned helper inspect for all four aliases",
+      "docs/e19/E19-A2-SSH-EVIDENCE.json records fixed probe prepare/run/status over SSH with exit code 0 for all four aliases"
     ],
     "notProven": [
-      "no published bundle or cryptographic signature",
-      "no production S02 credential store, product installation flow or per-node manifest approval",
-      "terminal-state evidence is local-only; no real SSH session against a registered node",
-      "no real SSH inspect/prepare or remote run/cancel/recovery"
+      "release publication with a signature from a trusted production key",
+      "Host/S02 product wiring and per-node manifest approval",
+      "independent node enrollment and verified non-root product execution",
+      "remote cancellation with process-tree settlement and recovery"
     ]
   }
 }

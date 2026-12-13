@@ -301,7 +301,7 @@ E23/E24的实际支持矩阵纳入最终门禁，不把领域开发延至发行�
 
 每个子任务结束同时交付实现、UI/CLI 行为、失败路径、相应测试及 IMPLEMENTATION 证据。代码步骤采用先行为失败、最小实现、通过后审查；不为文档变更编写镜像测试。只有完整产品验收满足总 spec 才关闭整体目标。
 
-执行者同时使用 [接口契约](../specs/2026-12-05-agent-platform-contracts.md)、[专项spec](../specs/2026-12-05-commands-build-simulation-performance.md)、[UI规范](../specs/2026-12-05-agent-platform-ui.md)和 [205项验收矩阵](../../AGENT-PLATFORM-ACCEPTANCE.md)。若发现实现需要改变跨模块契约，先更新版本/兼容说明、测试和所有调用方计划，不能在一个模块内部悄悄改变字段或完成语义。
+执行者同时使用 [接口契约](../specs/2026-12-05-agent-platform-contracts.md)、[专项spec](../specs/2026-12-05-commands-build-simulation-performance.md)、[UI规范](../specs/2026-12-05-agent-platform-ui.md)和 [平台验收矩阵](../../AGENT-PLATFORM-ACCEPTANCE.md)。若发现实现需要改变跨模块契约，先更新版本/兼容说明、测试和所有调用方计划，不能在一个模块内部悄悄改变字段或完成语义。
 
 ## 复审补充的阶段任务
 

@@ -300,7 +300,7 @@ Yocto和Buildroot使用真实Linux构建环境；Windows仅提供产品UI/协调
 
 **本机轻量与远端默认卸载（产品级约束）：** GUI与CLI均默认将构建、仿真、批处理等已标记为重负载的操作路由到已登记且当前通过身份、工具链和容量核验的远端executor；CLI不得因无GUI而默认本地执行。轻量只读检查、命令解析/预览、UI、用户确认、工程/权限权威及结果查看留在本机。远端策略为 `remote-preferred`：若只有一个合格节点可安全承载则可按冻结策略自动选择；存在多个满足条件的节点时按明确、可解释的策略选择并在派发前展示目标、资源与数据传输摘要。是否要求首次/每次确认由用户保存的远端执行授权策略决定；未授权过的传输/执行先展示预览，不得静默发送。每个重任务在预览中比较本机与已认证远端的CPU/内存/磁盘峰值、预计时长、网络与数据传输范围。只物化该任务所需的冻结输入，不上传完整工作区或凭据；新内容生成/公众号发布工作流须先另定产品范围与授权。没有合格远端、身份/容量不可核验、数据传输未授权或节点失联时，CLI返回明确阻塞/等待状态，不自动回退本机或改派别的节点。用户可显式选择“重新预览后本机执行”，但须核验本机资源并在输出中说明会增加本机负载；不得以一般fallback绕过。客户端空闲及轻量工作负载的CPU/内存目标和远端默认卸载效果需在产品性能专项记录基线与实测值，不能用“轻量”文案代替测量。
 
-**四台 VPS 当前分工边界：** `jdcloud`（2 vCPU、3.8 GiB RAM、59 GiB 根盘）仅作为首个 connector、小型构建或批处理候选；`us`（2 vCPU、1.9 GiB、40 GiB）和 `lima`（2 vCPU、1.8 GiB、40 GiB）先用于发行版兼容性和轻量 smoke。新增 `tencent-hermes`（腾讯云控制台报告 Ubuntu Server 24.04 LTS 64 位、2 vCPU、2 GiB RAM、50 GB SSD、5 Mbps、400 GB/月）作为 Ubuntu 兼容性与轻量 smoke 候选；该项目暂用名尚非已配置的 SSH 别名，架构、主机身份、可用磁盘、预装服务及镜像中的 Hermes Agent 均未核验，5 Mbps 和月流量额度也须纳入每次传输预览。四台都不作为本地大模型推理节点或完整 Yocto image 验收机。当前四机互通与产品 connector 尚未验证；第一阶段每个操作只选择一台已登记目标，不做多机并行派发、主从协调或故障自动切换。角色须依据实际空闲容量、认证身份和操作类型在 DependencyPlan 中更新，不把此候选分工当成产品支持承诺。
+**四台 VPS 的候选分工见 §13。** `jdcloud` 是小型构建的首选候选，`us`、`lima` 和 `tencent-hermes`（SSH 别名 `hermes`）用于兼容性和轻量验证。每次传输预览都须核对带宽和流量预算。四台均不作为本地大模型推理节点或完整 Yocto image 验收机。SSH 探针只证明相应操作的观测结果。产品纳管须另按 §6.2.1 验证，首阶段每个操作只选一台合格节点。
 
 #### 6.2.1 VPS 多节点池的后续集群设计
 
@@ -326,7 +326,7 @@ CLI 负载策略：构建、测试、仿真和资料批处理默认 `remote-pref
 
 **容量与适用限制。** 当前四台候选资源有限且配置不完全一致，池化只提升可用的并行小任务容量，不把总CPU/磁盘视作单机容量；大内存、完整Yocto、需要长期工具链镜像或真实硬件连接的任务须明确阻塞/另配执行环境。每节点磁盘预留包括系统安全余量、活动staging、产物和受控缓存；达到水位暂停新接纳，清缓存仅删可重建且未被活动计划pin住的数据。网络传输预览纳入`tencent-hermes`已知限速/流量预算（实时数值仍需核验），其他节点未核实的带宽/流量不得假设无限。
 
-**分阶段交付与退出条件。** G0：四节点独立登记/host key复核/只读盘点；G1：每次单节点、固定输入、受控build/回执/取消；G2：两个节点竞争同一容量与fencing、失联恢复、恶意/过期能力拒绝；G3：拆分的无副作用子任务双节点并行、聚合与缓存一致性；G4：节点维护/排空/升级/退役和真实断电浸泡。阶段失败不阻塞单节点或本地轻量能力。升级helper需按节点逐个排空并固定版本，未知在途run不能被升级清除。四台不能形成可信身份、可靠reservation与恢复闭环时，产品明确呈现为“独立远程执行器”，不宣传集群调度或高可用。
+**分阶段交付与退出条件。** G0：四节点独立登记/host key复核/只读盘点；G1：每次单节点、固定输入、受控build/回执/取消；G2：两个不同已纳管节点同时竞争同一受限容量与fencing、失联恢复、恶意/过期能力拒绝；单节点双请求只能覆盖本地原子reservation子范围，不满足G2；G3：拆分的无副作用子任务双节点并行、聚合与缓存一致性；G4：节点维护/排空/升级/退役和真实断电浸泡。阶段失败不阻塞单节点或本地轻量能力。升级helper需按节点逐个排空并固定版本，未知在途run不能被升级清除。四台不能形成可信身份、可靠reservation与恢复闭环时，产品明确呈现为“独立远程执行器”，不宣传集群调度或高可用。
 
 实现参考（仅作为设计输入，不表示采用其控制面或已完成集成）：Buildbarn `bb-remote-execution` 将 scheduler、主动请求工作的 worker 与 runner 分离，并以不同权限边界保护worker缓存输入；其规模化存储/调度部署超出当前四台小VPS需求。Bazel Remote Execution API 可参考Action/Digest/执行结果等内容寻址契约；只有接入支持该协议的构建客户端时才考虑兼容，不为非Bazel工程强行改造成Bazel action。Nomad 的client注册资源/driver、server筛可行节点并排序的机制可参考，但其共识控制面需要3或5个server的建议形态不适合把四台执行候选直接改成Nomad server集群。GitHub Actions self-hosted runner的安全说明指出持久runner可能被不可信工作流代码持续攻陷；因此本节把隔离、污染cordon和重建纳入准入条件，不把“每任务删目录”当清洁证明。具体仓库/许可证与版本评估进入S12依赖审查；不复制代码或默认引入容器镜像。
 
@@ -440,7 +440,7 @@ fixture/source-runtime、host、simulation、real-device证据分栏。Host编�
 
 错误实现：把用户给的target/IP拼进通用SSH shell命令，断线即重发部署；把menuconfig结果直接覆盖工程，然后用日志含PASS判定系统通过。正确实现：冻结目标/配置/Artifact与结构化执行计划，持久子操作后派发，断线查询原claim；配置通过ChangeSet，运行证据核对本次boot/build身份与逐规则结果。
 
-## 11. UI、CLI与14项验收
+## 11. UI、CLI与15项验收
 
 SystemBuildRequest本身也有互斥来源：已有buildSetRef，或configurationPlanRef/configurationAppliedReceiptRef齐备并显式选择executorRef、localEnvironmentRef或localEnvironmentBindings之一。本地环境分支仅在preview按§6.1调用resolveLocalExecutor取得真实执行器引用，再与直接executorRef分支一同调用freezeBuilds；核验已应用配置及当前图/执行器，产生冻结集合并归一为FrozenSystemBuildRequest。执行只能使用外层预览内已封存的buildSetRef，不能执行时重新解析环境或冻结。这样纯CLI也能从配置应用回执进入本地或远端多domain构建，无须UI隐藏生成ID。
 
@@ -476,8 +476,9 @@ SystemBuildRequest本身也有互斥来源：已有buildSetRef，或configuratio
 | .12 | 当前boot/runtime诊断包含MCU与Linux失败、原始日志/缺证据，不用历史PASS | E20 |
 | .13 | 实际多目标组合、依赖失败/掉线/重启/版本错配/取消及cleanup，兄弟目标不被误停 | E20 |
 | .14 | 实际UI指针/键盘及CLI JSON贯通配置→构建→部署/诊断→导出，工作树/源码/目标身份可重读；远端目录删除后诊断仍可跳原快照，当前文件变化不重定位/自动修复，无映射只读raw；目的地显式绑定，切UI不改意图、根重绑拒绝旧导出 | E18/E19/E20 |
+| .15 | 按 §6.2.1 的 G0–G4 逐阶段核对节点身份、授权及单节点取消、原子容量预留与失联恢复、隔离与污染处置、双节点聚合、维护与断电恢复。逐项断言见[AP29.15](../../AGENT-PLATFORM-ACCEPTANCE.md#ap29嵌入式系统集成)，证据分别归档 | E19 |
 
-所有14项与原AP04/AP05/AP07/AP12/AP13/AP24/AP26等复用证据，但逐子场景保留状态；完成一种RTOS/一个Linux构建系统不关闭整组。固定模型请求仅在已授权来源/额度下运行，不为系统集成强制用户提供云模型。
+所有15项与原AP04/AP05/AP07/AP12/AP13/AP24/AP26等复用证据，但逐子场景保留状态；完成一种RTOS/一个Linux构建系统不关闭整组。固定模型请求仅在已授权来源/额度下运行，不为系统集成强制用户提供云模型。
 
 ## 12. E18–E20 依赖与分轮交付
 
@@ -487,23 +488,23 @@ E19依F13/E01/E02/E03，与E18可并行；离线WSL2/Linux构建不依板卡。�
 
 E20逐分支依E18或E19的对应实现/证据，全包完成需要两者正式范围；MCU部署需E10/E11，Debug需E12，仿真需E08/E09，物理测量需E13，复用板上规则需E14，硬件图辅助需E17，均按实际用到能力启用。LinuxSSH部署通过E19 connector，无需先完成无关STM32烧录。S17记忆可补上下文，未完成不阻止确定性的本地系统流程。
 
-包内拆轮次：E18-A图/资源→E18-B裸机/FreeRTOS/IDF→E18-C RT-Thread→E18-D Zephyr；E19-A执行器→E19-B Yocto与E19-C Buildroot可互斥文件并行→E19-D connector/部署；E20-A验证与诊断→E20-B各单系统bring-up→E20-C跨目标/故障/真实UI。步骤子轮次不新增完成状态来源，仍在HANDOFF按原包/AP子项记录，不降低任何系统的最终验收范围。
+E18 按 A 图与资源、B 裸机/FreeRTOS/IDF、C RT-Thread、D Zephyr 推进。E19-A 发布各分支所需的身份、传输与原操作查询/取消接口后，B Yocto、C Buildroot 和 D 现装 Linux 应用连接与部署可并行。D 须具备 §1 和本节规定的 S02、E10 等对应能力。部署自建镜像另等该镜像所属 B 或 C 的构建产物及来源证据。E19 整包仍需两类真实镜像和目标部署证据。E20 按 A 验证与诊断、B 各单系统 bring-up、C 跨目标与真实 UI 推进。各分支在 HANDOFF 按原包和 AP 子项记录。
 
 <a id="13-三台-vps-的-e19-开发环境准备"></a>
 ## 13. 四台 VPS 的 E19 开发环境准备
 
 本节定义经操作员明确授权的一次性开发环境基线，服务于后续 E19 Linux connector 开发和小型 Linux 构建验证。它不注册产品执行器、不创建 CI runner 服务、不替代 E19 helper 的固定分发物，也不关闭 S02/S12 或 E19/E20 的产品依赖。安装系统包时必须按每台目标分别执行并记录回执；不得升级整机、改系统仓库、SSH/防火墙/用户/服务配置或全局 PATH。
 
-2026-12-12 已完成三台既有节点的只读盘点；新增 `tencent-hermes` 先依据操作员提供的腾讯云控制台通知登记，随后已完成只读登录核验（公钥登录），下表为核验后状态。记录只使用项目别名，不保存网络地址、登录用户名或凭据。`jd` 是操作员对 `jdcloud` 机器的简称；本机 SSH 配置中没有 `Host jd` 条目，裸 `jd` 不解析，执行命令必须使用配置别名 `jdcloud`。`tencent-hermes` 是本项目标签，本机 SSH 配置别名为 `hermes`。
+2026-12-12 已完成三台既有节点的只读盘点；新增 `tencent-hermes` 先依据操作员提供的腾讯云控制台通知登记，随后已完成只读登录核验（公钥登录），下表为当时的盘点快照，后续验证见表下回执。记录只使用项目别名，不保存网络地址、登录用户名或凭据。`jd` 是操作员对 `jdcloud` 机器的简称；本机 SSH 配置中没有 `Host jd` 条目，裸 `jd` 不解析，执行命令必须使用配置别名 `jdcloud`。`tencent-hermes` 是本项目标签，本机 SSH 配置别名为 `hermes`。
 
 | 操作员/项目别名 | 系统与架构来源/核验状态 | vCPU / 内存 / 磁盘与网络额度 | 当前工具状态与建议用途 |
 |---|---|---|---|
 | `lima` | Alibaba Cloud Linux 3.2104 U12.3，x86_64 | 2 / 1.8 GiB / 40 GiB | Git、Python 3.11、GCC 10、CMake 3.26；作为 OpenAnolis/RHEL 系兼容性节点 |
 | `us` | Ubuntu 24.04.4，x86_64 | 2 / 1.9 GiB / 40 GiB | Git、Node 22.23.5、Python 3.12、GCC 13；作为 Ubuntu 环境复测节点 |
 | `jdcloud`（操作员简称 `jd`） | Ubuntu 24.04.2，x86_64 | 2 / 3.8 GiB / 59 GiB | Git、Node 22.22.1、Python 3.12、GCC 13、CMake 3.28；作为首个 Linux connector 开发试点候选 |
-| `tencent-hermes`（本机 SSH 别名 `hermes`） | Ubuntu 24.04.4 LTS（已核验），x86_64；镜像标签 `Hermes Agent v0.23.0` | 2 / 1.9 GiB / 50 GiB（可用约 35 GiB）；5 Mbps / 400 GB 每月 | Git、Python 3.12、GCC 13、Make 4.3、Node 22.23、rsync、jq、zstd 已在；CMake、Ninja、pkg-config、Node 24 基线未装，bitbake 缺失；仅作为 Ubuntu 兼容性和轻量 smoke 候选，基线安装须另行审阅 DependencyPlan |
+| `tencent-hermes`（本机 SSH 别名 `hermes`） | Ubuntu 24.04.4 LTS（已核验），x86_64；镜像标签 `Hermes Agent v0.23.0` | 2 / 1.9 GiB / 50 GiB（可用约 35 GiB）；5 Mbps / 400 GB 每月 | Git、Python 3.12、GCC 13、Make 4.3、Node 22.23、rsync、jq、zstd 已在；初次盘点时缺 CMake、Ninja、pkg-config，后续已补装 Node 24.14.0，bitbake 缺失；仅作为 Ubuntu 兼容性和轻量 smoke 候选，基线安装须另行审阅 DependencyPlan |
 
-前三台已核实具备 Git、Python 3、GCC/G++、Make、tar 与 xz；CMake 在 `us` 缺失。Ninja 在 `lima`、`us` 已存在，仅 `jdcloud` 缺失；盘点未发现 Yocto/Buildroot/Zephyr 工具链、QEMU、Renode、交叉编译器或容器运行时。`tencent-hermes` 已独立核验：具备 Git、Python 3、GCC/G++、Make、tar、xz、rsync、jq 与 zstd；CMake、Ninja 与 pkg-config 缺失，Node 24 基线未纳入安装回执。后续若要安装，应先核对 host key、系统/架构/ABI、可用磁盘、包状态和权限，并另行审阅其 DependencyPlan。现有候选分工不代表产品兼容性声明；已核实的四台 x86_64 VPS 不替代 ARM 目标板。四台当前报告/已核实的资源只适合作为 connector smoke、小型构建和环境复测候选，不作为完整 Yocto image 构建验收环境；新节点也不得仅凭控制台镜像名称认定 Hermes Agent 可充当 E19 helper。
+[基线安装回执](../../e19/E19-A1-BASELINE-RECEIPT.json)记录四个别名使用固定 Node 24.14.0 与未签名 helper 完成 inspect。[SSH 探针回执](../../e19/E19-A2-SSH-EVIDENCE.json)另记录四个别名经 prepare、run、status 获得成功终态。原[只读登记快照](../../e19/E19-A1-NODE-REGISTRY.json)保留采集时状态。`us` 和 `tencent-hermes` 在基线回执中的 `hostId` 相同，须结合独立核实的主机身份和带外 host key 消除歧义后再纳管。两份回执均不授予产品派发权，签名发布、受控取消与恢复另验。四台 x86_64 候选不能代替 ARM 目标板。
 
 Yocto 容量按固定版本、目标和构建配置估算，不能把安装基础工具等同于全源码镜像构建。[5.0.11 系统要求](https://docs.yoctoproject.org/5.0.11/ref-manual/system-requirements.html)对 `core-image-sato` / `qemux86-64` 示例列出至少 90 Gbytes 可用盘；probe 将其明确按十进制 90 GB（90,000,000,000 字节）解释为默认构建容量预筛选，不能写成 90 GiB 或所有 Yocto 工程的统一硬门槛。该版官方内存示例为旧四核系统至少 8 Gbytes；probe 保留 8 GiB 的项目保守内存预筛选值，不将其声称为官方原文单位。容量通过也不代表宿主、依赖、Linux 文件系统、执行器或实际构建通过。[该版节省磁盘指南](https://docs.yoctoproject.org/5.0.11/dev-manual/disk-space.html)说明，在 Ubuntu 22.04 x86-64 上对同一示例使用 `INHERIT += "rm_work"` 可在 recipe 构建完成后清理其工作目录，最终占用约 22 Gbytes，但起始仍需 40 Gbytes 可用盘以容纳临时文件；这些数字不能泛化至任意镜像或 BSP。实际 DependencyPlan 须分别冻结源码/下载、工作目录峰值、缓存、镜像/SDK 和预留预算；采用清理策略或更小镜像时单独验证容量，不自动替换目标配置或清理既有缓存。
 

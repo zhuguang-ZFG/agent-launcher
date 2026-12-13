@@ -631,7 +631,11 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 - [ ] 6. 硬件视图支持元件→网络→引脚→原文定位，显示板修订/资料版本和未知字段；源更新后旧上下文保留历史并标过期，不能自动改写原记录为新板。
 - [ ] 7. 生成有界HardwareContext供Agent查询/导出，绑定target及ContentRef来源；S07可摄取同一Artifact，实际外发仍走ContextSnapshot/EgressPolicy。电压/上拉/时序/安全性未知时返回不足，不从网名I2C/3V3猜确定电气结论。
 - [ ] 8. 登记engineering-E17套件并运行V0/V1/V2：逐格式核对已知映射、跳源、损坏/超限/worker崩溃、源撤权/旧备份恢复、两个board revision混入；新增schematic-routing/topology-ir/symbol-mapping/topology-provenance/review-state/review-cas-and-authority/coverage-closure/revocation-restore测试及上述固定视觉反例；Agent实际回答与UI使用同一上下文版本，不能只检查JSON生成成功。
+- [ ] 8a. E17 会同 S07 在评测前冻结样本单位、图纸族分组、分层、每层最低样本数、置信区间算法和阈值，按图纸族隔离训练、调参和独立测试集。`schematic-routing` 与 `topology-provenance` 校验同族跨集、用测试集调参、样本不足、关键错连一次均不得获得自动路由资格。保存分层结果及评测、模型、符号库、规则、scope 和权限摘要。资格撤销先提交时，旧上下文在召回、计划冻结、外发三处均须零新增消费。UI/CLI 展示阻断原因。
 - [ ] 9. UI与CLI共用硬件上下文服务：页型确认、逐对象/逐边review、争议解决与撤回均为结构化命令/预览/回执；UI可定位原页区域和展示覆盖缺口，CLI JSON包含同一revision/digest/状态。无TTY无既存授权不得等待或自动确认；过期preview、并发CAS失败和撤权明确返回可恢复错误。
+- [ ] 9a. E17 从 Host 已认证 principal 取得稳定审核者身份与角色，从冻结候选取得生成者、风险及争议状态。ReviewAssertion 绑定对象 ID、决策、revision 和来源、提取清单、符号库、拓扑摘要。禁止生成者自审。安全关键或争议边须有两名独立审核者同意，争议未解决时禁止下游消费。`review-cas-and-authority` 和 `review-state` 验证伪造角色、自审、同人重复、第二人缺失、冲突、撤回、摘要变化、旧代及无权限拒绝，覆盖双人通过与重启复核。缺 Host 证明时 CLI 不开放写入。
+
+可独立开发的本地子步骤限 E17 步骤 8–9 的审核存储及消费校验。最小输入为已登记来源、当前 HardwareContext、CoverageManifest 与既有逐边审核接口，使用 `hardware-context/{review,review-store,gate,coverage}.ts` 及同名行为测试。原生网表可用固定样例验证摘要和撤权，扫描图的身份、双审与资格仅用有明确来源的测试数据验证规则，接入真实主体验证与 S07 前不得放行产品写入或自动路由。
 
 **正常例:** 固定KiCad工程中U1引脚到网络与手工映射一致，点击连接可定位原对象；扫描图在未冻结分类阈值时由用户确认页型，U1.3→SCL边由reviewer逐项签核且引用对应manifest/library/topology digest；BOM元件字段与PDF明确文字带实际页码来源，Agent引用同一target/board revision。
 
@@ -705,11 +709,22 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 - **E19-A-1 本轮任务包（协议冻结与只读盘点）:** 先登记 `engineering-E19` 及子范围 `E19-A`，记录 `dependsOn: F13/E01/E02/E03`、共享 `system-integration` schema/service 的原 owner、当前工作树摘要和本轮不改动的公共契约文件。冻结物必须至少包括：`schemaVersion`/协议摘要、`inspect → prepare → run → status → cancel → readArtifact` 的输入输出边界、结构化 `argv` 与登记可执行文件规则、`ExecutorRunBinding` 的 `rootId/restoreGeneration/authorityId/epoch/claim` 绑定、helper 启动 manifest（版本、平台/ABI、安装根、入口、摘要、能力）以及 connector/deployment 的身份和允许操作引用；若共享 schema 尚未由原 owner 发布版本和摘要，只登记依赖，不复制或旁路定义。
 - E19-A-1 的错误样本固定为可重放的结构化输入/输出对照，至少覆盖 `ExecutorUnsupported`、`FilesystemSemanticsUnsupported`、`ExecutorIdentityMismatch`、`TargetIdentityMismatch`、`DependencyUnavailable`、`NetworkIsolationUnavailable`、`CoordinationUnavailable`、`ResourceBusy`、`RecoveryUnavailable`、`ProvenanceIncomplete` 及取消后结果未知的原操作回执。每个样本都要带触发输入摘要、拒绝阶段、是否创建远端进程、是否保留原 `OperationId`/claim 和用户可见的下一步；错误码沿公共契约复用，不在 helper 另造授权或根额度错误空间。
 - DependencyPlan 分成四个独立计划并分别审阅：WSL2/发行版创建、helper/runtime 安装、系统包/提权、源码或工具源下载。每项记录来源、版本/提交、摘要、目标路径、权限、网络范围、缓存、容量前置、验证命令和失败/回退语义；缺少固定 helper 分发物、启动 manifest、目标配置、可信 host key、必要的进程树/cgroup 收尾能力或网络隔离证据时，计划状态保持 `blocked`，不得以系统全局 Node、远端 `curl | sh`、`BB_NO_NETWORK` 或 SSH 可登录代替。
-- 只读盘点只检查 OS/架构/用户态 ABI、文件系统 case/symlink/mode、可用容量、cgroup/进程收尾能力、已安装工具及其版本、包源可见性和 WSL2 状态；不创建发行版、不安装包、不改 PATH/profile、不写 SSH/防火墙/用户/服务配置。检查范围覆盖四台已登记 VPS 候选；`tencent-hermes` 当前只有控制台通知信息，未完成主机身份和环境探测前必须保持 `unverified/blocked`，控制台元数据不能充当探针报告或执行器能力证明。VPS 回执只保留项目别名、系统/架构来源、资源和工具版本，不保存地址、用户名、密钥或命令中的凭据。完整 Yocto 的内存/磁盘门槛未满足时，只允许保留 connector/协议/小型构建候选，不能把该节点列为 Yocto 验收执行器。
+- 只读盘点只检查 OS/架构/用户态 ABI、文件系统 case/symlink/mode、可用容量、cgroup/进程收尾能力、已安装工具及其版本、包源可见性和 WSL2 状态；不创建发行版、不安装包、不改 PATH/profile、不写 SSH/防火墙/用户/服务配置。检查范围覆盖四台已登记 VPS 候选；按系统集成 §13 区分历史登记和后续回执。`tencent-hermes` 已经 `hermes` 别名完成只读登录、固定 Node 24.14.0 与未签名 helper 探针。保留原登记快照的 `unverified-blocked`，独立身份、带外 host key、环境与批准核验齐全后才可更新准入。VPS 回执只保留项目别名、系统/架构来源、资源和工具版本，不保存地址、用户名、密钥或命令中的凭据。完整 Yocto 的内存/磁盘门槛未满足时，只允许保留 connector/协议/小型构建候选，不能把该节点列为 Yocto 验收执行器。
 - 本轮完成条件是：协议/错误样本/四份 DependencyPlan 可审阅，四台已登记 VPS 候选与本机/WSL2 的只读报告可重读；新登记节点在身份或环境未核验期间必须明确保持 `unverified/blocked`，不能当作可派发目标。阻塞项和未运行项均列明；不因文档或 fixture 存在而勾选 helper 安装、真实远端 run/cancel/recovery、Yocto/Buildroot/Zephyr 构建或 CI runner 注册。只有 E19-A-2 产出固定分发物并通过跨进程 inspect/prepare 验证后，才允许为指定目标生成安装操作。
 - [ ] 2. 实现受Host管理的WSL2/Linux helper与结构化inspect/prepare/run/status/cancel/readArtifact接口，校验host/boot/agent摘要/实际user及root；参数不经任意ssh shell拼接，凭据只通过S02受控引用。未知key/换host/旧helper拒绝，不自动接受SSH指纹。
 - [ ] 3. 实现输入manifest传输/分块校验/封存、Linux文件系统case/symlink/mode/长路径预检和隔离输出；将ExecutorRunBinding输入清单关联原BuildSet/子BuildPlan的project/worktree/root/source与源码manifest，远端路径只是同run的物化位置，不按同名目录改来源。消费E03的BuildDiagnostic/BuildSourceMapping（构建专项§3.3.1），把本次路径物化映射封存为Artifact并与run关联；日志归并前记录真实生产task/cwd，按Linux语义解析相对路径，不能按Windows大小写折叠或父step目录猜测。生成/依赖的映射沿其独立输入manifest，未物化/来源不明保留raw-only；remote目录删除后从原映射/快照定位，不读同名当前文件。默认在Linux filesystem构建，源/产物不无条件拷回Windows工程。remote与本地容量分别预留，跨主机共享remote根验证唯一协调/锁，不能拿本地mutex代替。
 - [ ] 4. 将原OperationId在远端派发前持久关联remoteRunId与claim，断管查询原run，崩溃/ACK丢失不重跑；prepare/每个待派发step复核root恢复代际、authority epoch及claim fencing，Host失联关闭新step准入，新authority不得接管旧helper队列直接派发。cancel通过受控通道核实全进程树/cgroup排空，测试double-fork/setsid/后台孙进程，不能仅kill原父PID/进程组。注入helper崩溃、SSH断线/重连、Host换代/过期排队step、PID复用/host reboot/重枚举、磁盘满及两个客户端争remote根；缺cgroup委派/等价能力不自动提权。
+
+**AP29.15 分阶段验收**由 E19-A 负责，以下任务进入 `engineering-E19`。各阶段保存节点、操作和 run 引用、预期与实际断言、未执行项和脱敏回执，按系统集成 §6.2.1 逐阶段验收。
+
+- [ ] G0. 逐节点登记身份与带外 host key，复核机器身份、启动代、工具链和资源。重复或变化的身份须先核实，旧计划和不兼容节点禁止派发。
+- [ ] G1. 单节点仅连接登记的 Host/relay，不设云端待办。校验单任务授权范围、nonce、有效期和代际，拒绝重放与未知字段。传输前复核 Egress 和当前权限，逐项核输入输出摘要，验证真实构建、取消、进程树清空和回执，无合格节点时禁止自动回退或改派。
+- [ ] G2. 由两个不同且已纳管的节点同时申请同一受限容量，验证节点间原子预留和 fencing；扣除系统余量、活动缓存与未知 run，超卖为零。单节点两个客户端的竞争只覆盖本地原子 reservation 子范围，不满足 G2。覆盖断连、ACK 丢失、过期授权与重启，按原操作恢复，未知结果保持占用。验证项目、凭据、缓存与网络隔离，缺强隔离禁止跨信任域并发。发生污染立即隔离并撤销能力，重建及重新纳管前禁止复用节点和缓存。
+- [ ] G3. 双节点仅并行执行无共享可变输出的独立子计划，校验只读缓存来源、摘要和许可。逐子任务聚合，失败、未知或缺失结果均不得计为整体成功。
+- [ ] G4. 实测排空、升级、退役、断电恢复和旧备份恢复。核对操作、预留、fencing 和撤权水位，未知在途任务仍可查询，旧授权不得复活。未通过 G3/G4 不宣称集群并行或高可用。
+
+E19-A 可独立验证已发布本地接口的子步骤包括步骤 2–4 的执行器身份复核、容量竞争及失联状态保留。使用固定 profile、run binding、隔离目录与本地 helper，通过 `workspace-service/src/executors/`、`linux-executor/src/` 已有路径和 `tests/platform/linux-executor/`、执行器桥测试验证。真实 SSH、产品授权、部署和 G0–G4 实例另按原前置验收。
+
 - [ ] 5. 实现原生Yocto frontend：冻结Poky/BitBake/layers提交/顺序、MACHINE/DISTRO/image/local.conf/recipe/patch/SRCREV，分离source fetch与构建。保存task错误与kernel/DTB/bootloader/rootfs/SDK/manifest；BB_NO_NETWORK只控制fetcher，recipe联网保证必须由验证的执行层策略提供。
 - [ ] 6. 实现原生Buildroot frontend：defconfig/effective config/BR2_EXTERNAL/toolchain/kernel/BusyBox/overlay/post脚本均入manifest；用配置diff判定完整重建与owned output清理。验证删包/换工具链/ABI后旧文件不会混入新镜像，输出images与legal-info实际结果，不能用output/target当最终rootfs镜像。
 - [ ] 7. 两者各在Windows经固定WSL2/Linux executor完成真实image构建、错误配置/依赖失败/取消/离线缺源与缓存损坏验证；license/SBOM有生成器/缺项清单且关联本轮产物。WSL2与独立Linux connector均正式交付，两种executor各有实际运行/取消/恢复证据；两构建系统各有完整镜像实例并在另一executor核对同冻结输入的实际构建/产物身份，逐组合列结果，不能仅跑一种执行器关闭全部。
@@ -725,7 +740,7 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 
 **AP:** AP29.01/.06/.08/.09/.10/.11/.14/.15本包子场景；复用AP02.05/.07、AP04.04/.07、AP09.06、AP13.04/.06/.07。
 
-**分轮/停止:** E19-A执行器→B Yocto与C Buildroot互斥frontend文件可并行→D connector/部署。缺目标不阻塞构建，缺Linux环境允许完成协议/解析但AP29.09/.10仍未通过；拒绝用宿主Windows gcc或模拟镜像代过。
+**分轮/停止:** E19-A 交接所需接口后，B Yocto、C Buildroot、D 现装 Linux 应用 connector/部署按各自前置并行。D 现装目标按本包单板条件核对 S02、E10 等接口，部署自建镜像另等对应 B 或 C 产物。缺目标不阻塞构建，缺Linux环境允许完成协议/解析但AP29.09/.10仍未通过；拒绝用宿主Windows gcc或模拟镜像代过。
 
 ## E20：系统级bring-up、运行诊断与多目标验证
 

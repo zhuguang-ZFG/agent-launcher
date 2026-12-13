@@ -396,6 +396,21 @@ export interface SystemDiagnosisReport {
     suggestedOperationIds: string[];
 }
 
+/** Authenticated Host root-pipe executor.dispatch command payload (schema/contract only; no Host wiring). */
+export interface ExecutorDispatchRequest {
+    binding: ExecutorRunBinding;
+    executable: string;
+    args: string[];
+    timeoutMs?: number;
+}
+
+/** Result of an executor.dispatch invocation. exitCode is null while running. */
+export interface ExecutorDispatchResult {
+    status: "succeeded" | "failed" | "cancelled" | "running";
+    exitCode: number | null;
+    timedOut: boolean;
+}
+
 /**
  * Service surface from section 3.1. Payload types are frozen in this
  * module's schema; the interface itself is TypeScript-only. ArtifactManifest

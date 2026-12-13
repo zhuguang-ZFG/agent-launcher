@@ -28,6 +28,8 @@ export interface EdgeReviewAssertion {
     sourceId: string;
     edgeObjectId: string;
     contextRevision: number;
+    /** Missing only on preserved assertions migrated from SQLite schema v1. */
+    contextDigest?: string;
     assertionRevision: number;
     state: EdgeReviewState;
     reviewer: HardwareSourcePrincipal;
@@ -43,6 +45,7 @@ export interface ReviewDecisionInput {
     /** 0 means no prior assertion; otherwise the latest assertion revision. */
     expectedAssertionRevision: number;
     contextRevision: number;
+    contextDigest: string;
     state: "confirmed" | "rejected";
     reviewer: HardwareSourcePrincipal;
     authorityEpoch: number;
@@ -77,6 +80,13 @@ function requireRevision(value: unknown, minimum: number, field: string): number
     return value as number;
 }
 
+function requireContextDigest(value: unknown): string {
+    if (typeof value !== "string" || !/^[0-9a-f]{64}$/u.test(value)) {
+        throw new ReviewError("ReviewInvalid", "contextDigest must be a lowercase SHA-256 digest");
+    }
+    return value;
+}
+
 function requirePrincipal(value: HardwareSourcePrincipal): HardwareSourcePrincipal {
     return {
         rootId: requireText(value?.rootId, "reviewer.rootId"),
@@ -100,6 +110,7 @@ function key(sourceId: string, edgeObjectId: string): string {
  */
 export interface HardwareSourceLookup {
     get(sourceId: string): HardwareSourceSnapshot | undefined;
+    readCurrent?(sourceId: string): HardwareSourceSnapshot | undefined;
     refresh?(sourceId: string): HardwareSourceSnapshot | undefined;
     /** Run `action` while this source's cross-instance lock is held. */
     withSourceLock?<T>(sourceId: string, action: (source: HardwareSourceSnapshot | undefined) => T): T;
@@ -111,13 +122,14 @@ export interface EdgeReviewReader {
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[];
 }
 
-/** Visibility for reads: use the snapshot already loaded, without taking a lock. */
+/** Visibility for reads: refresh durable stores without creating a write lock. */
 export function assertReadableReviewSource(
     sources: HardwareSourceLookup,
     sourceId: string,
     reviewer: HardwareSourcePrincipal,
 ): void {
-    const source = sources.get(requireText(sourceId, "sourceId"));
+    const id = requireText(sourceId, "sourceId");
+    const source = sources.readCurrent === undefined ? sources.get(id) : sources.readCurrent(id);
     if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
         throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
     }
@@ -155,6 +167,7 @@ export function prepareReviewDecision(
     const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
     const expected = requireRevision(input.expectedAssertionRevision, 0, "expectedAssertionRevision");
     const contextRevision = requireRevision(input.contextRevision, 1, "contextRevision");
+    const contextDigest = requireContextDigest(input.contextDigest);
     if (input.state !== "confirmed" && input.state !== "rejected") {
         throw new ReviewError("ReviewInvalid", "state must be confirmed or rejected");
     }
@@ -182,6 +195,7 @@ export function prepareReviewDecision(
         sourceId,
         edgeObjectId,
         contextRevision,
+        contextDigest,
         assertionRevision: current + 1,
         state: input.state,
         reviewer,
@@ -229,6 +243,7 @@ export function prepareReviewWithdrawal(
         sourceId,
         edgeObjectId,
         contextRevision: previous.contextRevision,
+        ...(previous.contextDigest === undefined ? {} : { contextDigest: previous.contextDigest }),
         assertionRevision: previous.assertionRevision + 1,
         state: "withdrawn",
         reviewer,

@@ -849,6 +849,27 @@
       },
       "required": ["targetRef", "bootId", "observedFacts", "candidateCauses", "missingEvidence", "suggestedOperationIds"],
       "additionalProperties": false
+    },
+    "ExecutorDispatchRequest": {
+      "type": "object",
+      "properties": {
+        "binding": { "$ref": "#/$defs/ExecutorRunBinding" },
+        "executable": { "type": "string", "minLength": 1 },
+        "args": { "type": "array", "items": { "type": "string" } },
+        "timeoutMs": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["binding", "executable", "args"],
+      "additionalProperties": false
+    },
+    "ExecutorDispatchResult": {
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "enum": ["succeeded", "failed", "cancelled", "running"] },
+        "exitCode": { "oneOf": [{ "type": "integer" }, { "type": "null" }] },
+        "timedOut": { "type": "boolean" }
+      },
+      "required": ["status", "exitCode", "timedOut"],
+      "additionalProperties": false
     }
   }
 }

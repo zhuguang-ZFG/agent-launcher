@@ -73,6 +73,9 @@ internal sealed class LinuxExecutorControlSession : IAsyncDisposable
             authority = binding.AuthorityBinding,
         });
 
+    internal Task<JsonElement> InspectAsync() =>
+        InvokeAsync("inspect", new { remoteRoot });
+
     internal Task<JsonElement> RunAsync(ExecutorRunBinding binding) =>
         InvokeAsync("run", new { remoteRoot, remoteRunId = binding.RemoteRunId });
 
@@ -140,6 +143,32 @@ internal static class LinuxExecutorDispatch
     }
 
     /// <summary>
+    /// Production entry: verifies sealed profile bytes against the expected
+    /// immutable ref (digest + revision) before any exchange, then delegates to
+    /// the validated dispatch path.
+    /// </summary>
+    internal static Task<LinuxExecutorDispatchResult> DispatchAsync(
+        Func<object, Task<JsonElement>> exchange,
+        ContractRegistry registry,
+        HostAuthorityDescriptor descriptor,
+        long liveFencingToken,
+        byte[] sealedProfileBytes,
+        ImmutableReference profileRef,
+        ExecutorRunBinding binding,
+        ExecutorInstallation installation,
+        IExecutorCredentialResolver resolver,
+        string executable,
+        string[] args,
+        TimeSpan timeout,
+        Func<DateTimeOffset>? now = null,
+        Func<int, Task>? delay = null)
+    {
+        var profile = LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfileBytes, profileRef, registry);
+        return DispatchAsync(exchange, registry, descriptor, liveFencingToken, profile, binding,
+            installation, resolver, executable, args, timeout, now, delay);
+    }
+
+    /// <summary>
     /// Validates the profile/binding against live authority state, opens one
     /// persistent helper session, prepares and runs, then polls status until a
     /// terminal state or the timeout. The session is always closed.
@@ -171,12 +200,18 @@ internal static class LinuxExecutorDispatch
         if (args is null) throw new ContractError("InvalidContract", "args must not be null");
         if (timeout <= TimeSpan.Zero) throw new ContractError("InvalidContract", "timeout must be positive");
 
+        // Capture caller-owned mutable input before the first asynchronous
+        // boundary so a concurrent caller cannot change the dispatched argv.
+        var frozenArgs = args.ToArray();
+
         var connection = BuildConnection(profile, installation, resolver);
         Func<DateTimeOffset> clock = now ?? (() => DateTimeOffset.UtcNow);
         Func<int, Task> wait = delay ?? (milliseconds => Task.Delay(milliseconds));
         await using var session = new LinuxExecutorControlSession(exchange, profile.RemoteRoot);
         await session.OpenAsync(connection).ConfigureAwait(false);
-        await session.PrepareAsync(binding, executable, args).ConfigureAwait(false);
+        var inspect = await session.InspectAsync().ConfigureAwait(false);
+        LinuxExecutorBridge.ValidateConnectedExecutorIdentity(profile, inspect);
+        await session.PrepareAsync(binding, executable, frozenArgs).ConfigureAwait(false);
         await session.RunAsync(binding).ConfigureAwait(false);
 
         var deadline = clock() + timeout;
