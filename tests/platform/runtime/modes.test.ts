@@ -90,7 +90,7 @@ test("AP16.04 mode catalog constants match the modes-v2 manifest and register on
         validateContract("ImmutableReference", definition.definitionRef);
         validateContract("ImmutableReference", definition.capabilityCeilingRef);
         validateContract("ImmutableReference", definition.completionCriteriaRef);
-        assert.deepEqual([...definition.toolAllowlist], ["project.inspect", "project.read"]);
+        assert.deepEqual([...definition.toolAllowlist], ["project.inspect", "project.read", "firmware.inspect"]);
     }
 });
 
@@ -107,26 +107,27 @@ test("F09 tool ceiling intersects mode allowlist, grants and adapter tools", () 
     const input = {
         selection: selectionFor("ask"),
         grants: { toolIds: ["project.read", "shell", "edit"] },
-        adapterTools: ["project.inspect", "project.read", "shell", "edit"],
+        adapterTools: ["project.inspect", "project.read", "firmware.inspect", "shell", "edit"],
     };
     const result = evaluateToolCeiling(input);
     assert.deepEqual(result.allowed, ["project.read"]);
     assert.deepEqual(result.blocked, [
         { toolId: "edit", reason: "mode-ceiling" },
+        { toolId: "firmware.inspect", reason: "not-granted" },
         { toolId: "project.inspect", reason: "not-granted" },
         { toolId: "shell", reason: "mode-ceiling" },
     ]);
 });
 
 test("F09 no mode ever admits a shell or arbitrary process tool", () => {
-    const toolIds = ["shell", "bash", "sh", "powershell", "terminal.exec", "process.exec", "project.read", "project.inspect"];
+    const toolIds = ["shell", "bash", "sh", "powershell", "terminal.exec", "process.exec", "project.read", "project.inspect", "firmware.inspect"];
     for (const mode of ["ask", "plan", "build"] as const) {
         const result = evaluateToolCeiling({
             selection: selectionFor(mode),
             grants: { toolIds },
             adapterTools: toolIds,
         });
-        assert.deepEqual(result.allowed, ["project.inspect", "project.read"], `mode ${mode} must stay read-only`);
+        assert.deepEqual(result.allowed, ["firmware.inspect", "project.inspect", "project.read"], `mode ${mode} must stay read-only`);
         for (const blocked of result.blocked) {
             assert.equal(blocked.reason, "mode-ceiling");
         }
@@ -139,12 +140,12 @@ test("F09 autoRunLimits presence does not widen the tool set", () => {
         executionPolicy: "within-grant-auto",
         autoRunLimitsRef: immutableRef("limits"),
     });
-    const grants = { toolIds: ["project.inspect", "project.read", "shell"] };
-    const adapterTools = ["project.inspect", "project.read", "shell"];
+    const grants = { toolIds: ["project.inspect", "project.read", "firmware.inspect", "shell"] };
+    const adapterTools = ["project.inspect", "project.read", "firmware.inspect", "shell"];
     const suggestResult = evaluateToolCeiling({ selection: ask, grants, adapterTools });
     const autoResult = evaluateToolCeiling({ selection: automatic, grants, adapterTools });
     assert.deepEqual(autoResult, suggestResult);
-    assert.deepEqual(autoResult.allowed, ["project.inspect", "project.read"]);
+    assert.deepEqual(autoResult.allowed, ["firmware.inspect", "project.inspect", "project.read"]);
 });
 
 test("F09 definitionRef id/version/digest mismatches are rejected", () => {

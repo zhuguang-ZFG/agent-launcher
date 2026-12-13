@@ -594,7 +594,7 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     });
     assert.equal(finalText, "final answer");
     assert.equal(run.session.getLastAssistantText(), "final answer");
-    assert.deepEqual(run.session.getActiveToolNames().sort(), ["project_inspect", "project_read"]);
+    assert.deepEqual(run.session.getActiveToolNames().sort(), ["firmware_inspect", "project_inspect", "project_read"]);
     assert.equal(busyError instanceof ContractError, true);
     assert.equal((busyError as ContractError).code, "OperationConflict");
 
@@ -602,7 +602,7 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.deepEqual(requests.map(request => request.url), ["/v1/chat/completions", "/v1/chat/completions"]);
     const declaredTools = requests[0].body.tools as Array<{ function?: { name?: string }; name?: string }>;
     const toolNames = declaredTools.map(tool => tool.function?.name ?? tool.name).sort();
-    assert.deepEqual(toolNames, ["project_inspect", "project_read"]);
+    assert.deepEqual(toolNames, ["firmware_inspect", "project_inspect", "project_read"]);
     const systemMessages = (requests[0].body.messages as Array<Record<string, any>>)
         .filter(message => message.role === "system");
     assert.equal(systemMessages.length, 1);
@@ -1398,6 +1398,10 @@ test("F08 failed tool result becomes the next request's context parent", { timeo
             execute: async () => {
                 throw new ContractError("PermissionDenied", "the test read failed");
             },
+        },
+        {
+            name: "firmware_inspect", label: "Firmware inspect", description: "unused in this test",
+            parameters: { type: "object" }, execute: async () => ({ ok: true }),
         },
     ];
     const run = await startWorkspaceRun(port, "failed-tool-child", tools);
