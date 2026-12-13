@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { acquireLock } from "../../../packages/linux-executor/src/storage.ts";
+import { acquireLock, saveRecord } from "../../../packages/linux-executor/src/storage.ts";
 import {
     cancelRun,
     assertFilesystemSemantics,
@@ -103,6 +103,10 @@ class FakeRunner implements ProcessRunner {
         this.alive.delete(pid);
     }
 
+    deliverExit(pid: number, exitCode: number | null, signal: string | null = null): void {
+        this.resolvers.get(pid)?.({ exitCode, signal });
+    }
+
     private kill(pid: number, signal: string | null, exitCode: number | null = null): void {
         if (!this.alive.delete(pid)) return;
         this.resolvers.get(pid)?.({ exitCode, signal });
@@ -185,13 +189,19 @@ test("run records exit outcome and releases the lock", async (t) => {
     assert.throws(() => startRun(root, "run-1", deps), hasCode("RunConflict"));
 });
 
-test("status reports unknown when the process vanished without an exit record", (t) => {
+test("status reports unknown when a restarted helper no longer tracks the run", (t) => {
     const root = makeRoot(t);
     const runner = new FakeRunner();
     const deps = makeDeps(runner);
     prepareRun(root, echoParams, deps);
-    startRun(root, "run-1", deps);
-    runner.vanish(4242);
+    // Persist a running record with a dead group as a previous helper would have;
+    // this process never spawned it, so it cannot settle the exit and must report unknown.
+    saveRecord(root, {
+        remoteRunId: "run-1", status: "running", executable: echoParams.executable,
+        args: [...echoParams.args], toolId: "echo", toolSha256: "0".repeat(64),
+        authority: { ...authority }, pid: 4242, pgid: 4242,
+        createdAt: "2026-12-12T00:00:00.000Z", startedAt: "2026-12-12T00:00:00.000Z",
+    });
     assert.equal(getRunStatus(root, "run-1", deps).status, "unknown");
     assert.throws(() => getRunStatus(root, "missing", deps), hasCode("RunNotFound"));
 });
@@ -563,4 +573,23 @@ test("prepare creates a missing remote root before probing semantics", async (t)
     })) as { ok: boolean };
     assert.equal(response.ok, true);
     assert.equal(existsSync(join(remoteRoot, "runs", "run-1")), true);
+});
+
+test("status keeps running while this helper still tracks the exited child", async (t) => {
+    const root = makeRoot(t);
+    const runner = new FakeRunner();
+    const deps = makeDeps(runner);
+    prepareRun(root, echoParams, deps);
+    const started = startRun(root, "run-1", deps);
+    assert.equal(started.status, "running");
+    const pgid = started.pgid as number;
+    // The OS process group is gone before the exit event is delivered: the run is
+    // still owned by this helper, so status must not guess "unknown".
+    runner.vanish(pgid);
+    assert.equal(getRunStatus(root, "run-1", deps).status, "running");
+    runner.deliverExit(pgid, 0);
+    await flush();
+    const settled = getRunStatus(root, "run-1", deps);
+    assert.equal(settled.status, "succeeded");
+    assert.equal(settled.exitCode, 0);
 });

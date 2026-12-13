@@ -98,8 +98,19 @@ function recordTool(record: RunRecord, deps: RunDeps): RegisteredExecutable {
     return tool;
 }
 
-function view(record: RunRecord, deps: RunLifecycleDeps): RunRecordView {
-    if (record.status === "running" && record.pgid !== undefined && !deps.runner.groupAlive(record.pgid)) {
+// Runs this helper process still tracks. A dead process group is only "unknown"
+// when this helper no longer owns the run (for example after a helper restart);
+// while the exit event is pending, status must stay "running" until it settles.
+const inFlight = new Set<string>();
+
+function runKey(remoteRoot: string, remoteRunId: string): string {
+    return `${remoteRoot}\u0000${remoteRunId}`;
+}
+
+function view(record: RunRecord, deps: RunLifecycleDeps, root?: string): RunRecordView {
+    if (record.status === "running" && record.pgid !== undefined &&
+        (root === undefined || !inFlight.has(runKey(root, record.remoteRunId))) &&
+        !deps.runner.groupAlive(record.pgid)) {
         return { ...record, status: "unknown" };
     }
     return { ...record };
@@ -140,7 +151,7 @@ export function prepareRun(remoteRoot: string, params: PrepareParams, deps: RunD
         if (!sameSpec(existing, params, tool)) {
             throw new HelperError("RunConflict", `run ${params.remoteRunId} already exists with different parameters`);
         }
-        return view(existing, deps);
+        return view(existing, deps, remoteRoot);
     }
     const acquired = acquireLock(remoteRoot, {
         remoteRunId: params.remoteRunId,
@@ -164,12 +175,12 @@ export function prepareRun(remoteRoot: string, params: PrepareParams, deps: RunD
         createdAt: nowIso(deps),
     };
     saveRecord(remoteRoot, record);
-    return view(record, deps);
+    return view(record, deps, remoteRoot);
 }
 
 export function startRun(remoteRoot: string, remoteRunId: string, deps: RunDeps): RunRecordView {
     const record = loadOrThrow(remoteRoot, remoteRunId);
-    if (record.status === "running") return view(record, deps);
+    if (record.status === "running") return view(record, deps, remoteRoot);
     if (isTerminal(record.status)) {
         throw new HelperError("RunConflict", `run ${remoteRunId} already finished with status ${record.status}`);
     }
@@ -207,12 +218,16 @@ export function startRun(remoteRoot: string, remoteRunId: string, deps: RunDeps)
     record.pgid = spawned.pgid;
     record.startedAt = nowIso(deps);
     saveRecord(remoteRoot, record);
-    void spawned.exited.then((outcome) => finishRun(remoteRoot, remoteRunId, outcome, deps));
-    return view(record, deps);
+    const key = runKey(remoteRoot, remoteRunId);
+    inFlight.add(key);
+    void spawned.exited
+        .then((outcome) => finishRun(remoteRoot, remoteRunId, outcome, deps))
+        .finally(() => inFlight.delete(key));
+    return view(record, deps, remoteRoot);
 }
 
 export function getRunStatus(remoteRoot: string, remoteRunId: string, deps: RunLifecycleDeps): RunRecordView {
-    return view(loadOrThrow(remoteRoot, remoteRunId), deps);
+    return view(loadOrThrow(remoteRoot, remoteRunId), deps, remoteRoot);
 }
 
 export async function cancelRun(
@@ -222,13 +237,13 @@ export async function cancelRun(
     timeoutMs = 2000,
 ): Promise<RunRecordView> {
     const record = loadOrThrow(remoteRoot, remoteRunId);
-    if (isTerminal(record.status)) return view(record, deps);
+    if (isTerminal(record.status)) return view(record, deps, remoteRoot);
     if (record.status === "prepared" || record.pgid === undefined) {
         record.status = "cancelled";
         record.endedAt = nowIso(deps);
         saveRecord(remoteRoot, record);
         releaseLock(remoteRoot, remoteRunId);
-        return view(record, deps);
+        return view(record, deps, remoteRoot);
     }
     const sleep = deps.sleep ?? ((milliseconds: number) => new Promise<void>((resolve) => setTimeout(resolve, milliseconds)));
     const graceMs = Math.min(Math.max(timeoutMs, 0), 10000);
@@ -250,13 +265,13 @@ export async function cancelRun(
         }
     }
     const current = loadRecord(remoteRoot, remoteRunId) ?? record;
-    if (isTerminal(current.status)) return view(current, deps);
+    if (isTerminal(current.status)) return view(current, deps, remoteRoot);
     current.status = "cancelled";
     current.signal = current.signal ?? "SIGTERM";
     current.endedAt = nowIso(deps);
     saveRecord(remoteRoot, current);
     releaseLock(remoteRoot, remoteRunId);
-    return view(current, deps);
+    return view(current, deps, remoteRoot);
 }
 
 export const MAX_READ_ARTIFACT_BYTES = 8 * 1024 * 1024;
