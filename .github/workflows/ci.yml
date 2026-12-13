@@ -133,6 +133,26 @@ jobs:
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite commands-cli --scope development --artifacts artifacts/commands-cli-gate
 
+  # The platform desktop suite runs the webview/WPF contract and journey probes on the pinned
+  # platform Node; it is separate from the legacy WPF production gate in `test`.
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.14.0"
+      - name: Platform desktop suite
+        shell: pwsh
+        run: node scripts/lib/platform-test.mjs --suite desktop --scope development --artifacts artifacts/desktop-gate
+      - name: Preserve desktop gate diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-gate
+          path: artifacts/desktop-gate
+
   # Session admission/recovery and the real named-pipe terminal stack run on the pinned platform
   # Node so session regressions cannot merge while the WPF gate is green.
   sessions:
