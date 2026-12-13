@@ -1,0 +1,75 @@
+// F11① 供应形态（已定）：产品包携带 lease 能校验的固定 TS 源树与 workspace-runtime.json，
+// 而不是编译后的 JS 图谱。清单逐文件 SHA-256，根摘要 = 清单字节的 SHA-256。
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export const workspaceRuntimeEntry = "packages/workspace-service/src/bootstrap.ts";
+
+const packageNames = ["contracts", "workspace-service", "agent-runtime"];
+const runtimePath = /^(?:packages\/(?:contracts|workspace-service|agent-runtime)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/u;
+
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
+function compare(left, right) {
+    return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Every file the lease may pin, relative to the runtime root, sorted. */
+export function listWorkspaceRuntimeFiles(sourceRoot) {
+    const files = [];
+    const walk = relativeDirectory => {
+        for (const entry of readdirSync(join(sourceRoot, relativeDirectory), { withFileTypes: true })) {
+            const relativePath = `${relativeDirectory}/${entry.name}`;
+            if (entry.isDirectory()) {
+                walk(relativePath);
+            } else if (entry.isFile() && runtimePath.test(relativePath)) {
+                files.push(relativePath);
+            }
+        }
+    };
+    for (const name of packageNames) walk(`packages/${name}`);
+    const missing = [workspaceRuntimeEntry, "packages/contracts/package.json", "packages/workspace-service/package.json"]
+        .filter(path => !files.includes(path));
+    if (missing.length > 0) throw new Error(`workspace runtime source is missing: ${missing.join(", ")}`);
+    return files.sort(compare);
+}
+
+/**
+ * Copy the frozen runtime tree into an empty directory and write its manifest.
+ * Returns the manifest bytes digest the Host `start` verb expects.
+ */
+export function buildWorkspaceRuntime({ sourceRoot, targetDirectory }) {
+    const files = listWorkspaceRuntimeFiles(sourceRoot);
+    if (statSync(targetDirectory, { throwIfNoEntry: false }) !== undefined) {
+        throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
+    }
+    const entries = [];
+    for (const relativePath of files) {
+        const bytes = readFileSync(join(sourceRoot, relativePath));
+        const target = join(targetDirectory, relativePath.split("/").join(process.platform === "win32" ? "\\" : "/"));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, bytes);
+        entries.push({ path: relativePath, sha256: sha256(bytes) });
+    }
+    const manifest = { schemaVersion: 1, files: entries };
+    const manifestBytes = Buffer.from(JSON.stringify(manifest), "utf8");
+    writeFileSync(join(targetDirectory, "workspace-runtime.json"), manifestBytes);
+    return { manifestPath: join(targetDirectory, "workspace-runtime.json"),
+        manifestSha256: sha256(manifestBytes), fileCount: entries.length };
+}
+
+/** Recomputed digest of an already-built runtime manifest. */
+export function workspaceRuntimeManifestDigest(runtimeDirectory) {
+    return sha256(readFileSync(join(runtimeDirectory, "workspace-runtime.json")));
+}
+
+/** Verify every pinned file still matches its manifest entry (read-only). */
+export function verifyWorkspaceRuntime(runtimeDirectory) {
+    const manifest = JSON.parse(readFileSync(join(runtimeDirectory, "workspace-runtime.json"), "utf8"));
+    for (const entry of manifest.files) {
+        const bytes = readFileSync(join(runtimeDirectory, ...entry.path.split("/")));
+        if (sha256(bytes) !== entry.sha256) throw new Error(`workspace runtime file changed: ${entry.path}`);
+    }
+    return true;
+}

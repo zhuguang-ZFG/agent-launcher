@@ -1,0 +1,58 @@
+// F11①: the packaged workspace runtime is a fixed TS tree plus a per-file manifest
+// whose byte digest the Host lease pins. These checks run without building the product.
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { buildWorkspaceRuntime, listWorkspaceRuntimeFiles, verifyWorkspaceRuntime,
+    workspaceRuntimeEntry, workspaceRuntimeManifestDigest } from "../../../scripts/lib/workspace-runtime.mjs";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+
+function scratch(t) {
+    const directory = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-workspace-runtime-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    return directory;
+}
+
+test("F11 workspace runtime lists the lease-required files", () => {
+    const files = listWorkspaceRuntimeFiles(root);
+    for (const required of [workspaceRuntimeEntry, "packages/contracts/package.json",
+        "packages/workspace-service/package.json"]) {
+        assert.ok(files.includes(required), `missing ${required}`);
+    }
+    assert.ok(files.some(path => path.startsWith("packages/contracts/schemas/")), "schemas are missing");
+    assert.deepEqual(files, [...files].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+    assert.ok(files.every(path => !path.includes("\\") && !path.split("/").some(segment => segment === "..")),
+        "manifest paths must be normalized");
+});
+
+test("F11 workspace runtime build is deterministic and self-verifying", t => {
+    const first = join(scratch(t), "first");
+    const second = join(scratch(t), "second");
+    const built = buildWorkspaceRuntime({ sourceRoot: root, targetDirectory: first });
+    const again = buildWorkspaceRuntime({ sourceRoot: root, targetDirectory: second });
+    assert.equal(built.fileCount, listWorkspaceRuntimeFiles(root).length);
+    assert.equal(built.manifestSha256, again.manifestSha256);
+    assert.equal(workspaceRuntimeManifestDigest(first), built.manifestSha256);
+    assert.equal(verifyWorkspaceRuntime(first), true);
+    const manifest = JSON.parse(readFileSync(join(first, "workspace-runtime.json"), "utf8"));
+    assert.equal(manifest.schemaVersion, 1);
+    assert.equal(manifest.files.length, built.fileCount);
+    assert.match(built.manifestSha256, /^[0-9a-f]{64}$/u);
+});
+
+test("F11 workspace runtime rejects an occupied target and detects tampering", t => {
+    const directory = scratch(t);
+    const occupied = join(directory, "occupied");
+    mkdirSync(occupied);
+    assert.throws(() => buildWorkspaceRuntime({ sourceRoot: root, targetDirectory: occupied }),
+        /target already exists/u);
+    const built = join(directory, "built");
+    buildWorkspaceRuntime({ sourceRoot: root, targetDirectory: built });
+    const entry = join(built, "packages", "workspace-service", "src", "bootstrap.ts");
+    writeFileSync(entry, "// tampered\n");
+    assert.throws(() => verifyWorkspaceRuntime(built), /file changed/u);
+});

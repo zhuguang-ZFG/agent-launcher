@@ -1,5 +1,15 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 工作区运行时供应形态（F11①）
+
+决策（按授权）：采用“源树随包加清单”，不改 `WorkspaceRuntimeLease`。证据：lease 在打开时逐文件保留并校验 `workspace-runtime.json`，要求入口 `packages/workspace-service/src/bootstrap.ts`、两个 package.json、TS 源文件与完整 schemas 清单；编译后 JS 图谱无法满足该契约，改 lease 会削弱现有保留/身份校验。
+
+实现：新增 `scripts/lib/workspace-runtime.mjs`（`listWorkspaceRuntimeFiles`/`buildWorkspaceRuntime`/`verifyWorkspaceRuntime`/`workspaceRuntimeManifestDigest`）与 `scripts/build-workspace-runtime.mjs`；`build-cli.ps1` 在产品包内生成 `runtime/workspace-runtime/` 与 `runtime/workspace-runtime.sha256`，并把全部供给文件与 digest 写入 `product-files.json`。固定路径集合与 foundation 所有权套件一致（`packages/{contracts,workspace-service,agent-runtime}/package.json|src/**/*.ts`、`packages/contracts/schemas/**/*.json`）。
+
+验证：`node --test tests/platform/package/workspace-runtime.test.mjs` 直接运行退出 0、3/3（必需文件、确定性摘要、篡改检测、非空目标拒绝）；已登记 distribution 套件（runner 输入变更待独立审阅）。`powershell -NoProfile -File scripts/build-cli.ps1` 成功：生成 112 文件清单、`manifestSha256=376ecae6…`，`verifyWorkspaceRuntime` 复核通过，产品清单钉住 113 项；产品 smoke（version/host/doctor/commands=32/mcp）通过。
+
+限制：产品启动器仍未接——没有 CLI/桌面代码调用 `Host start --node/--runtime/--manifest-digest`；`workspace-runtime.sha256` 只是清单字节摘要，包完整性仍依赖后续签名/审批。
+
 ## 2026-12-13 只读 Pi 历史投影（F09/F11③）
 
 新增 `packages/agent-runtime/src/history.ts` 的 `projectPiHistory(messages)`：把已记录的 Pi 消息（user/assistant/toolResult，内容块按 Pi SDK 类型核对）映射为有序历史条目与保守的 settled 前缀。规则：assistant 文本逐块保留；toolCall 与其 toolResult 按 `toolCallId` 配对（`isError` → failed）；尾部未配对调用、游离结果、`stopReason=error/aborted`、`toolUse` 无调用、未知角色都会把 `settledThrough` 冻结在前一稳定点并记入 `divergences`，绝不把未完成尾部当历史。纯投影：不写库、不重放工具、不请求模型、不修改输入（深冻结输入重复调用结果一致）。

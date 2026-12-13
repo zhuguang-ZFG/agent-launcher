@@ -110,6 +110,7 @@ const suites = new Map([
         'tests/platform/backup/pi-session.test.ts',
     ]],
     ['distribution', [
+        'tests/platform/package/workspace-runtime.test.mjs',
         'tests/platform/package/verifier.test.mjs',
     ]],
 ]);
@@ -464,6 +465,7 @@ try {
         }
         for (const [file, tap] of [
             ['tests/platform/package/verifier.test.mjs', 'distribution-product-package.tap'],
+            ['tests/platform/package/workspace-runtime.test.mjs', 'distribution-workspace-runtime.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Product package manifest and payload verification', timeout: 120_000 });
             report.checks.push(check);

@@ -169,6 +169,16 @@ foreach($entry in $runtimeAssets){
     if(-not (Test-Path -LiteralPath $destinationParent)){New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null}
     Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Recurse
 }
+# F11① supply: the Host lease verifies a fixed TS source tree plus a per-file manifest,
+# so the package carries that tree (not the compiled JS graph) next to the Node runtime.
+$workspaceRuntime=Join-Path $runtime 'workspace-runtime'
+& node (Join-Path $root 'scripts/build-workspace-runtime.mjs') --target $workspaceRuntime
+if($LASTEXITCODE -ne 0){throw 'Workspace runtime supply build failed'}
+$workspaceRuntimeManifest=Join-Path $workspaceRuntime 'workspace-runtime.json'
+if(-not(Test-Path -LiteralPath $workspaceRuntimeManifest)){throw 'Workspace runtime manifest missing'}
+$workspaceRuntimeDigest=(Get-FileHash -LiteralPath $workspaceRuntimeManifest -Algorithm SHA256).Hash.ToLowerInvariant()
+[IO.File]::WriteAllText((Join-Path $runtime 'workspace-runtime.sha256'),$workspaceRuntimeDigest,$utf8)
+
 $nodeModules=Join-Path $product 'node_modules'
 if(Test-Path -LiteralPath $nodeModules){Remove-Item -LiteralPath $nodeModules -Recurse -Force}
 New-Item -ItemType Directory -Path $nodeModules -Force | Out-Null
@@ -187,6 +197,13 @@ foreach($file in Get-ChildItem -LiteralPath $jitiRoot -Recurse -File){
     $rel='node_modules/jiti/'+$file.FullName.Substring($jitiPrefixLength).Replace('\','/')
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+# Pin every supplied runtime file and its manifest digest in the product inventory.
+$workspaceRuntimePrefixLength=$workspaceRuntime.Length+1
+foreach($file in Get-ChildItem -LiteralPath $workspaceRuntime -Recurse -File){
+    $rel='runtime/workspace-runtime/'+$file.FullName.Substring($workspaceRuntimePrefixLength).Replace('\','/')
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$productFiles.files['runtime/workspace-runtime.sha256']=(Get-FileHash -LiteralPath (Join-Path $runtime 'workspace-runtime.sha256') -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText((Join-Path $product 'product-files.json'),($productFiles | ConvertTo-Json -Depth 5),$utf8)
 
 # Smoke: package-local Node only, isolated state/agent dirs; never touches the user's production configuration.
