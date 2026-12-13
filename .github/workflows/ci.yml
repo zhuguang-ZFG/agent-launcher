@@ -228,6 +228,22 @@ jobs:
       - name: Contract fixtures, canonical vectors and frozen schema digests
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite contracts --scope development --artifacts artifacts/contracts-gate
+      - name: Build the pinned Pi runtime for product assembly checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $staging = Join-Path $env:GITHUB_WORKSPACE ("artifacts/pi-staging-" + [guid]::NewGuid().ToString('N'))
+          & node scripts/prepare-pi-runtime.mjs --input-manifest runtime/pi-model-data.lock.json --output-directory $staging
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned Pi runtime preparation failed' }
+          Push-Location $staging
+          try {
+            & npm ci --prefer-offline --ignore-scripts --no-audit --no-fund --include-workspace-root -w packages/telemetry -w packages/schema -w packages/chord -w packages/tui -w packages/codemode -w packages/mcp -w packages/ai -w packages/durable -w packages/env -w packages/agent -w packages/coding-agent
+            if ($LASTEXITCODE -ne 0) { throw 'Pi workspace install failed' }
+            & npm run build:offline
+            if ($LASTEXITCODE -ne 0) { throw 'Pi build:offline failed' }
+          } finally { Pop-Location }
+          Copy-Item -Path (Join-Path $staging '*') -Destination vendor/pi -Recurse -Force
+          if (!(Test-Path vendor/pi/packages/coding-agent/dist/index.js)) { throw 'Pi SDK entry missing after bundle build' }
       - name: Authenticated root control client
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite host-control --scope development --artifacts artifacts/host-control-gate
