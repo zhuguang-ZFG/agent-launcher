@@ -1,7 +1,7 @@
 // F11①: the packaged workspace runtime is a fixed TS tree plus a per-file manifest
 // whose byte digest the Host lease pins. These checks run without building the product.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -45,6 +45,25 @@ test("F11 workspace runtime build is deterministic and self-verifying", t => {
     assert.ok(built.fileCount <= workspaceRuntimeLimits.maxFiles, "manifest exceeds the lease file limit");
     assert.ok(readFileSync(join(first, "workspace-runtime.json")).length <= workspaceRuntimeLimits.maxManifestBytes,
         "manifest exceeds the lease byte limit");
+});
+
+test("F11 workspace runtime refuses an oversized manifest before writing the target", t => {
+    const directory = scratch(t);
+    const source = join(directory, "source");
+    for (const path of ["packages/contracts/package.json", "packages/workspace-service/package.json",
+        "packages/workspace-service/src/bootstrap.ts"]) {
+        mkdirSync(join(source, path, ".."), { recursive: true });
+        writeFileSync(join(source, path), "{}\n");
+    }
+    mkdirSync(join(source, "packages", "contracts", "src"), { recursive: true });
+    const longName = "x".repeat(110);
+    for (let index = 0; index < 403; index += 1) {
+        writeFileSync(join(source, "packages", "contracts", "src", `f${index}${longName}.ts`), "export {};\n");
+    }
+    const target = join(directory, "out");
+    assert.throws(() => buildWorkspaceRuntime({ sourceRoot: source, targetDirectory: target }),
+        /exceeds the lease size limit/u);
+    assert.equal(existsSync(target), false, "a rejected manifest must not leave a partial target");
 });
 
 test("F11 workspace runtime refuses a tree beyond the lease file limit", t => {

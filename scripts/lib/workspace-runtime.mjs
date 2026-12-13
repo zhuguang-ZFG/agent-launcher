@@ -1,7 +1,7 @@
 // F11① 供应形态（已定）：产品包携带 lease 能校验的固定 TS 源树与 workspace-runtime.json，
 // 而不是编译后的 JS 图谱。清单逐文件 SHA-256，根摘要 = 清单字节的 SHA-256。
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const workspaceRuntimeEntry = "packages/workspace-service/src/bootstrap.ts";
@@ -48,25 +48,35 @@ export function buildWorkspaceRuntime({ sourceRoot, targetDirectory }) {
     if (files.length > workspaceRuntimeLimits.maxFiles) {
         throw new Error(`workspace runtime tree exceeds the lease file limit: ${files.length} > ${workspaceRuntimeLimits.maxFiles}`);
     }
-    if (statSync(targetDirectory, { throwIfNoEntry: false }) !== undefined) {
-        throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
-    }
-    const entries = [];
-    for (const relativePath of files) {
-        const bytes = readFileSync(join(sourceRoot, relativePath));
-        const target = join(targetDirectory, relativePath.split("/").join(process.platform === "win32" ? "\\" : "/"));
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, bytes);
-        entries.push({ path: relativePath, sha256: sha256(bytes) });
-    }
-    const manifest = { schemaVersion: 1, files: entries };
+    // Hash first: both lease bounds must be known before the target is created, so a
+    // rejected manifest can never leave a partial tree that blocks retries.
+    const sources = files.map(relativePath => ({
+        relativePath, bytes: readFileSync(join(sourceRoot, relativePath)),
+    }));
+    const manifest = {
+        schemaVersion: 1,
+        files: sources.map(({ relativePath, bytes }) => ({ path: relativePath, sha256: sha256(bytes) })),
+    };
     const manifestBytes = Buffer.from(JSON.stringify(manifest), "utf8");
     if (manifestBytes.length > workspaceRuntimeLimits.maxManifestBytes) {
         throw new Error(`workspace runtime manifest exceeds the lease size limit: ${manifestBytes.length} > ${workspaceRuntimeLimits.maxManifestBytes}`);
     }
-    writeFileSync(join(targetDirectory, "workspace-runtime.json"), manifestBytes);
+    if (statSync(targetDirectory, { throwIfNoEntry: false }) !== undefined) {
+        throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
+    }
+    try {
+        for (const { relativePath, bytes } of sources) {
+            const target = join(targetDirectory, relativePath.split("/").join(process.platform === "win32" ? "\\" : "/"));
+            mkdirSync(dirname(target), { recursive: true });
+            writeFileSync(target, bytes);
+        }
+        writeFileSync(join(targetDirectory, "workspace-runtime.json"), manifestBytes);
+    } catch (error) {
+        rmSync(targetDirectory, { recursive: true, force: true });
+        throw error;
+    }
     return { manifestPath: join(targetDirectory, "workspace-runtime.json"),
-        manifestSha256: sha256(manifestBytes), fileCount: entries.length };
+        manifestSha256: sha256(manifestBytes), fileCount: sources.length };
 }
 
 /** Recomputed digest of an already-built runtime manifest. */
