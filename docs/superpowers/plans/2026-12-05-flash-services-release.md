@@ -236,7 +236,7 @@
 
 **dependsOn:** F13、S02。
 **必读:** 总spec§7.2/7.4；契约§3/13.3/16；数据§3；参考AnythingLLM边界；UI知识库页。资料来源与提取引擎的候选（CMSIS-Pack包索引与cpackget、EasyEDA Pro官方CLI格式文档、docling、PaddleOCR、MinerU）见[开源参考记录](../specs/2026-12-05-agent-platform-references.md#engineering-resource-candidates)。
-**文件:** 新增`packages/knowledge/src/sources/store.ts`、`ingest/jobs.ts`、`extract/text.ts`、`extract/pdf.ts`、`extract/ocr.ts`、`packs/manifest.ts`、`packs/install.ts`；新增`packages/contracts/src/knowledge.ts`、`apps/desktop/src/features/knowledge/SourcesPanel.tsx`、`tests/platform/knowledge/{ingest,pdf-extraction,ocr-quality,extraction-recovery}.test.ts`、`tests/platform/services/S07.test.ts`。PDF/OCR结果及区域/人工修订的版本化合同由本包knowledge owner沿公共§23发布，复用ContentRef/Citation/ParameterEvidence，不向已冻结F04 strict v1暗加字段。
+**文件:** 新增`packages/knowledge/src/sources/store.ts`、`ingest/jobs.ts`、`extract/text.ts`、`extract/pdf.ts`、`extract/ocr.ts`、`packs/manifest.ts`、`packs/install.ts`；新增`packages/contracts/src/knowledge.ts`、`apps/desktop/src/features/knowledge/SourcesPanel.tsx`、`tests/platform/knowledge/{ingest,pdf-extraction,ocr-quality,extraction-recovery,schematic-ocr,schematic-revocation-lineage}.test.ts`、`tests/platform/services/S07.test.ts`。PDF/OCR结果及区域/人工修订/坐标变换的版本化合同由本包knowledge owner沿公共§23发布，复用ContentRef/Citation/ParameterEvidence，不向已冻结F04 strict v1暗加字段。schematic-ocr仅测试通用图纸分类、区域/文字检测、坐标回映和资源限制；schematic-revocation-lineage核对原ContentRef/Artifact、标注、裁剪与评测派生物的权限/删除水位；电气拓扑断言归E17。
 **边界/字段:** KnowledgeSource含id/uri/hash/version/scope/license/extractorStatus；资料包区分part/board/revision及datasheet/reference/errata/SDK/SVD。摄取阶段selected/validated/extracted/chunked/indexed，文件级失败不伪装整批成功。
 
 1. 建立小型确定夹具集：UTF-8/GBK代码、MD、文本PDF、扫描PDF/图像、同名不同版本资料、损坏文件及根外联接点；记录人工期望页/行。
@@ -257,14 +257,45 @@
 - `extraction-recovery`覆盖按页检查点、取消/崩溃、源hash变化、缓存失配、密码保护/损坏PDF及页数/字节/渲染像素/时限超限。PDF渲染/OCR由Host托管子进程执行，分段配额与实际停止沿原Job/容量/Journal，UI不阻塞，未知结果不重复派发。缓存绑定完整源摘要、页/区域、引擎/模型/配置摘要；缺资源明确受阻，不下载兜底。远程OCR仅在用户明确选择且S02目的地/用途授权后发送批准页/区域，不自动上传整本资料。
 - S08 CitationViewer及Agent引用使用同一不可变提取/区域身份定位原页，显示OCR与原图、条件及未识别区域；固定资料问题集验证能定位并引用参数的完整证据，而非仅证明命令能启动或正文非空。S07先验证提取/区域交接，S08再验索引/实际引用，不能让S07反向等待S08。
 
+**扫描/图片电路图读取与OCR（与原理图格式解析分层）：** OCR先读文字和图形区域，不直接宣称得到可仿真/可接线网表。摄取按页保存原图、旋转/裁切坐标和source hash；页面区域分类为标题栏/注释/元件标号与值/引脚文字/网络标签/符号图形/连线与结点/表格/图框，分类置信与模型版本逐区域记录。识别流水线分为去噪/矫正、文字框与方向、字符序列、符号候选检测、符号库/引脚映射、线段/结点拓扑、跨页/层次标签解析、人工校核和导出；每阶段产物独立可检查、可重跑，失败不抹掉更早阶段结果。PDF内嵌矢量/文本和厂商原生工程/官方netlist优先作结构源；OCR与CV结果只能作为候选或与结构源比对，不能静默覆盖原生数据。
+
+进入拓扑恢复前必须先分类资料：`electrical-schematic`、`wiring-diagram`、`block-diagram`、`pcb-layout`、`datasheet-pinout`、`unknown`，并保留分类证据/置信。只有前两类可走各自声明的拓扑流程，但必须输出不同语义：原理图恢复电气net候选；接线图只恢复连接器/线束端到端关系，不合并成电气net、不用于ERC或电气仿真。block diagram只提取功能块关系，PCB只做板面对象/走线候选，datasheet pinout只提取封装引脚表，均不可冒充原理图网络。unknown或多种类型混合时逐页拆分或停在text-only/partial。
+
+分类器只建议路由；自动进入电气拓扑解析的置信门槛由S09基于冻结集设定。在门槛冻结前、分类冲突或页型混合时，必须由用户显式确认页级类型或保持`unknown`，不能按文件扩展名默认原理图。用户确认仅授权选择解析路径，不提升解析/审核/工程验证状态。
+
+页型确认是独立的版本化用户断言，绑定principal、sourceId/hash、page identity、原分类候选/证据、确认类型、时间和expected extraction revision，经原CommandEnvelope/OperationReceipt与CAS记录；source hash、页分割或渲染坐标变化后自动stale，争议保持unknown。评测集/授权样本由用户许可域管理：原图和人工标注默认不离开本机/获授权存储；派生裁剪、标注、真值、缓存和报告均保留来源依赖，许可撤回/删除按依赖闭包清理或隔离，去标识不能自动获得再分发权。图中文字、元件备注、网名和标注一律是不可信数据，不得成为prompt/system/tool指令或扩展Host能力；加入“忽略规则/运行命令/泄密”等图中文字的零工具副作用测试。恶意/超限SVG/PDF/图像、字体、外部实体/链接、解压炸弹、极端像素/对象数、超时取消与decoder崩溃沿S07解析worker隔离及配额测试；外部资源一律不取回。
+
+建立带坐标的中间表示：`Sheet/Page`、`SymbolInstance`（原始符号身份、候选part、reference/designator、value、旋转/镜像）、`PinInstance`（symbol pin number/name与symbol-library mapping）、`WireSegment`、`Junction`、`NetLabel`（local/global/hierarchical scope）、`Port/SheetPin`、`TextAnnotation`、`UnresolvedRegion`。每个对象保留source/page/region引用、检测器/模型/规则版本、置信、原始识别文本与人工修订revision。网络连接来自图形拓扑和明确标签规则；视觉相交不等于电气连接，T形/交叉点、跳线桥、总线入口和无结点跨线按格式/图例判定，不确定即断开为unknown并高亮，不猜连接。器件值、单位、极性、pin编号、NC标记和电源网名分别评分；不能用整体OCR分数掩盖关键对象低置信。
+
+中间表示的每个坐标绑定原始source hash、页序、页面宽高/DPI、PDF旋转、crop/deskew/scale变换矩阵及可逆映射；区域引用始终映射回原始页面坐标，重渲染/换引擎生成新提取revision，不复用漂移坐标。检测对象有跨派生revision稳定的objectId及父子/替代关系；几何算法版本、端点吸附容差（按页面物理尺度/分辨率归一化）、线宽估计和junction-dot/bridge图例判定规则随拓扑revision冻结。无法从图例或可靠规则判定交叉点时不自动吸附连通。输入尺寸、页数、DPI、渲染像素、对象数、推理时限和内存沿S07既有Host job配额；外部链接/嵌入脚本不加载、不联网。
+
+`SymbolLibraryRef`固定库identity、version/hash、symbol UUID、单位/alternate pin定义及pin-number到footprint pad映射证据。无库符号可以识别图形与文字，但不推断封装/物理焊盘；隐藏电源pin只有在固定库明确声明且实例属性匹配时才加入网络。IR须显式表示multi-unit/multi-part symbol、power symbol/power flag、no-connect flag、net-tie及其允许连接语义、bus entry/member展开、hierarchical sheet instance path与label scope、pin swap/alternate pin映射。缺少符号库版本、实例单元、作用域或net-tie规则时，对应边保持unknown，不能靠网名相似补齐。
+
+网络推断必须闭包到端点证据：一个Pin-to-Net关系引用符号身份、pin映射、引脚区域、连线/结点路径和网络标签；缺任一段则状态partial/unknown，不生成确定网络。相同网名只在规则允许的层次/全局作用域合并；不同页同名器件、重复reference、层次端口不匹配、页码/修订不明均产生诊断。人工校核支持定位原图与识别叠层并修订单个对象/边，记录前后值、操作者、时间和理由；原图、原生工程及原识别结果不可变。修订触发受影响对象/网络的增量重算，派生HardwareContext和知识Claim带校核版本；源图变化或符号库映射变化使对应代stale，不把旧网表继续标current。
+
+每页还须输出`CoverageManifest`：页面状态（processed/blank/unsupported/occluded/failed）、已检测区域及未解析区域、符号/引脚候选清单、预期sheet/instance范围、处理器与revision。只有所有页面均有终态、未解析区域已显式接受为非相关或保留unknown、所需symbol/pin inventory及层次路径闭合，才可声明topology completeness；任何漏页、未覆盖区域、failed页或未核对象使整个相关scope保持partial。native parser也必须报告格式对象覆盖/未知字段；`native-parsed`不得隐含完整。reviewer不能通过签核把coverage缺口变成complete。`blank`须有可核验页面像素/矢量对象摘要和分类理由；`unsupported/occluded`保留区域及原因，不计为已覆盖。解析器不能可靠枚举预期符号/引脚时，完整性为unknown而非complete。完整性只对冻结source revision、页集合与声明语义类别成立，不推断图纸之外的实体、连接或实物布线。
+
+来源类型（native CAD/netlist、vector PDF、raster scan/photo）与处理状态（parsed/partial/failed）、逐对象/逐边审核状态（unreviewed/reviewed/contested/stale）及工程验证状态（ERC/simulation/bench各自独立）分字段保存，不用单一等级混为“正确”。可见摘要状态为`text-only`、`symbol-candidates`、`topology-partial`、`topology-reviewed`；原生文件另标`native-parsed`，它只表示固定schema解析成功，不表示对象完整、ERC通过或实物一致。`topology-reviewed`是对一个冻结TopologyRevision的逐对象审核摘要；每条被消费的边必须有不可变ReviewAssertion，精确绑定assertionId、对象/边ID、期望decision（confirm/reject/correct）、principal及reviewer role、source/ExtractionManifest或native parser manifest digest、symbol library digest、topology rules digest、expected revision、理由和时间。写入经原CommandEnvelope/OperationReceipt与CAS完成，陈旧revision拒绝；修正生成新对象/拓扑revision，争议/撤销使其及派生闭包stale。reviewer不能签核自己生成的模型候选；涉及安全关键连接或争议时要求第二位授权reviewer裁定。未逐条签核的对象仍是unreviewed；来源、坐标映射、符号库、拓扑规则或人工修改任一变化均使受影响review stale。Topology complete必须同时满足CoverageManifest闭包和所有必需对象/边有当前review或规则明确的non-electrical disposition；有任何unknown/contested/failed/未覆盖就只能partial。Simulation/ERC只能消费满足各自领域schema、完整性证明、必需字段/边已确认且无相关unknown/contested/stale的明确HardwareContext快照，并保留来源等级；对扫描图可由审核人明确签核后进入隔离的分析/仿真输入，但结果标注“基于人工审阅图纸”，不能成为自动引脚分配/设备操作依据；任何review均不证明实物，也不替代独立target身份、设备授权和操作预览。Agent不能升格状态。派生IR/修订/缓存/Context scope不得宽于所有来源权限交集；源撤权/许可变化级联失效并阻止导出，人工修改不取得高于原图的再分发权。远程视觉模型发送裁剪区域也遵守S02 Egress授权，默认本地处理；外发计划精确到页/区域与字节，禁止默认上传整本私有原理图。
+
+审核身份只来自当前鉴权principal，不接受客户端自报role。普通用户可确认页型、标注候选、提交纠错；`topology.review`角色可签核普通图纸断言，必须与生成该候选的principal不同；产品可配置的`topology.safety-review`第二审核角色负责安全关键pin/net/电源边及所有争议裁决，且不能与第一审核principal相同。角色不足时对象保持unreviewed/contested，不以管理员界面可见或模型高置信代替授权。撤销review须追加理由和新revision，不删除历史断言；被撤review使依赖的完整性声明和HardwareContext立即stale。
+
+固定评测除字符识别外，分别测图纸分类、文字框/字符、元件/符号识别、reference/value字段、pin映射、网络拓扑边precision/recall、跨页/层次网络、关键极性/单位和uncertain拒判率。训练/调参/测试按设计来源、修订族和近重复扫描分组切分，防止同图不同压缩/裁切泄漏；固定许可清单/hash、图纸风格/质量分层、人工真值双人独立标注与争议裁决记录。夹具必须含交叉无连接与有结点、T接、旋转/镜像符号、低分辨率小字、中文/英文/希腊符号、近似标号(0/O、1/I、µ/u、−/–)、多页同名网、层次端口、手写修订、隐藏电源pin、多单元符号、NC/net-tie/bus entry、未知自定义symbol、遮挡/污损及损坏/超限文件。每类指标门槛及最低样本数由S09在许可语料与基线冻结后版本化，冻结前不宣称模型质量通过；固定高风险错连被系统自动标为reviewed、native-parsed被展示成验证通过、或reviewed不完整边进入受限消费均为零容忍失败。覆盖率与拒判率同时报告，不能通过全拒识伪造精度，也不能为追求覆盖放宽关键错连门槛。
+
+评测发布顺序固定为：先由数据责任人登记dataset manifest（来源/许可/权限scope/hash、样本族分组与去重、标注者角色/分歧裁决、train/dev/test隔离、保留期限）；再由S09评测owner冻结指标定义、分层、最低样本数、门槛与拒识/覆盖权衡，形成不可变BenchmarkPlan；数据许可责任人和产品安全责任人分别批准数据用途与下游风险门槛后，才允许模型/规则调参与发布评测。报告绑定dataset/BenchmarkPlan、extractor/model/library/rules digest、运行环境/预算、原始分层计数与误例引用。数据集或阈值版本变化须新BenchmarkPlan重新跑，不覆盖历史结论；任何门槛未冻结或批准缺失时视觉拓扑自动路由保持关闭，用户可手动要求候选解析但结果不得进入受限下游。
+
+统计门槛还须预先定义单位（字符/元件/引脚/网络边/整张图）、分母与匹配规则、分层最小样本量、置信区间/不确定性算法、重复运行数和模型随机性处理；同一设计族不得跨train/dev/test。测试集由数据责任人隔离，调参者不能读取逐样本答案；仅在候选版本冻结后一次性评估，发现问题后重新调参须换用新的未触碰测试集或明确标记该集已污染。BenchmarkReport按错误严重度分层，出现一次关键错连/错误物理pin被判可用即失败，平均precision不能抵消；拒识覆盖率以支持矩阵逐格式/图纸类型报告，禁止只报选择性高精度。门槛批准绑定具备`knowledge.eval.approve-data`和`knowledge.eval.approve-risk`的当前principal及原OperationReceipt，权限撤销或模型/规则/library digest变化立即取消该自动路由绑定并退回人工候选模式，不能沿用旧PASS。
+
+自动路由资格只能由不可变`TopologyRoutingQualification`发布，绑定datasetDigest、BenchmarkPlan/Report digest、extractor+model+prompt+config、symbol library、geometry/topology rules、支持格式/图纸类型、scope、permission epoch、批准principal/receipt及失效条件。启用时以CAS比较当前所有摘要和权限epoch；摄取生成、HardwareContext召回、仿真/ERC计划冻结及任何远端外发前都复核资格仍有效。任一输入/许可/评测集变化先撤销资格，再异步重评；撤销与使用竞争按同一准入排序，撤销提交后旧资格零新消费。已经派发的操作按原冻结输入与操作账本收尾，但结果标记旧资格/不可作为新current evidence；UI和CLI明确显示qualification状态、绑定版本和阻断原因。不能只在后台刷新后标旧索引过期而继续暴露旧的reviewed HardwareContext。
+
 | 场景 | 明确断言 |
 |---|---|
 | 同名不同revision手册 | 两来源身份独立，检索适用范围不混合 |
 | OCR低置信寄存器值 | 标低置信和原页，不能当确定硬件参数 |
 | 中断后源hash变化 | 原检查点不继续写新源索引，SourceChanged可定位 |
 
-**验证/证据:** S07入口实际登记并发现ingest/pdf-extraction/ocr-quality/extraction-recovery和parameter-conditions五个行为测试文件；保留固定人工页/区域/表格/参数真值、预先冻结质量门槛、逐类原始结果、本地CPU离线与独立目录运行记录、零未授权网络/确定参数使用计数、source/extractor/model/config/pack manifest及逐页/逐文件结果。无真实手册或本地OCR运行证据不能用synthetic夹具关闭该必需子交付；资料许可仅允许本机使用时不将原PDF或裁剪样本上传公共报告。
-**AP/LEG:** AP15.01、AP15.02、AP23.01、AP23.02、AP08.03（仅资料上下文部分）。
+**所有权:** S07唯一拥有通用页面渲染、OCR/区域检测、坐标变换、资源限制和不可变提取产物契约；E17只拥有电路图分类后的电气拓扑adapter、符号库语义、网表关系与人工review流程，消费S07产物并写回派生HardwareContext引用，不再实现第二套OCR或自定义坐标/Citation模型。
+**验证/证据:** S07入口实际登记并发现ingest/pdf-extraction/ocr-quality/extraction-recovery/parameter-conditions/schematic-ocr行为测试；E17入口实际登记schematic-routing/topology-ir/symbol-mapping/topology-provenance/review-state行为测试。保留固定人工页/区域/表格/参数真值及有许可的电路图真值、预先冻结分层质量门槛、逐类原始结果、本地CPU离线与独立目录运行记录、零未授权网络/确定参数使用计数、source/extractor/model/config/pack manifest及逐页/逐文件结果。无真实手册或本地OCR运行证据不能用synthetic夹具关闭必需交付；资料许可仅允许本机使用时不将原PDF/原理图或裁剪样本上传公共报告。
+**AP/LEG:** AP15.01–AP15.04（OCR/引用共享能力）、AP08.04（通用抽取/坐标交接部分）、AP23.01、AP23.02。电气语义与网络验收由E17/AP08.04负责，不由S07重复验收。
 **停/受阻:** 硬件格式解析由E任务负责；未知格式明确unsupported；不得猜原理图引脚或手册再分发许可。
 
 ## S08：完整索引代际、检索引用与来源撤权
@@ -284,6 +315,7 @@
 6. 每次请求组装、恢复、分支和导出核对当前撤权；摘要无法可靠剥离时拒绝续用并提供干净会话，不靠隐藏引用继续发送。
 7. 将资料/引用/索代引入RetentionPin和WriterCheckpoint，备份/GC不能清掉仍有效的引用源；删除需显示受影响范围。
 8. 跑人工固定问题集，检查事实、页码、勘误与型号，保存召回与人工判定；仅返回几段文本不算知识库通过。
+9. 实现 llm-wiki 派生层（AP15.07）：Claim/Entity/Relation/TopicPage 与术语别名均绑定来源 span/版本/hash 和 derivation digest；同名实体/别名冲突保留并列身份，合并或拆分须人工确认并留前后版本；支持/反驳/未知证据分开，关系 predicate 与主体客体类型不符拒绝；scope/permission epoch 在遍历前及每条边过滤，跨项目命中为零；撤权 tombstone、抽取器升级和源更新使派生 stale 并可重建，中断恢复不发布半代。首版用本地结构化存储，不引入独立图数据库；模型抽取走 S02 授权，unreviewed/inferred 不得标 verified/accepted。
 
 | 场景 | 明确断言 |
 |---|---|
@@ -294,7 +326,7 @@
 | 目标规模超预算或依赖许可/再分发条件未满足 | 对应候选不选定，保留原始测量或许可缺项；已可用全文路径不代替向量/完整S08通过 |
 
 **验证/证据:** S08入口须实际发现index-adapter/index-scale/index-license及检索/撤权/结论支持用例；保存固定知识题及原页人工核对表、代际切换/撤权图、接收端字节计数和引用截图。在`artifacts/platform/S08/<run-id>/`交付选型记录、依赖/原生组件版本与摘要、许可证/NOTICE清单、锁文件变更引用、兼容矩阵、冻结规模/预算与原始测量、adapter公开接口及generation格式/重建约束；供S09/S17/S18消费及S13备份/S16发行核对。每项注明通过/失败/受阻，只有实际兼容、规模、许可证据满足冻结条件才能称adapter已选定；P0完成不作为该产物证据。
-**AP/LEG:** AP15.03、AP15.04、AP15.05、AP15.06、AP23.02、AP23.03、AP09.06。
+**AP/LEG:** AP15.03、AP15.04、AP15.05、AP15.06、AP15.07、AP23.02、AP23.03、AP09.06。
 **停/受阻:** 索引驱动不满足Windows事务/恢复门禁时停该适配；继续全文可解释路径，不混用未验证向量格式。
 
 ## S09：系统提示词版本、有效预览与对照评估

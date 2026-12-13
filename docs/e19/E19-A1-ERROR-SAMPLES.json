@@ -1,0 +1,394 @@
+{
+  "schemaVersion": "e19-a1.error-samples.v1",
+  "owner": "E19-A",
+  "protocolVersion": "1",
+  "description": "Frozen E19-A-1 error catalog. Helper samples are replayed through handleRequestLine; blocked samples freeze cross-layer expectations and must not be treated as observed behavior.",
+  "requiredCodes": [
+    "ExecutorUnsupported",
+    "FilesystemSemanticsUnsupported",
+    "ExecutorIdentityMismatch",
+    "TargetIdentityMismatch",
+    "DependencyUnavailable",
+    "NetworkIsolationUnavailable",
+    "CoordinationUnavailable",
+    "ResourceBusy",
+    "RecoveryUnavailable",
+    "ProvenanceIncomplete",
+    "ResultUnknown"
+  ],
+  "samples": [
+    {
+      "id": "executor-unsupported-unregistered-path",
+      "code": "ExecutorUnsupported",
+      "layer": "linux-helper",
+      "trigger": {
+        "method": "prepare",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "remoteRunId": "err-executor-unsupported",
+          "executable": "/bin/sh",
+          "args": [],
+          "authority": {
+            "rootId": "root-e19a1",
+            "restoreGeneration": "gen-e19a1",
+            "authorityId": "authority-e19a1",
+            "authorityEpoch": "epoch-e19a1",
+            "fencingToken": "fence-e19a1"
+          }
+        }
+      },
+      "triggerSha256": "541fc255a1d37fbb411897d5ff2977ad6a8473a69d55fe3619606ef104d01392",
+      "rejectionStage": "prepare.authorize-tool",
+      "remoteProcessCreated": false,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "The parent OperationId and claim stay with the Host; the helper created no run record or process.",
+      "nextStep": "Register the executable with toolId, absolute path and SHA-256 in the helper manifest, then issue a new preview. Do not reuse or rewrite the original OperationId.",
+      "replay": {
+        "kind": "helper",
+        "setup": "registered-echo-registry",
+        "expect": {
+          "ok": false,
+          "errorCode": "ExecutorUnsupported"
+        }
+      }
+    },
+    {
+      "id": "executor-identity-mismatch-tampered-tool",
+      "code": "ExecutorIdentityMismatch",
+      "layer": "linux-helper",
+      "trigger": {
+        "method": "prepare",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "remoteRunId": "err-executor-identity",
+          "executable": "/bin/echo",
+          "args": [
+            "hello"
+          ],
+          "authority": {
+            "rootId": "root-e19a1",
+            "restoreGeneration": "gen-e19a1",
+            "authorityId": "authority-e19a1",
+            "authorityEpoch": "epoch-e19a1",
+            "fencingToken": "fence-e19a1"
+          }
+        }
+      },
+      "triggerSha256": "aeb326aa3b95cb2474e81f1b33e8f14618f489b4124c21ef6c5fd0884b69ac96",
+      "rejectionStage": "prepare.verify-tool-digest",
+      "remoteProcessCreated": false,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Digest mismatch is detected before the run directory or process exists; the Host keeps the claim.",
+      "nextStep": "Reinstall or re-register the exact tool generation, publish a new manifest, and re-run the preview. Do not mark the old generation verified.",
+      "replay": {
+        "kind": "helper",
+        "setup": "registry-tampered",
+        "expect": {
+          "ok": false,
+          "errorCode": "ExecutorIdentityMismatch"
+        }
+      }
+    },
+    {
+      "id": "resource-busy-foreign-run-lock",
+      "code": "ResourceBusy",
+      "layer": "linux-helper",
+      "trigger": {
+        "method": "prepare",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "remoteRunId": "err-resource-busy",
+          "executable": "/bin/echo",
+          "args": [],
+          "authority": {
+            "rootId": "root-e19a1",
+            "restoreGeneration": "gen-e19a1",
+            "authorityId": "authority-e19a1",
+            "authorityEpoch": "epoch-e19a1",
+            "fencingToken": "fence-e19a1"
+          }
+        }
+      },
+      "triggerSha256": "0aba6af48ee5526072339992ce9d3f8d7dc62c3486faaccdffbd9dd594fab6f2",
+      "rejectionStage": "prepare.acquire-run-lock",
+      "remoteProcessCreated": false,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "A live foreign authority owns the remote run lock; this helper created no record and did not steal the lock.",
+      "nextStep": "Query the owning authority and wait for its settlement or expiry. Do not delete the remote lock or replay the OperationId under a new authority.",
+      "replay": {
+        "kind": "helper",
+        "setup": "foreign-lock",
+        "expect": {
+          "ok": false,
+          "errorCode": "ResourceBusy"
+        }
+      }
+    },
+    {
+      "id": "filesystem-semantics-unsupported-preflight",
+      "code": "FilesystemSemanticsUnsupported",
+      "layer": "linux-helper",
+      "trigger": {
+        "method": "prepare",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "remoteRunId": "err-filesystem-semantics",
+          "executable": "/usr/bin/cmake",
+          "args": [
+            "--version"
+          ],
+          "authority": {
+            "rootId": "root-e19a1",
+            "restoreGeneration": "gen-e19a1",
+            "authorityId": "authority-e19a1",
+            "authorityEpoch": "epoch-e19a1",
+            "fencingToken": "fence-e19a1"
+          }
+        }
+      },
+      "triggerSha256": "9c262a3dc815b3dcf77c9cfd52b95946927be47d35cde5cb226c51469b45e9d9",
+      "rejectionStage": "prepare.filesystem-preflight",
+      "remoteProcessCreated": false,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "The helper refuses the remote root at prepare.filesystem-preflight and creates no run record, lock or process.",
+      "nextStep": "Use a filesystem with the required case/symlink/mode semantics, or select a different remote root. Do not downgrade semantics silently.",
+      "replay": {
+        "kind": "helper",
+        "setup": "filesystem-preflight-unsupported",
+        "expect": {
+          "ok": false,
+          "errorCode": "FilesystemSemanticsUnsupported"
+        }
+      }
+    },
+    {
+      "id": "target-identity-mismatch",
+      "code": "TargetIdentityMismatch",
+      "layer": "host-connector",
+      "trigger": {
+        "method": "connector.connect",
+        "params": {
+          "targetRef": "target-e19a1",
+          "expectedHostKeyDigest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "observedBootId": "boot-other"
+        }
+      },
+      "triggerSha256": "8f4c9017d3088f7e182398d73b367b33928a476919c6b5024c19518d3d85ed4b",
+      "rejectionStage": "connect.verify-target-identity",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": false,
+      "operationNote": "Contract-only sample: the SSH connector and host-key verification are not wired.",
+      "nextStep": "Re-verify the target host key and boot identity out of band, then preview a new deployment. Do not rebind by IP or accept an unknown fingerprint.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "E19-D",
+        "blockedBy": [
+          "SSH target connector and host-key verification are not implemented",
+          "no trusted target identity fixtures or registered host keys"
+        ]
+      }
+    },
+    {
+      "id": "dependency-unavailable",
+      "code": "DependencyUnavailable",
+      "layer": "dependency-service",
+      "trigger": {
+        "method": "dependency.prepare",
+        "params": {
+          "planId": "E19-A1-DP-02-HELPER",
+          "target": "node-e19a1"
+        }
+      },
+      "triggerSha256": "5c9b561c9297e15586e890def810ae24d5773b6ca1281b4c03f5d0a5fbf47388",
+      "rejectionStage": "dependency.resolve",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: no fixed helper distribution or approved dependency source exists yet.",
+      "nextStep": "Keep the plan blocked until the exact source, version, digest, target path and rollback are approved. Do not substitute a global Node install or an unverified download.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "E19-A-2",
+        "blockedBy": [
+          "no fixed helper distribution artifact",
+          "helper/runtime DependencyPlan is blocked",
+          "no signed startup manifest publication"
+        ]
+      }
+    },
+    {
+      "id": "network-isolation-unavailable",
+      "code": "NetworkIsolationUnavailable",
+      "layer": "host-authority",
+      "trigger": {
+        "method": "executor.network.check",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "required": "egress-deny"
+        }
+      },
+      "triggerSha256": "0aa20b4cae720d67d676a43cca5fad574e4a7c2dc46b366cab0b913ee1c9375f",
+      "rejectionStage": "run.network-policy",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: no registered node has verified egress isolation or cgroup enforcement.",
+      "nextStep": "Run only on a node with verified network isolation, or keep the task blocked. BB_NO_NETWORK and SSH reachability are not isolation evidence.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "E19-A",
+        "blockedBy": [
+          "no verified network isolation capability on any registered node",
+          "no cgroup or host-firewall enforcement evidence"
+        ]
+      }
+    },
+    {
+      "id": "coordination-unavailable",
+      "code": "CoordinationUnavailable",
+      "layer": "host-authority",
+      "trigger": {
+        "method": "run.prepare",
+        "params": {
+          "remoteRunId": "err-coordination",
+          "authority": {
+            "rootId": "root-e19a1",
+            "restoreGeneration": "gen-e19a1",
+            "authorityId": "authority-e19a1",
+            "authorityEpoch": "epoch-e19a1",
+            "fencingToken": "fence-e19a1"
+          }
+        }
+      },
+      "triggerSha256": "897d708641c01c12706dfb614f52f655d446780f999fbf069a99a044a97cc5de",
+      "rejectionStage": "coordination.acquire",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: the Host authority/coordinator is not wired to the helper run lifecycle.",
+      "nextStep": "Restore the coordination service or wait for authority recovery. Do not dispatch from a new authority into an old helper queue.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "F06",
+        "blockedBy": [
+          "Host coordinator/authority is not wired to the helper run lifecycle",
+          "no live coordination fixture for remote runs"
+        ]
+      }
+    },
+    {
+      "id": "recovery-unavailable",
+      "code": "RecoveryUnavailable",
+      "layer": "host-authority",
+      "trigger": {
+        "method": "run.recover",
+        "params": {
+          "remoteRunId": "err-recovery",
+          "operationId": "op-e19a1-recovery"
+        }
+      },
+      "triggerSha256": "2f80791d506aff19a6f988408018746453f914a089bd3c28b4d209beb7059b22",
+      "rejectionStage": "recovery.resume",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: no remote run ledger/recovery integration or cross-machine lock exists.",
+      "nextStep": "Query the original run and preserve the OperationId; do not replay the command. Recovery requires the original claim and helper generation.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "E19-A",
+        "blockedBy": [
+          "no remote run ledger/recovery integration",
+          "no cross-machine work-root lock",
+          "no reliable cgroup/process-tree drain"
+        ]
+      }
+    },
+    {
+      "id": "provenance-incomplete",
+      "code": "ProvenanceIncomplete",
+      "layer": "host-authority",
+      "trigger": {
+        "method": "run.receipt",
+        "params": {
+          "remoteRunId": "err-provenance",
+          "operationId": "op-e19a1-provenance"
+        }
+      },
+      "triggerSha256": "18880865582f275805a4fc6e3c288ff9b546499391d92726cf4c627157f64fe2",
+      "rejectionStage": "receipt.assemble",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: executor receipt, manifest publication and artifact provenance are not integrated.",
+      "nextStep": "Do not mark the run succeeded or export evidence. Complete the missing source/tool/artifact receipts, then re-read the frozen plan.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "E19-A",
+        "blockedBy": [
+          "no executor receipt/ledger integration",
+          "no signed manifest or artifact provenance publication"
+        ]
+      }
+    },
+    {
+      "id": "cancel-unknown-original-receipt",
+      "code": "ResultUnknown",
+      "layer": "host-connector",
+      "trigger": {
+        "method": "run.cancel",
+        "params": {
+          "remoteRunId": "err-cancel-unknown",
+          "operationId": "op-e19a1-cancel"
+        }
+      },
+      "triggerSha256": "b5a528750102d9e7ed4d25664ef5f441287a51729603bcd8d90a1fffb438179d",
+      "rejectionStage": "cancel.receipt",
+      "remoteProcessCreated": null,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Contract-only sample: the helper can report an unknown process, but the Host receipt that preserves the original OperationId/claim is not wired.",
+      "nextStep": "Keep the original OperationId and claim, query the remote run, and reconcile before any retry. Do not launch a second run.",
+      "replay": {
+        "kind": "blocked",
+        "owner": "F11",
+        "blockedBy": [
+          "no Host receipt layer for helper cancel",
+          "helper status-unknown is observed but receipt retention is not wired"
+        ]
+      }
+    },
+    {
+      "id": "run-status-unknown-observed",
+      "code": "ResultUnknown",
+      "layer": "linux-helper",
+      "trigger": {
+        "method": "status",
+        "params": {
+          "remoteRoot": "$REMOTE_ROOT",
+          "remoteRunId": "err-status-unknown"
+        }
+      },
+      "triggerSha256": "3f18307e659765e5e9e9273a8f200678f5bbf449434c5bc07577492265e6a58d",
+      "rejectionStage": "status.observe-missing-process",
+      "remoteProcessCreated": false,
+      "operationIdRetained": true,
+      "claimRetained": true,
+      "operationNote": "Observed helper behavior: the process vanished without an exit record; the run record stays running and status reports unknown. This does not by itself preserve a Host receipt.",
+      "nextStep": "Treat the result as unknown, keep the claim, and query the original remote run. Do not infer failure or success from a missing process.",
+      "replay": {
+        "kind": "helper",
+        "setup": "vanished-run",
+        "expect": {
+          "ok": true,
+          "status": "unknown"
+        }
+      }
+    }
+  ]
+}

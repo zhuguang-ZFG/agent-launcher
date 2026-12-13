@@ -28,6 +28,7 @@
 17. 为未来升级和增加功能保留可验证扩展接口：模型/工程/设备/测量/知识adapter、命令/模式与声明式面板接入原服务；协议/能力精确版本协商、配置保真、迁移回退及弃用支持矩阵按[公共契约§23](2026-12-05-agent-platform-contracts.md)执行。接口名称存在不代表实现/授权/兼容；不新增平行内核。
 18. 用户于本轮明确删除杀毒、通用电脑清理及Clash替代能力，专注Agent；按§1.1从产品入口、命令及交付要求移出，保留原决策/实现/受阻证据用于追溯，不再承诺完整安全软件或通用代理客户端替代。
 19. 现行产品范围是 Embit 平台自身（Pi 派生嵌入式 Agent 工作台）。旧 WPF 启动器曾作为平台能力列出的 14 款第三方 Agent CLI 启动目录（Omp、Codex、Claude Code、Cursor CLI、Antigravity、Pi、Kimi、Qoder、Qwen、Gemini、OpenCode、Aider、Kiro、Copilot，以及作为该启动目录一部分的 `user-*` 自定义项）**不再属于现行产品范围，决定移除**；当前规格不再安排旧启动器修复、扩建或复刻其入口，历史源码清理不得删除被Host复用的保护机制或用户数据。Embit会话恢复按自身契约交付，不承接旧启动器“恢复上次选择”的产品方向。
+20. 用户要求客户端尽量少占用用户电脑资源，并允许利用 `lima`、`us`、`jdcloud`、`tencent-hermes` 四个独立 VPS 候选承担适合的远端任务。本机默认负责 UI、用户确认、工程身份/凭据保护、操作权威和结果查看；构建、仿真和批处理等重工作业只在用户选择经过认证的远端执行器并审阅资源/数据传输计划后运行。模型推理沿第6项直接调用用户配置的模型 API，不在 VPS 自建大模型或把 VPS 当模型反代。具体执行器、容量预算、输入冻结、取消与恢复沿现有 Host/BuildPlan/DependencyPlan/E19 契约，不新建调度器或第二本账。没有可验证远端时保留轻量本地操作并明确阻塞重任务，不静默回退到高资源本地执行。四台 VPS 当前均是独立候选：在彼此连通、身份、容量、锁和恢复验证完成前，不得视作集群、互相转发或承诺远程可用；当前资源仅定位为小型任务与兼容性复测候选，不托管本地大模型或完整 Yocto 构建。`tencent-hermes` 是暂用项目标签，信息来自操作员提供的腾讯云控制台通知，SSH 别名、CPU 架构、系统身份和预装 Hermes Agent 状态均未核验；它不是已验证执行器。VPS 不成为默认的模型 API 反代，也不获得用户凭据；主机地址、登录名和凭据不写入项目文档。任何新增的公众号内容生成/发布流程须单独冻结内容范围、数据传输、账号授权和人工发布确认，不能从本条推定其已实现。
 
 产品特色固定为：**懂工程、能动手、有证据、长经验**。统一主流程为：**工程画像 → 任务规划 → 受控执行 → 分层验证 → 故障定位 → 修复复验 → 经确认的经验沉淀**。MCU、嵌入式Linux、FPGA与PLC共用任务、权限、资源身份及证据内核，各自保留工具链和目标设备的专业流程，不把四类工程统一成“编译后烧录”。
 
@@ -274,7 +275,7 @@ MCP、skills 和 prompt templates 继续使用Embit自身的配置、启停、�
 | 设备/烧录 | 串口/探针识别、目标绑定、多段固件、验证/复位、设备排他、取消/断连、串口让位恢复 | AP05 |
 | 串口/网口/Wi-Fi资源 | 串口收发/控制线、TCP/UDP、有线/无线接口、主机Wi-Fi配置、Agent有界读流与授权发送、背压/日志/取消恢复；具体边界见资源专项 | AP06 |
 | 调试 | GDB/RTT、连接/停止、断点、单步/继续、调用栈、变量/寄存器/内存、符号化、连接恢复 | AP07 |
-| 硬件上下文 | KiCad 网表/原理图、引脚与网络、来源核对、上下文引用；EasyEDA/Eagle/BOM/PDF 按原规划支持矩阵逐项实现 | AP08 |
+| 硬件上下文 | KiCad/EasyEDA/Eagle结构解析与扫描图分级OCR/拓扑候选；类型分类、符号库/引脚/网络来源核对、逐边人工审核和独立ERC/仿真/实物状态；未知结果不升格 | AP08 |
 | 模型直连 | 服务地址、凭据、协议、能力测试、项目/角色/子 Agent 模型绑定、用量与预算、真实请求 | AP09 |
 | 工程与工作区配置迁移 | 范围内的字段映射、隔离迁移、冲突预览、恢复与回滚。核对外部网关和客户端配置管理的排除项 | AP10 |
 | 工程工具 | 格式化、环境/端口诊断、受控构建缓存清理及模型/工程连接和账号操作；并入编辑器/任务/设置，保留输入到结果/导出/恢复链路 | AP11 |
@@ -473,6 +474,69 @@ RT-Thread的BSP/Kconfig/SCons/软件包、Zephyr的west/Kconfig/Devicetree、Yoc
 使用：Agent 检索工具返回有界片段和可核对引用；编辑器侧栏可打开原文定位。资料更新后标记引用过期并重建受影响分块；多版本不混作同一芯片事实。没有检索证据时说明缺资料。用户可查看/纠正片段、排除文档、管理作用域、备份/恢复；会话导出保留引用身份，避免把未经允许的全文一起导出。
 
 验收包括：跨项目检索隔离、旧版本/同名资料过滤、PDF 页码跳转、OCR 错误标记、源文件变化/删除、断电中断恢复、embedding 断网降级、重复导入、备份恢复及一组可人工判定的芯片资料检索题。不能仅用“能返回几段文字”宣布知识库完成。
+
+**持续整理与知识图谱（llm-wiki 能力）**：知识库除保留原始资料和检索索引外，还维护可追溯的主题页/概念页、实体及关系、术语别名、跨文档引用和待核实问题。它是由来源驱动的派生层，不替代原文、版本或引用，也不等同于保存偏好/经验的长期记忆。摄取或资料更新后可提出主题页补充、关系和冲突候选；每项陈述都链接到具体来源版本及页/区域/代码行，记录抽取器/模型、时间、置信与审核状态。候选不能静默覆盖已确认内容；冲突并列呈现，支持人工确认、纠正、拒绝、撤回及按来源变化重算。撤权、删除或版本失效沿依赖图使派生摘要、关系、缓存及已注入上下文失效，不能留下无出处的孤儿结论。关系抽取不把模型推断升级成确定硬件事实；芯片参数和连线继续遵循证据等级与人工核验门槛。用户可按全局/项目/目标范围浏览主题页、查看来源链、比较版本和审核待处理候选；Agent 检索可返回原文证据及派生页，并明确标示两者。首版采用可解释的本地结构化存储，不要求独立图数据库或无人审核的自动发布。验收需覆盖多来源主题合并、同名实体消歧、互相矛盾/过期资料、来源撤权后的级联失效、派生结论逐条回溯、跨项目隔离，以及审核前后内容差异；缺乏来源的候选不得进入可信主题页或回答引用。
+
+#### 7.2.1 最小数据契约与语义
+
+以下契约是 KnowledgeService 的派生域，不另建 RootOwner、权限系统、索引世代、操作账本或备份协调器。类型最终归属在 `packages/contracts/src/knowledge.ts`，唯一写者和领域操作归 `packages/knowledge`；S07/S08/S13/S18 分别拥有原始来源与提取、索引、备份、定期维护实现。本节先冻结语义，具体序列化 schema 随对应实现任务提交并做兼容测试。每个对象都有不可复用 id、单调 revision、canonical digest、schemaVersion、创建/变更时间、操作者或受控抽取器身份、scopeRef、状态和当前权限 epoch；更新追加新 revision，不原位改写历史。
+
+```typescript
+type WikiScope = { kind: "global" | "project" | "target"; id: string };
+type EvidenceSpan = {
+  citationRef: string; sourceId: string; sourceRevision: number;
+  sourceHash: string; locator: { kind: "page-region" | "page" | "line-range" | "section";
+    pageIndex?: number; printedPage?: string; coordinates?: [number, number, number, number];
+    lineStart?: number; lineEnd?: number; sectionPath?: string };
+  quoteDigest: string; stance: "supports" | "refutes" | "context";
+  sourceTrust: "official" | "first-party" | "community" | "user" | "unknown";
+};
+type KnowledgeClaim = {
+  id: string; revision: number; digest: string; scope: WikiScope;
+  subjectEntityId?: string; predicate: string; objectEntityId?: string;
+  value?: { text: string; normalizedValue?: string; unit?: string; conditions?: string[] };
+  evidence: EvidenceSpan[]; derivationRef: string;
+  confidence?: number; epistemic: "reported" | "inferred" | "verified";
+  review: "candidate" | "accepted" | "rejected" | "withdrawn" | "stale";
+  validTime?: { from?: string; to?: string; supersedesClaimId?: string };
+  observedAt: string;
+};
+type KnowledgeEntity = {
+  id: string; revision: number; digest: string; scope: WikiScope;
+  kind: string; canonicalName: string; aliases: Array<{ value: string; locale?: string;
+    evidence: EvidenceSpan[] }>;
+  identityKeys: Array<{ namespace: string; value: string }>;
+  applicability?: { manufacturer?: string; part?: string; package?: string;
+    siliconRevision?: string; boardId?: string; boardRevision?: string };
+  state: "candidate" | "accepted" | "merged" | "split" | "withdrawn";
+};
+type KnowledgeDerivation = {
+  id: string; revision: number; digest: string; inputRefs: string[];
+  extractorId: string; extractorVersion: string; modelRef?: string;
+  promptDigest?: string; configDigest: string; createdAt: string;
+  state: "current" | "stale" | "revoked" | "failed";
+};
+```
+
+Claim 是最小可审核、可引用单元；主题页只是由已接受 Claim 和实体关系生成的可重建视图，不能成为无独立证据的事实源。Relation 使用有类型的 Claim 表示，schema 注册允许的 predicate、主体/客体类型、方向及基数；未知关系类型保留为候选文本，不进入图遍历。实体身份优先使用器件厂商/订货码、规范板卡 ID 等稳定 identityKey；名称或别名相同不足以自动合并。合并/拆分生成可撤销的新实体 revision 和显式映射，重挂 Claim 前重验 scope、适用性和来源，旧 ID 保留为历史解析重定向，不删除其审计轨迹。
+
+`validTime` 表示资料声称事实适用的时间/版本区间，`observedAt` 表示系统何时获知该说法；未知保持空值，不从文档发布日期猜测生效日。更正或替代通过新 Claim 的 `supersedesClaimId` 表达，旧 Claim 保留并标 historical/stale；不同芯片修订、封装或板卡的事实不得合并区间。来源权威等级用于排序/提示，不自动裁决冲突；同一适用范围内互相支持和反驳并存时状态为 contested，只有具权限的人按证据作出裁决后才能标 accepted/verified。`confidence` 是抽取置信，不等同事实概率，也不能单独将 inferred/reported 升为 verified。
+
+#### 7.2.2 派生计算、审核及权限
+
+每次摄取、纠正、来源接受/撤回和策略升级沿已有 KnowledgeService OperationJournal 创建有界 Derivation 操作，输入固定为来源 revision、提取区域、parser/model/prompt/config 摘要、目标 scope 和预算。Claim、实体候选及主题页变更先写 staging revision；所有证据引用、schema、许可、scope、依赖闭包和当前撤权 epoch 校验成功后，以 CAS 原子提交新派生代并切换当前指针。中断保留原代可读并将受影响对象标 stale；恢复按原 operationId 幂等续跑，不重发已完成模型请求，不把半成品显示为 current。重算失败保留上一代供历史查看，但不得作为当前答案依据；清理任务重试，失败可诊断。
+
+任一来源/引用撤权或删除先在同一授权排序点提升 permission epoch 并发布 tombstone，再使直接依赖及其传递派生闭包不可召回、不可外发；完成索引和缓存清理前，查询过滤也必须根据当前 epoch 在遍历前及每条边上复验权限。响应只返回闭包已满足当前 epoch 的完整代；不能证明完整时失败关闭，不返回旧摘要。已进入无法剥离的 Pi 上下文按既有撤权契约阻断续用并要求干净会话。旧备份只恢复内容与历史，必须合并当前单调 tombstone 水位后才开放；水位不可验证则隔离知识域，不得复活撤权内容。
+
+外部模型/OCR/embedding/reranker 的输入是精确 EvidenceSpan 集合，按既有 EgressPolicy 分用途、目的地、字节预算授权；不得因为原文已导入或已允许网页抓取就获得外发许可。派生主题页/实体/Claim 和网页内容始终是带来源的不可信数据，不作为系统/工具指令；解析器对提示注入做隔离标注，Host 权限不因内容改变。scope 取所有输入中最窄的可见范围；项目私有来源派生物不能提升到全局 scope。导出逐项重新授权并列出排除项，不能以摘要形式绕过源许可或项目隔离。
+
+#### 7.2.3 审核、检索和质量闭环
+
+审核工作台按操作批次显示新增/变更/撤回 Claim、前后差异、精确来源定位、支持/反驳证据、实体消歧候选、适用范围、抽取版本和下游影响。审核者可逐条或对同一冻结批次批量接受、纠正、拒绝、标争议、拆分/合并实体、撤回；写入采用 expectedRevision CAS，陈旧批次要求刷新，保留操作者、理由及原始候选。抽取器/模型/规则升级只影响新派生代，可预览差异、运行固定评测、按scope分批发布和回滚当前指针，不改写历史 Claim 或来源版本。
+
+检索先按当前 principal、project/target、来源版本、许可、状态和撤权 epoch 过滤，再从原文索引与 accepted/current 派生 Claim/主题页混合召回、重排和预算裁剪。返回结果逐条标记 `source` 或 `derived`、accepted/reported/inferred/contested/stale 状态、适用条件、精确 citation/locator、derivation digest 与更新时间。主题页只能作为检索导航和摘要；回答芯片电气/时序/引脚等高风险参数必须同时回到原始证据及其条件，缺少直接证据则返回待核实，不以图谱路径长度或多份复制转载制造“多源确认”。冲突结果必须并列展示；没有权限或没有证据均明确返回空/受限原因，不回退到越权邻居节点。
+
+AP15.07 增加独立门禁，先用确定性合成夹具验证 schema、CAS、scope、依赖闭包、撤权、恢复和 locator，再用许可冻结的中英文语料评估模型抽取。确定性门禁要求：所有 accepted Claim 至少有一条精确且可打开的来源 span；accepted 不含无证据或未经人工核验的 inferred 候选；跨 scope 返回数为零；撤权提交后下一次查询旧闭包命中数为零；中断/恢复/旧备份均不复活 tombstone；实体误合并、伪造关系、同范围冲突漏报及失效 locator 的固定反例全部拦截。质量报告分别给实体/关系 precision、recall、citation completeness、冲突召回、过期资料召回、审核耗时和置信校准，按类别报告，不用平均分掩盖硬件关键参数错误；具体统计门槛由 S09 在语料许可、样本量和基线冻结后与 AP15.07 fixture 一同版本化，冻结前不得宣称模型质量通过。验收还覆盖项目撤权、逐字段导出许可、失败级联恢复、审核差异/回滚和模型版本升级对照。
 
 ### 7.3 系统提示词系统
 

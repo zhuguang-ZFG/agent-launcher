@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "e19-a1.dependency-plan.v1",
+  "planId": "E19-A1-DP-04-SOURCES",
+  "kind": "source-tool-download",
+  "status": "blocked",
+  "blockedBy": [
+    "no frozen source mirrors, commits, or archive digests for Yocto/Buildroot/Zephyr",
+    "no authorized egress destination or network-isolation evidence",
+    "candidate node capacity does not satisfy the full-Yocto precheck",
+    "no content-addressed cache or resume contract is published"
+  ],
+  "source": {
+    "kind": "source-repositories-and-tool-archives",
+    "identity": "Poky/layers, Buildroot, Zephyr and fixed tool archives; commits and per-artifact licenses must be frozen before use",
+    "version": null,
+    "commit": null,
+    "digest": null,
+    "license": "per component; layer/doc/tool licenses recorded separately",
+    "components": []
+  },
+  "targetPath": "content-addressed cache under the selected node's account-owned work root; never the Windows project tree",
+  "permissions": "account-owned cache and build root; no root for downloads or builds",
+  "networkScope": "egress only after S02 destination/purpose authorization; BB_NO_NETWORK controls the fetcher only and is not network isolation",
+  "cache": {
+    "mode": "content-addressed by SHA-256 with verified offline reuse; resume only verified partial content",
+    "path": "selected node work root",
+    "digestRequired": true
+  },
+  "capacityPrerequisites": [
+    "full-Yocto default-example precheck: 90,000,000,000 bytes free (upstream 5.0.11 requirement, precheck only)",
+    "with rm_work: about 40 GB initial free space and about 22 GB final usage for the referenced example",
+    "small-build floor from the probe is a precheck only (2 GiB RAM / 10 GiB disk)"
+  ],
+  "verificationCommand": "git rev-parse HEAD for each repository; sha256sum for each archive; build manifest records source commit, archive digest, license, and cache key",
+  "failureRollback": "keep the previous cache generation; never publish a partial extraction; delete only unverified staging; do not substitute a same-name latest version; record the failed fetch/verification before retry",
+  "review": {
+    "owner": "E19-A",
+    "reviewer": null,
+    "reviewedAt": null
+  },
+  "evidence": {
+    "basis": [
+      "Yocto 5.0.11 system requirements and disk-space guidance cached at artifacts/e19-a1-local-probe-20261212/yocto-5.0.11-system-requirements.html",
+      "docs/e19/E19-A1-NODE-REGISTRY.json records capacity and full-Yocto precheck failures on all three verified candidates",
+      "E19 plan requires source/tool downloads to be separate reviewed DependencyPlans"
+    ],
+    "notProven": [
+      "no source repository or archive was frozen",
+      "no authorized egress or isolation evidence",
+      "no full Yocto/Buildroot/Zephyr build was run"
+    ]
+  }
+}

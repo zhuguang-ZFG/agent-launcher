@@ -1,5 +1,9 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-12 本机轻量与 VPS 按需卸载约束
+
+用户明确要求尽量降低程序对用户电脑的资源占用，并允许利用 `lima`、`us`、`jd` 三台 VPS。已把产品级约束写入工作台设计 spec §1.20，并在系统集成 spec §6.2 细化：本机保留交互、授权与权威状态；重任务须比较本机/远端资源预算，经用户选择认证节点后按冻结输入运行；远端不可用时不自动回退到本机重负载。三台 VPS 仍是独立候选，不能称为集群或已验证 connector；按现有盘点 `jdcloud`（2 vCPU/3.8 GiB/59 GiB）可作首个小型任务候选，`us`/`lima`（1.9/1.8 GiB、40 GiB）先作兼容性与轻量 smoke。三机互通、helper 分发、产品远端执行及公众号内容生成/发布均未因此实现；公众号工作流若纳入产品须另行定义授权、数据传输与验收。未执行 VPS 连接或部署。
+
 ## 2026-12-12 CLI 便携预览构建与草稿发行流水线
 
 新增 `.github/workflows/cli.yml`：在 main 推送、`embit-v*` 标签和手动触发时，用固定 Node 24.14.0、固定 .NET SDK 10.0.404 与 vendored Pi 依赖构建自包含 `embit` 包；产物打成 `embit-<版本>-windows-x64-portable-preview.zip`，写入 `SHA256SUMS.txt` 并作为 Actions 附件保留 30 天。标签构建额外用 `gh release create --draft` 创建草稿 Release，可由维护者核对后发布，工作流不会自动公开。
@@ -9,6 +13,119 @@ README 与 `docs/INSTALL.md` 增加预览包取得方式、`embit.cmd --version`
 实际验证：本机用同一构建脚本从空 `ArtifactDirectory` 重建，退出 0、用时 87 秒；smoke 输出 `version=embit 0.1.0-alpha.1`、`host=ChipDeck Host 0.1.0-alpha.1+1d56785…`、`doctor=ok`、`commands=32`、`mcp=ok`。对产物执行工作流同款 `tar.exe -a -c` 打包，生成 74 MiB zip 且可直接解出 `embit/embit.cmd`。工作流 YAML 可解析，5 个 PowerShell `run` 块经本机解析器检查无语法错误（含中文发行说明的块仅因本机 Windows PowerShell 输出编码无法回读，未改脚本）。`node scripts/check-agent-context.mjs` 退出 0：45 份文件、630 个链接、0 失败。
 
 限制：本轮只建立构建、附件与草稿发行路径；未创建或发布任何 Release，未在 GitHub Actions runner 实际执行，也未覆盖模型首配（`embit setup`）、Host 会话 prompt/取消/恢复、安装器、签名或干净机安装。不能据此宣称 F13/S16 或 CLI 公开上线完成。
+
+## 2026-12-12 迁移就绪基线：omp 验证策略与 CLI 包
+
+本轮审计当前环境的工具链与产物：omp 19.5.1、Pi 1.10.0、Node 24.14.0。omp 配置位于 `C:/Users/zhugu/.omp/agent`，Pi 配置位于 `C:/Users/zhugu/.pi`。`omp/agent/task-verification-policy.json` 原先没有 `D:\Users\pj\agent-launcher` 条目；旧的 `D:\Users\hutuji` 条目引用 `scripts/ops/task-verification-hutuji.json`，该文件在旧路径和新仓库均不存在，且其 checks 属于无关的 draw-portal 项目，因此本仓库的 `task_verify` 一直返回 `verification-baseline-unavailable`。
+
+修复为追加而不覆盖：在策略中新增当前仓库条目，包含 `platform-typecheck`（`node node_modules/typescript/bin/tsc -p tsconfig.base.json`）与 `agent-context-docs`（`node scripts/check-agent-context.mjs`）两个快速检查，保留全部旧条目。修改前备份到 `artifacts/f06-control-disconnect-20261212-01/task-verification-policy.before.json`，新增条目记录在 `task-verification-policy.after.json`。由于策略在回合开始时被固定，本轮 `task_verify` 仍返回 `verification-baseline-unavailable`、`changes=[]`、`checks=[]`；下一回合才会加载新条目。为避免留下会失败的新基线，已用相同命令手工执行：TypeScript 检查退出 0；文档检查退出 0、45 份文件、630 个链接、0 失败（`policy-check/tsc.stdout.log`、`policy-check/docs.stdout.json`）。
+
+现有 `artifacts/cli-preview/embit` 只有 28 个清单文件且没有 `runtime/AgentLauncher.Host.exe`，doctor 也不检查 Host，因此不能作为迁移后安装产物基线。已用固定脚本重建到 `artifacts/cli-migration-20261212/cli-preview/embit`：构建退出 0（248 秒），冒烟输出 `host=ChipDeck Host 0.1.0-alpha.1+1d5678569b7dd2dda955819637b4f646e09ae6ca`、`doctor=ok`、`commands=32`、`mcp=ok`。独立核验：未设置 `DOTNET_ROOT`/`DOTNET_ROOT_X64` 时包内 Host 输出版本行；`product-files.json` 共 222 个文件，其中 4 个 Host 文件，逐文件存在性与 SHA-256 全部匹配（0 缺失、0 不符）；包内 `doctor --json` 六项全部通过。构建日志 `cli-rebuild.log`。
+
+仓库外安装复制验证：把重建包复制到新目录 `D:/Users/pj/embit-e2e-20261212`（未覆盖既有安装），用隔离状态/代理/会话目录运行。复制后 222 个清单文件全部存在且 SHA-256 匹配（0 缺失、0 不符）；包内 `AgentLauncher.Host.exe --version`、`embit.cmd --version`、`embit doctor --json`（6 项全部通过）、`command command.help --json`（32 条命令）、`command extension.mcp --action list --json`、`agent sessions --json` 均退出 0。证据位于 `artifacts/f06-control-disconnect-20261212-01/installed-e2e/`（逐命令 stdout/stderr/退出码与 `summary.json`）。这只证明包复制后可运行，不是安装器或迁移收口验收。
+
+Pi 活动配置审计：`C:/Users/zhugu/.pi/agent` 顶层存在 `auth.json`（未读取）、`settings.json`、`models.json`、`mcp.json`、`hermes-memory-config.json` 等；对非敏感顶层配置的旧路径扫描未发现 `hutuji` 引用，旧路径只出现在记忆、历史会话和项目记忆（未改写）。因此 Pi 当前没有可安全执行的路径重配；凭据/模型绑定未变更。
+
+策略契约验证：扩展 `omp-task-verification.js` 只接受 `evidence` 为 `node-test`/`unittest`/`vitest`/`exit-code`、`timeoutMs` 不超过 120000，并要求会话 cwd 精确等于 git 根。首版条目因 `tsc` 与 240000 被拒；已改为 `exit-code`、120000/60000，并用扩展自身 `readVerificationPolicy` 在仓库根验证通过。当前会话 cwd 为 `D:/Users/pj`（父目录），同一函数返回 `project-not-configured`，故本会话 `task_verify` 仍不可用；需在 `D:/Users/pj/agent-launcher` 启动 omp/会话后建立基线。
+限制：仓库外目录复制与包内命令已验证，但不是安装器/升级事务级安装；真实 Host 会话（attach/status/prompt/工具/取消/恢复）与模型请求尚未执行。迁移完成前不宣称发行或迁移验收通过。
+
+## 2026-12-12 F06 会话控制断管清理不再自等待
+
+触发条件：workspace writer 子进程在收到已通过 authority 校验的 `session.state`（同一路径也服务 `session.attach`/`session.snapshot`）后未回帧就退出，或私有控制管道断开。预期行为是调用方收到 `HostAuthorityUnavailable`，且 Host 随即释放控制通道、子进程和 runtime 文件租约，不再继续读这些文件。旧行为中调用方同样收到 `HostAuthorityUnavailable`、writer 也确已退出，但 runtime 文件仍被锁定超过 2 秒，说明清理停在 Host 进程内部。
+
+首处分歧位于 `WorkspaceBootstrap.ExchangeControlAsync` 的 IO/取消 catch：它调用整个 `WorkspaceBootstrap.Dispose()`。该 Dispose 会同步等待 `sessionPipe` 的处理任务结束，而发起这次交换的正是该 `sessionPipe` 处理任务本身，于是形成自等待。为区分“子进程/Job 停止慢”与“处理任务自等待”，先用旧 Host 程序集运行独立探针：Node fixture 在会话命令时以退出码 54 退出；观察结果为 `{"refusal":"HostAuthorityUnavailable","writerExited":true,"writerExitCode":54,"runtimeLeaseReleased":false,"fileError":"IOException"}`。外部 Coordinator 停止路径未被触发，进程已退出，证据支持自等待而非停止超时。
+
+修复保持 wire、schema、认证和外部停止语义不变：`AuthorityPipeServer` 新增只做取消的 `RequestStop()`，`Dispose()` 改用它后再等待处理任务；`WorkspaceBootstrap` 的控制故障路径只请求 terminal/root/session 三个 pipe 停止，并通过 `DisposeRuntime()` 释放 channel、精确 writer 和 runtime 租约，不再在回调内同步等待自身所属 pipe。生命周期 owner 的 `Dispose()` 仍按原顺序等待所有 pipe 处理任务结束。未新增第二 Host、Coordinator 或权限旁路。
+
+验证顺序：
+
+- 旧 Host 程序集上运行新增回归：0/1、退出 1，失败信息为 `The exited workspace still pins its runtime after the session control disconnect.`。证据 `artifacts/f06-control-disconnect-20261212-01/red-native-result.json`；独立探针原始输出在同目录 `red-probe.stdout.json` 与 `red-probe-run.json`。
+- 修复后同一回归：1/1、0 失败、退出 0。证据 `green-new-check-result.json`。
+- 修复后完整原生 `--root-drain-checks`：28/28、0 失败、0 跳过、退出 0，用时 116.97 秒；新增用例与既有 F06/F07/F11 用例同批执行且全部通过。证据 `green-full-root-drain-result.json`。此前一次运行被 120 秒进程上限截断，截断期间一个既有 writer-stop 用例记为失败；随后在新旧 Host 上分别单跑该用例均 1/1 通过（`green-new-writer-stop-result.json`、`red-old-writer-stop-result.json`），因此不把那一次截断记为稳定回归，也未修改其断言。
+- 修复后独立 `--user-workspace-checks`：1/1、0 失败、退出 0。证据 `green-user-workspace-result.json`。
+- 修复后完整原生 ownership 聚合（与 gate 相同的 native 入口和冻结输入）：318 总数、311 通过、7 失败、0 跳过、退出 1，用时 354.76 秒。7 项失败全部是 HANDOFF 已记录的固定服务在位环境检查：6 项 planned rollback 用例要求协调存储实际不存在，1 项 authority status 用例要求固定服务与存储实际不存在；本机存在受保护存储且普通用户无法验证其 ACL，故这些负路径按设计失败。新增的会话控制断管用例与用户 Host 私有 workspace 用例均在通过集合中。证据 `green-native-ownership-result.json`、`green-native-ownership.stdout.json`、`green-native-ownership.stderr.log`。该结果不表示 ownership gate 全绿。
+- 固定 SDK 10.0.404 Release 构建 `AgentLauncher.Host.Tests`：0 警告、0 错误。日志 `host-fixed-build.log`。
+
+上述原生检查全部使用隔离 `%TEMP%/AgentLauncher-tests-*`、按原 gate 冻结清单逐文件校验的 102 个 runtime 文件、固定 Node 24.14.0 与固定 Host 程序集；未启动 SCM/ProgramData 服务、未提权、未改生产包或用户数据。新增回归和 `requiredOwnershipTests` 登记属于测试/runner 改动，需审阅；本轮 `task_verify` 未取得操作员基线，不能以本地窄测替代配置检查。
+
+范围限制：本修复只覆盖同一用户会话控制通道断管后的本地清理，不证明固定 Coordinator 产品接线、跨 SID、完整 F06/F07/F11 或产品启动关闭。整机 ownership gate 仍因既有 `authority-status-readonly-absent` 前置未通过，本次没有重跑或绕过该前置。
+
+## 2026-12-12 F06 用户 Host 私有 workspace 启动验证
+
+范围仅为内部认证启动链：本机 Coordinator 通过认证命名管道接受独立用户 Host 的 workspace claim；Host 持有挂起创建的子进程及原 Job，注册后 resume，收到私有 bootstrap ACK 后再次确认准入。`--user-workspace-checks` 使用真实 Node writer 和隔离 TEMP，不走公共 `start`，不是固定协调服务或跨 SID 产品验收。
+
+夹具的旧 drain race 在已经创建、重开并停止的账本上再次传入 `create=true`。冻结 `WorkspaceStore.create` 使用排他新建，已有文件使 workspace 在 ACK 前退出；Host 返回 `HostAuthorityUnavailable`，回调没有观察到 claim，authority 没有 drain intent。保留的 `user-workspace-final-checks.json` 为 0/1、退出 1，失败于期望 `ResourceBusy` 的断言。最小区分实验只复制停止后的账本：同一副本上 create 返回 `StorageUnavailable`，open 成功，实验退出 0；原红色账本和冻结 runtime 均未修改。根因属于夹具前置状态的隐含假设，不是已接受 drain 后的准入错误。
+
+只将 drain-race 控制命令及对应 `BindAsync` 参数改为 `create=false`，并在调用处说明必须重开已有账本。`ResourceBusy`、精确 RootOwner custody、writer 退出、持久 stopped claim 和独立 drain 查询等断言全部保留。此前夹具边界修正继续保留：观察器在读取退出码前持有 `Process.Handle`；仅在 writer 退出后读取 SQLite 账本摘要；`RunningHost.StatePath` 指向 `start.json`；失败后的清理不覆盖原失败。未更改公共契约、schema、策略或冻结 runtime。
+
+最终源码修改后的实际验证：
+
+- 固定 SDK `.NET 10.0.404`，`AgentLauncher.Host.Tests` Release 构建退出 0，0 警告、0 错误，构建用时 4.56 秒。复用本次隔离 legacy 输出，不升级既有 .NET 8 项目。
+- `--user-workspace-checks`：1/1，0 失败、0 跳过、`setupError=null`、退出 0，用时 8.14 秒。覆盖 missing-ledger `create=false` 拒绝且其唯一 failed-start claim 持久停止、错误 manifest digest 拒绝且无账本/claim/authority 写入、独立用户 Host 的 live writer 与 `resume-reported` 记录、同 SID 非 RootOwner peer 拒绝且 authority record 字节不变、替换/最终 dispose 的精确 writer 停止、重开账本字节不变，以及 ACK 回调中 drain 后的 `ResourceBusy`、writer 退出和独立查询到相同持久 drain intent。
+- 第一次最终测试启动因尚未创建 scratch 目录而在 `ValidateScratch` 前置校验退出；该次未执行夹具，stderr 原件保留。建立符合约束的隔离目录后复用已构建产物运行成功，没有为启动失败修改代码或断言。
+
+证据根目录为 `D:/temp/User/f06-user-workspace-baseline-jWJme1/`：`user-workspace-reopen-drain-build.log`、`user-workspace-reopen-drain-verified-checks.json`、`user-workspace-reopen-drain-verified-stderr.log`（空）、`AgentLauncher-tests-uw-reopen-drain/` 内逐步回执及 authority record。原失败记录 `user-workspace-final-checks.json`、`AgentLauncher-tests-uw-final/` 继续保留；最小区分实验记录为 `fixture-create-mode-SBqayH/result.json`。
+
+复现成功夹具的命令（scratch 必须先存在；使用同一冻结 runtime 和 manifest digest）：
+
+```bash
+b='D:/temp/User/f06-user-workspace-baseline-jWJme1'
+export DOTNET_ROOT='D:/Users/pj/agent-launcher/artifacts/toolchains/dotnet-10.0.404'
+export TEMP="$b" TMP="$b"
+mkdir -p "$b/AgentLauncher-tests-uw-reopen-drain"
+"$DOTNET_ROOT/dotnet.exe" "$b/host-reopen-drain/AgentLauncher.Host.Tests.dll" \
+  --user-workspace-checks --scratch "$b/AgentLauncher-tests-uw-reopen-drain" \
+  --schemas "$b/workspace-runtime-verified/packages/contracts/schemas" \
+  --node 'C:/Program Files/nodejs/node.exe' \
+  --workspace-runtime "$b/workspace-runtime-verified" \
+  --manifest-digest 5c47bab2711e103690199c0e51cf1a32cbf9bf32a6ba83a1b75716df3e699a7d
+```
+
+限制：只有内部同 SID 私有启动/拒绝/停止链通过；公共 `start`、固定协调服务生产接线、SCM/ProgramData/UAC、跨 SID、模型/设备、生产配置和选中包均未执行或更改。不关闭完整 F06、F07、F11 或整体规格验收。authority-owned 文件除已释放的两个 import 外不在本片修改范围；原有未提交工作与冻结输入保留，不执行提交或任务归档。
+
+### 同日追加：F06 私有 workspace 用例进入 ownership gate
+
+此前 `UserWorkspaceBootstrapChecks.Run` 仅由 `--user-workspace-checks` 专用入口执行，标准 Host ownership 聚合没有调用；因此单独的 1/1 不能证明常规门禁覆盖了用户 Host 启动链。接线轮在 `tests/AgentLauncher.Host.Tests/Program.cs` 的 ownership 聚合中加入该方法，复用既有 `scratch`、schema、固定 Node、workspace runtime 与 manifest digest；`scripts/lib/platform-host-foundation.mjs` 的 `requiredOwnershipTests` 同步要求原有用例 `F06 authenticated user-Host workspace bootstrap binds, refuses bad input, and drains only the owned writer`。未修改用例、断言、生产源码或公共启动入口。
+
+接线轮实际执行的聚合命令（仓库根目录）：
+
+```bash
+node scripts/lib/platform-host-foundation.mjs --ownership --artifacts artifacts/f06-user-workspace-gate-20261212
+```
+
+聚合原始证据位于 `artifacts/f06-user-workspace-gate-20261212/`：`host-foundation-report.json`、`inputs.json`、`host-compile.stdout.log`、`legacy-compile.stdout.log`、`legacy-worker-fixture-compile.stdout.log` 和 `authority-status-readonly-absent.{stdout,stderr}.log`。固定 SDK 8.0.419 的 legacy/worker fixture 与 SDK 10.0.404 的 Host.Tests 构建退出 0；聚合进程退出 1，原因是 `authority-status-readonly-absent` 期望退出 0、实际退出 4。报告中没有 `host-native-tests` 项，故 ownership 原生聚合及新登记用例均未在该次 gate 中执行；`cleanup.state=passed` 不改变失败结论。该失败前置未重跑、未跳过，也未为满足 absent 断言改变固定服务或权限。
+
+接线轮另外单独执行 `--user-workspace-checks`，结果 1/1、0 失败/跳过、退出 0；当时仅保留会话输出，未保存独立原始日志。本次补记重新采集同一窄用例：先逐项确认原 gate 的 306 个冻结输入仍与当前文件一致，再将其中 102 个 runtime 文件按原摘要复制到隔离 TEMP，沿用原 gate 已编译的 Host.Tests、固定 Node 24.14.0 和 SDK 10.0.404；未重新构建或运行聚合 gate。新采结果为 1/1、0 失败、0 跳过、`setupError=null`、退出 0，子进程用时 9,949 ms。
+
+本次独立采集的实际原生命令如下；临时 scratch/runtime 已在采集后删除，原始 argv、工作目录及 SDK/Node/程序集摘要保存在 `standalone-recapture/command.json`，不是可直接复用的现存目录：
+
+```powershell
+& 'D:/Users/pj/agent-launcher/artifacts/toolchains/dotnet-10.0.404/dotnet.exe' `
+  'D:/Users/pj/agent-launcher/artifacts/f06-user-workspace-gate-20261212/host/AgentLauncher.Host.Tests.dll' `
+  --user-workspace-checks --scratch 'D:/temp/User/AgentLauncher-tests-uw-capture-7rcFfd' `
+  --schemas 'D:/temp/User/AgentLauncher-tests-uw-capture-7rcFfd/workspace-runtime/packages/contracts/schemas' `
+  --node 'C:/Program Files/nodejs/node.exe' `
+  --workspace-runtime 'D:/temp/User/AgentLauncher-tests-uw-capture-7rcFfd/workspace-runtime' `
+  --manifest-digest 5c47bab2711e103690199c0e51cf1a32cbf9bf32a6ba83a1b75716df3e699a7d
+```
+
+持久独立证据位于 `artifacts/f06-user-workspace-gate-20261212/standalone-recapture/`：`stdout.json` 为测试进程原始 JSON，`stderr.log` 为空，`result.json` 记录退出码/时长/汇总，`command.json` 记录精确调用，`workspace-runtime.json` 保留 102 个 runtime 成员的冻结清单。该次 1/1 只证明独立 fixture 的认证、错误 digest 零副作用、外来同 SID peer 拒绝、writer 停止和 ACK 后 drain 拒绝；不证明标准 ownership 聚合已跑通。
+
+操作员检查单独记账：接线轮执行 `task_verify --action run` 返回 `status=unverified`、`reason=project-or-git-baseline-unavailable`、`checks=[]`；本次补记前 `task_verify --action plan` 仍返回 `verification-baseline-unavailable`、`checks=[]`。这些命令没有执行任何操作员配置检查，不因本地 1/1 或构建退出 0 而标为通过。测试入口与 runner 的接线改动仍需审阅，未取得操作员验证通过结果。
+
+范围仍限内部同 SID Host/Node fixture；公共 `start`、固定协调服务生产接线、跨 SID、完整 F06/F07/F11 与整体规格验收均保持开放。后续应在满足原固定服务前置的授权验证环境运行未削弱的 ownership gate，而不是重试当前失败前置或创建本地 authority 绕过产品依赖。
+
+## 2026-12-11 F11 只读 session.snapshot 与 CLI 状态探测
+- 2026-12-13 修订（F11 ④ TS 层）：新增 additive 契约 `SessionListRequest`（空对象，`additionalProperties:false`）与 `SessionListResult`（`sessions[]` 仅 `sessionId`+`phase`），同步 JSON schema 与 TypeScript 类型；`SessionService.list()` 委托存储既有只读枚举 `sessions()`，不建会话、不启动回合；`bootstrap.ts` 新增 `session.list` 分支（要求已附着 root，双向契约校验）。契约/会话测试与 typecheck 通过，一次性探针验证空列与两会话枚举（已删）；独立复核批准。同日补齐转发与切换：Host 新增 `session list --owner <abs>` 谓词（`SessionAttachClient.ListAsync` 空请求、非变更交换语义）与 `AuthorityPipe` 的 `session.list` 分支（同用户管道的 peer/owner/envelope 校验与双向契约校验，镜像 state/snapshot 路径）；CLI 新增 `probeHostOwner`（干净缺失返回 undefined、可读性失败关闭）与 `queryHostSessions`（校验 UUID/phase 回执），`agent sessions` 在 owner 存在时走 Host 枚举且 Host 错误不回退 Pi 文件、无 owner 时保留 Pi 列表，`session.resume` 在有 owner 且会话 ID 为 UUID 时先经 Host 状态查询确认存在。Host 构建 0 警告、bridge 检查 12/12、CLI 测试 16/16（onboarding/host-session/output）、typecheck 通过，假 Host 探针验证 CLI 查询层（已删），独立复核批准；真实 Host+workspace 端到端未在本机运行（机器固定存储在位，同 ownership gate 环境限制）。
+- 2026-12-13 修订（F11 ②传输面）：新增 `SessionPromptRequest/Result` 契约；bootstrap `session.prompt` 在产品工作台已组装时委托 `workspace.prompt`（未组装则 `HostAuthorityUnavailable` 失败关闭，零变更）；Host 新增 `session prompt` 谓词与 `PromptAsync`（association 由调用方透传、摘要由客户端按提示 UTF-8 计算、帧界预检、限量流式读取提示文件、10 分钟超时），错误回执按变更语义分类（发送后失败一律 `SessionAttachUncertain`，只读查询仍为确定拒绝）。typecheck/Host 构建通过、bridge 12/12、root-drain 46/46，独立复核批准（首轮指出 prompt 错误误报未变更与文件无界读取，均修复）。CLI `agent run` 切换待 draft 生产者（association 来源子系统），未接。
+
+新增公共 `SessionSnapshotRequest`（仅 `sessionId` 与可选 `pageSize` 1..64）并同步 TypeScript 类型、JSON schema 与 Host registry；请求刻意不接受 `create`，读取路径不能建会话。`bootstrap.ts` 新增 `session.snapshot` 分支，要求已附着 root，校验请求后调用 `SessionService.snapshot` 并返回权威 `SessionSnapshot`，不启动回合、不改 phase、不写第二历史。`SessionService.snapshot` 现在把未知会话 ID 归类为 `InvalidInput`（原先落到存储 `StateCorrupt`），与 attach 的显式缺失语义一致；只读查询仍不创建记录。
+
+Host 传输层把 `userSession` 命令泛化为 `(name, request)` 回调：`AuthorityPipe` 对 `session.attach` 与 `session.snapshot` 走同一 SID/登录会话/owner/envelope 校验，并分别用 `SessionAttachResult` 或 `SessionSnapshot` 校验 workspace 回执。`SessionAttachClient` 新增 `SnapshotAsync`；该只读路径在写后 IO 失败时返回 `HostAuthorityUnavailable`，绝不伪装成 `SessionAttachUncertain`。Host CLI 新增 `session status --owner <abs> --session-id <UUID> [--page-size 1..64]`，只输出 `{ result }` 或 `{ error, hostMayHaveMutated:false }`。
+
+CLI `host-session.mjs` 新增 `queryHostSession`，本地先校验 UUID/pageSize，调用原生 `session status` 后校验 `sessionId`、非负 `revision`、`phase` 与 `cursor`。`agent run` 的 ACK 丢失重试路径从 `attach create=false` 改为该只读查询；只有探测结果显式 `exists` 才向用户报告 Host 会话存在，探测失败保留 `ResultUnknown` 与冻结认领，不重放 attach、不启动 Pi。
+
+实际验证：pinned .NET 10.0.404 构建 `AgentLauncher.Host.Tests` 0 警告/0 错误；原生 `--root-drain-checks` 26/26，F11 检查覆盖 create、重附着、只读 snapshot 与未知会话/外来 owner 拒绝、原生 `SnapshotAsync` 成功读取，证据 `artifacts/session-snapshot-native.json`。`node --test tests/platform/host/root-drain.test.ts` 46/46（新增 snapshot 只读、未知/非法请求与状态不变回归）；`tests/platform/cli/*.test.ts` 38/38；`apps/cli/test/*.test.mjs` 46/46；`tests/platform/contracts/session-attach.test.ts` 3/3；`npm run platform:typecheck` 退出 0。限制同下：生产 Host 启动仍未持有 workspace，prompt 提交/流式/取消与统一会话历史未实现；本片只读状态不构成产品 prompt runtime。
 
 ## 2026-12-11 F11 session.attach 公共契约与 Host 附着入口
 
@@ -22,7 +139,7 @@ README 与 `docs/INSTALL.md` 增加预览包取得方式、`embit.cmd --version`
 
 已补 ACK 丢失边界：候选 Host UUID 与冻结提交在同一条 `ClientSubmissions/<root>/<operation>.json` 原子认领中发布；认领用硬链接实现“目标已存在即失败”，并发同 `--operation-id` 只有一个赢家，落败进程复用赢家记录、不发 Host 请求、不覆盖或删除既有提交。原生 `SessionAttachClient` 在首个请求字节前失败时返回 `HostAuthorityUnavailable`（可回退），写出请求后的一切 IO/回执/身份变化返回带 `HostMayHaveMutated=true` 的 `SessionAttachUncertain`；`create=false` 的 Host 拒绝不创建会话，保留原拒绝码。CLI 只有看到 `hostMayHaveMutated=false` 才按安全拒绝处理，否则保留认领、退出 `ResultUnknown`（5），绝不启动本地 Pi。重试同一 `--operation-id` 只用原 UUID 执行 `create=false` 只读探测并报告会话状态，不会创建第二个会话；若首次附着是 pre-send 不可达，认领仍保留，按原规则回退 `task-runtime`。
 
-限制未变：生产 Host 启动路径尚未调用 `WorkspaceBootstrap.BindAsync`；Host 只有 attach，没有 prompt 提交、流式事件、状态/取消；Pi 会话文件与 Host `SessionEventStore` 仍是两套历史，只共享 UUID；`agent sessions`/`agent resume` 仍读 Pi 文件；CLI 发行包未携带 Host 可执行文件；CLI `projectId` 是 `prj_<hash>`，不能直接填 Host 要求的 UUID `projectId`。因此 `agent run` 的真实默认路径仍可能回退 `task-runtime`，不关闭 F11/AP25.02。
+限制未变：生产 Host 启动路径尚未调用 `WorkspaceBootstrap.BindAsync`；Host 只有 attach，没有 prompt 提交、流式事件、状态/取消；Pi 会话文件与 Host `SessionEventStore` 仍是两套历史，只共享 UUID；`agent sessions` 已走 Host 枚举（无 owner 时回退 Pi 文件），`agent resume` 仅做 Host 存在性核验后仍沿 Pi 文件恢复（提示提交路径未接）；CLI 发行包已携带自包含 Host 可执行文件（预览重建验证：包内 Host 在无 `DOTNET_ROOT` 下 `--version` 通过且含 `session list` 谓词，构建冒烟通过）；CLI `projectId` 已改为确定性 UUID（规范路径 SHA-256 的 UUID 布局，保留路径大小写以区分大小写敏感卷上的不同目录；同目录重开替换旧 `prj_<hash>` 关联完成迁移，onboarding/output 测试 8/8，独立复核批准）。因此 `agent run` 的真实默认路径仍可能回退 `task-runtime`，不关闭 F11/AP25.02。
 
 实际验证：pinned .NET 10.0.404 Host 构建 0 警告/0 错误；原生 `--root-drain-checks` 25/25，F11 覆盖同用户附着、重附着、缺失会话拒绝、外来 owner 拒绝、原生客户端成功附着，以及同名管道 server 为外来进程时在收到请求字节前以 `OwnerIdentityMismatch` 拒绝（证据 `artifacts/f11-attach-client-20261211/result.json`）。完整 Host 原生套件在本片新增检查前为 306/313，F11 通过，7 项失败与 2026-12-09 基线 `artifacts/local-host-native-session-fix.json` 完全相同（6 项 planned rollback 与 1 项 authority status 负路径受本机固定协调存储/服务在位影响），非本片回归；`node --test tests/platform/cli/product-runtime.test.ts` 8/8（新增 Host 附着成功、仅 owner 不可用回退、显式会话失败关闭三项）；`node --test tests/platform/contracts/session-attach.test.ts tests/platform/contracts/session.test.ts tests/platform/host/root-drain.test.ts tests/platform/contracts/schema-registry.test.ts tests/platform/contracts/canonical.test.ts tests/platform/cli/host-session.test.ts` 67/67；`npm run platform:typecheck` 退出 0；`git diff --check` 退出 0。未运行真实 SCM/ProgramData/UAC、真实模型或 CLI 打包。
 
@@ -120,6 +237,7 @@ README 与 `docs/INSTALL.md` 增加预览包取得方式、`embit.cmd --version`
 - 验证：`node --test tests/platform/host/root-drain.test.ts` 43/43；`-Suite sessions` 11 项、`-Suite runtime` 12 项均 `state=passed`；`tsc` 退出 0。全量 `-Suite all` 已越过 host，停在缺少 `CHIPDECK_F03_TOOL_ARCHIVES` 等准备归档的兼容性检查，该段未验证。
 
 ## 2026-12-10 F08→F09 模型发送闸门
+- 2026-12-13 修订：新增真实 Responses transport 工厂 `createOpenAiResponsesTransport`（`packages/model-router/src/openai-responses-transport.ts`，已从包入口导出）：把 egress 载荷字节原样 POST 到 `{baseUrl}/responses`，transport 在组合时绑定完整目的地身份（`providerId` + `endpointIdentity` 必填且在复制 secret 前校验，不匹配零发送），secret 仅用于当次 Authorization 并清零本地副本，返回 HTTP 状态与响应体 SHA-256 摘要，网络失败由 adapter 映射为 `EgressDenied`。单测 4/4（stub fetch：成功绑定、provider 不匹配、endpoint 不匹配、网络失败）；经用户提供的验证端点真实调用 `gpt-6.1-sol`，adapter 返回 status 200 且凭据绑定一致（密钥仅经环境变量注入、未落盘，探针已删）；独立复核批准（首轮指出 endpoint 身份未绑定，修复补回归后批准）。产品组合根装配仍未接，F09 未关闭。
 
 - 新增 `packages/agent-runtime/src/model-egress.ts`：把每个实际模型请求的冻结上下文摘要交给 `EgressPolicyEngine`，放行决策同步持久化后才分配子请求；SDK 调用前再用 `requireCurrent` 复核摘要、目的地、来源范围和策略 epoch。拒绝在分配前失败，复核失败留下 `failed` 子记录且不发送。
 - `ModelRequestBridge` 覆盖 `stream/streamSimple/complete/completeSimple`；`createWorkbenchWorkspace` 要求显式 `egress`，低层 `createWorkbenchSession` 保留可选测试 seam。
@@ -3266,6 +3384,7 @@ Windows x64、.NET SDK 8.0.419 下，测量同一三窗格布局的第二个窗�
 实际验证：品牌完整摘要检查退出0，@embit/desktop前端build退出0，desktop85/85、contracts+embedded-tools211/211。CLI完整离线Pi构建/固定Node/双命令smoke通过，最终用例及包摘要见artifacts/embit-cli-rename-20261208/rename-verification.json。浏览器重复导出在隔离profile遭GPU沙箱退出，保留失败现场后使用已安装MuPDF/Pillow完成两次一致导出。Cargo不在PATH，未构建Tauri原生安装器。根TypeScript检查被并发未提交的workspace-service/events.ts、sessions.ts及sessions夹具类型错误阻塞；不覆盖这些并发文件，不能报告全库类型检查通过。没有切换生产包/桌面快捷方式或真实用户数据。
 
 ## 2026-12-08：F12 桌面桥接安全边界与运行时固定（锁与隔离 probe）
+- 2026-12-13 修订：固定 WebView2 运行时已预置。经微软开发者页面官方直链下载 FixedVersionRuntime 158.0.4370.61 x64 CAB（438,710,732 字节，SHA-256 `46f5d06f…`），解压至 `apps/desktop/resources/webview2-fixed/`（258 文件，约 946MB；载荷目录已加入 `.gitignore`，不入版本控制），逐文件 SHA-256 与程序集版本（`msedgewebview2.exe` FileVersion 与 CAB 版本一致）写入 `runtime/webview2-fixed.json`（state=provisioned；整体 `runtime.sha256` 为排序后 `路径:摘要` 清单的 SHA-256）。评估器 `evaluateWebView2` 返回 ready，`runtime-pins.test.ts` 3/3。Rust 侧已验证：`cargo test` 通过；`tauri build --bundles nsis` 成功产出 `Embit_0.1.0-alpha.1_x64-setup.exe`（314.80 MiB，含固定运行时载荷）；产品版本经用户决策迁移为数字预发布方案 `0.1.0-1`（单一来源 `runtime/product.json` 同步 root/desktop/workspace 包、Cargo、tauri.conf、Host csproj 与界面回退版本；锁文件已同步，桌面 pins/bridge 测试通过）：默认 `tauri build` 双 bundle 成功（MSI 420.90 MiB + NSIS 314.56 MiB）。发布签名仍未决，F12 未关闭。
 
 按 HANDOFF 下一批（F03/F12 依赖锁、固定 WebView2/Node sidecar、具名 Host 桥隔离 probe）落地：新增 apps/desktop/src/bridge/{schemas,client}.ts 作为唯一具名命令 allowlist（当前仅 platform_identity），入参/结果严格 Schema、DTO 上限 64KiB，未知命令在调用 invoke 前拒绝且原生调用次数为 0；renderer bridge.ts 改为委托调用，浏览器预览回退语义不变。Tauri 配置声明 bundle.windows.webviewInstallMode=fixedRuntime→apps/desktop/resources/webview2-fixed；新增 runtime/webview2-fixed.json 固定合同（schemaVersion 1，当前 state=unprovisioned、version/sha256/files 为空）与 scripts/lib/platform-desktop-pins.mjs 评估器：未预置为 blocked，预置后须版本/摘要/文件清单与实际字节一致，否则 invalid；synthetic 夹具验证匹配放行、篡改/缺失/版本格式拒绝。Node sidecar 固定单一来源核查：runtime/dependencies.json（node 24.14.0、压缩包与 node.exe 双 sha256）↔ package.json engines/packageManager ↔ testRunner.nodeVersion ↔ build-cli.ps1 只读引用且不复制 64 位十六进制；本机 artifacts/cli-preview 内 node.exe 实测摘要一致。依赖锁核查：package-lock.json（v3）逐项解析 desktop 精确版本并含 sha512 integrity；Cargo.lock 记录 tauri 2.13.0/tauri-build 2.8.0 等全量 crate 图，Cargo.toml 声明 range 均被锁定版本满足且 wry 在图中。scripts/lib/platform-test.mjs 注册 desktop 套件（gate-requirements 既有 AP12/AP13/AP25 场景槽位），新增 tests/platform/desktop/{dependency-lock,runtime-pins,bridge-isolation}.test.ts 共 11 用例。
 
@@ -3599,6 +3718,10 @@ F09 取消/工具边界闸门（2026-12-10）：`ModelRequestBridge` 增加按 p
 
 F09 跨进程上下文头恢复（2026-12-10）：`WorkbenchAgentSessionOptions` 新增可选稳定 `sessionId`；重启时传入原 ID，`ModelRequestBridge.begin` 在首次发送前从 `context/<sessionId>/snapshots` 读取已持久化快照。恢复器按父子关系要求恰好一个叶节点（单一线性链），逐文件复核 `ContextSnapshot` 契约与摘要、拒绝缺失父节点/重复 ID/分叉历史，并用内容库读回叶快照的全部来源引用；任何不可读状态都在模型请求前以 `StateCorrupt` 拒绝，不猜测“最近”快照。真实 Pi 回归在同一会话目录重启（新会话用原 `sessionFile` 与固定 ID）：第一轮快照为根，第二轮请求快照的父恰为第一轮根；临时关闭恢复时第二轮快照没有父，回归失败。`session.test.ts` 17/17、`context.test.ts` 6/6；`-Suite runtime` 12 文件、`-Suite context-egress` 3 文件、`-Suite sessions` 11 文件均 `state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f09-context-restart-runtime-20261210/gate-report.json`、`artifacts/f09-context-restart-egress-20261210/gate-report.json`、`artifacts/f09-context-restart-sessions-20261210/gate-report.json`。限制：产品 Host/bootstrap/CLI 尚未传入稳定会话 ID，也未实例化该恢复路径；分叉历史按 S10 前 fail-closed 处理；Pi 会话文件本身仍未注册为 F10 备份检查点。
 
+F10 产品装配（2026-12-13）：`root.stop` 惰性构造工作台时可绑定备份服务——权限由已持久化 `PermissionScope` 唯一派生（`epoch`/`revokedSources` 直取作用域字段，`policyDigest` 为规范化作用域的 SHA-256；作用域按绑定 `userSid` 在 principals 中唯一匹配），产品版本经 `RootOwnerBinding.productVersion`（additive 可选字段，Host 两处绑定构造点由既有 productVersion 供给，旧绑定无此字段时不绑定）供给；`ContentStore` 于 `<root>/content` 开/建、备份状态于 `<root>/backups/state`、`FsVolumeProbe` 为默认探测。任一输入缺失/歧义（无 productVersion、作用域非唯一、无 `sessions/` 目录、根身份不可捕获）或绑定失败时回退无备份构造并关闭已派生 ContentStore，保证停机不被备份绑定阻断。typecheck 通过、Host 构建 0 警告、root-drain 46/46、backup 相关 28/28、bridge 12/12；独立复核批准。运行期会话转录捕获仍随提示路径组合根，F10 未关闭。
+- 2026-12-13 提示路径组装：`DeploymentConfig` 新增可选 `model` 描述符（providerId/modelId/baseUrl/api，无秘密材料）；`agent-runtime` 新增 `createProductModelRuntime`（将部署提供方合并写入 agentDir/models.json、经 Pi ModelRuntime 解析模型，auth 留 Pi auth 存储由运营者供给）。bootstrap 在 `session.attach` 时惰性组装产品工作台：要求 deployment.model 存在、唯一 PermissionScope 命中绑定 userSid 且 `canDispatch=true`、目的地 providerId 与 endpointIdentity 与模型 baseUrl 精确相等；EgressPolicy 由作用域派生（确定性 UUID id、revision=grantVersion、projectId=rootId、allowedSourceScopes=[scopeId]、epoch=scope.epoch），BudgetLedger 落 `<root>/budgets`，backup 复用停机派生；组装失败回退既有 stub attach，`create=false` 缺失会话拒绝、已有会话放行。typecheck 通过、root-drain 46/46，独立复核批准（首轮三项 P1：dispatch 拒绝未查、endpoint 未绑定、create 条件反转，均修复）。产品路径未端到端运行（无部署配置夹具），prompt 提交仍未接。
+- 2026-12-13 部署配置持久化：新增 `DeploymentConfig` 契约（egress 目的地列表必填非空、budget 上限、pricingVersion、agentDir）与 `StoreState.deployment` 可选字段（旧载荷兼容，读时契约校验，事务提交复验）；`bootstrap.ts` 新增 `deployment.configure` 消息（要求已附着 root、契约校验、agentDir 绝对路径，经 `store.transaction` 持久化）。恢复重建状态时故意丢弃部署配置（机器本地配置，目标根重新供给）。探针验证创建→写入→重开读回一致；root-drain/契约/会话测试 59/59、typecheck 通过，独立复核批准。提示路径消费（modelRuntime/auth 组装）仍未接。
+
 F10 Pi 会话文件检查点写者（2026-12-10）：新增 `packages/agent-runtime/src/checkpoint.ts` 的 `PiSessionCheckpointWriter`，按 `CheckpointWriter` 契约在同步屏障内遍历真实 `sessionDirectory`，把会话 transcript、模型请求账本、上下文快照与封存块纳入 `pi/` 命名空间；`.tmp-*`/`.lock` 不进入备份，transcript 只导出最后一个换行前的完整记录，零字节 transcript 跳过；符号链接、非普通文件、深度/文件数超限、读取失败均以 `BackupCheckpointUnavailable` 失败关闭。`piSessionRelativePath` 拒绝目录外路径。新增 `tests/platform/backup/pi-session.test.ts`：真实目录布局下校验清单排序/摘要/大小、部分行被裁剪（临时改回整文件导出时该断言失败）、临时/锁文件排除、上下文快照与 blob 纳入、缺失目录拒绝；纳入 `-Suite data-lifecycle`。容量 11/11、恢复 12/12、Pi 写者 2/2 均通过，`state=passed`；`tsc -p tsconfig.base.json --noEmit` 退出 0。证据：`artifacts/f10-pi-checkpoint-20261210/gate-report.json`。限制：产品备份装配尚未实例化该 writer；真实磁盘写满路径仍未执行；恢复端尚未消费 `pi/` 文件。
 
 F07 可控 runtime 的失败与未知收尾（2026-12-10）：`input-admission.test.ts` 新增两个可控 runtime 用例：`failed` 终态只落定一条 `settled`，会话回到 `idle` 并开放新准入代际，同操作重放返回原失败回执且不重启 runtime；`interrupted` 非终态保持 `phase=interrupted`/`inputAccepting=false`，新 prompt 以 `ResourceBusy` 拒绝，`cancel` 对已释放的活动尝试返回 `OperationConflict`，同操作重放不产生第二次启动。测试明确该场景不使用真实 Pi，SDK 停止后续推理仍由 F09 真实 Pi 用例覆盖。文件 9/9；`-Suite sessions` 11 文件 `state=passed`、`tsc` 退出 0；证据：`artifacts/platform-check-20261210-084306-074-e0703b96823c454480931855d12cef9c/gate-report.json`。限制：公共语义要求 `settled` 回执必须终态，`interrupted` 非终态回执无法经现有事件持久化；断线重放仍返回最后持久化的 `accepted`，只能依赖会话 `phase` 区分未知。待批准事件的同轮收尾仍未单独覆盖。
@@ -3707,3 +3830,379 @@ CLI 路由调查：当前 `AuthorityPipe` 的 `root.admit`/`root.process.*` 认�
 验证：pinned .NET 10.0.404 Host/Host.Tests Release build 0 warnings、0 errors；隔离 `--root-admission-checks` 12/12（含新发布失败回归）；原生 `--root-drain-checks` 23/23。此前同批次 root-claim 5/5、provisioning/record-recovery 41/41、Node root-drain 44/44。首轮 root-admission 执行中一个既有两根测试在 `WaitForFile` 检测到 `result-003.json` 后、writer 关闭前读取而遇到共享冲突；事后文件内容为正确 `sequence: 3`，未改测试 helper；新 scratch 重跑 12/12。`task_verify` 仍为 unverified：project-or-git-baseline-unavailable。
 
 限制：本轮未接 CLI 到 Host/SessionService；F06 生产 user-Host 启动/会话命令 endpoint、F11/AP22.01/AP25.01 端到端 CLI，以及 F13/S16 发布验收仍未完成。未运行 SCM、ProgramData、UAC、生产配置或公开发布。
+
+## F06/F07 Host native checks under nested TEMP
+
+`RootDrainControlChecks.Run` previously created its shared test directory with `NewDirectory(scratch, "r")`, adding a GUID below a scratch root that the runner had already made unique. Every individual check and root also gets its own GUID. Under the runner-equivalent nested TEMP path, the failed `events/sessions.sqlite` path measured 256 characters and remained 0 bytes; the separate `workspace.sqlite` path measured 250 characters and contained 8,192 bytes. A pinned-Node SQLite probe using the production URI and options passed at 230/246 characters and failed at 252/254 with `SQLITE_CANTOPEN` (errcode 14) during `BEGIN EXCLUSIVE`.
+
+The harness now creates the shared directory as `scratch/r`, retaining GUIDs for each check and root. This removes 33 characters without reducing per-check isolation. In the successful F06 run, the ledger path measured 223 characters and `sessions.sqlite` contained 94,208 bytes.
+
+Validation: pinned .NET 8.0.419 `AgentLauncher.Windows` Release build and pinned .NET 10.0.404 `AgentLauncher.Host.Tests` Release build both passed with 0 warnings and 0 errors. The unchanged named F06 child-stop check passed 1/1 and the F07 writer-stop check passed 1/1, with 0 failures and 0 skips, under a 116-character nested scratch path. Both checks used isolated real Host and Node processes; the full native suite, SCM, ProgramData, UAC, and production configuration were not exercised.
+
+Scope: test-harness path construction only; no production code, protocol, authentication, timeout, retry behavior, or native assertions changed.
+
+## 2026-12-12 F11 自包含 CLI Host 发行包
+
+F11 交接此前记录 CLI 发行包缺少 `AgentLauncher.Host.exe`。预期行为是包内 Host 不依赖机器级共享 .NET runtime；旧隔离包的 `AgentLauncher.Host.runtimeconfig.json` 实际声明 `framework: Microsoft.NETCore.App 10.0.15`，执行旧包的 `AgentLauncher.Host.exe --version` 时未返回 Host 版本行。最小区分实验核对 runtimeconfig 并在 `DOTNET_ROOT` 未设置时运行包内 Host：候选原因一是 Host 文件/payload 缺损，候选原因二是 framework-dependent 配置要求机器级 runtime；旧配置明确声明共享 runtime 依赖，而当前自包含包的完整 SHA-256 文件清单及 `DOTNET_ROOT`、`DOTNET_ROOT_X64` 均未设置时成功输出版本，证据支持第二种原因并排除 payload 缺损。项目生命周期规格要求新 Host 作为独立 .NET 10 LTS `win-x64` 自包含目录随包交付。
+
+`scripts/build-cli.ps1` 现使用固定 .NET SDK `10.0.404` 执行 `dotnet publish -r win-x64 --self-contained true`，通过新的临时 `--artifacts-path` 把 Host 与引用项目的中间/构建输出隔离。发布后校验 runtimeconfig 不依赖 `framework`/`frameworks`、目标为 `net10.0`、关键 runtime 文件非空且 deps target 为 `win-x64`；再复制全部非 PDB Host 文件到包的 `runtime/`，并把每个文件的 SHA-256 写入 `product-files.json`。构建内 smoke 无需设置 `DOTNET_ROOT` 即启动随包 Host。
+
+验证：独立 `ArtifactDirectory` 为 `D:\temp\User\chipdeck-cli-host-self-contained-40a635f1fac645ba85fbe16d2988992a`；staged Node v24.14.0 archive SHA-256 与 `runtime/dependencies.json` 一致。`scripts/build-cli.ps1` 完成并退出 0，smoke 输出 `Host=ChipDeck Host 0.1.0-alpha.1+1d5678569b7dd2dda955819637b4f646e09ae6ca`、`doctor=ok`、`commands=32`、`mcp=ok`；独立检查确认自包含 `net10.0` runtimeconfig、194 个 Host 文件（82,712,448 字节）全部列入 `product-files.json` 且摘要匹配，并在 `DOTNET_ROOT`/`DOTNET_ROOT_X64` 均未设置时再次成功运行 `AgentLauncher.Host.exe --version`。`node --test tests/platform/cli/host-session.test.ts tests/platform/package/verifier.test.mjs` 22/22；`node --test tests/platform/cli/product-runtime.test.ts` 10/10。npm 构建中出现非致命的 engine/config/deprecation 警告，构建仍退出 0。`task_verify --action run` 返回 `unverified`（`project-or-git-baseline-unavailable`，无配置检查执行）。
+
+限制：该包证据只关闭 F11 的 Host 可执行文件/运行时随包缺口，不证明生产 Host 启动、`WorkspaceBootstrap.BindAsync`、prompt 流/取消/终态、Pi/Host 单一会话历史、`agent sessions`/`resume` 或 `projectId` 映射已闭环；F11 仍开放。
+
+## 2026-12-12 F06 `root.process.register` 授权先于能力字段解码
+
+`AuthorityPipeServer` 此前在精确RootOwner授权之前调用 `AuthorityJson.Read<RootProcessRegistrationRequest>`，因此未授权pipe peer只要提交畸形 `jobHandle`，Host就先返回 `InvalidContract`，而不是在授权边界拒绝。首个分歧点位于完整请求反序列化与 `HostAuthority.RequireRootOwnerPeer` 的先后顺序；已有owner校验存在，但在解析能力字段之后执行。
+
+现在 `ReadAuthorizedRootProcessRegistration` 只读取envelope关联值、claim/operation ID和 `RootOwnerBinding`，验证envelope/命令名后调用 `AuthorizeExternalRootProcessRegistration`。该方法持原authority锁核对精确冻结peer。授权拒绝以原错误码返回，不解析完整请求；授权成功后才反序列化 `Process`/`JobHandle` 等字段。随后仍重新核对pipe peer，既有 `RegisterExternalRootProcess` 也重复owner校验，Job句柄、child证据和claim发布规则不变。wire、record/schema与公共错误契约均未改变。
+
+验证：旧行为差分控制观察到畸形 `jobHandle` 导致完整反序列化失败、owner授权调用数为0；修复后临时反射probe观察到envelope验证1次、owner授权1次、`OwnerIdentityMismatch` 且完整request为null。pinned .NET 10.0.404 probe及 `AgentLauncher.Host.Tests` Release构建均0警告/错误，输出置于临时 `ArtifactDirectory`。隔离 `--root-admission-checks` 结果 `D:/temp/User/AgentLauncher-tests-F06Authz-1797018768-18936/root-admission-checks-retry.json`：12/12通过、0失败、0跳过、exit 0。先前一次fresh-scratch运行11/12，失败栈位于 `ExternalRootProcessChecks.Send` 对 `result-005.json` 的读取；现有helper只等待文件存在，而写端用 `File.WriteAllBytes`，未修改冻结fixture；不变重跑后12/12。`task_verify --action run` 返回 `unverified`（`project-or-git-baseline-unavailable`，没有执行配置检查）。
+
+限制：差分probe是仓库外临时反射probe，不是实际认证命名管道集成回归；冻结测试树未修改。完整F06机器Coordinator预置/跨SID生产接线、全F06验收和F07/F11范围均未据此关闭。回归规则及验证边界见 `docs/superpowers/specs/2026-12-05-agent-platform-data-lifecycle.md` §4.1。
+
+## 2026-12-12 F06 真实管道在畸形 Job 句柄解码前拒绝非 owner
+
+`tests/AgentLauncher.Host.Tests/ExternalRootProcessChecks.cs` 原有独立 peer 只通过 typed `RegisterRootProcessAsync(..., long jobHandle, ...)` 发送数字，因此不能区分“先解析能力字段”与“先授权冻结 RootOwner”。现保留原 typed 请求与既有断言，先由同 SID、不同 OS 进程的 peer 向真实查询命名管道发送 raw framed JSON：协议、authority/epoch、nonce、owner 与 claim/operation ID 有效，只有 `jobHandle` 为字符串 `"not-a-job-handle"`。测试在交换前后复核实际 pipe server 身份，要求响应身份匹配、`Error=OwnerIdentityMismatch`、`Claim=null`、`Drain=null`。父进程原有断言继续核对 authority record 字节不变。
+
+验证仅使用隔离 TEMP 与固定 SDK；没有修改 production、schema、policy 或 runner inputs。SDK 8.0.419 构建 legacy Windows/Core，SDK 10.0.404 分别构建当前 Host.Tests 与隔离 parse-first 对照，三次 Release 构建均 0 警告、0 错误。对照只把完整 `RootProcessRegistrationRequest` 解码移到 owner 授权之前，未改测试：同一 `--root-admission-checks --scratch <fresh direct-TEMP child> --schemas <isolated schema copy>` 在对照下 11/12、exit 1，唯一失败为 `F06 separate user Host registers only its authenticated child and original Job` 的 peer 拒绝检查；当前实现 12/12、0 失败、0 跳过、exit 0。两次原生检查分别用时约 5.35 秒与 5.08 秒。原始 JSON、进程退出码/argv、stderr 和构建日志保留于 `D:/temp/User/AgentLauncher-tests-F06RawPipe-20261212-01/`，文件前缀分别为 `parse-first` 与 `fixed`。
+
+当前实现的实际测试命令（PowerShell；TEMP/TMP 已指向隔离目录）：
+
+```powershell
+& 'D:/Users/pj/agent-launcher/artifacts/toolchains/dotnet-10.0.404/dotnet.exe' 'D:/temp/User/AgentLauncher-tests-F06RawPipe-20261212-01/host-fixed/AgentLauncher.Host.Tests.dll' --root-admission-checks --scratch 'D:/temp/User/AgentLauncher-tests-F06RawPipe-fixed-20261212-01' --schemas 'D:/temp/User/AgentLauncher-tests-F06RawPipe-20261212-01/parse-first-control/packages/contracts/schemas'
+```
+
+`fixed-result.json` 记录上述 executable/argv 与进程退出码；同一目录的 `parse-first-result.json` 记录对照命令。更新交接与实现记录后，仓库根执行 `node scripts/check-agent-context.mjs` 退出 0：45 份文档、632 个链接、55 个任务包（53 活跃、2 退役）、205 个 AP、26 个必需场景绑定，`failures=[]`。这些数字仅核对文档结构，不代表对应功能已完成。
+
+限制：本回归只证明同 SID 非 owner 的畸形能力字段在真实认证管道中不越过授权边界；授权调用次数/完整 request 为 null 仍由同日“授权先于能力字段解码”的临时反射 probe 提供。完整 F06、跨 SID、固定 SCM/协调存储生产接线、F07/F11 与全套 Host.Tests 均未据此关闭；未运行全套、SCM、ProgramData、UAC 或生产配置。`task_verify` 的历史 `project-or-git-baseline-unavailable` 不因本地窄测试通过而改写。
+
+## 2026-12-12 E19 VPS 开发基线一次性运维
+
+按总规格 [E19 Linux 开发环境准备 §13](superpowers/specs/2026-12-05-embedded-system-integration.md#13-三台-vps-的-e19-开发环境准备)，在用户明确授权下完成项目外的一次性开发依赖安装。逐台核对发行版/架构、目标包状态、磁盘和非交互提权；未改 SSH、防火墙、用户、服务、仓库配置或全局 PATH/profile。
+
+- `lima`（Alibaba Cloud Linux 3.2104 U12.3）：新增 `ninja-build 1.8.2-1.1.al8`、`rsync 3.1.3-30.0.1.al8`、`jq 1.6-19.al8.0.2`、`zstd 1.5.1-2.0.2.al8`；CMake 3.26.5、pkgconf 1.4.2、curl 7.61.1 与证书包已在。dnf 预览显示只新增以上 4 包，真实事务退出 0。为绕过失效的无关 changelog 插件和返回 404 的 Cloudflare WARP 仓库，仅在该次 dnf 调用使用 `--disableplugin=changelog --disablerepo=cloudflare-warp`；没有持久禁用或改写任何仓库。`--assumeno` 预览以 `Operation aborted` 结束，未安装软件。
+- `us`（Ubuntu 24.04.4）：新增 `cmake 3.28.3-1build7`、`ninja-build 1.11.1-2`、`pkg-config 1.8.1-2build1`；apt 模拟事务共 9 个新包（3 个目标包及 6 个必需依赖），无移除项。apt 索引更新和受限安装均退出 0；安装命令关闭 Recommends、升级和移除。
+- `jd`（Ubuntu 24.04.2，SSH 别名 `jdcloud`）：只新增 `ninja-build 1.11.1-2`；`pkg-config 1.8.1-2build1`、CMake 3.28.3、rsync、jq、zstd、curl 与证书包已在。apt 模拟只计划安装 Ninja；索引更新与受限安装均退出 0，且命令禁止升级/移除。
+
+三台均安装 Node.js `24.14.0` / npm `11.9.0` 至 SSH 账号自己的 `~/.local/opt/chipdeck/node-v24.14.0`。每台下载的官方 Linux x64 归档都通过 SHA-256 `41cd79bb7877c81605a9e68ec4c91547774f46a40c67a17e34d7179ef11729df` 校验，解包后的 Node/npm 版本检查通过，临时归档目录已清理。`us` 的系统 Node `v22.23.5` 与 `jd` 的 `v22.22.1` 保持原样；`lima` 安装前没有系统 Node。最终三台包和 Node 回查均退出 0。
+
+此次只准备 E19 后续 Linux connector 开发与小型构建环境；没有安装 Yocto/Buildroot/Zephyr、模拟器、容器、E19 helper 或 CI runner，没有克隆/构建产品，也未测试 VPS 之间的内网互通。该安装回执不代表远程 connector、E19/E20 产品能力或完整 Yocto 构建验收已完成。
+
+## 2026-12-12 E19-A-1 任务定义与本机只读探测
+
+在 VPS 基线完成后，按 E19 计划 §1 补充了最小子范围 `E19-A-1` 的验收定义。本轮没有完成 `engineering-E19` 测试套件注册，也没有声称冻结实际公共 schema/service：共享 `system-integration` 仍须由原 owner 发布版本与摘要并交接。计划定义了 helper 的 `inspect`、`prepare`、`run`、`status`、`cancel`、`readArtifact` 边界，结构化 `argv`/登记可执行文件规则，`ExecutorRunBinding` 的 root/authority/claim 绑定，固定版本/ABI/安装根/入口/摘要/能力的启动 manifest，以及 connector/deployment 身份引用；这些目前是待交付和验收要求，不等于协议实现已经冻结。
+
+计划要求的错误样本覆盖 executor、文件系统语义、身份、目标、依赖、网络隔离、协调、资源占用、恢复、来源完整性和取消后未知结果，并要求保留拒绝阶段、远端进程创建与原 OperationId/claim 语义。本轮没有生成一组可重放错误样本或四份实际 DependencyPlan；计划只规定 WSL2/发行版、helper/runtime、系统包/提权、源码/工具源四类计划的字段和阻塞条件。缺固定 helper 分发物、manifest、目标配置、可信 host key、进程树/cgroup 收尾或网络隔离证据时维持 `blocked`。
+
+本机只读 probe `scripts/e19/probe.mjs` 的 JSON 回执保存在忽略目录 `artifacts/e19-a1-local-probe-20261212/environment.json`：Windows x64、Node 24.14.0/npm 11.9.0、Git 2.54.0、Python 3.13.14、GCC/G++ 16.1.0、CMake 3.30.2、Ninja 1.12.1；总内存约 16.3 GB、可用盘约 75.1 GB。该空间满足 probe 中的小型构建阈值，但低于当时 probe 使用的 Yocto 示例构建预筛选值；原文误把 90 Gbytes 写成 90 GiB，已于下方同日校准记录改为十进制 90 GB。它不是安装 Yocto 工具或所有镜像构建的统一硬需求。`make`、`xz`、`pkg-config`、rsync、jq、zstd 在当前 PATH 未发现。WSL 枚举 `wsl.exe -l -v` 返回 `Wsl/EnumerateDistros/Service/E_ACCESSDENIED`，因此没有创建或修改发行版，WSL 环境状态仍未验证。probe 把 hostname、地址和凭据排除在回执外；SSH、WSL、文件系统语义和进程树控制均明确标为未探测。
+
+### 2026-12-12 Yocto 空间门槛来源校准
+
+核对固定 Yocto 5.0.11 [系统要求](https://docs.yoctoproject.org/5.0.11/ref-manual/system-requirements.html)后，确认上游的基准是为 `qemux86-64` 构建 `core-image-sato` 至少 90 **Gbytes** 空闲盘；probe 之前以二进制换算误标为 90 GiB。阈值已校准为 90,000,000,000 字节，并加上临界值测试。此值只用于该默认示例的容量预筛选，不能解读为安装要求或任意 Yocto 目标的普遍门槛。
+
+同版[节省空间指南](https://docs.yoctoproject.org/5.0.11/dev-manual/disk-space.html)记录，在 Ubuntu 22.04 x86-64 对同一镜像启用 `INHERIT += "rm_work"` 后，最终占用可为 22 Gbytes，但仍需 40 Gbytes 初始空闲空间容纳临时文件。具体项目仍须按镜像、layer/BSP、并行任务、下载和 sstate 缓存、SDK 产物及清理策略测量峰值并形成 DependencyPlan；约 75.1 GB 本机空间只能说明通过默认 90 GB 预筛选，不构成实际目标构建已验证。
+
+验证：`node scripts/check-agent-context.mjs` 退出 0（45 文件、632 链接、55 个任务包，53 活跃/2 退役，205 AP，26 必需场景绑定）；`node --test tests/e19/probe.test.mjs tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/contracts/system-integration.test.ts` 18/18；`node node_modules/typescript/bin/tsc -p packages/linux-executor/tsconfig.json --pretty false` 退出 0；`git diff --check` 退出 0。未提交的 helper source prototype 尚无固定分发摘要/启动 manifest、Host/SSH/WSL 接线、登记可执行文件与摘要校验、完整身份/fencing、可靠的 cgroup/进程树收尾。独立审查还确认 `readArtifact` 的输出根符号链接与 realpath 后替换存在越界/TOCTOU风险；另有任意绝对可执行路径、authority/fencing 未绑定、取消超时仍可能记为终态且释放锁等阻断。因此没有执行 helper 安装、SSH 远端探测、WSL 创建、工具链下载、真实 helper run/cancel/recovery 或 CI runner 注册。三台 VPS 的既有基线回执只证明指定 Node/原生构建依赖安装，不证明 E19 connector 或完整 Yocto/Buildroot/Zephyr 支持。
+
+## 2026-12-12 腾讯云新 E19 候选节点登记
+
+根据操作员提供的腾讯云创建通知，将新节点登记为项目暂用标签 `tencent-hermes`。通知报告 Ubuntu Server 24.04 LTS 64 位、镜像标签 `Hermes Agent v0.23.0 (v2026.11.6)`、2 vCPU/2 GiB RAM/50 GB SSD、5 Mbps 带宽和 400 GB/月流量包。该信息尚未通过登录或只读探针核验；CPU 架构/ABI、host key、系统身份、可用磁盘、权限、工具清单及镜像内 Hermes Agent/预装服务状态仍未知。该节点仅作为 Ubuntu 兼容性和轻量 smoke 候选，未纳入前三台 VPS 的 Node/npm 与原生依赖安装回执，不代表已注册 E19 执行器、helper 或 CI runner。
+
+本次只更新工作台规格、系统集成规格、E19 计划与交接状态；没有连接实例、安装软件或变更云资源。仓库中不记录公网地址、实例/账号/订单编号、登录用户名或密码。由于登录密码已出现在对话内容中，接入前应先在腾讯云重置并改用 SSH key；新节点身份验证和环境盘点仍是待办。
+
+## 2026-12-12 E19-A helper 登记可执行文件与摘要边界
+
+承接上方 E19-A-1 的阻断项“未登记可执行文件与摘要校验”。`packages/linux-executor` 现在把执行能力限制在启动 manifest 内：`readExecutorManifest` 校验 `schemaVersion`、helper 版本/平台/ABI/安装根/入口及入口摘要，逐个校验工具 id、绝对路径、文件类型、SHA-256 与重复项；`createExecutorCapabilityRegistry` 在 `prepare` 时把请求路径 realpath 后精确匹配登记路径并复核摘要，`startRun` 在 spawn 前再次解析并复核，且要求与 `prepare` 记录的 `toolId`/摘要同代，否则把该 run 落为 `failed` 并释放锁，不创建进程。空 `tools` 合法，但只允许 inspect；任何 `prepare/run` 均以 `ExecutorUnsupported` 拒绝。`main.ts` 未设置 `EMBIT_EXECUTOR_MANIFEST` 时输出结构化 `ManifestInvalid` 到 stderr 并以退出码 1 结束，不再隐式接受任意绝对路径。摘要按路径 + mtime + size 缓存，替换后首次使用即重算；校验与 spawn 之间仍有 TOCTOU 窗口，正式分发仍需固定包摘要、manifest 发布与 Host 侧回执核对。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts`：19/19 通过，0 失败/跳过。新增用例覆盖 manifest 正例、空 tools 只读、相对路径/坏摘要/重复登记拒绝、入口摘要不符、未登记可执行文件、argv NUL、`run` 前工具换代拒绝并落 `failed`、无 manifest 时协议拒绝执行。旧 helper 接受任意绝对路径，未登记路径用例会在旧行为下失败。
+- `node --test tests/platform/executors/bridge.test.ts`：11/11 通过。既有 in-process 传输补入只登记 `/bin/echo` 与 `/usr/bin/sleep` 的 registry，并新增 dispatch 将 `/bin/sh` 以 `ExecutorUnsupported` 透传、仅发生 1 次 prepare 调用。
+- `npm run platform:typecheck`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0，45 文件/633 链接/0 失败。
+- 真实 stdio 入口冒烟（`D:/temp` 一次性目录，已清理）：设置 manifest 后，登记工具 `prepare` 返回 `prepared` 并携 `toolId`/摘要；同一 manifest 下未登记入口文件以 `ExecutorUnsupported` 拒绝；未设置 `EMBIT_EXECUTOR_MANIFEST` 时进程退出 1，stderr 为结构化 `ManifestInvalid`。Windows 上 `inspect` 返回 `InspectUnavailable`（machine-id 不可用），与 Linux fact provider 的既有前提一致。
+
+同轮文档包绑定修复：AP08.04 归入 E17、AP29.15 归入 E19、AP15.07 归入 S08（新增 llm-wiki 派生层步骤），`docs/superpowers/plans` 与 `docs/AGENT-PLATFORM-ACCEPTANCE.md` 的检查由 exit 1（3 个未绑定用例）恢复为 exit 0。
+
+测试变更需审阅：修改了既有 `tests/platform/executors/bridge.test.ts` 的 in-process 依赖并新增一条 dispatch 拒绝用例；新增用例位于已登记的 `tests/platform/linux-executor/runs.test.ts`。未改 `scripts/lib/platform-test.mjs`、gate 策略或生产包；`packages/linux-executor/package.json` 的 `npm test` 仍只跑 inspect.test.ts，平台 runner 已同时登记 inspect/runs。
+
+限制：未发布或签名 manifest，未接 Host/SSH 桥接、WSL2 分支、跨机工作根锁、可靠 cgroup/进程树收尾与真实远端 run/cancel/recovery；未运行完整 platform/CI gate。E19-A-1 的其他冻结物（结构化错误样本全集、四份 DependencyPlan、节点只读报告、`engineering-E19` 套件登记）仍未完成，不能据此关闭 E19 或 AP29.15。
+
+## 2026-12-12 E19-A-1 错误样本与四份 DependencyPlan 冻结
+
+新增 `docs/e19/E19-A1-ERROR-SAMPLES.json`（`e19-a1.error-samples.v1`）：覆盖计划列出的 11 个必需错误码，并额外保留一条 helper `status=unknown` 观测，共 12 条。每条样本记录 `trigger`、触发输入 SHA-256、拒绝阶段、是否创建远端进程、是否保留原 OperationId/claim、操作说明与用户下一步。4 条 helper 路径由 `handleRequestLine` 真实重放：未登记可执行文件 → `ExecutorUnsupported`、工具摘要变化 → `ExecutorIdentityMismatch`、外来活锁 → `ResourceBusy`、进程消失后的 status → `status=unknown`。其余 8 条是跨层契约样本（文件系统语义、目标身份、依赖、网络隔离、协调、恢复、来源完整性、取消未知回执），各自标明 owner 与 `blockedBy`，不冒充已观测行为。触发摘要按含 `$REMOTE_ROOT` 的模板计算，测试重算并比对。
+
+为让 `ResourceBusy` 样本有真实 helper 行为，`prepareRun` 在远程 run 锁被另一个活 authority 持有时改为返回公共契约已有的 `ResourceBusy`；参数冲突与终态重跑仍返回 `RunConflict`。新增回归：预置外来活锁后 `prepareRun` 以 `ResourceBusy` 拒绝。
+
+新增 `docs/e19/dependency-plans/` 四份独立计划：`E19-A1-DP-01-WSL2.json`、`E19-A1-DP-02-HELPER.json`、`E19-A1-DP-03-PACKAGES.json`、`E19-A1-DP-04-SOURCES.json`。每份固定来源、版本/提交、摘要、目标路径、权限、网络范围、缓存、容量前置、验证命令、失败/回退语义、证据基础和未证明项；四份当前全部 `status=blocked`，`review.reviewer=null`，未声称独立审阅完成。阻塞依据包括：WSL 枚举 `E_ACCESSDENIED` 且无产品 WSL2 分支/固定镜像；无固定 helper 分发物与签名 manifest；无逐节点批准的包清单/摘要与提权接线；无冻结源码镜像/提交/摘要、无授权出网与隔离证据、候选容量不满足完整 Yocto 预筛。
+
+新增 `tests/platform/linux-executor/e19-a1.test.ts`：校验样本/计划 schema、必需错误码、触发摘要、每个样本的元数据与 blocked 样本的 owner/blockedBy，并重放 4 条 helper 样本；同时校验四份计划字段完整、全部 blocked。`scripts/lib/platform-test.mjs` 的 `embedded-tools` 套件新增该文件与 `engineering-E19 E19-A1 error-sample and dependency-plan freeze` 检查。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：33/33 通过，0 失败/跳过。
+- `npm run platform:typecheck`：退出 0。
+- `node --check scripts/lib/platform-test.mjs`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+
+测试与 runner 变更需审阅：新增 `e19-a1.test.ts` 及 `runs.test.ts` 的 ResourceBusy 回归；修改 `scripts/lib/platform-test.mjs` 的套件文件清单与检查块。未改 gate 策略、契约 schema、生产包或真实节点。`task_verify` 仍因会话 cwd 无 git 基线返回 `unverified`。
+
+限制：8 条跨层错误样本只有冻结契约与阻塞原因，没有可执行实现；四份计划全部 blocked，没有安装、提权、下载或创建 WSL 发行版。`engineering-E19` 以检查名登记在 `embedded-tools` 套件，未新增独立 `-Suite engineering-E19` 别名；节点只读报告、manifest 发布/签名、真实远端 run/cancel/recovery 与完整 platform/CI gate 仍未完成，不能据此关闭 E19-A-1 或 AP29.15。
+
+## 2026-12-12 E19-A 节点只读探测与登记
+
+按检查点下一步，对已登记的 `jdcloud`、`us`、`lima` 执行只读探测；`tencent-hermes` 只有控制台通知且无 SSH 别名，保持 `unverified-blocked`。全部连接使用 `BatchMode=yes`、`StrictHostKeyChecking=yes`，不交互输入密码、不接受未知指纹、不在远端写文件。probe 通过标准输入交给远端固定的 Node 24.14.0 执行（`node --input-type=module -`），因此没有复制脚本或创建临时文件。
+
+事实（原始回执 `artifacts/e19-node-reports-20261212/<alias>.json`、`<alias>.identity.txt`；登记记录 `docs/e19/E19-A1-NODE-REGISTRY.json`）：
+
+- `jdcloud`：Ubuntu 24.04.2 LTS、kernel 6.8.0-53、x86_64、glibc 2.39；3.8 GiB RAM、41.8 GB 可用（63 GB 总）、2 vCPU；cgroup v2 unified（cpuset/cpu/io/memory/hugetlb/pids/rdma/misc）；系统 Node 22.22.1/npm 10.9.4，固定 Node 24.14.0 不在 PATH；16 项工具均可见；小型构建预检通过，完整 Yocto 预检因内存/磁盘不足失败。
+- `us`：Ubuntu 24.04.4 LTS、kernel 6.8.0-138、x86_64、glibc 2.39；1.9 GiB RAM、26.5 GB 可用（42.2 GB 总）、2 vCPU；cgroup v2 unified；系统 Node 22.23.5/npm 10.9.9，固定 Node 24.14.0 不在 PATH；16 项工具均可见；小型构建因内存低于 2 GiB 失败，完整 Yocto 预检失败。
+- `lima`：Alibaba Cloud Linux 3.2104 U12.3、kernel 5.10.134、x86_64、glibc 2.32；1.8 GiB RAM、25.6 GB 可用（41.9 GB 总）、2 vCPU；`/sys/fs/cgroup` 为 tmpfs、无 `cgroup.controllers`；`node`/`npm` 不在 PATH，固定 Node 24.14.0 可执行；14 项工具可见；小型构建因内存低于 2 GiB 失败，完整 Yocto 预检失败。
+- 三台 host key 指纹取自本机 known_hosts（ED25519），仅证明此前受信记录，**不是带外复核**；文件系统 case/symlink/mode 语义、进程树/cgroup 收尾、网络隔离和真实远端 run/cancel/recovery 均未验证。
+- `tencent-hermes`：`ssh -G` 的 hostname 仍为字面别名，即无实际 SSH 配置；仅登记控制台元数据（Ubuntu Server 24.04 LTS 64 位、2 vCPU/2 GiB/50 GB SSD），CPU 架构、可用空间、预装服务与 Hermes Agent 状态未知，凭据需先重置并改为 SSH key。
+
+`tests/platform/linux-executor/e19-a1.test.ts` 新增节点登记校验：四台别名、三台只读核验状态、`tencent-hermes` 阻塞状态、host key 未做带外复核、pinned Node 24.14.0、小构建/Yocto 预检布尔值、cgroup v2 差异、lima PATH 缺 Node/npm，以及登记记录不含密钥、密码或 `ssh://` 端点。原始回执位于忽略目录，登记记录只保留项目别名、哈希后的 machine/boot id、host key 指纹和资源/工具事实，不含地址或用户名。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：34/34 通过，0 失败/跳过。
+- `npm run platform:typecheck`：退出 0。
+- `node --check scripts/lib/platform-test.mjs`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：本轮没有安装软件、创建 WSL 发行版、部署 helper、下载源码或运行真实远端构建；cgroup v2 存在不等于进程树收尾已验证，known_hosts 指纹不等于主机身份带外复核。四份 DependencyPlan 仍全部 `blocked`，G0 不因本探测完成；下一实现仍是固定 helper 分发物与 manifest 发布/签名、Host/SSH inspect-prepare 接线，之后才允许对指定目标生成安装或 run/cancel/recovery 操作。测试新增位于已登记的 `e19-a1.test.ts`；上一轮修改的 `scripts/lib/platform-test.mjs` 仍待独立审阅。
+
+## 2026-12-12 E19-A 固定 helper 分发、安装与绝对 manifest
+
+新增 `packages/linux-executor/src/distribution.ts`：`buildHelperDistribution` 复制 `package.json`、`README.md`、`tsconfig.json` 与 `src/**/*.ts`，生成无时间戳的 `distribution.json`（逐文件 SHA-256/大小与 `bundleDigest`）；拒绝源符号链接、非普通文件、输出目录位于源内或已存在。同一源码重复构建得到相同 `bundleDigest`。`installHelperDistribution` 读取并重算 bundle 摘要，要求目标根不存在、目标父目录已存在，在旁路 staging 写入并逐文件复核后原子改名；生成绝对 `installRoot`/`entry` 的 `executor-manifest.json`，工具条目逐项校验 toolId、绝对路径、普通文件与 SHA-256，重复 id/路径拒绝。bundle 的 `signature` 固定为 `null` 且 `signatureRequiredForRelease=true`；安装回执明确 `signatureVerified=false`，不伪造签名或发布审批。
+
+新增 CLI：`scripts/e19/build-helper.mjs --output <dir> [--platform linux-x64] [--node-version 24.14.0] [--helper-version <v>]` 与 `scripts/e19/install-helper.mjs --distribution <dir> --target <dir> --abi <abi> [--tool id=path@sha256]...`。两者无网络、无提权、无远端写入，错误以结构化 `code/message` 退出 1。
+
+回归（`tests/platform/linux-executor/e19-a1.test.ts`）：
+- 固定 bundle 两次构建 `bundleDigest` 相同；安装后 `readExecutorManifest` 可读，工具 registry 可解析/校验。
+- 从安装后的 `src/main.ts` 真实启动子进程，设置 `EMBIT_EXECUTOR_MANIFEST` 并发 `prepare`，返回 `ok:true`、正确 `toolId`；随后修改工具字节，registry 以 `ExecutorIdentityMismatch` 拒绝。
+- 篡改 bundle 文件后 install 以 `DistributionIntegrityFailed` 拒绝且不创建目标；已存在目标以 `DistributionTargetBusy` 拒绝并保留原文件。
+
+CLI 冒烟（`D:/temp` 一次性目录，已清理）：build 退出 0，12 个文件；install 退出 0，manifest 的 `entry` 位于 `installRoot` 内、`tools=1`、`signaturePresent=false`；安装后的 helper 对登记工具 `prepare` 返回 `ok:true`；对已存在输出目录重建退出 1、`DistributionTargetBusy`。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：36/36 通过，0 失败/跳过（e19-a1 单文件 5/5）。
+- `npm run platform:typecheck`：退出 0。
+- `node --check scripts/e19/build-helper.mjs`、`node --check scripts/e19/install-helper.mjs`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：bundle 仍是未发布、未签名的本地分发物，依赖目标机固定 Node 24.14.0 的 TypeScript type-stripping；没有 tarball/传输/安装审批、逐节点 manifest 批准或 Host/SSH 接线。E19-A-1 的完成条件仍缺发布/签名、真实跨进程/跨节点 inspect-prepare 与 run/cancel/recovery；DP-02 保持 `blocked`。测试新增位于已登记的 `e19-a1.test.ts`，CLI 脚本不在 gate runner 内；上一轮 `scripts/lib/platform-test.mjs` 变更仍待独立审阅。
+
+## 2026-12-12 E19-A SSH/本地传输与 inspect→profile 组合
+
+`packages/workspace-service/src/executors/client.ts` 重构为共享 `ProcessExecutorTransport`，SSH 与本地子进程复用同一行协议、待处理队列和故障拒绝逻辑。`SshExecutorOptions` 现在必须携带绝对 `manifestPath`，远程命令为 `env EMBIT_EXECUTOR_MANIFEST=<manifest> <pinned node> <helper main.ts>`；不再启动一个没有 manifest 的 helper。OpenSSH 会通过远端 shell 执行命令，因此 node/helper/manifest 路径只接受绝对路径与安全字符（拒绝空格、`;`、`$`、引号、反引号、通配符等），destination 拒绝空白、NUL 与 `-` 开头，port 校验 1..65535；不靠本地引用拼接来“修复”不可信输入。
+
+新增 `LocalExecutorTransport`：以 `shell:false` 启动固定 Node 与安装后的 helper，显式合并 `EMBIT_EXECUTOR_MANIFEST`，供 Linux host/WSL2 分支和本地回归使用。`profiles.ts` 新增 `inspectLinuxProfile`，把 helper `inspect`、profile 组装与 content-store 封装串成单一路径；Host 侧仍负责 profile/binding 的权限、epoch 与 fencing 复核。
+
+回归（`tests/platform/executors/bridge.test.ts`）：
+- SSH argv 精确包含 `env` 与绝对 manifest，port/identity 顺序保持；相对 manifest、带空格路径、`/srv/helper/main.ts; id` 与 `-oProxyCommand=...` destination 均以 `InvalidContract` 拒绝。
+- 从确定性 build/install 得到安装 bundle，经 `LocalExecutorTransport` + `ExecutorClient` 真实子进程完成 `prepare`，返回 `prepared` 与正确 `toolId`。
+- fake transport 返回 inspect facts，经 `inspectLinuxProfile` 组装并封存，`loadSealedLinuxProfile` 读回与输入 profile 一致。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：38/38 通过，0 失败/跳过（bridge 13/13）。
+- `npm run platform:typecheck`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：尚未实现 Host 控制通道到 workspace-service executor 的调用，也没有在产品命令中暴露 `executor.inspect/prepare`；未在注册节点安装 helper，因此没有真实 SSH inspect/prepare 或远端 run/cancel/recovery。SSH 的远端命令仍经过登录 shell，安全字符校验只是缩小注入面，不能替代受控 connector/固定分发审批。manifest 发布/签名与逐节点批准仍缺，DP-02 保持 `blocked`；本轮未改 gate 策略或生产包，测试新增位于已登记文件，上一轮 `scripts/lib/platform-test.mjs` 变更仍待独立审阅。
+
+## 2026-12-12 E19-A Host→workspace 执行器控制
+
+新增 `packages/workspace-service/src/executors/control.ts`：`handleExecutorControl` 只接受 `executor.inspect` 与 `executor.prepare` 两个内部请求。连接类型为 `ssh` 或 `local`，字段严格白名单；SSH 复用 `buildSshArgs` 的绝对路径/安全字符/port 校验，local 要求绝对路径；`remoteRoot`、`executable`、`args`（拒绝 NUL）与 authority 五项均在创建传输前校验。未知字段、未知 kind、相对路径、非法 port 与不安全 destination 以 `ContractError("InvalidContract")` 拒绝，且不创建传输。每次请求创建 `SshExecutorTransport` 或 `LocalExecutorTransport`，经 `ExecutorClient` 调用，并在 `finally` 关闭；helper 错误码由 `ExecutorClientError` 原样抛出。
+
+`bootstrap.ts` 在 `root.attach` 之后增加 `executor.inspect`/`executor.prepare` 分支，未附着 root 时返回 `HostAuthorityUnavailable`；`executor.*` 请求帧上限 256 KiB（root.* 仍 64 KiB）。控制循环的 catch 现在同时保留 `ContractError` 与 `ExecutorClientError` 的 code，Host 能看到 `ExecutorUnsupported`、`ExecutorIdentityMismatch` 等原始拒绝，而不是统一成 `HostAuthorityUnavailable`。连接选项只来自已认证的 Host 控制通道，不在 workspace 持久化或打印；S02 凭据解析仍由 Host 负责。
+
+回归（`tests/platform/executors/bridge.test.ts`）：
+- `executor.inspect` 经 fake transport 返回 inspect facts，传输工厂收到 ssh 连接且 `close` 恰好一次；manifest 相对路径被 `InvalidContract` 拒绝且不创建传输。
+- `executor.prepare` 返回 prepared 记录并传回 `toolId`；helper 以 `ExecutorUnsupported` 拒绝时客户端保留原 code，传输仍被关闭。
+- 既有 SSH argv、本地安装 bundle prepare、inspect→seal→reload 用例继续通过。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：40/40 通过，0 失败/跳过（bridge 15/15）。
+- `npm run platform:typecheck`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+- `git diff --check`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：尚未实现 typed Host 调用方与 S02 credentialRef→连接选项解析；产品命令未暴露 `executor.inspect/prepare`。每次控制请求新建并关闭传输，因此 `prepare` 后不能在同一会话继续 `run/status/cancel/readArtifact`；持久会话/句柄和进程回收仍需设计。未在注册节点安装 helper，无真实 SSH inspect/prepare 或远端 run/cancel/recovery；SSH 仍经登录 shell，安全字符校验不能替代受控 connector。manifest 发布/签名与逐节点批准仍缺，DP-02 保持 `blocked`。
+
+## 2026-12-12 E19-A 持久执行器会话与真实终态
+
+`ExecutorControlHost` 在原有一次性 `executor.inspect/prepare` 之上新增 `executor.session.open`、`executor.session.invoke`、`executor.session.close`。会话保留同一 `ExecutorClient`/transport，`invoke` 支持 `inspect/prepare/run/status/cancel/readArtifact`，各方法在控制层复用字段白名单、绝对路径、args/NUL、timeout 与 authority 校验；默认最多 4 个会话，超限 `ResourceBusy`；未知会话/方法、重复 session id 以 `InvalidContract` 拒绝且不创建传输。传输错误或协议错会移除并关闭该会话，避免复用死通道；`root.stop` 与进程退出的 finally 都调用 `closeAll()`，避免遗留 helper 进程。
+
+`bootstrap.ts` 现在把任意已认证 `executor.*` 请求交给该 host（仍要求已 `root.attach`），保留 `ExecutorClientError` code；帧上限 256 KiB。
+
+关键回归：用确定性 build/install 得到安装 bundle，打开本地会话，以固定 Node 为登记工具执行 `node -e "setTimeout(() => process.exit(0), 50)"`，随后在同一会话轮询 `status`；结果为 `succeeded`、`exitCode=0`。若使用一次性传输，helper 会在 `run` 回复后退出并丢失子进程退出处理器，终态只能落到 `unknown`，该测试因此验证了持久会话的必要性。fake 会话用例覆盖 prepare/run/status/cancel/readArtifact 方法序列、传输复用、limit、未知会话/方法与 closeAll。
+
+验证（仓库根，Node 24.14.0）：
+- `node --test tests/platform/linux-executor/inspect.test.ts tests/platform/linux-executor/runs.test.ts tests/platform/linux-executor/e19-a1.test.ts tests/platform/executors/bridge.test.ts`：42/42 通过，0 失败/跳过（bridge 17/17）。
+- `npm run platform:typecheck`：退出 0。
+- `node scripts/check-agent-context.mjs`：退出 0。
+- `git diff --check`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：终态证据是 Windows 本地安装 bundle，不是注册 VPS；没有真实 SSH 会话、远端 run/cancel/recovery 或跨节点终态核对。`closeAll()` 只结束 helper 的 stdin 并等待退出，没有强制超时/杀进程兜底；若 helper 不响应 EOF，root.stop 可能被拖住，需要后续有界关闭。尚无 typed Host 调用方与 S02 `credentialRef`→连接选项解析，产品命令未暴露会话 API；manifest 发布/签名与逐节点批准仍缺，DP-02 保持 `blocked`。
+
+## 2026-12-12 E19-A typed Host 分发调用
+
+新增 `src/AgentLauncher.Host/Executors/LinuxExecutorSession.cs`：
+
+- `ExecutorInstallation` 只承载安装后的固定 Node/helper/manifest 路径；`ExecutorControlConnection` 按 `ssh`/`local` 序列化，空可选字段用 `JsonIgnore` 省略，避免本地连接被 SSH 字段污染。
+- `LinuxExecutorDispatch.BuildConnection`：`linux-connector` 必须有 `credentialRef`，经既有 `IExecutorCredentialResolver` 取 destination/port/identity；`wsl2` 走 local 分支；SSH 的 node/helper/manifest 必须是绝对远端路径。缺失凭据/路径以 `InvalidContract` 拒绝。
+- `LinuxExecutorDispatch.DispatchAsync`：先 `ValidateLinuxProfile` 与 `AssertDispatchable`（live authority epoch/fencing），再核对 binding 的 profile revision 与 boot identity；随后打开一个 `executor.session`，prepare→run→status 轮询。终态只接受 `succeeded/failed/cancelled`；超时返回最后 `running` 且 `TimedOut=true`，不把超时伪装成终态。会话由 `IAsyncDisposable` 在成功、失败和超时路径都关闭。
+- `LinuxExecutorControlSession` 封装 open/invoke/close 与 prepare/run/status/cancel/readArtifact 参数形状；关闭只在已打开时发送，dispose 不掩盖主错误。
+
+Host 定向 checks（`tests/AgentLauncher.Host.Tests/LinuxExecutorBridgeChecks.cs`）新增 4 项：ssh/local 连接与缺失凭据拒绝；一次会话的 open→prepare→run→status→close 请求序列及 prepare authority fencing；持续 running 的超时返回；prepare 失败仍发送 close。使用 fake exchange，不启动 helper/SSH/Host authority。
+
+验证：
+- `artifacts/toolchains/dotnet-10.0.404/dotnet.exe build tests/AgentLauncher.Host.Tests/... -c Release --nologo`：0 警告/0 错误。
+- `AgentLauncher.Host.Tests.dll --linux-executor-bridge-checks --schemas packages/contracts/schemas`：10/10 通过，0 失败。
+- `node --test` 四个执行器文件：42/42 通过，0 失败/跳过。
+- `npm run platform:typecheck`、`node scripts/check-agent-context.mjs`、`git diff --check`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：Host 调用方使用 fake exchange，未接生产 S02 credential store，也未在注册节点安装 helper/运行真实 SSH inspect/prepare/run/cancel/recovery。`DispatchAsync` 的 status 轮询使用 250 ms 真实延迟；Host 进程重启/会话丢失后的对账仍缺。workpace `closeAll()` 仍无强制超时/杀进程兜底。manifest 发布/签名与逐节点批准未完成，DP-02 保持 `blocked`。
+
+## 2026-12-12 E19-A 有界执行器会话关闭
+
+`ProcessExecutorTransport.close()` 不再无限等待子进程退出：结束 stdin 后等待 `closeTimeoutMs`（默认 2 s），超时发送 `SIGKILL` 并再等待 1 s；`close` 缓存同一 Promise，重复调用幂等。`SshExecutorTransport`/`LocalExecutorTransport` 构造器可注入更短超时用于测试，生产默认不变。该改动覆盖 bootstrap `closeAll()`、`root.stop` 与正常会话关闭路径。
+
+回归（`tests/platform/executors/bridge.test.ts`）：创建一个忽略 stdin EOF 且安装空 SIGTERM handler 的本地子进程，`LocalExecutorTransport` 以 100 ms 关闭超时启动它，等待 PID 文件确认已运行后调用 `close()`；close 在 3 s 内返回，子进程被终止，第二次 close 直接复用结果。测试使用真实子进程时钟（fake timers 不能推进外部进程）。
+
+验证：
+- `node --test` 四个执行器文件：43/43 通过，0 失败/跳过（bridge 18/18）。
+- `npm run platform:typecheck`：退出 0。
+- Host `--linux-executor-bridge-checks`：10/10；pinned SDK Release 构建 0 警告/0 错误。
+- `node scripts/check-agent-context.mjs`、`git diff --check`：退出 0。
+- `task_verify --action run`：`unverified`（`project-or-git-baseline-unavailable`，无检查执行）。
+
+限制：有界关闭只结束本地 ssh/helper 进程；若远端 helper 不响应 SSH 通道关闭，本地杀掉 ssh 不会自动清理远端进程，仍需远端 cancel/进程树收尾。helper 启动的 detached run 子进程也不会因 close 被终止，必须走 cancel。真实 SSH、S02 credential store、逐节点安装与签名发布仍未完成，DP-02 保持 `blocked`。
+
+## 2026-12-12 S02 内存凭据引用存储
+
+新增 `packages/model-router/src/credentials.ts` 与 `tests/platform/model-router/credentials.test.ts`。`CredentialRef` 固定 `id/provider/principalIdentity/bindingRevision/scope/storeKind`；`MemoryCredentialStore` 提供 create/rotate/revoke/describe/resolve，秘密只存在私有 Buffer 中，不进入描述、错误或 `JSON.stringify(store)`。rotation 必须匹配当前 `bindingRevision`，只递增 secretVersion，不改 principal/scope/bindingRevision；revoke 清零秘密并置 revoked、不递增 bindingRevision，使 resolve/rotate 以 `CredentialRevoked` 拒绝；未知/畸形 id、空 scope、重复 scope、空秘密分别结构化拒绝。
+
+验证：
+- `node --test tests/platform/model-router/credentials.test.ts`：5/5 通过。
+- `npm run platform:typecheck`：退出 0。
+- 测试覆盖 resolve 返回副本、输入 scope 变更不影响存储、错误不包含秘密值、重复 id 拒绝、rotation 冲突不改变旧秘密、revoke 幂等并阻止解析。
+
+限制：这是内存型 Host/runtime 注入与测试 seam，不持久化、不提供 Windows 保护存储、跨用户重绑定导出或 UI。S02 要求的 Host 受保护凭据服务、模型 provider 的 credentialRef 实际解析、Egress 接线与四类 provider 目的地/用途场景仍未实现；AP09.03/AP09.07 等不据此关闭。测试文件尚未登记进 `scripts/lib/platform-test.mjs`，需与 runner 变更一起审阅。
+
+## 2026-12-12 S02 模型 endpoint 凭据 query 校验
+
+- `packages/model-router/src/config/schema.ts`：`checkEndpoint` 保留绝对 URL、http/https、userinfo、片段检查，新增对 `url.searchParams.keys()` 的凭据名检查。`secretQueryName` 先按 `-_ .` 和 camelCase 边界拆参数名，再逐组件匹配 key/token/secret/password/authorization/auth/sig/signature/credential 等凭据词，大小写不敏感；`api_key`、`client_secret`、`authToken` 命中，`alt=sse`、`tokenizer`、`monkey` 等完整单词不误伤。命中路径 `provider.endpointBase` 报错。
+- 测试：`tests/platform/model-router/configuration.test.ts` 先观察到 `https://example.test/v1?key=sk-test` 被接受（`ok:true`，预期 `false`），修复后五种凭据名均拒绝、`?alt=sse`/`?tokenizer=`/`?monkey=` 继续通过；该文件 9/9，`platform:typecheck` 退出 0。测试改动待独立审阅。
+- 限制：只检查参数名，无法识别凭据藏在任意自定义参数值中的情况；真实 NetworkProfile/TLS/代理、Host 凭据服务、Egress 接线和 UI 仍未实现，S02 未关闭。
+
+## 2026-12-12 S02 模型 Egress 适配器
+
+- `packages/model-router/src/egress-adapter.ts`：`ModelEgressAdapter.send` 先 `evaluate` 产生 approved decision，并拒绝 `payload.digest` 与 `request.manifestDigest` 不一致的请求；transport 工厂延迟到 `EgressDispatch.send` 的发送边界，在 `requireCurrent` 与字节 sha256 检查通过后才解析凭据/创建 transport，因此 evaluate 后的 revoke 仍会阻止发送。凭据解析只保留一个 `ResolvedCredential`，`finally` 清零；绑定比较涵盖 id/provider/principalIdentity/bindingRevision/storeKind/scope。
+- 错误：`CredentialRevisionConflict` → `CredentialRebindRequired`，其余凭据缺失/撤销/畸形 → `CredentialExpired`；工厂或 transport 抛出的异常统一转换为 `ContractError("EgressDenied","egress transport failed")`，不保留原始 message/cause。
+- 测试：`tests/platform/model-router/egress.test.ts` 5/5；允许路径记录 destination/digest/secretVersion，拒绝/撤销/绑定变化/manifest 或空字节失败均断言 transport 零调用，工厂调用计数在拒绝路径为 0，secret-bearing transport error 不出现在拒绝消息中。`scripts/lib/platform-test.mjs` 的 context-egress 套件已登记该文件，实测套件 exit 0。
+- 限制：这是内存凭据 + 注入策略引擎的 seam，不提供 Host 保护存储、NetworkProfile/TLS/代理、真实 provider 传输或 UI；`model-router` 直接引用 F08 policy 实现，后续应在组合边界收敛依赖。`ModelEgressTransportFactory` 是受信任边界：工厂与 transport 只能把 `credential.secret` 用于本次发送，不得复制/保留/记录；JS 不能强制这一点，未受信任 adapter 必须放到 Host 进程边界后。S02 未关闭。
+
+## 2026-12-12 E19-A 分发签名与安装校验
+
+`distribution.ts` 新增 `helperDistributionSignaturePayload/signHelperDistribution/verifyHelperDistributionSignature`：对 `schemaVersion/helperVersion/platform/nodeVersion/entry/bundleDigest` 的规范 JSON 用 Ed25519 签名，签名写回 `distribution.json`；`bundleDigest` 已覆盖每个文件路径/摘要/大小。`installHelperDistribution` 在提供 `publicKeyPath` 时先验证签名，`requireSignature` 同时拒绝未签名分发；验证失败分别返回 `DistributionSignatureRequired`/`DistributionSignatureInvalid`，不会进入目标 staging。bundle 文件字节变化仍由 `DistributionIntegrityFailed` 拦截，签名不能替代文件摘要。
+
+CLI：新增 `scripts/e19/sign-helper.mjs --distribution <dir> --private-key <pkcs8.pem>`；`install-helper.mjs` 增加 `--public-key`/`--require-signature`。README 明确密钥生成、保管、信任根发布与发布审批仍是运维步骤，工具不生成或分发生产密钥。
+
+回归（`tests/platform/linux-executor/e19-a1.test.ts`）：临时 Ed25519 密钥对；未签名 verify → Required；签名后 verify/install `signatureVerified=true`；篡改签名 → Invalid；重签后篡改 bundle → IntegrityFailed；未签名 + requireSignature → Required；错误公钥 → Invalid。e19-a1 6/6。
+
+验证：
+- `node --test tests/platform/linux-executor/e19-a1.test.ts`：6/6 通过。
+- `npm run platform:typecheck`：退出 0。
+- `node --check scripts/e19/sign-helper.mjs`、`install-helper.mjs --help`：退出 0。
+
+限制：没有生产签名密钥、信任根或发布审批，因此没有已签名/已发布的分发物；DP-02 仍 blocked。Ed25519 只证明元数据/bundleDigest 来源，安装后的运行时身份、SSH host key 带外复核、逐节点批准和真实远端执行仍需证据。
+
+## E17 薄片：KiCad 网表 → 带来源的硬件事实（2026-12-12）
+
+- `packages/embedded-tools/src/hardware-context/parsers/kicad.ts`：固定 S-expression 子集解析器，只认 `export/components/nets`。组件输出 `ref/value/footprint`，网络输出 `code/name`，并生成 `net → ref.pin` 边；每个事实带 `{file,line,objectId}` 与 `confirmed|partial|unknown`。已从 `packages/embedded-tools/src/index.ts` 导出。
+- 声明 `KICAD_NETLIST_CAPABILITY`：仅 version D、components/nets 两段、4 MiB/50 万 token/嵌套 128。`detectKicadNetlist` 按内容识别，未知扩展名不构成支持。超限、未注册/缺 version 直接 `ok=false`；不继续解析。
+- 未知字段不猜测，只把所在对象标 `partial` 并记 warning；未闭合/多余括号、缺 `ref`、缺 `pin`、重复 pin、重复 net code、未声明元件的 node 均返回结构化诊断；重复 net code 把两处都标 `partial`，未声明元件只把该边标 `partial`；同名不同 code 的网络保持独立，不按名称拼接。
+- objectId：component 用 `component:<percent-encoded ref>`，net 用 `net:<percent-encoded code>`，edge 用 `edge:<code>:<ref>:<pin>`（各段 percent-encoded）。同名不同 code 或同名同节点的不同 net 保持不同身份，不按名称拼接。
+- 测试：`tests/platform/embedded-tools/kicad-netlist.test.ts` 10/10；fixture `minimal.net`。`platform:typecheck` exit 0。
+- 尚未完成：Host 隔离解析 worker、来源库持久化/查询/导出、UI、真实 KiCad 夹具与版本矩阵、EasyEDA/Eagle/BOM/PDF 适配；测试未登记进 `scripts/lib/platform-test.mjs`（runner 变更需独立审阅）。E17 未关闭。
+
+## 2026-12-12 E17 来源记录与有界 HardwareContext 薄片
+
+- `packages/embedded-tools/src/hardware-context/sources.ts`：`HardwareSourceRegistry` 记录固定 `sourceId/contentDigest/format/parserVersion/project/target/boardRevision/scope`；`contentDigest` 必须是小写 sha256。精确重登记幂等，身份变化、parser 版本变化或已撤销源再登记均 `SourceConflict`；撤销粘滞，重复撤销保留首次时间/原因，未知源 `SourceNotFound`。所有查询返回隔离副本。
+- `packages/embedded-tools/src/hardware-context/context.ts`：`buildHardwareContext` 接收 source 快照与原始字节，用包内 `node:crypto` 计算字节 sha256 并校验等于 `source.contentDigest`，同时校验 `source.parserVersion` 为当前 `KICAD_NETLIST_CAPABILITY.parserVersion`；不符抛 `ContextMismatch`，避免把另一来源的解析结果盖上已登记 sourceId，也不接受调用方注入 hash 回调绕过校验。校验通过后才解析并投影 `HardwareContext`；每个 component/net/edge/diagnostic 带 `sourceId` 并保留 parser 的 `file/line/objectId` 与 `confirmed|partial|unknown`。解析失败仍生成 `status:"failed"` 的上下文并保留诊断，调用方不得当作可用拓扑。撤销源、非正 revision、非字节 content、空 fileName 均 `ContextInvalid`。context digest 使用 `node:crypto` 对 contracts `canonicalize(body)` 计算。
+- `packages/embedded-tools/src/hardware-context/projection.ts`：`projectVisibleHardwareContexts` 按 public/root-local（rootId 与 principalIdentity 同时匹配）过滤，并先应用当前撤销 sourceId 集合；结果按 target/boardRevision/sourceId/revision 稳定排序，不修改输入。
+- 测试：`tests/platform/hardware-context/{sources,context,projection}.test.ts` 合计 12/12；覆盖幂等/冲突/撤销粘滞/副本隔离、digest/parser 版本绑定与错配拒绝、逐事实来源、失败/partial 保留、撤销源拒绝、可见性与排序。`platform:typecheck` 退出 0。
+- 限制：这是包内薄片，不持久化、不合并多源/多 revision、未接 Host worker/UI；`ContextSnapshot`/EgressPolicy 未接线。新测试尚未登记 `scripts/lib/platform-test.mjs`。
+
+## 2026-12-12 E17 逐边复核 CAS 薄片
+
+- `packages/embedded-tools/src/hardware-context/review.ts`：`EdgeReviewStore` 为 `sourceId + edgeObjectId` 维护 append-only 断言链；键用 `JSON.stringify([sourceId, edgeObjectId])`，避免含 NUL 的 id 拼接碰撞造成跨源历史泄露或 CAS 干扰。`decide` 接收 `expectedAssertionRevision`（0 表示无历史）与当前 `contextRevision`，只有匹配最新 revision 才写入；同 revision 的第二个决定 `ReviewConflict`，不会覆盖。`assertionRevision` 从 1 递增，并记录 `supersedes`。
+- 权限与权威：store 构造时固定 `authorityEpoch`，决定/撤回必须携带相同 epoch，否则 `ReviewAuthorityMismatch`。source 必须 active 且 reviewer 通过 public/root-local scope 校验，否则 `ReviewSourceUnavailable`；撤销后 `current`/`history` 为空且新决定被拒。
+- 争议与撤回：confirmed↔rejected 变更必须提供非空 reason，否则 `ReviewReasonRequired`；`withdraw` 需要匹配最新 revision 并给 reason，产生 `withdrawn` 断言，`current` 随即为空但历史保留。
+- 测试：`tests/platform/hardware-context/review.test.ts` 8/8；覆盖首写、CAS 冲突、状态变更 reason、authority epoch、scope、撤销、撤回、NUL id 跨源分离、畸形输入。`platform:typecheck` 退出 0。
+- 限制：`contextRevision` 由调用方提供，尚未与 TopologyRevision/ContextSnapshot 绑定；没有结构化命令/预览/回执、UI、CoverageManifest 或“未复核边不得进入下游”的门禁；不持久化。新测试尚未登记 runner。
+
+## 2026-12-12 E17 reviewed-context 下游门禁
+
+- `packages/embedded-tools/src/hardware-context/gate.ts`：`assertContextReviewed(context, reviews, reviewer)` 只在 context 为 `parsed`、至少有一条边、每条边 `confirmed` 且 objectId 不重复时继续；随后逐条查询当前 confirmed 断言，且断言 `contextRevision` 必须等于 context.revision。缺失/拒绝/撤回/stale/越权 → `ReviewIncomplete`；partial/failed/重复边/edge source 与 context source 不一致 → `ContextIncomplete`。
+- 通过时返回 `ReviewedHardwareContext` 回执：contextDigest/sourceId/target/boardRevision/revision/reviewedEdges；调用方应持久化该回执并把下游绑定到同一 digest，而不是只记“已复核”。
+- 测试：`tests/platform/hardware-context/gate.test.ts` 4/4；覆盖完整复核、缺失/拒绝/撤回/stale、partial/failed、空/重复边、越权 reviewer。`platform:typecheck` 退出 0。
+- 限制：尚未接 UI/CLI 命令、CoverageManifest、仿真/设备计划；回执未持久化，`contextRevision` 仍由调用方提供。新测试尚未登记 runner。
+
+## 2026-12-12 E17 覆盖闭包
+
+- `packages/embedded-tools/src/hardware-context/coverage.ts`：`buildCoverageManifest(source, context)` 为 context 内每个 component/net/edge 生成 `CoverageObject{objectId,kind,state,reason?}`；parser 状态 confirmed → included，partial/unknown → unresolved 并带原因。manifest 绑定 sourceId/contentDigest/parserVersion，digest 由 `node:crypto` 对 contracts `canonicalize` 计算。
+- `assertCoverageClosed(manifest, context)`：先重算 digest 并核对 source 三元组，再拒绝重复/未解析对象、重复 context fact identity、缺失 fact、kind 不符、fact 为 partial/unknown 却标 included、不在 context 的 included 条目，以及无 reason 的 excluded；0 个 fact 也拒绝。通过返回 `{manifestDigest, sourceId, includedObjects}` 回执。
+- 测试：`tests/platform/hardware-context/coverage.test.ts` 7/7；覆盖完整闭包、缺失/重复/未解析/多余 included、重复 fact identity、partial/failed、digest 篡改、source 不匹配、stale context digest/foreign fact target、excluded reason。gate 5/5，hardware-context 套件 32/32。`platform:typecheck` 退出 0。
+- `assertCoverageClosed` 现在还重算 context digest，核对 `context.target`/`boardRevision` 与 `context.source`，并逐条核对 component/net/edge 的 `sourceId`；`gate.ts` 在 review 查询前做同样的 context digest 与 target/boardRevision 检查。回归覆盖 stale context digest、foreign fact sourceId、foreign target/boardRevision；gate 的空/重复边测试改为先重签 context digest，再验证原错误码。覆盖 7/7、gate 5/5、hardware-context 套件 32/32。
+- 限制：当前覆盖对象来自 KiCad 结构解析，尚无 PDF 页/区域、扫描图 CoverageManifest 或 UI/CLI 展示；excluded 判定尚无真实非电气对象夹具；未持久化，新测试未登记 runner。
+
+## 2026-12-12 E17 契约 schema
+
+- `packages/contracts/schemas/hardware-context.json`：新增 `HardwareSourceScope`（public/root-local）、`HardwareProvenanceRef`、`HardwareContextSource`、`HardwareComponentFact`、`HardwareNetFact`、`HardwarePinEdgeFact`、`HardwareDiagnostic`、`HardwareContext`、`HardwareCoverageObject`、`HardwareCoverageManifest`。所有对象 `additionalProperties:false`；sha256 用 `Sha256`，状态/kind/severity 用枚举，revision 为正整数，数组设上限。
+- `packages/contracts/src/hardware-context.ts` 提供对应 TS 类型，并在 `contract-types.ts`/`index.ts` 注册/导出；`loadContractRegistry` 自动加载新 schema 文件。
+- 测试：`tests/platform/contracts/hardware-context.test.ts` 用真实 `buildHardwareContext`/`buildCoverageManifest` 结果做编译期赋值并 `validateContract` 通过；畸形 digest/revision/status/extra 字段/scope/枚举/reason 被 `InvalidContract` 拒绝；schema bundle 包含 `hardware-context.json` 与 `envelopes.json`（Sha256 来源）。契约全套 185/185，`platform:typecheck` 退出 0。
+- 限制：schema 只证明 wire 结构合法，不证明 context 已复核/覆盖闭包（仍需 review/gate/coverage 检查）；Host/UI/CLI 尚未消费；未新增命令或持久化。新测试未登记 runner。
+
+## 2026-12-12 S02 dispatch 实时凭据源
+
+- `packages/workspace-service/src/operations/authorization.ts`：新增 `CurrentCredentialSource.current(id)`；`authorizeDispatch` 第 5 参数可选。提供时凭据服务是权威来源，缺失 id 直接 `CredentialExpired`；未提供时沿用 `StoreState.credentials`。绑定比较仍要求 provider/principalIdentity/bindingRevision/storeKind/scope 全等。
+- `packages/workspace-service/src/operations/dispatcher.ts`：`DispatcherOptions.credentialSource` 透传到两处 `authorizeDispatch`（terminal write 与普通 admit）。
+- 测试：`tests/platform/operations/credential-source.test.ts` 2/2 + `revocation.test.ts` 4/4。覆盖同身份 secretVersion 轮换放行并使用新版本、bindingRevision 变化拒绝、valid=false/服务缺失拒绝。
+- `packages/workspace-service/src/operations/credential-source.ts`：`CredentialViewSource` 把非秘密 `describe` 投影为 `CurrentCredential`；NotFound/Invalid 视为不可用，描述 id 不符也按不可用（fail closed），其他错误上抛。`credential-projection.test.ts` 4/4 用真实 `MemoryCredentialStore` 验证投影、rotation 后 dispatch 使用 secretVersion 2、revoke 后 `CredentialExpired`，并覆盖 id 不符、Invalid 和未知错误的 fail-closed 边界。
+- 尚未完成：Host 凭据服务适配器与跨进程投影、Egress 接线、持久保护存储、UI。未登记 runner；测试/runner 变更需独立审阅。S02 未关闭。
+
+## 2026-12-12 E19-A 文件系统语义 preflight
+- 2026-12-13 基线安装回执：jdcloud/us/lima/hermes 四节点均以钉住 Node v24.14.0（tarball SHA-256 `41cd79bb…` 与 DP-02 记录一致；四节点二进制摘要前缀一致）安装确定性 bundle（`bundleDigest 0188f775…`，未签名）至 `~/.local/opt/chipdeck/helper-v0.1.0-alpha.1`，并完成真实 SSH inspect 往返（四节点 `ok:true`，含身份、文件系统事实与能力表）；回执见 `docs/e19/E19-A1-BASELINE-RECEIPT.json`，`e19-a1` 测试 6/6。节点登记表状态与 DP-02 发布/签名审批门禁不变（回执仅为基线证据，不是产品发布或签名），E19-A-1 未关闭。
+- 2026-12-13 E19-A-2 SSH 验证：四节点另装带 `probe` 工具的第二代分发（`helper-probe`，未签名），经 `SshExecutorTransport` + `ExecutorClient` 真实完成 prepare→run→status 全链（四节点终态 `succeeded`、exitCode 0）；证据见 `docs/e19/E19-A2-SSH-EVIDENCE.json`。DP-02 blockedBy 中的「registered node 上未跑固定分发交叉进程验证」一项已由该证据解除，其余发布/签名/生产凭据项仍 blocked。
+
+- `packages/linux-executor/src/inspect.ts`：`HelperErrorCode` 增加 `FilesystemSemanticsUnsupported`；`assertFilesystemSemantics(facts, remoteRoot)` 在 prepare 阶段检查 case-sensitive、symlink、unix-mode，探测抛错或任一不满足即拒绝，不降级。symlink/unix-mode 探针在目标 `remoteRoot` 内创建并清理，`SystemFactsProvider` 的两个探测方法接收目标目录；不再用 `/proc/self/exe` 或 `process.getuid` 代表目标挂载语义。
+- `runs.ts`：`prepareRun` 先 `mkdirSync(remoteRoot, {recursive:true})` 保持原有“可创建缺失根”的行为，再在 `ensureRunDirs`、loadRecord、acquireLock 之前调用 `filesystemPreflight`；`RunDeps.filesystemPreflight` 为可选注入点。
+- `protocol.ts`：`ExecutorDeps.filesystemPreflight` 透传；默认仅在 Linux 上使用注入的 facts provider 探测，非 Linux 测试环境不模拟 Linux 语义。`index.ts` 导出 `assertFilesystemSemantics`。
+- `docs/e19/E19-A1-ERROR-SAMPLES.json`：`filesystem-semantics-unsupported-preflight` 从 blocked 改为 helper 重放，期望 `FilesystemSemanticsUnsupported`；测试同时断言没有 run record。当前 12 条中 5 条 helper 可重放、7 条仍 blocked。
+- 测试：`runs.test.ts` 覆盖 case-insensitive/无 symlink/无 unix mode/探测抛错四类，均无 run 状态，并验证缺失 remoteRoot 仍先创建再探测；`inspect.test.ts` 断言两个探测方法收到目标目录（修复宿主机能力位代替目标语义的回归）；`e19-a1.test.ts` 重放目录样本。24/24 通过，`platform:typecheck` 退出 0。
+- 限制：没有真实远端文件系统/挂载证据；非 Linux 上的 helper 子进程测试不执行真实探测；Windows 上的临时目录不代表 Linux 目标语义。E19-A-1/AP29.15 未关闭。
+
+## 2026-12-13 E17 来源库持久化与查询
+- 2026-12-13 修订（CLI 消费者）：新增只读命令 `hardware.inspect --path <网表文件>`（`apps/cli/src/backends/hardware.mjs` + registry/main 分发）：动态加载 embedded-tools KiCad 解析器（源码树直加载 TS，打包版走 `build-cli-runtime` 预编译副本，缺失时 `CapabilityUnavailable`），文件大小在读取前按解析器上限拒绝，非 KiCad 网表拒绝，成功返回元件/网络/边计数与诊断摘要（含 ok 与错误/警告数），不写工程关联、不持久化。`scripts/build-cli-runtime.mjs` 包含列表新增 `embedded-tools/src`（已验证 `kicad.js` 产出）；命令帮助计数断言随新增命令 32→33（精确断言不变）。fixture 网表探针：1 元件/1 网络/1 边/0 诊断，ok=true；CLI 测试 16/16 与 typecheck 通过；独立复核批准。Host 解析 worker、UI 与真实来源登记仍未接，E17 未关闭。
+- 2026-12-13 修订：跨实例变更以来源目录内每来源一个 `.lockdb` 文件的 SQLite `BEGIN EXCLUSIVE` 串行化（2 秒超时；OS 文件锁随进程退出自动释放，无陈旧锁回收协议；锁文件故意保留不删除，以免新旧实例打开不同 inode 分裂锁域；独立复核已批准该协议，跨进程探针验证了持有时 busy、释放后成功、持有者崩溃后立即恢复）；注册/撤销前重读持久记录，已撤销或内容不同的持久记录返回 `SourceConflict`，旧实例不能以内存状态覆盖撤销。首次发布使用 `link(2)` 无覆盖发布，回归测试增至 8/8，runner 对该 TAP 固定要求 8 条结果。
+
+- `packages/embedded-tools/src/hardware-context/source-store.ts`：新增 `FileHardwareSourceStore`。每个来源一条 JSON，文件名是 `sourceId` 的 SHA-256，避免 sourceId 变成路径；写入走同目录排他临时文件、`fsync`、重命名，失败清理临时文件。启动时逐文件重校验，损坏 JSON、未知 schema/字段、文件名与 sourceId 不符、symlink 或非普通文件均 `SourceInvalid`；不把绝对路径写进错误。
+- 生命周期：`register`/`revoke` 先取得来源目录锁并重读持久记录，内容冲突或已撤销来源重登记 `SourceConflict`；首次登记以 `link(2)` 无覆盖发布，精确重登记幂等且不重写字节；`revoke` 写盘后提交，撤销粘滞；`get/list` 委托注册表；`query(principal, filters)` 按 public/root-local 可见性过滤，默认只返回 active，支持 project/target/boardRevision/status，未知或空过滤字段拒绝。
+- 测试：`tests/platform/hardware-context/source-store.test.ts` 8/8，覆盖重开持久化、字节不变、撤销跨重开、可见性/过滤、非法过滤、损坏/错位记录、临时/非 JSON 文件忽略与含 `../` 的 sourceId 仍落在库内。`scripts/lib/platform-test.mjs` 的 embedded-tools 套件登记 `hardware-context-source-store.tap`，实跑 8/8，并固定要求 8 条结果。
+- 限制：这是包内持久元数据，不含解析后事实、内容字节或凭据；已用 SQLite OS 文件锁串行化写入；仍未接 Host 解析 worker、UI/CLI 入口、真实夹具或删除/保留策略。E17 未关闭。
+
+## 2026-12-13 S02 Host 当前用户保护凭据服务
+- 2026-12-13 修订：DPAPI 熵按记录派生，元数据绑定 id，秘密绑定 id/provider/principal/bindingRevision/secretVersion/scope；把一条合法秘密密文复制到另一记录会返回 `CredentialStoreCorrupt`。公共操作在进程内锁之外再取按规范化目录命名的 Mutex，串行化跨实例 Rotate/Revoke；独立 CLI 与 runner 都要求精确的 8 条命名检查。
+- 2026-12-13 修订：新增 `HostCredentialSshResolver`（`src/AgentLauncher.Host/Credentials/HostCredentialSshResolver.cs`）实现 `IExecutorCredentialResolver`：executor SSH 凭据的 secret 为 UTF-8 JSON（`destination` 必填，`port`/`identityFile` 可选，未知/重复键拒绝），严格 UTF-8 解码（无效字节序列拒绝，不接受替换字符蒙混）；revoked、缺失、畸形 JSON、无效 UTF-8、越界 port 一律映射为 `CredentialUnavailable` 且不泄露存储内部细节，secret 字节在 `finally` 清零。`LinuxExecutorBridgeChecks` 新增 2 条检查（成功映射与五种失败关闭），bridge 检查 12/12、凭据服务检查 8/8（钉住 SDK 直接运行），独立复核批准（首轮指出 UTF-8 替换回退缺陷，修复并补回归后批准）。未接 Host 控制通道组合根、UI/CLI 与跨用户重绑定，S02 未关闭。
+
+- `src/AgentLauncher.Host/Credentials/HostCredentialService.cs`：新增当前用户 Windows DPAPI 存储。元数据与秘密分文件：`<uuid>.meta` 与 `<uuid>.<bindingRevision>.<secretVersion>.secret`，两者都经 `CryptProtectData`（按记录派生 entropy、`CRYPTPROTECT_UI_FORBIDDEN`）加密；秘密不进入元数据、异常文本或日志。DPAPI 输出只通过 `LocalFree` 释放，输入/暂存缓冲清零。
+- 生命周期：`Create` 要求非空 provider/principal/scope 与 1..65536 字节 secret，重复 id 拒绝且不覆盖原记录；`Rotate` 校验 expectedBindingRevision、递增 secretVersion、原子写新秘密后再发布元数据并删除旧秘密；`Revoke` 先写 revoked 元数据再删除秘密，重复 revoke 幂等；`Resolve` 拒绝 revoked、缺失/篡改文件，返回独立拷贝；`List` 只读元数据。目录/文件重解析点、损坏元数据、文件名与 id 不符均 fail closed。`DefaultDirectory` 位于 `ApplicationDataDirectory.Resolve(...)/credentials`。
+- 测试：`tests/AgentLauncher.Host.Tests/HostCredentialServiceChecks.cs` 8/8；pinned .NET 10.0.404 Release 构建 0 警告/0 错误，`AgentLauncher.Host.Tests.dll --credential-service-checks` 退出 0。覆盖重开持久化、明文不在文件、轮换/旧版本拒绝、撤销幂等、非法输入/重复 id、元数据与秘密篡改/缺失、替换密文、跨实例锁、默认目录。`scripts/lib/platform-host-foundation.mjs` 新增 `host-credential-tests` 和精确用例名校验；该 runner 变更与新增测试仍待独立审阅，未据此宣称 gate 通过。
+- 限制：尚未接 Host 控制管道/JSON 命令、UI/CLI、`IExecutorCredentialResolver` 在产品组合根的装配（投影实现已落地）、模型 provider/Egress 消费、跨用户重绑定或备份/迁移；DPAPI 只保护本机当前用户，不保护已登录用户的进程内读取。S02 未关闭。

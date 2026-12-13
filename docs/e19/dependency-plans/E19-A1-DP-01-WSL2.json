@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "e19-a1.dependency-plan.v1",
+  "planId": "E19-A1-DP-01-WSL2",
+  "kind": "wsl2-distribution-create",
+  "status": "blocked",
+  "blockedBy": [
+    "host WSL enumeration currently fails with Wsl/EnumerateDistros/Service/E_ACCESSDENIED",
+    "no product-verified WSL2 executor branch or fixed distribution image",
+    "no explicit user authorization for distro creation or elevation",
+    "distribution image version/digest and license are not pinned"
+  ],
+  "source": {
+    "kind": "vendor-distribution-image",
+    "identity": "WSL2 Linux distribution selected by the user; default distribution must not be changed",
+    "version": null,
+    "commit": null,
+    "digest": null,
+    "license": null,
+    "components": []
+  },
+  "targetPath": "user-selected WSL2 distribution root; not the default distribution and not an existing user workspace",
+  "permissions": "user-authorized elevation only for the explicit install action; no silent default-distro switch, PATH/profile edit, or removal of user distributions",
+  "networkScope": "approved distribution download endpoint only after explicit approval; no background store or package-manager fetch",
+  "cache": {
+    "mode": "verified install media retained until the distribution is created and re-verified",
+    "path": "product staging directory outside the target distribution",
+    "digestRequired": true
+  },
+  "capacityPrerequisites": [
+    "free space at the selected virtual-disk location measured after distribution selection; threshold not frozen",
+    "memory and CPU budget checked against the selected small-build profile"
+  ],
+  "verificationCommand": "wsl.exe -l -v; in-distribution: uname -srm, /etc/os-release, stat -f, cat /proc/self/cgroup",
+  "failureRollback": "remove only the distribution created by this plan; preserve every pre-existing distribution; retain the failed receipt and staged media; never relabel a partial distribution as ready",
+  "review": {
+    "owner": "E19-A",
+    "reviewer": null,
+    "reviewedAt": null
+  },
+  "evidence": {
+    "basis": [
+      "local probe artifacts/e19-a1-local-probe-20261212/environment.json records wsl.state=not-probed and the access-denied enumeration",
+      "E19 plan requires WSL2 creation to be a separate reviewed DependencyPlan and requires product-specific WSL2 evidence"
+    ],
+    "notProven": [
+      "no distribution was created or modified",
+      "no product WSL2 executor branch exists",
+      "no install-media digest or license receipt exists"
+    ]
+  }
+}

@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "e19-a1.ssh-validation.v1",
+  "observedAt": "2026-12-13T01:39:07Z",
+  "scope": "E19-A-2 fixed-distribution inspect/prepare/run/status validation over real SSH on registered nodes. Unsigned baseline bundle; not a product publication or signature.",
+  "bundleDigest": "0188f775c7bb57a7e86c4b1a8a709539a4345dfa174622eaaf9616c776d7f498",
+  "nodes": [
+    {
+      "registryAlias": "jdcloud",
+      "sshAlias": "jdcloud",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/root/.local/opt/chipdeck/helper-probe",
+        "entry": "/root/.local/opt/chipdeck/helper-probe/src/main.ts",
+        "manifestPath": "/root/.local/opt/chipdeck/helper-probe/executor-manifest.json",
+        "manifestSha256": "4c89a59d9283aead9e0c94af1a02ceb102eb0b1e95c94476f64ccb97334cccfa",
+        "files": 12,
+        "tools": 1,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "result": {
+        "alias": "jdcloud",
+        "preparedStatus": "prepared",
+        "toolId": "probe",
+        "runStatus": "running",
+        "finalStatus": "succeeded",
+        "exitCode": 0
+      }
+    },
+    {
+      "registryAlias": "us",
+      "sshAlias": "us",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/home/ubuntu/.local/opt/chipdeck/helper-probe",
+        "entry": "/home/ubuntu/.local/opt/chipdeck/helper-probe/src/main.ts",
+        "manifestPath": "/home/ubuntu/.local/opt/chipdeck/helper-probe/executor-manifest.json",
+        "manifestSha256": "bc374cf6046218cd2fb4448e9914e899b85adafb3f37cbbbd76466226b367508",
+        "files": 12,
+        "tools": 1,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "result": {
+        "alias": "us",
+        "preparedStatus": "prepared",
+        "toolId": "probe",
+        "runStatus": "running",
+        "finalStatus": "succeeded",
+        "exitCode": 0
+      }
+    },
+    {
+      "registryAlias": "lima",
+      "sshAlias": "lima",
+      "abi": "glibc-2.32",
+      "install": {
+        "targetRoot": "/root/.local/opt/chipdeck/helper-probe",
+        "entry": "/root/.local/opt/chipdeck/helper-probe/src/main.ts",
+        "manifestPath": "/root/.local/opt/chipdeck/helper-probe/executor-manifest.json",
+        "manifestSha256": "86a86bda2b790195b6e80f5876c16249a59a5dfb02579fa79ccdacd2f0bcc11e",
+        "files": 12,
+        "tools": 1,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "result": {
+        "alias": "lima",
+        "preparedStatus": "prepared",
+        "toolId": "probe",
+        "runStatus": "running",
+        "finalStatus": "succeeded",
+        "exitCode": 0
+      }
+    },
+    {
+      "registryAlias": "tencent-hermes",
+      "sshAlias": "hermes",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/home/ubuntu/.local/opt/chipdeck/helper-probe",
+        "entry": "/home/ubuntu/.local/opt/chipdeck/helper-probe/src/main.ts",
+        "manifestPath": "/home/ubuntu/.local/opt/chipdeck/helper-probe/executor-manifest.json",
+        "manifestSha256": "bc374cf6046218cd2fb4448e9914e899b85adafb3f37cbbbd76466226b367508",
+        "files": 12,
+        "tools": 1,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "result": {
+        "alias": "hermes",
+        "preparedStatus": "prepared",
+        "toolId": "probe",
+        "runStatus": "running",
+        "finalStatus": "succeeded",
+        "exitCode": 0
+      }
+    }
+  ]
+}

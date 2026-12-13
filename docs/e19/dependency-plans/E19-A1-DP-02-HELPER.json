@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "e19-a1.dependency-plan.v1",
+  "planId": "E19-A1-DP-02-HELPER",
+  "kind": "helper-runtime-install",
+  "status": "blocked",
+  "blockedBy": [
+    "no published/signed helper distribution artifact; build/install tooling is local-only and unsigned",
+    "startup manifest publication/approval is not implemented",
+    "typed Host dispatch and the S02 credential resolver seam now exist, but the production credential store, per-node install and real SSH evidence are missing",
+    "E19-A-2 fixed-distribution cross-process inspect/prepare validation has not run on a registered node"
+  ],
+  "source": {
+    "kind": "fixed-helper-bundle",
+    "identity": "linux-executor helper plus pinned Node runtime; a deterministic local bundle build and installer now exist, but no release artifact is published",
+    "version": "0.1.0-alpha.1 deterministic local bundle; release publication is not frozen",
+    "commit": null,
+    "digest": null,
+    "license": null,
+    "components": [
+      {
+        "name": "node",
+        "version": "24.14.0",
+        "digest": "41cd79bb7877c81605a9e68ec4c91547774f46a40c67a17e34d7179ef11729df",
+        "source": "official Node.js linux-x64 archive recorded by the 2026-12-12 VPS baseline",
+        "evidence": "baseline receipt only; not a product publication or signature"
+      }
+    ]
+  },
+  "targetPath": "user-selected install root owned by the SSH account; the VPS baseline path ~/.local/opt/chipdeck/node-v24.14.0 is evidence only, not a product default",
+  "permissions": "SSH-account-owned install root; helper runs without root; no system-global Node, PATH rewrite, service, or shell profile change",
+  "networkScope": "approved artifact endpoint only; no curl-pipe-shell install and no implicit package-manager fetch",
+  "cache": {
+    "mode": "verified tarball cache keyed by SHA-256; offline reuse after verification",
+    "path": "account-owned content-addressed cache outside the active helper generation",
+    "digestRequired": true
+  },
+  "capacityPrerequisites": [
+    "free space measured for the helper plus verified runtime",
+    "small-build workspace floor from the probe is a precheck only (2 GiB RAM / 10 GiB disk), not an installation threshold"
+  ],
+  "verificationCommand": "sha256sum of helper and runtime archives; manifest entry digest; node --version; in-process inspect/prepare roundtrip against the fixed bundle",
+  "failureRollback": "keep the previous helper generation; stage and verify the new one before an atomic switch; never activate a partial manifest; failed staging is discarded without touching the active generation",
+  "review": {
+    "owner": "E19-A",
+    "reviewer": null,
+    "reviewedAt": null
+  },
+  "evidence": {
+    "basis": [
+      "packages/linux-executor implements the manifest/protocol prototype",
+      "packages/linux-executor/src/distribution.ts plus scripts/e19/{build-helper,install-helper}.mjs build and install a deterministic unsigned bundle and generate the absolute startup manifest",
+      "packages/workspace-service/src/executors/client.ts carries EMBIT_EXECUTOR_MANIFEST in SSH argv, rejects unsafe remote tokens, and provides a local child transport; profiles.ts composes inspect to sealed profile",
+      "workspace-service executors/control.ts validates executor.inspect/prepare plus executor.session.open/invoke/close; bootstrap.ts dispatches them after root attach and closes sessions on root stop",
+      "Host Executors/LinuxExecutorSession.cs validates profile/binding, resolves ssh/local control connections, opens one session for prepare/run/status and always closes it",
+      "docs/e19/E19-A1-NODE-REGISTRY.json records the pinned Node 24.14.0 runtime on jdcloud/us/lima",
+      "VPS baseline installed Node 24.14.0 with the recorded SHA-256"
+    ],
+    "notProven": [
+      "no published bundle or cryptographic signature",
+      "no production S02 credential store, product installation flow or per-node manifest approval",
+      "terminal-state evidence is local-only; no real SSH session against a registered node",
+      "no real SSH inspect/prepare or remote run/cancel/recovery"
+    ]
+  }
+}

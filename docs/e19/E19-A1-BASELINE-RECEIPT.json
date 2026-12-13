@@ -1,0 +1,174 @@
+{
+  "schemaVersion": "e19-a1.baseline-install-receipt.v1",
+  "observedAt": "2026-12-12T18:38:48Z",
+  "scope": "Baseline receipt only; unsigned deterministic local bundle; not a product publication or signature (DP-02 evidence scope). Node registry statuses are unchanged by this receipt.",
+  "bundleDigest": "0188f775c7bb57a7e86c4b1a8a709539a4345dfa174622eaaf9616c776d7f498",
+  "platform": "linux-x64",
+  "node": {
+    "version": "24.14.0",
+    "tarballSha256": "41cd79bb7877c81605a9e68ec4c91547774f46a40c67a17e34d7179ef11729df",
+    "binarySha256Prefix16": "e237a2839d0cbdc9"
+  },
+  "nodes": [
+    {
+      "registryAlias": "jdcloud",
+      "sshAlias": "jdcloud",
+      "hostname": "lavm-klp187b5eh",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1",
+        "entry": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1/src/main.ts",
+        "manifestPath": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1/executor-manifest.json",
+        "manifestSha256": "0fa877cbad6a41f12e0aa6d7034f37da95e7039be3f0bae68aae3b0ae5512c81",
+        "files": 12,
+        "tools": 0,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "inspect": {
+        "agentProtocolVersion": "1",
+        "identity": {
+          "hostId": "34eb101c266d455bb6e91af29fa650ec",
+          "bootId": "57df0588-49df-4233-ba18-608404288149",
+          "distributionId": "ubuntu",
+          "userId": "root"
+        },
+        "filesystem": {
+          "identity": "statfs:61267:4096",
+          "caseSensitive": true,
+          "symlinks": true,
+          "unixModes": true,
+          "freeBytes": 38382559232
+        },
+        "capabilities": [
+          "inspect",
+          "prepare",
+          "run",
+          "status",
+          "cancel",
+          "readArtifact"
+        ]
+      }
+    },
+    {
+      "registryAlias": "us",
+      "sshAlias": "us",
+      "hostname": "VM-0-3-ubuntu",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1",
+        "entry": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1/src/main.ts",
+        "manifestPath": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1/executor-manifest.json",
+        "manifestSha256": "8a10e66f50885656e6c9fcfd6a01b4b63b5f2f50f5c192f171444b946839b8ef",
+        "files": 12,
+        "tools": 0,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "inspect": {
+        "agentProtocolVersion": "1",
+        "identity": {
+          "hostId": "e7713be4ab644239b44034e70fb04116",
+          "bootId": "a415f1dd-a92d-4c9c-8ec7-9e47cf5fc6b2",
+          "distributionId": "ubuntu",
+          "userId": "ubuntu"
+        },
+        "filesystem": {
+          "identity": "statfs:61267:4096",
+          "caseSensitive": true,
+          "symlinks": true,
+          "unixModes": true,
+          "freeBytes": 28368474112
+        },
+        "capabilities": [
+          "inspect",
+          "prepare",
+          "run",
+          "status",
+          "cancel",
+          "readArtifact"
+        ]
+      }
+    },
+    {
+      "registryAlias": "lima",
+      "sshAlias": "lima",
+      "hostname": "iZwz9gicm5rtjqus6cpe9pZ",
+      "abi": "glibc-2.32",
+      "install": {
+        "targetRoot": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1",
+        "entry": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1/src/main.ts",
+        "manifestPath": "/root/.local/opt/chipdeck/helper-v0.1.0-alpha.1/executor-manifest.json",
+        "manifestSha256": "d66523398cc06c84c06d6a96de85997d4fa722e6f90b2ee17c0fddf71a2b1968",
+        "files": 12,
+        "tools": 0,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "inspect": {
+        "agentProtocolVersion": "1",
+        "identity": {
+          "hostId": "289800cb8b604e6ba20ec84f5d4e1081",
+          "bootId": "4c7a7412-983d-410a-b471-d15a6132691f",
+          "distributionId": "alinux",
+          "userId": "root"
+        },
+        "filesystem": {
+          "identity": "statfs:61267:4096",
+          "caseSensitive": true,
+          "symlinks": true,
+          "unixModes": true,
+          "freeBytes": 25040666624
+        },
+        "capabilities": [
+          "inspect",
+          "prepare",
+          "run",
+          "status",
+          "cancel",
+          "readArtifact"
+        ]
+      }
+    },
+    {
+      "registryAlias": "tencent-hermes",
+      "sshAlias": "hermes",
+      "hostname": "VM-0-15-ubuntu",
+      "abi": "glibc-2.39",
+      "install": {
+        "targetRoot": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1",
+        "entry": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1/src/main.ts",
+        "manifestPath": "/home/ubuntu/.local/opt/chipdeck/helper-v0.1.0-alpha.1/executor-manifest.json",
+        "manifestSha256": "8a10e66f50885656e6c9fcfd6a01b4b63b5f2f50f5c192f171444b946839b8ef",
+        "files": 12,
+        "tools": 0,
+        "signaturePresent": false,
+        "signatureVerified": false
+      },
+      "inspect": {
+        "agentProtocolVersion": "1",
+        "identity": {
+          "hostId": "e7713be4ab644239b44034e70fb04116",
+          "bootId": "636dda7f-f1b5-4e99-8a9e-ae5f54627df3",
+          "distributionId": "ubuntu",
+          "userId": "ubuntu"
+        },
+        "filesystem": {
+          "identity": "statfs:61267:4096",
+          "caseSensitive": true,
+          "symlinks": true,
+          "unixModes": true,
+          "freeBytes": 39118946304
+        },
+        "capabilities": [
+          "inspect",
+          "prepare",
+          "run",
+          "status",
+          "cancel",
+          "readArtifact"
+        ]
+      }
+    }
+  ]
+}

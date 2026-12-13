@@ -610,34 +610,40 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 
 **依赖说明:** 可检索资料衔接S07；本地工程解析/查看/导出不等待联网、embedding或S07整体完成。
 
-**必读:** 总规§6完整范围中的硬件设计、§7.2；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.03；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其资料引用字段映射，不另起知识索引。
+**必读:** 总规§6完整范围中的硬件设计、§7.2/§7.2.1–7.2.3；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.04；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其ExtractionManifest字段映射，不另起知识索引。
 
-**拟改文件:** `packages/contracts/src/hardware-context.ts`；`packages/embedded-tools/src/hardware-context/{sources,parse-worker,normalize,context}.ts`、`parsers/{kicad,easyeda,eagle,bom,pdf-summary}.ts`；`apps/desktop/src/features/hardware-context/`；`tests/platform/hardware-context/{formats,provenance,malformed}.test.ts`、`fixtures/`。
+**拟改文件:** `packages/contracts/src/hardware-context.ts`；`packages/embedded-tools/src/hardware-context/{sources,parse-worker,normalize,context,schematic-topology,review}.ts`、`parsers/{kicad,easyeda,eagle,bom,pdf-summary}.ts`；`apps/desktop/src/features/hardware-context/`；扩展`tests/platform/hardware-context/{formats,provenance,malformed}.test.ts`并新增`tests/platform/hardware-context/{schematic-routing,topology-ir,symbol-mapping,topology-provenance,review-state}.test.ts`及`fixtures/schematic/{licensed,synthetic}/`。视觉OCR引擎/坐标/Citation不在E17文件内复制，统一消费S07合同。
 
-**输入→输出:** 输入固定sourceId/原始Artifact hash/格式版本/project/target/board revision/权限范围；输出元件(ref/value/footprint)、网络、引脚连接及逐事实sourceRef/位置/解析方式/confirmed或unknown状态。sourceRef沿公共ContentRef/Citation来源模型，结构化源可用对象ID/行范围，PDF仅有页/区域时保留其实际精度；不要假造源码行。
+扫描图OCR和坐标/页面对象通用提取归S07唯一实现；E17不得复制OCR worker、citation/坐标schema，仅消费固定S07 ExtractionManifest并实现图纸类型路由、schematic topology IR、EDA符号库/电气语义与reviewed edges。`native-parsed`、人工review、ERC、simulation、bench validation分别记状态，任何单项不能代替另一项。
+
+**输入→输出:** 输入固定sourceId/原始Artifact hash/格式版本/project/target/board revision/权限范围；输出元件(ref/value/footprint)、网络、引脚连接及逐事实sourceRef/位置/解析方式/confirmed或unknown状态。扫描图另引用S07 ExtractionManifest digest、页级分类及其用户确认/自动路由依据、原图坐标映射revision；每个派生对象有TopologyRevision与稳定objectId，每条网络边有单独review assertion和状态，HardwareContext仅投影可见且权限有效的revision。sourceRef沿公共ContentRef/Citation来源模型，结构化源可用对象ID/行范围，PDF仅有页/区域时保留其实际精度；不要假造源码行。
 
 **BetterSPICE设计补充（2026-12-06）：**必读[固定参考与复用边界](../specs/2026-12-05-agent-platform-references.md#betterspice-reference)。借鉴reader→中间表示→网络/器件映射→导入报告的分层，在现有normalize/HardwareContext保留原对象和逐事实来源；未知符号、缺页、引脚映射不完整须有partial/unknown诊断，不以替换为通用仿真器件或空网络冒充完整导入。原formats/provenance/malformed套件增加同名跨sheet网络、未知器件与不完整映射反例，证明原始身份不被归一化吞掉。仅独立实现现有格式范围，不复制其受限代码/模型，也不新增原理图编辑器、支持格式或仿真引擎。
 
 **EasyEDA Pro官方格式来源补充（2026-12-06）：** 必读[开源参考记录的工程资源候选](../specs/2026-12-05-agent-platform-references.md#engineering-resource-candidates)。嘉立创EDA专业版V4.1.70+内置命令行客户端的`doc format`与`format validate`可作为.eprj3/.epro2格式说明与校验的来源之一，按固定客户端版本保存其输出并与手工核对样例对照；解析仍由本包独立实现并保留原字节。`invoke`在编辑器内执行任意JS、`ok:true`不表示操作成功、`--timeout`不中断运行，未接入Host预览与批准前不得调用；不新增格式范围或原理图编辑能力。
 
 - [ ] 1. 建立手工核对过的KiCad网表/原理图固定版本夹具，列组件、网络、封装pin与symbol pin预期；另为EasyEDA/Eagle/BOM/PDF各保存真实格式样例、许可和部分/损坏输入。
+- [ ] 扫描/图片电路图按S07视觉读取流水线生成分级IR，覆盖文本/符号/引脚/线段/结点/网标/层次连接和逐边来源；与原生KiCad/EasyEDA网表差分核对。实现前须冻结许可真实图纸的人工真值集，测OCR字段与net-edge precision/recall及关键错连拒判率；CoverageManifest证明页/区域/对象闭包，逐对象ReviewAssertion走CAS与当前权限校验；任何未审核、未覆盖或越权候选不能进入HardwareContext、仿真或设备计划。图中文字提示注入与畸形/超限输入保持零工具副作用和受限资源。
 - [ ] 2. 每parser登记实际支持的格式/版本与字段；先检测内容和大小，不仅看扩展名。不支持版本返回CapabilityUnsupported，部分解析输出缺失字段诊断，不宣称全格式兼容。
 - [ ] 3. 提取在Host托管的独立解析worker执行，限制时长/字节/递归深度/输出；解析不执行工程脚本、不加载文档宏/外部实体、不发网络请求，崩溃只影响该摄取操作。不得把普通进程隔离宣传为完整OS沙箱。
 - [ ] 4. KiCad恢复真实组件/网络/引脚映射，区分多单元symbol、不同sheet和同名网络作用域；名称/引用冲突保留限定身份，禁止按相似字符串拼接成连线。
 - [ ] 5. EasyEDA/Eagle按已核对schema独立归一化；BOM只提供其实际元件字段，不凭型号推连线；PDF提取文字/现有明确摘要，OCR或图形推断标候选及来源，未确认不当确定连接。
 - [ ] 6. 硬件视图支持元件→网络→引脚→原文定位，显示板修订/资料版本和未知字段；源更新后旧上下文保留历史并标过期，不能自动改写原记录为新板。
 - [ ] 7. 生成有界HardwareContext供Agent查询/导出，绑定target及ContentRef来源；S07可摄取同一Artifact，实际外发仍走ContextSnapshot/EgressPolicy。电压/上拉/时序/安全性未知时返回不足，不从网名I2C/3V3猜确定电气结论。
-- [ ] 8. 登记engineering-E17套件并运行V0/V1/V2：逐格式核对已知映射、跳源、损坏/超限/worker崩溃、源撤权、两个board revision混入；Agent实际回答与UI使用同一上下文版本，不能只检查JSON生成成功。
+- [ ] 8. 登记engineering-E17套件并运行V0/V1/V2：逐格式核对已知映射、跳源、损坏/超限/worker崩溃、源撤权/旧备份恢复、两个board revision混入；新增schematic-routing/topology-ir/symbol-mapping/topology-provenance/review-state/review-cas-and-authority/coverage-closure/revocation-restore测试及上述固定视觉反例；Agent实际回答与UI使用同一上下文版本，不能只检查JSON生成成功。
+- [ ] 9. UI与CLI共用硬件上下文服务：页型确认、逐对象/逐边review、争议解决与撤回均为结构化命令/预览/回执；UI可定位原页区域和展示覆盖缺口，CLI JSON包含同一revision/digest/状态。无TTY无既存授权不得等待或自动确认；过期preview、并发CAS失败和撤权明确返回可恢复错误。
 
-**正常例:** 固定KiCad工程中U1引脚到网络与手工映射一致，点击连接可定位原对象；BOM元件字段与PDF明确文字带实际页码来源，Agent引用同一target/board revision。
+**正常例:** 固定KiCad工程中U1引脚到网络与手工映射一致，点击连接可定位原对象；扫描图在未冻结分类阈值时由用户确认页型，U1.3→SCL边由reviewer逐项签核且引用对应manifest/library/topology digest；BOM元件字段与PDF明确文字带实际页码来源，Agent引用同一target/board revision。
 
-**故障例:** 损坏S表达式/XML/JSON/PDF产生有诊断的failed或partial结果，零脚本/网络/硬件调用；错误板修订不融合为确定事实；格式未支持不以空组件列表冒充解析通过，OCR猜线保持unknown。
+**故障例:** 损坏S表达式/XML/JSON/PDF产生有诊断的failed或partial结果，零脚本/网络/硬件调用；错误板修订不融合为确定事实；方框图被误分类为原理图、分类低置信、坐标/库/规则digest变化、遗漏一条review assertion或跨页层次歧义时不得继续输出current reviewed网络；同revision双review竞争仅一方CAS成功，争议关闭依赖；CoverageManifest漏页/未解析区不能由review补齐；撤权后旧备份恢复仍按当前tombstone过滤；格式未支持不以空组件列表冒充解析通过，OCR猜线保持unknown。
 
 **验证/证据:** 保存固定样例hash/格式版本、手工期望映射、parser版本、真实输出/缺项、原文定位截图、worker退出/取消、外部请求与工具调用计数；解析夹具是source-runtime/fixture证据，不代表实物接线已测。
 
-**AP:** AP08.01、AP08.02、AP08.03、AP12.06、AP23.03。
+**AP:** AP08.01、AP08.02、AP08.03、AP08.04、AP12.06、AP23.03。接线图输出只作为线束/连接器关系，不消费为原理图net/ERC/simulation。
 
-**停止/可继续:** 无可验证格式/库符号/引脚资料时仅对应事实unknown/受阻，继续已有格式和只读原文；缺S07不阻止本地解析，缺模型不阻止上下文导出，真实模型引用分支另按S04授权来源验证。
+**状态消费边界:** `native-parsed`只允许结构浏览/定位；ERC结果只证明其冻结schema/规则对当前snapshot的检查结果；`topology-reviewed`仅证明列出的人工review assertions，不代表其他边、source真实性或实物；仿真须冻结明确允许的HardwareContext与模型/库版本并标“基于图纸”；bench validation只由实际设备/测量操作产生。未知、争议、stale或缺必需边时拒绝相应下游计划，不能由Agent回答或人工review泛化签核来升级整张图。
+
+**停止/可继续:** 无可验证格式/库符号/引脚资料时仅对应事实unknown/受阻，继续已有格式和只读原文；S07不可用时原生KiCad/EasyEDA等结构解析可独立继续，但扫描图OCR/拓扑分支明确blocked，不复制S07能力兜底；缺模型不阻止已解析上下文导出，真实模型引用分支另按S04授权来源验证。
 
 ## 完成交接检查
 
@@ -696,6 +702,11 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 **输入→输出:** BuildExecutorProfile的LinuxBuildExecutorProfile分支绑定host/boot/user/发行版/文件系统/环境/网络与helper摘要；与E18的local-host共用判别schema，不把Linux字段或安装前提施加到本地。ExecutorRunBinding仅用于Linux代理，绑定原父OperationId、remoteRunId、processClaimId和原RootOwner/HostAuthority的rootId/restoreGeneration/authorityId/epoch/claim fencing；SystemBuildSet含完整Linux组件与真实Artifact/SBOM；TargetConnectorProfile固定目标/SSH host key/凭据引用与允许操作；SystemDeploymentPlan冻结实际包/镜像/分区/步骤/恢复能力。与E18共同贡献embedded.build的SystemBuildRequest输入分支及全子计划预览，保持单一Registry owner，不另造Linux build命令。
 
 - [ ] 1. 登记engineering-E19，冻结executor/connector/deployment协议和错误样本；先做只读Linux/WSL2环境检查，明确WSL2需本产品实证。WSL创建、helper/系统包安装、提权与源下载分别生成DependencyPlan，不自动改用户默认发行版。
+- **E19-A-1 本轮任务包（协议冻结与只读盘点）:** 先登记 `engineering-E19` 及子范围 `E19-A`，记录 `dependsOn: F13/E01/E02/E03`、共享 `system-integration` schema/service 的原 owner、当前工作树摘要和本轮不改动的公共契约文件。冻结物必须至少包括：`schemaVersion`/协议摘要、`inspect → prepare → run → status → cancel → readArtifact` 的输入输出边界、结构化 `argv` 与登记可执行文件规则、`ExecutorRunBinding` 的 `rootId/restoreGeneration/authorityId/epoch/claim` 绑定、helper 启动 manifest（版本、平台/ABI、安装根、入口、摘要、能力）以及 connector/deployment 的身份和允许操作引用；若共享 schema 尚未由原 owner 发布版本和摘要，只登记依赖，不复制或旁路定义。
+- E19-A-1 的错误样本固定为可重放的结构化输入/输出对照，至少覆盖 `ExecutorUnsupported`、`FilesystemSemanticsUnsupported`、`ExecutorIdentityMismatch`、`TargetIdentityMismatch`、`DependencyUnavailable`、`NetworkIsolationUnavailable`、`CoordinationUnavailable`、`ResourceBusy`、`RecoveryUnavailable`、`ProvenanceIncomplete` 及取消后结果未知的原操作回执。每个样本都要带触发输入摘要、拒绝阶段、是否创建远端进程、是否保留原 `OperationId`/claim 和用户可见的下一步；错误码沿公共契约复用，不在 helper 另造授权或根额度错误空间。
+- DependencyPlan 分成四个独立计划并分别审阅：WSL2/发行版创建、helper/runtime 安装、系统包/提权、源码或工具源下载。每项记录来源、版本/提交、摘要、目标路径、权限、网络范围、缓存、容量前置、验证命令和失败/回退语义；缺少固定 helper 分发物、启动 manifest、目标配置、可信 host key、必要的进程树/cgroup 收尾能力或网络隔离证据时，计划状态保持 `blocked`，不得以系统全局 Node、远端 `curl | sh`、`BB_NO_NETWORK` 或 SSH 可登录代替。
+- 只读盘点只检查 OS/架构/用户态 ABI、文件系统 case/symlink/mode、可用容量、cgroup/进程收尾能力、已安装工具及其版本、包源可见性和 WSL2 状态；不创建发行版、不安装包、不改 PATH/profile、不写 SSH/防火墙/用户/服务配置。检查范围覆盖四台已登记 VPS 候选；`tencent-hermes` 当前只有控制台通知信息，未完成主机身份和环境探测前必须保持 `unverified/blocked`，控制台元数据不能充当探针报告或执行器能力证明。VPS 回执只保留项目别名、系统/架构来源、资源和工具版本，不保存地址、用户名、密钥或命令中的凭据。完整 Yocto 的内存/磁盘门槛未满足时，只允许保留 connector/协议/小型构建候选，不能把该节点列为 Yocto 验收执行器。
+- 本轮完成条件是：协议/错误样本/四份 DependencyPlan 可审阅，四台已登记 VPS 候选与本机/WSL2 的只读报告可重读；新登记节点在身份或环境未核验期间必须明确保持 `unverified/blocked`，不能当作可派发目标。阻塞项和未运行项均列明；不因文档或 fixture 存在而勾选 helper 安装、真实远端 run/cancel/recovery、Yocto/Buildroot/Zephyr 构建或 CI runner 注册。只有 E19-A-2 产出固定分发物并通过跨进程 inspect/prepare 验证后，才允许为指定目标生成安装操作。
 - [ ] 2. 实现受Host管理的WSL2/Linux helper与结构化inspect/prepare/run/status/cancel/readArtifact接口，校验host/boot/agent摘要/实际user及root；参数不经任意ssh shell拼接，凭据只通过S02受控引用。未知key/换host/旧helper拒绝，不自动接受SSH指纹。
 - [ ] 3. 实现输入manifest传输/分块校验/封存、Linux文件系统case/symlink/mode/长路径预检和隔离输出；将ExecutorRunBinding输入清单关联原BuildSet/子BuildPlan的project/worktree/root/source与源码manifest，远端路径只是同run的物化位置，不按同名目录改来源。消费E03的BuildDiagnostic/BuildSourceMapping（构建专项§3.3.1），把本次路径物化映射封存为Artifact并与run关联；日志归并前记录真实生产task/cwd，按Linux语义解析相对路径，不能按Windows大小写折叠或父step目录猜测。生成/依赖的映射沿其独立输入manifest，未物化/来源不明保留raw-only；remote目录删除后从原映射/快照定位，不读同名当前文件。默认在Linux filesystem构建，源/产物不无条件拷回Windows工程。remote与本地容量分别预留，跨主机共享remote根验证唯一协调/锁，不能拿本地mutex代替。
 - [ ] 4. 将原OperationId在远端派发前持久关联remoteRunId与claim，断管查询原run，崩溃/ACK丢失不重跑；prepare/每个待派发step复核root恢复代际、authority epoch及claim fencing，Host失联关闭新step准入，新authority不得接管旧helper队列直接派发。cancel通过受控通道核实全进程树/cgroup排空，测试double-fork/setsid/后台孙进程，不能仅kill原父PID/进程组。注入helper崩溃、SSH断线/重连、Host换代/过期排队step、PID复用/host reboot/重枚举、磁盘满及两个客户端争remote根；缺cgroup委派/等价能力不自动提权。
@@ -712,7 +723,7 @@ E01→E02→E03形成工程内容与执行基础；E04/E05/E06按adapter并行�
 
 **验证/证据:** engineering-E19含真实跨进程/跨域协议与故障断言；Yocto、Buildroot、WSL2、Linux connector、SSH目标逐组合记录版本/文件系统/命令/网络策略/进程树/产物/hash/原回执，不以本地fixture代替真实Linux构建。诊断另保存BuildDiagnostic、sourceMappingRef、生产task/cwd、原日志范围与准确来源快照；AP29.09/.10验证真实并行工具解析及无映射降级，AP29.14验证远端清理后UI/CLI历史定位和禁止错版本自动修复，原输入物化边界继续关联AP04.07。实际部署写入按用户指定目标与授权执行。
 
-**AP:** AP29.01/.06/.08/.09/.10/.11/.14本包子场景；复用AP02.05/.07、AP04.04/.07、AP09.06、AP13.04/.06/.07。
+**AP:** AP29.01/.06/.08/.09/.10/.11/.14/.15本包子场景；复用AP02.05/.07、AP04.04/.07、AP09.06、AP13.04/.06/.07。
 
 **分轮/停止:** E19-A执行器→B Yocto与C Buildroot互斥frontend文件可并行→D connector/部署。缺目标不阻塞构建，缺Linux环境允许完成协议/解析但AP29.09/.10仍未通过；拒绝用宿主Windows gcc或模拟镜像代过。
 

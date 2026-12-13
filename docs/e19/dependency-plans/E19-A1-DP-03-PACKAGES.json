@@ -1,0 +1,71 @@
+{
+  "schemaVersion": "e19-a1.dependency-plan.v1",
+  "planId": "E19-A1-DP-03-PACKAGES",
+  "kind": "system-packages-privilege",
+  "status": "blocked",
+  "blockedBy": [
+    "no approved exact package list or per-package digests for any registered node",
+    "privileged execution is not integrated with the product approval flow",
+    "sudo policy and non-interactive elevation scope are not frozen",
+    "tencent-hermes identity and environment remain unverified"
+  ],
+  "source": {
+    "kind": "distribution-package-repositories",
+    "identity": "exact package versions selected per registered node; one-off VPS install receipts are not a product approval",
+    "version": null,
+    "commit": null,
+    "digest": null,
+    "license": "per package; must be recorded before installation",
+    "components": [
+      {
+        "node": "lima",
+        "distribution": "Alibaba Cloud Linux 3.2104 U12.3",
+        "packages": ["ninja-build 1.8.2-1.1.al8", "rsync 3.1.3-30.0.1.al8", "jq 1.6-19.al8.0.2", "zstd 1.5.1-2.0.2.al8"],
+        "evidence": "2026-12-12 one-off baseline; not a product plan or reusable approval"
+      },
+      {
+        "node": "us",
+        "distribution": "Ubuntu 24.04.4",
+        "packages": ["cmake 3.28.3-1build7", "ninja-build 1.11.1-2", "pkg-config 1.8.1-2build1"],
+        "evidence": "2026-12-12 one-off baseline; not a product plan or reusable approval"
+      },
+      {
+        "node": "jdcloud",
+        "distribution": "Ubuntu 24.04.2",
+        "packages": ["ninja-build 1.11.1-2"],
+        "evidence": "2026-12-12 one-off baseline; not a product plan or reusable approval"
+      }
+    ]
+  },
+  "targetPath": "distribution package database on the selected node; no modification of unrelated packages",
+  "permissions": "non-interactive privilege only after explicit user approval; no persistent repository, PATH/profile, SSH, firewall, user, or service change; no changelog-plugin or repository workaround without approval",
+  "networkScope": "approved package mirrors only; no implicit repository enable/disable or background upgrade",
+  "cache": {
+    "mode": "distribution package cache with exact versions and digests retained for retry",
+    "path": "distribution cache on the selected node",
+    "digestRequired": true
+  },
+  "capacityPrerequisites": [
+    "free space for the exact transaction plus rollback headroom",
+    "transaction preview showing additions/removals before execution"
+  ],
+  "verificationCommand": "dpkg-query -W -f='${Package} ${Version}\\n' <packages> or rpm -q <packages>; each tool --version",
+  "failureRollback": "remove only packages added by this plan; preserve pre-existing packages and versions; record the transaction and any partial state; do not upgrade or downgrade unrelated packages to force success",
+  "review": {
+    "owner": "E19-A",
+    "reviewer": null,
+    "reviewedAt": null
+  },
+  "evidence": {
+    "basis": [
+      "2026-12-12 VPS baseline receipts for lima, us and jdcloud",
+      "docs/e19/E19-A1-NODE-REGISTRY.json records current distro and tool versions on jdcloud/us/lima",
+      "E19 plan requires separate review for system package/privilege plans"
+    ],
+    "notProven": [
+      "no product-driven package installation",
+      "no exact digest or license approval",
+      "no verified tencent-hermes identity or package set"
+    ]
+  }
+}

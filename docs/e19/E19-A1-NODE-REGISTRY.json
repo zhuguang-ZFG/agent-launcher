@@ -1,0 +1,268 @@
+{
+  "schemaVersion": "e19-a1.node-registry.v1",
+  "owner": "E19-A",
+  "recordedAt": "2026-12-12T12:35:11.058Z",
+  "scope": "read-only environment probe over SSH; no install, no WSL creation, no helper deployment, no builds",
+  "nodes": [
+    {
+      "alias": "jdcloud",
+      "status": "read-only-verified",
+      "observedAt": "2026-12-12T12:35:07.530Z",
+      "identity": {
+        "distro": "ubuntu",
+        "version": "24.04",
+        "pretty": "Ubuntu 24.04.2 LTS",
+        "kernel": "6.8.0-53-generic",
+        "arch": "x86_64",
+        "libc": "glibc 2.39",
+        "machineIdSha256": "7f4a670ce540009b2c8234fd8fedf3be9d264fe1ae39c7a7fef4e99fe2772b3a",
+        "bootIdSha256": "0bc1c2d523c6dd49d5059da607212986caa36be68b2c9ea0ba0fb7144fd3df11",
+        "knownHostsFingerprint": "SHA256:ZzS3L/fa4kbpqQgBm25LN+8NvDnc7bmle9FI7f+3zEw",
+        "hostKeyOutOfBandVerified": false
+      },
+      "capacity": {
+        "memoryBytes": 4101976064,
+        "diskFreeBytes": 41769226240,
+        "diskTotalBytes": 62983688192,
+        "nproc": 2,
+        "smallBuildReady": true,
+        "fullYoctoReady": false
+      },
+      "tools": {
+        "versions": {
+          "node": "22.22.1",
+          "npm": "10.9.4",
+          "git": "2.43.0",
+          "python3": "3.12.3",
+          "gcc": "13.3.0-6ubuntu2",
+          "g++": "13.3.0-6ubuntu2",
+          "make": "4.3",
+          "cmake": "3.28.3",
+          "ninja": "1.11.1",
+          "pkg-config": "1.8.1",
+          "tar": "1.35",
+          "xz": "5.4.5",
+          "rsync": "3.2.7",
+          "jq": "1.7",
+          "zstd": "1.5.5",
+          "curl": "8.5.0"
+        },
+        "missingOnPath": [],
+        "systemNodeOnPath": true,
+        "pinnedNode": {
+          "path": "$HOME/.local/opt/chipdeck/node-v24.14.0/bin/node",
+          "version": "24.14.0",
+          "onPath": false
+        }
+      },
+      "cgroup": {
+        "filesystem": "cgroup2fs",
+        "unifiedV2": true,
+        "controllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids", "rdma", "misc"]
+      },
+      "unverified": [
+        "host key out-of-band verification",
+        "helper distribution digest and startup manifest publication",
+        "filesystem case/symlink/mode semantics",
+        "process-tree/cgroup containment behavior",
+        "network isolation",
+        "real remote run/cancel/recovery"
+      ],
+      "blockedReasons": [
+        "full-yocto:full-yocto-memory-below-8GiB",
+        "full-yocto:full-yocto-disk-below-90GB",
+        "filesystem-semantics:not-probed",
+        "process-tree-containment:not-probed"
+      ],
+      "evidence": {
+        "probe": "artifacts/e19-node-reports-20261212/jdcloud.json",
+        "identity": "artifacts/e19-node-reports-20261212/jdcloud.identity.txt"
+      }
+    },
+    {
+      "alias": "us",
+      "status": "read-only-verified",
+      "observedAt": "2026-12-12T12:35:10.362Z",
+      "identity": {
+        "distro": "ubuntu",
+        "version": "24.04",
+        "pretty": "Ubuntu 24.04.4 LTS",
+        "kernel": "6.8.0-138-generic",
+        "arch": "x86_64",
+        "libc": "glibc 2.39",
+        "machineIdSha256": "07b19a30e1505195fb84ef5c5669f2c7a885c332fefb6fe26cd0858d44dff50e",
+        "bootIdSha256": "c7386466ace70d950fa1501bd5ec529d2b24f562b9fb65261713ec89b8f037ff",
+        "knownHostsFingerprint": "SHA256:R0y6E/WWn3oX2wtIk7WkpuUwjXHUCotk3hPlpTWVEFg",
+        "hostKeyOutOfBandVerified": false
+      },
+      "capacity": {
+        "memoryBytes": 2063228928,
+        "diskFreeBytes": 26520158208,
+        "diskTotalBytes": 42156257280,
+        "nproc": 2,
+        "smallBuildReady": false,
+        "fullYoctoReady": false
+      },
+      "tools": {
+        "versions": {
+          "node": "22.23.5",
+          "npm": "10.9.9",
+          "git": "2.43.0",
+          "python3": "3.12.3",
+          "gcc": "13.3.0-6ubuntu2",
+          "g++": "13.3.0-6ubuntu2",
+          "make": "4.3",
+          "cmake": "3.28.3",
+          "ninja": "1.11.1",
+          "pkg-config": "1.8.1",
+          "tar": "1.35",
+          "xz": "5.4.5",
+          "rsync": "3.2.7",
+          "jq": "1.7",
+          "zstd": "1.5.5",
+          "curl": "8.5.0"
+        },
+        "missingOnPath": [],
+        "systemNodeOnPath": true,
+        "pinnedNode": {
+          "path": "$HOME/.local/opt/chipdeck/node-v24.14.0/bin/node",
+          "version": "24.14.0",
+          "onPath": false
+        }
+      },
+      "cgroup": {
+        "filesystem": "cgroup2fs",
+        "unifiedV2": true,
+        "controllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids", "rdma", "misc"]
+      },
+      "unverified": [
+        "host key out-of-band verification",
+        "helper distribution digest and startup manifest publication",
+        "filesystem case/symlink/mode semantics",
+        "process-tree/cgroup containment behavior",
+        "network isolation",
+        "real remote run/cancel/recovery"
+      ],
+      "blockedReasons": [
+        "small-build-memory-below-2GiB",
+        "full-yocto:full-yocto-memory-below-8GiB",
+        "full-yocto:full-yocto-disk-below-90GB",
+        "filesystem-semantics:not-probed",
+        "process-tree-containment:not-probed"
+      ],
+      "evidence": {
+        "probe": "artifacts/e19-node-reports-20261212/us.json",
+        "identity": "artifacts/e19-node-reports-20261212/us.identity.txt"
+      }
+    },
+    {
+      "alias": "lima",
+      "status": "read-only-verified",
+      "observedAt": "2026-12-12T12:35:11.058Z",
+      "identity": {
+        "distro": "alinux",
+        "version": "3",
+        "pretty": "Alibaba Cloud Linux 3.2104 U12.3 (OpenAnolis Edition)",
+        "kernel": "5.10.134-19.2.al8.x86_64",
+        "arch": "x86_64",
+        "libc": "glibc 2.32",
+        "machineIdSha256": "44bf3f7d26971e7f1e5b938710b1a5384e16da418b349b781a31355da2c742ca",
+        "bootIdSha256": "2257a1adffb0c65e0512fb62d56c0d859f097672c4e4bdd692825f8c69172d03",
+        "knownHostsFingerprint": "SHA256:u2wdvV2HxcdtSLWl+O+59/NsD0L0VpakvWonDEdmmnY",
+        "hostKeyOutOfBandVerified": false
+      },
+      "capacity": {
+        "memoryBytes": 1961881600,
+        "diskFreeBytes": 25649385472,
+        "diskTotalBytes": 41881894912,
+        "nproc": 2,
+        "smallBuildReady": false,
+        "fullYoctoReady": false
+      },
+      "tools": {
+        "versions": {
+          "git": "2.43.7",
+          "python3": "3.11.13",
+          "gcc": "10.2.1",
+          "g++": "10.2.1",
+          "make": "4.2.1",
+          "cmake": "3.26.5",
+          "ninja": "1.8.2",
+          "pkg-config": "1.4.2",
+          "tar": "1.30",
+          "xz": "5.4.4",
+          "rsync": "3.1.3",
+          "jq": "1.6",
+          "zstd": "1.5.1",
+          "curl": "7.61.1"
+        },
+        "missingOnPath": ["node", "npm"],
+        "systemNodeOnPath": false,
+        "pinnedNode": {
+          "path": "$HOME/.local/opt/chipdeck/node-v24.14.0/bin/node",
+          "version": "24.14.0",
+          "onPath": false
+        }
+      },
+      "cgroup": {
+        "filesystem": "tmpfs",
+        "unifiedV2": false,
+        "controllers": []
+      },
+      "unverified": [
+        "host key out-of-band verification",
+        "helper distribution digest and startup manifest publication",
+        "filesystem case/symlink/mode semantics",
+        "process-tree/cgroup containment behavior",
+        "network isolation",
+        "real remote run/cancel/recovery"
+      ],
+      "blockedReasons": [
+        "missing-tool:node",
+        "missing-tool:npm",
+        "small-build-memory-below-2GiB",
+        "full-yocto:full-yocto-memory-below-8GiB",
+        "full-yocto:full-yocto-disk-below-90GB",
+        "filesystem-semantics:not-probed",
+        "process-tree-containment:not-probed"
+      ],
+      "evidence": {
+        "probe": "artifacts/e19-node-reports-20261212/lima.json",
+        "identity": "artifacts/e19-node-reports-20261212/lima.identity.txt"
+      }
+    },
+    {
+      "alias": "tencent-hermes",
+      "status": "unverified-blocked",
+      "observedAt": null,
+      "identity": null,
+      "capacity": null,
+      "tools": null,
+      "cgroup": null,
+      "consoleMetadata": {
+        "os": "Ubuntu Server 24.04 LTS 64-bit",
+        "vcpu": 2,
+        "memory": "2 GiB",
+        "disk": "50 GB SSD",
+        "bandwidth": "5 Mbps",
+        "transfer": "400 GB/month"
+      },
+      "unverified": [
+        "SSH alias and login",
+        "host identity and host key",
+        "CPU architecture and ABI",
+        "free disk and capacity",
+        "preinstalled services and Hermes Agent state",
+        "product install receipt"
+      ],
+      "blockedReasons": [
+        "only a console creation notification is available",
+        "no SSH alias or verified login; credentials must be reset and replaced with a key before onboarding",
+        "console metadata is not a runtime probe or executor capability proof"
+      ],
+      "evidence": {
+        "consoleNotification": "operator-provided console notification; not a probe"
+      }
+    }
+  ]
+}
