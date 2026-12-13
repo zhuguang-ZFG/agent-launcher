@@ -32,7 +32,7 @@ export function packagedHostSupply(productRoot = packagedProductRoot()) {
     const hostExe = requireFile("Host 可执行文件", join(root, "runtime", "AgentLauncher.Host.exe"));
     const nodeExe = requireFile("Node 运行时", join(root, "runtime", "node.exe"));
     const manifestPath = requireFile("工作区运行时清单", join(root, "runtime", "workspace-runtime", "workspace-runtime.json"));
-    const sdkEntry = requireFile("Pi SDK 入口", join(root, "dist", "index.js"));
+    const sdkEntry = requireFile("Pi SDK 入口", join(root, "dist", "bundle", "index.js"));
     const manifestDigest = sha256File(manifestPath);
     const recordedPath = join(root, "runtime", "workspace-runtime.sha256");
     if (existsSync(recordedPath)) {
@@ -104,6 +104,16 @@ export function startPackagedHost(supply, { rootPath, operationId, timeoutMs = 3
                         `Host start 退出码 ${exitCode}，owner 未被认证`, { ownerPath, exitCode }));
                     try {
                         await verify({ ownerPath, rootPath: root });
+                        // The probe can outlive the launched Host: never report a dead
+                        // child or an expired deadline as a successful start.
+                        if (exitCode !== null) {
+                            return finish(new ChipdeckError("HostAuthorityUnavailable",
+                                `Host start 退出码 ${exitCode}，owner 未被认证`, { ownerPath, exitCode }));
+                        }
+                        if (Date.now() - started > timeoutMs) {
+                            return finish(new ChipdeckError("HostAuthorityUnavailable",
+                                "Host start 在限定时间内未产生已认证 owner", { ownerPath, timeoutMs }));
+                        }
                         return finish(undefined, { pid: child.pid, ownerPath });
                     } catch (error) {
                         verifyError = error;

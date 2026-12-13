@@ -121,15 +121,17 @@ function requireSdkEntry(candidate: string, label: string): string {
 
 /**
  * Resolve the pinned Pi SDK build. The packaged product names the entry
- * explicitly (EMBIT_PI_SDK_ENTRY, or PI_PACKAGE_DIR/dist/index.js as Pi itself
- * uses); only the repository layout falls back to the ancestor search.
+ * explicitly (EMBIT_PI_SDK_ENTRY, or PI_PACKAGE_DIR/dist/bundle/index.js);
+ * the bundle is the self-contained build, while dist/index.js needs the Pi
+ * workspace dependencies that the product does not ship. Only the repository
+ * layout falls back to the ancestor search.
  */
 export function piSdkEntryPath(): string {
     const explicit = process.env.EMBIT_PI_SDK_ENTRY;
     if (explicit !== undefined) return requireSdkEntry(explicit, "EMBIT_PI_SDK_ENTRY");
     const packageDirectory = process.env.PI_PACKAGE_DIR;
     if (packageDirectory !== undefined && packageDirectory.length > 0) {
-        return requireSdkEntry(join(packageDirectory, "dist", "index.js"), "PI_PACKAGE_DIR");
+        return requireSdkEntry(join(packageDirectory, "dist", "bundle", "index.js"), "PI_PACKAGE_DIR");
     }
     let current = dirname(fileURLToPath(import.meta.url));
     for (let hop = 0; hop < maxAncestorHops; hop++) {

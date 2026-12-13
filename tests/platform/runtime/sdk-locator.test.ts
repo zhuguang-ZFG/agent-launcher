@@ -41,15 +41,15 @@ test("F09 SDK locator rejects missing or relative explicit entries", t => {
     assert.throws(() => piSdkEntryPath(), { code: "RuntimeUnavailable" });
 });
 
-test("F09 SDK locator resolves PI_PACKAGE_DIR/dist/index.js", t => {
+test("F09 SDK locator resolves PI_PACKAGE_DIR/dist/bundle/index.js", t => {
     const directory = scratch(t);
-    mkdirSync(join(directory, "dist"), { recursive: true });
-    const entry = join(directory, "dist", "index.js");
+    mkdirSync(join(directory, "dist", "bundle"), { recursive: true });
+    const entry = join(directory, "dist", "bundle", "index.js");
     writeFileSync(entry, "export {};\n");
     setEnv(t, "EMBIT_PI_SDK_ENTRY", undefined);
     setEnv(t, "PI_PACKAGE_DIR", directory);
     assert.equal(piSdkEntryPath(), entry);
-    writeFileSync(join(directory, "dist", "index.js"), "// replace still present\n");
+    writeFileSync(join(directory, "dist", "bundle", "index.js"), "// replace still present\n");
     setEnv(t, "PI_PACKAGE_DIR", join(directory, "absent"));
     assert.throws(() => piSdkEntryPath(), { code: "RuntimeUnavailable" });
 });

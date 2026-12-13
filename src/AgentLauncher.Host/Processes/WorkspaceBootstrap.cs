@@ -47,7 +47,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
         if (!File.Exists(Path.Combine(runtimeDirectory, "workspace-runtime", "workspace-runtime.json")))
             return new Dictionary<string, string>();
         var productRoot = Path.GetDirectoryName(runtimeDirectory);
-        var sdkEntry = Path.Combine(productRoot ?? runtimeDirectory, "dist", "index.js");
+        var sdkEntry = Path.Combine(productRoot ?? runtimeDirectory, "dist", "bundle", "index.js");
         if (!File.Exists(sdkEntry))
             throw new ContractError("CapabilityUnavailable", "The packaged Pi SDK entry is missing next to the workspace runtime.");
         return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

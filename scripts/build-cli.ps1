@@ -259,6 +259,10 @@ try{
     $extensionUrl=[Uri]::new((Join-Path $runtime 'packages/cli-runtime/src/extension.js')).AbsoluteUri
     & $nodeExe --input-type=module -e "await import('$extensionUrl')"
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: compiled runtime extension does not load as native ESM'}
+    # 包内 Pi SDK 只携带 bundle 入口；dist/index.js 需要产品未随包的 workspace 依赖。
+    $sdkUrl=[Uri]::new((Join-Path $product 'dist/bundle/index.js')).AbsoluteUri
+    & $nodeExe --input-type=module -e "await import('$sdkUrl')"
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged Pi SDK bundle does not load as native ESM'}
     $jitiPackagePath=Join-Path $product 'node_modules/jiti/package.json'
     if(-not (Test-Path -LiteralPath $jitiPackagePath)){throw "Smoke failed: runtime payload missing $jitiPackagePath"}
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。

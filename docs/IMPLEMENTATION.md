@@ -2,9 +2,9 @@
 
 ## 2026-12-13 Host 向 workspace 子进程传递包内 SDK
 
-独立审查发现 P1：piped workspace 子进程不继承父环境（`Native.cs` 在 childPipes 模式下只用显式环境），而 `WorkspaceBootstrapChannel` 仅传 `SystemRoot`；干净安装没有 `vendor/pi` 祖先，`sdk.ts` 会抛 `RuntimeUnavailable` 并静默退回 stub attach。修复：`WorkspaceBootstrapChannel` 接受显式环境并合并；`WorkspaceBootstrap` 在检测到包内 `runtime/workspace-runtime/workspace-runtime.json` 时，按 `<product>/runtime` 推出 `<product>/dist/index.js`，向子进程注入 `EMBIT_PI_SDK_ENTRY` 与 `PI_PACKAGE_DIR`；包内缺 SDK 时在 bind 前以 `CapabilityUnavailable` 失败而不是静默 stub。checkout/test 布局（无包内清单）保持原有祖先搜索行为。
+独立审查发现 P1：piped workspace 子进程不继承父环境（`Native.cs` 在 childPipes 模式下只用显式环境），而 `WorkspaceBootstrapChannel` 仅传 `SystemRoot`；干净安装没有 `vendor/pi` 祖先，`sdk.ts` 会抛 `RuntimeUnavailable` 并静默退回 stub attach。修复：`WorkspaceBootstrapChannel` 接受显式环境并合并；`WorkspaceBootstrap` 在检测到包内 `runtime/workspace-runtime/workspace-runtime.json` 时，按 `<product>/runtime` 推出 `<product>/dist/bundle/index.js`，向子进程注入 `EMBIT_PI_SDK_ENTRY` 与 `PI_PACKAGE_DIR`；包内缺 SDK 时在 bind 前以 `CapabilityUnavailable` 失败而不是静默 stub。checkout/test 布局（无包内清单）保持原有祖先搜索行为。
 
-验证：钉住 SDK 构建 Host 0 警告/0 错误。本机 host-foundation 套件在 `authority-status-readonly-absent` 处按 F06 已知 ACL 限制退出 4，未进入原生 bootstrap 检查，不能作为本机证据；正路径由干净 CI 的 host-foundation 作业覆盖。
+入口选择依据：产品只随包 jiti，`dist/index.js` 会因缺 `chalk` 等 workspace 依赖以 `ERR_MODULE_NOT_FOUND` 失败（实测），而 `dist/bundle/index.js` 是自包含构建并导出 `createAgentSession`/`SessionManager`/`SettingsManager`/`ModelRuntime`。`build-cli.ps1` smoke 新增“包内 Node 原生导入 bundle”检查，本机重建 exit 0 通过。验证：钉住 SDK 构建 Host 0 警告/0 错误；`sdk-locator` 与 launcher 测试同步改为 bundle 路径并通过。本机 host-foundation 套件在 `authority-status-readonly-absent` 处按 F06 已知 ACL 限制退出 4，未进入原生 bootstrap 检查，不能作为本机证据；正路径由干净 CI 的 host-foundation 作业覆盖。
 
 ## 2026-12-13 E17 受控解析 worker（Host 侧）
 
@@ -12,7 +12,7 @@
 
 Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `hardware parse --request <abs>` 动词：从产品 `runtime/node.exe` 与编译后的 `runtime/packages/embedded-tools/src/hardware-context/parse-worker.js` 启动，stdout ≤16 MiB、stderr ≤64 KiB、60 s 超时；超时杀进程树，缺包返回 4，崩溃/超限返回 5。钉住 SDK 构建 Host 0 警告/0 错误。
 
-验证：`tests/platform/hardware-context/parse-worker.test.ts` 7/7（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码、幂等登记与冲突/相对库路径、失败不落库、幂等重放保留持久 registeredAt）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`；带 `sourceStoreDirectory` 时先校验内容摘要与解析、成功后才幂等登记（错字节 `ContextMismatch` 且 0 条记录，重复请求幂等 `registered=true`，不同摘要 `SourceConflict`），真实打包复核“错字节 0 记录→正确请求登记成功”。Host 侧输出改为按上限的有界读取（不先全量缓冲），并在同一预算内等待排空（孙进程持有继承管道也不会绕过超时）。`sourceStoreDirectory` 由调用方显式授权，worker 只在该绝对目录的 sources/ 下写入。限制：Host 原生测试未覆盖该动词，UI 仍未接；worker 只支持已注册的 `kicad-netlist`。
+验证：`tests/platform/hardware-context/parse-worker.test.ts` 8/8（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码、幂等登记与冲突/相对库路径、失败不落库、幂等重放保留持久 registeredAt）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`；带 `sourceStoreDirectory` 时先校验内容摘要与解析、成功后才幂等登记（错字节 `ContextMismatch` 且 0 条记录，重复请求幂等 `registered=true`，不同摘要 `SourceConflict`），真实打包复核“错字节 0 记录→正确请求登记成功”。Host 侧输出改为按上限的有界读取（不先全量缓冲），并在同一预算内等待排空（孙进程持有继承管道也不会绕过超时）；worker 以非 0/2 退出时映射为 5 并丢弃部分 stdout；请求文件按 stat 大小有界读取，不再先整体载入。`sourceStoreDirectory` 由调用方显式授权，worker 只在该绝对目录的 sources/ 下写入。限制：Host 原生测试未覆盖该动词，UI 仍未接；worker 只支持已注册的 `kicad-netlist`。
 
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 

@@ -4,7 +4,7 @@
 // `sourceStoreDirectory` 是调用方显式授权的来源库绝对路径（与请求文件同一用户权限），
 // worker 只在该目录的 sources/ 下写入，不做跨用户或提权访问。
 
-import { readFileSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateContract } from "../../../contracts/src/index.ts";
@@ -68,21 +68,25 @@ function snapshotOf(value: unknown): HardwareSourceSnapshot {
 
 /** Parse one registered source revision. Never throws for any request value. */
 export function runParseWorker(request: unknown): ParseWorkerResult {
-    if (request === null || typeof request !== "object" || Array.isArray(request)) {
-        return fail("WorkerRequestInvalid", "worker request must be an object");
-    }
     try {
+        if (request === null || typeof request !== "object" || Array.isArray(request)) {
+            return fail("WorkerRequestInvalid", "worker request must be an object");
+        }
         const input = request as Record<string, unknown>;
-        if (typeof input.contentBase64 !== "string") {
+        // Snapshot once: a getter must not be able to change the checked value.
+        const contentBase64 = input.contentBase64;
+        if (typeof contentBase64 !== "string") {
             return fail("WorkerRequestInvalid", "contentBase64 is required");
         }
-        if (input.contentBase64.length > maxParseWorkerBase64Chars) {
+        if (contentBase64.length > maxParseWorkerBase64Chars) {
             return fail("WorkerRequestTooLarge", `content exceeds ${maxParseWorkerBase64Chars} base64 characters`);
         }
-        if (!Number.isSafeInteger(input.revision)) {
+        const revision = input.revision;
+        if (!Number.isSafeInteger(revision)) {
             return fail("WorkerRequestInvalid", "revision must be a safe integer");
         }
-        if (typeof input.fileName !== "string" || input.fileName.length === 0) {
+        const fileName = input.fileName;
+        if (typeof fileName !== "string" || fileName.length === 0) {
             return fail("WorkerRequestInvalid", "fileName is required");
         }
         const source = snapshotOf(input.source);
@@ -93,11 +97,11 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
             }
             store = new FileHardwareSourceStore(input.sourceStoreDirectory);
         }
-        const content = Buffer.from(input.contentBase64, "base64");
+        const content = Buffer.from(contentBase64, "base64");
         // Verify the source identity and bytes before any durable registration, so a
         // mismatched or unparsable request can never pin a wrong record in the store.
         const context = buildHardwareContext({
-            source, revision: input.revision as number, fileName: input.fileName, content,
+            source, revision: revision as number, fileName, content,
         });
         if (store !== undefined) {
             const durable = store.register({
@@ -139,13 +143,27 @@ function main(argv: readonly string[]): number {
     }
     let raw: Buffer;
     try {
-        raw = readFileSync(resolve(requestPath));
+        const handle = openSync(resolve(requestPath), "r");
+        try {
+            const size = fstatSync(handle).size;
+            if (size > maxRequestBytes) {
+                process.stdout.write(JSON.stringify(fail("WorkerRequestTooLarge",
+                    `request exceeds ${maxRequestBytes} bytes`)) + "\n");
+                return 2;
+            }
+            raw = Buffer.alloc(size);
+            let offset = 0;
+            while (offset < size) {
+                const count = readSync(handle, raw, offset, size - offset, offset);
+                if (count === 0) break;
+                offset += count;
+            }
+            raw = raw.subarray(0, offset);
+        } finally {
+            closeSync(handle);
+        }
     } catch {
         process.stdout.write(JSON.stringify(fail("WorkerRequestUnreadable", "request file cannot be read")) + "\n");
-        return 2;
-    }
-    if (raw.length > maxRequestBytes) {
-        process.stdout.write(JSON.stringify(fail("WorkerRequestTooLarge", `request exceeds ${maxRequestBytes} bytes`)) + "\n");
         return 2;
     }
     let request: unknown;

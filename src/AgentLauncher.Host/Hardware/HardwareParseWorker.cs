@@ -80,6 +80,12 @@ internal static class HardwareParseWorker
             Console.Error.WriteLine("解析 worker 输出超出上限。");
             return 5;
         }
+        if (child.ExitCode is not (0 or 2))
+        {
+            if (error.Length > 0) Console.Error.Write(error);
+            Console.Error.WriteLine($"解析 worker 异常退出（{child.ExitCode}），结果不可用。");
+            return 5;
+        }
         if (error.Length > 0) Console.Error.Write(error);
         Console.Write(output);
         return child.ExitCode;

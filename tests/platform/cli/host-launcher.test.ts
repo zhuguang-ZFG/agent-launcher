@@ -21,7 +21,7 @@ function scratch(t: TestContext): string {
 function fakeProduct(t: TestContext, { recordedDigest }: { recordedDigest?: string } = {}) {
     const root = scratch(t);
     mkdirSync(join(root, "runtime", "workspace-runtime"), { recursive: true });
-    mkdirSync(join(root, "dist"), { recursive: true });
+    mkdirSync(join(root, "dist", "bundle"), { recursive: true });
     const manifest = Buffer.from(JSON.stringify({ schemaVersion: 1, files: [
         { path: "packages/workspace-service/src/bootstrap.ts", sha256: "0".repeat(64) },
     ] }), "utf8");
@@ -29,7 +29,7 @@ function fakeProduct(t: TestContext, { recordedDigest }: { recordedDigest?: stri
     writeFileSync(join(root, "runtime", "AgentLauncher.Host.exe"), Buffer.from("host-bytes"));
     writeFileSync(join(root, "runtime", "workspace-runtime", "workspace-runtime.json"), manifest);
     writeFileSync(join(root, "runtime", "workspace-runtime.sha256"), recordedDigest ?? digest(manifest));
-    writeFileSync(join(root, "dist", "index.js"), Buffer.from("export {};\n"));
+    writeFileSync(join(root, "dist", "bundle", "index.js"), Buffer.from("export {};\n"));
     return { root, manifestDigest: digest(manifest) };
 }
 
@@ -39,7 +39,7 @@ test("F11 packaged supply derives exact digests and environment", t => {
     assert.equal(supply.manifestDigest, manifestDigest);
     assert.equal(supply.nodeDigest, digest(Buffer.from("node-bytes")));
     assert.equal(supply.env.PI_PACKAGE_DIR, root);
-    assert.equal(supply.env.EMBIT_PI_SDK_ENTRY, join(root, "dist", "index.js"));
+    assert.equal(supply.env.EMBIT_PI_SDK_ENTRY, join(root, "dist", "bundle", "index.js"));
     const invocation = hostStartInvocation(supply, { rootPath: root, operationId: "0".repeat(8) + "-0000-4000-8000-" + "0".repeat(12) });
     assert.deepEqual(invocation.args, ["start", "--root", root,
         "--operation-id", invocation.args[4], "--node", join(root, "runtime", "node.exe"),
