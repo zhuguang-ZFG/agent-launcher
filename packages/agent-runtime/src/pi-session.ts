@@ -1480,6 +1480,16 @@ export async function createWorkbenchAgentSession(options: WorkbenchAgentSession
     toolGate.setCallGuard(toolCallId => modelRequests.assertToolCallAdmitted(toolCallId));
 
     const sdk = await loadPiSdk();
+    // Loading the SDK is the last suspension point before storage is opened, so
+    // re-resolve here: a directory swapped for a junction in between must not
+    // redirect transcripts, and the expected store must still match exactly.
+    const resolvedAgain = hasDirectory
+        ? physicalPath(options.sessionDirectory, "sessionDirectory", "directory").path
+        : physicalPath(options.sessionFile, "sessionFile", "file").path;
+    if (resolvedAgain !== sessionTarget.path || isWithin(projectRoot, resolvedAgain))
+        invalid("session storage changed during creation");
+    if (backupDirectory !== undefined && relative(backupDirectory, resolvedAgain) !== "")
+        throw new ContractError("OwnerIdentityMismatch", "the Pi session directory changed during creation");
     const sessionManager = hasDirectory
         ? sdk.SessionManager.create(projectRoot, sessionTarget.path)
         : sdk.SessionManager.open(sessionTarget.path, dirname(sessionTarget.path), projectRoot);

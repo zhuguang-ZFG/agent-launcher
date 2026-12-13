@@ -248,7 +248,11 @@ try {
         if (!destination) return undefined;
         const boundRoot = root;
         if (!boundRoot) return undefined;
-        const sessionsDirectory = join(rootPath, "sessions");
+        // The expected store is expressed on the canonical root so the last-moment
+        // identity check in the Pi adapter compares like with like.
+        const rootIdentity = capturePathIdentity(rootPath);
+        if (rootIdentity === undefined) return undefined;
+        const sessionsDirectory = join(rootIdentity.canonicalPath, "sessions");
         try { mkdirSync(sessionsDirectory, { recursive: true }); } catch { return undefined; }
         if (!sessionsDirectoryInsideRoot(rootPath, sessionsDirectory) ||
             !physicallyDisjoint(deployment.projectRoot, sessionsDirectory)) return undefined;
@@ -361,7 +365,7 @@ try {
                                 sessionId: attachRequest.sessionId,
                                 egress: product.egress,
                                 budget: product.budget,
-                            }, product.backupDirectory);
+                            }, product.sessionsDirectory);
                             workspace.attach(piSession, attributes);
                         }
                         const snapshot = sessionService.snapshot(attachRequest.sessionId);
