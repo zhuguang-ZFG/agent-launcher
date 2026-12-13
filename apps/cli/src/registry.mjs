@@ -99,6 +99,12 @@ export const COMMANDS = [
         availability: LOCAL,
     },
     {
+        id: "hardware.review", aliases: ["review"],
+        summary: "提交或撤回单条网络边的审核断言并返回 CAS 回执；写入来源库旁的审核数据库",
+        params: [S("request", REQ, "审核请求 JSON 绝对路径（decide/withdraw/history/current）")],
+        availability: LOCAL,
+    },
+    {
         id: "embedded.configure", aliases: ["configure"],
         summary: "生成 BuildPlan 与配置产物；可运行工程配置脚本，需 process 范围授权",
         params: [S("profile", REQ, "环境配置"), S("config", REQ, "已保存配置 ID")],

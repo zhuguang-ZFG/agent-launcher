@@ -1,7 +1,7 @@
 // embit CLI 入口：命令注册、参数/动作校验、可用性门、预览/提交冻结与执行分派。
 // 未识别的子命令或旗标沿用 Pi 底座进入代理运行（interactive/print）。
 
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ChipdeckError, EXIT } from "./errors.mjs";
 import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
@@ -27,6 +27,7 @@ import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoo
 import { attachHostSession, probeHostOwner, queryHostSessionState, queryHostSessions, submitHostPrompt } from "./host-session.mjs";
 import { hostStartInvocation, packagedHostSupply, packagedProductRoot, startPackagedHost } from "./host-launcher.mjs";
 import { inspectHardwareNetlist } from "./backends/hardware.mjs";
+import { reviewHardwareRequest } from "./backends/hardware-review.mjs";
 
 export function defaultContext() {
     return {
@@ -230,6 +231,7 @@ async function runCommand(rest, ctx, session) {
         case "command.help": return runCommandHelp(values, flags, ctx, json);
         case "project.open": return runProjectOpen(root, values, flags, ctx, json, rootIdentity);
         case "hardware.inspect": return await runHardwareInspect(values, ctx, json);
+        case "hardware.review": return await runHardwareReview(values, ctx, json);
         case "extension.mcp": return await runMcp(values, flags, ctx, json, action);
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
@@ -503,6 +505,34 @@ function runProjectList(root, args, ctx) {
             ? [`没有已记录的工程关联（${root}）；用 embit command project.open --path <目录> --preview 记录`]
             : [`工程关联 ${projects.length} 个（${root}）：`,
                 ...projects.map((entry) => `  ${entry.projectId}  ${entry.path}  操作 ${entry.operationId}`)]);
+    return EXIT.OK;
+}
+
+async function runHardwareReview(values, ctx, json) {
+    const requested = values.get("request");
+    if (!requested) throw new ChipdeckError("InvalidInput", "hardware.review 需要 --request <审核请求 JSON 绝对路径>");
+    let canonical;
+    try {
+        canonical = realpathSync(requested);
+    } catch (error) {
+        throw new ChipdeckError("InvalidInput", `审核请求文件不存在或不可访问（${error.code ?? "unknown"}）：${requested}`);
+    }
+    const stat = statSync(canonical);
+    if (!stat.isFile()) throw new ChipdeckError("InvalidInput", `--request 必须是文件：${requested}`);
+    if (stat.size > 256 * 1024) throw new ChipdeckError("InvalidInput", "审核请求文件超过 256 KiB 上限");
+    let request;
+    try {
+        request = JSON.parse(readFileSync(canonical, "utf8"));
+    } catch {
+        throw new ChipdeckError("InvalidInput", "审核请求文件不是有效 JSON");
+    }
+    const data = await reviewHardwareRequest(request);
+    const lines = data.operation === "history"
+        ? [`审核历史 ${data.assertions.length} 条`]
+        : data.operation === "current"
+            ? [data.assertion === null ? "当前无有效审核断言" : `当前审核：${data.assertion.edgeObjectId} → ${data.assertion.state} revision ${data.assertion.assertionRevision}`]
+            : [`审核：${data.assertion.sourceId} / ${data.assertion.edgeObjectId} → ${data.assertion.state} revision ${data.assertion.assertionRevision}`];
+    emit(ctx, json, queryResult({ commandId: "hardware.review", data }), lines);
     return EXIT.OK;
 }
 

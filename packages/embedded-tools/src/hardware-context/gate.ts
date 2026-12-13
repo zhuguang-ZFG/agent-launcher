@@ -4,7 +4,7 @@
 // can bind the exact context digest they admitted.
 
 import { hardwareContextDigestMatches, type HardwareContext } from "./context.ts";
-import type { EdgeReviewStore } from "./review.ts";
+import type { EdgeReviewReader } from "./review.ts";
 import type { HardwareSourcePrincipal } from "./sources.ts";
 
 export type HardwareGateErrorCode = "GateInvalid" | "ContextIncomplete" | "ReviewIncomplete";
@@ -48,7 +48,7 @@ function requireSource(facts: ReadonlyArray<{ sourceId: string }>, sourceId: str
  */
 export function assertContextReviewed(
     context: HardwareContext,
-    reviews: EdgeReviewStore,
+    reviews: EdgeReviewReader,
     reviewer: HardwareSourcePrincipal,
 ): ReviewedHardwareContext {
     if (typeof context !== "object" || context === null) invalid("context must be an object");

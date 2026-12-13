@@ -14,6 +14,14 @@ Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `har
 
 验证：`tests/platform/hardware-context/parse-worker.test.ts` 8/8（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码、幂等登记与冲突/相对库路径、失败不落库、幂等重放保留持久 registeredAt）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`；带 `sourceStoreDirectory` 时先校验内容摘要与解析、成功后才幂等登记（错字节 `ContextMismatch` 且 0 条记录，重复请求幂等 `registered=true`，不同摘要 `SourceConflict`），真实打包复核“错字节 0 记录→正确请求登记成功”。Host 侧输出改为按上限的有界读取（不先全量缓冲），并在同一预算内等待排空（孙进程持有继承管道也不会绕过超时）；worker 以非 0/2 退出时映射为 5 并丢弃部分 stdout；请求文件按 stat 大小有界读取，不再先整体载入。`sourceStoreDirectory` 由调用方显式授权，worker 只在该绝对目录的 sources/ 下写入。限制：Host 原生测试未覆盖该动词，UI 仍未接；worker 只支持已注册的 `kicad-netlist`。
 
+## 2026-12-13 E17 逐边审核持久化与 CLI 命令
+
+`review.ts` 抽出共享校验（`prepareReviewDecision`/`prepareReviewWithdrawal`/`assertReviewSource`），内存与持久存储共用同一 CAS、authority、撤回理由规则；新增 `review-store.ts` 的 `FileEdgeReviewStore`：`reviews.sqlite` 单库、`BEGIN IMMEDIATE` 跨进程 CAS、`STRICT` 表与固定列校验、损坏或未知 schema fail closed，读取同样按来源可见性过滤。来源库新增 `withSourceLock(sourceId, action)` 与 `refresh`：审核写入在每来源 SQLite 锁内重读记录，再开启审核库事务并提交（锁序：来源锁→审核库），撤权不能插在验证与写入之间；读取侧同样按最新持久记录过滤。回归用第二实例真实撤权验证。
+
+`review-command.ts` 提供 UI/CLI 共用的结构化命令（`decide`/`withdraw`/`history`/`current`；未知字段、相对库路径与非法操作结构化拒绝）；CLI 新增 `command hardware.review --request <abs>`，请求文件 256 KiB 上限、JSON 解析失败 exit 2；回执含 assertionRevision/contextRevision/authorityEpoch，CAS 冲突与缺少理由 exit 2，来源不可用 exit 4。
+
+验证：`review-store.test.ts` 7/7（重开持久化、双实例 CAS、撤回理由、authority/scope、跨实例撤权、损坏库 fail closed、命令层）；相邻 review/gate/source-store 21/21、CLI registry/main 20/20、help/output 11/11、`platform:typecheck` 退出 0。真实 CLI：`command hardware.review` decide 首次 exit 0 并生成 `reviews.sqlite`，同请求重放 exit 2，history 返回 revision 1，缺 reason 的 withdraw exit 2。runner 输入与测试新增待独立审阅，未作为已审阅基线。限制：UI 未接；审核 CLI 的 authorityEpoch 由调用方提供（尚未接产品 authority 服务）。
+
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 
 按用户提供的端点（Responses API，`https://api.xingchiapi.com/v1`）跑通产品链路：`createHostCredentialStore`（只读投影，密钥仅内存）→ `createProductModelRuntime(api=openai-responses)` → `createWorkbenchSession` 真实提示，返回 `pong`；`agentDir` 未生成 `auth.json`，密钥未写入任何文件、未回显（探针只在 `/d/temp`，未入库）。本轮同时发现并修复产品缺陷：Pi 自定义工具名 `project.read`/`project.inspect` 含点号，真实 provider 以 400 拒绝（OpenAI 函数名仅允许 `[A-Za-z0-9_-]`）；线上名改为 `project_read`/`project_inspect`，逻辑 ID（模式上限、grants）仍在 `main.ts` 的映射表保持 `project.inspect`/`project.read`。

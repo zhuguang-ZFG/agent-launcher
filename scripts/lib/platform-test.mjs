@@ -48,6 +48,7 @@ const suites = new Map([
         'tests/platform/hardware-context/gate.test.ts',
         'tests/platform/hardware-context/coverage.test.ts',
         'tests/platform/hardware-context/source-store.test.ts',
+        'tests/platform/hardware-context/review-store.test.ts',
         'tests/platform/hardware-context/parse-worker.test.ts',
         'tests/platform/linux-executor/inspect.test.ts',
         'tests/platform/linux-executor/runs.test.ts',
@@ -333,11 +334,14 @@ try {
             ['tests/platform/hardware-context/gate.test.ts', 'hardware-context-gate.tap'],
             ['tests/platform/hardware-context/coverage.test.ts', 'hardware-context-coverage.tap'],
             ['tests/platform/hardware-context/source-store.test.ts', 'hardware-context-source-store.tap'],
+            ['tests/platform/hardware-context/review-store.test.ts', 'hardware-context-review-store.tap'],
             ['tests/platform/hardware-context/parse-worker.test.ts', 'hardware-context-parse-worker.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, {
                 file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000,
-                expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 8 : undefined,
+                expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 8
+                    : file === 'tests/platform/hardware-context/review-store.test.ts' ? 7
+                    : undefined,
             });
             report.checks.push(check);
             if (check.state !== 'passed') throw new Error(check.error);

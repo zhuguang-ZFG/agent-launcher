@@ -236,6 +236,35 @@ export class FileHardwareSourceStore {
         return this.#registry.get(sourceId);
     }
 
+    /**
+     * Re-read one record under the per-source lock so a caller about to write
+     * a derived fact never authorizes a snapshot another instance revoked.
+     * Missing in-memory records stay `undefined`; a record that vanished from
+     * disk while this instance still knows it fails closed.
+     */
+    refresh(sourceId: string): HardwareSourceSnapshot | undefined {
+        return this.withSourceLock(sourceId, snapshot => snapshot);
+    }
+
+    /**
+     * Hold the per-source lock while `action` runs, so a derived write that
+     * authorizes this source cannot race a revocation: revoke takes the same
+     * lock, and the callback may keep the returned snapshot. A record present
+     * in memory but missing on disk fails closed.
+     */
+    withSourceLock<T>(sourceId: string, action: (source: HardwareSourceSnapshot | undefined) => T): T {
+        const id = requireText(sourceId, "sourceId", 256);
+        return this.#withLock(id, () => {
+            const durable = this.#readDurable(id);
+            if (durable === undefined) {
+                if (this.#registry.get(id) !== undefined) invalid(`source ${id} record is missing from the library`);
+                return action(undefined);
+            }
+            this.#ensureLoaded(durable);
+            return action(this.#registry.get(id));
+        });
+    }
+
     list(): HardwareSourceSnapshot[] {
         return this.#registry.list();
     }

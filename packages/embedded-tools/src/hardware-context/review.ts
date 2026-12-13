@@ -7,7 +7,7 @@
 import {
     hardwareSourceVisible,
     type HardwareSourcePrincipal,
-    type HardwareSourceRegistry,
+    type HardwareSourceSnapshot,
 } from "./sources.ts";
 
 export type EdgeReviewState = "confirmed" | "rejected" | "withdrawn";
@@ -93,22 +93,148 @@ function key(sourceId: string, edgeObjectId: string): string {
     return JSON.stringify([sourceId, edgeObjectId]);
 }
 
-export class EdgeReviewStore {
-    readonly #sources: HardwareSourceRegistry;
+/**
+ * Minimal source view a review store needs to enforce scope and revocation.
+ * Durable stores provide `refresh` so a decision never trusts a snapshot that
+ * another process has revoked since this instance loaded.
+ */
+export interface HardwareSourceLookup {
+    get(sourceId: string): HardwareSourceSnapshot | undefined;
+    refresh?(sourceId: string): HardwareSourceSnapshot | undefined;
+    /** Run `action` while this source's cross-instance lock is held. */
+    withSourceLock?<T>(sourceId: string, action: (source: HardwareSourceSnapshot | undefined) => T): T;
+}
+
+/** Read side shared by the in-memory and durable review stores. */
+export interface EdgeReviewReader {
+    current(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion | undefined;
+    history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[];
+}
+
+/** Fail closed before any assertion is read or written for this source. */
+export function assertReviewSource(
+    sources: HardwareSourceLookup,
+    sourceId: string,
+    reviewer: HardwareSourcePrincipal,
+): void {
+    const id = requireText(sourceId, "sourceId");
+    const source = sources.refresh === undefined ? sources.get(id) : sources.refresh(id);
+    if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
+        throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
+    }
+}
+
+/**
+ * Validate one decision against the current history and build the next
+ * assertion. Storage stays with the caller so every backend applies the same
+ * CAS, reason and authority rules.
+ */
+export function prepareReviewDecision(
+    sources: HardwareSourceLookup,
+    historyOf: (sourceId: string, edgeObjectId: string) => readonly EdgeReviewAssertion[],
+    input: ReviewDecisionInput,
+    authorityEpoch: number,
+    sourceAccess?: () => HardwareSourceSnapshot | undefined,
+): EdgeReviewAssertion {
+    if (typeof input !== "object" || input === null) {
+        throw new ReviewError("ReviewInvalid", "decision must be an object");
+    }
+    const sourceId = requireText(input.sourceId, "sourceId");
+    const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
+    const expected = requireRevision(input.expectedAssertionRevision, 0, "expectedAssertionRevision");
+    const contextRevision = requireRevision(input.contextRevision, 1, "contextRevision");
+    if (input.state !== "confirmed" && input.state !== "rejected") {
+        throw new ReviewError("ReviewInvalid", "state must be confirmed or rejected");
+    }
+    const reviewer = requirePrincipal(input.reviewer);
+    if (requireRevision(input.authorityEpoch, 1, "authorityEpoch") !== authorityEpoch) {
+        throw new ReviewError("ReviewAuthorityMismatch", "decision used a stale authority epoch");
+    }
+    const decidedAt = requireText(input.decidedAt, "decidedAt");
+    const reason = input.reason === undefined ? undefined : requireText(input.reason, "reason", MAX_REASON);
+    const source = sourceAccess === undefined ? (sources.refresh ?? sources.get).call(sources, sourceId) : sourceAccess();
+    if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
+        throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
+    }
+
+    const history = historyOf(sourceId, edgeObjectId);
+    const previous = history.at(-1);
+    const current = previous?.assertionRevision ?? 0;
+    if (expected !== current) {
+        throw new ReviewError("ReviewConflict", `expected assertion revision ${expected}, current ${current}`);
+    }
+    if (previous !== undefined && previous.state !== input.state && reason === undefined) {
+        throw new ReviewError("ReviewReasonRequired", "changing a review decision requires a reason");
+    }
+    return {
+        sourceId,
+        edgeObjectId,
+        contextRevision,
+        assertionRevision: current + 1,
+        state: input.state,
+        reviewer,
+        authorityEpoch,
+        decidedAt,
+        ...(reason === undefined ? {} : { reason }),
+        ...(previous === undefined ? {} : { supersedes: previous.assertionRevision }),
+    };
+}
+
+/** Validate one withdrawal and build the next assertion (reason is mandatory). */
+export function prepareReviewWithdrawal(
+    sources: HardwareSourceLookup,
+    historyOf: (sourceId: string, edgeObjectId: string) => readonly EdgeReviewAssertion[],
+    input: ReviewWithdrawalInput,
+    authorityEpoch: number,
+    sourceAccess?: () => HardwareSourceSnapshot | undefined,
+): EdgeReviewAssertion {
+    if (typeof input !== "object" || input === null) {
+        throw new ReviewError("ReviewInvalid", "withdrawal must be an object");
+    }
+    const sourceId = requireText(input.sourceId, "sourceId");
+    const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
+    const expected = requireRevision(input.expectedAssertionRevision, 1, "expectedAssertionRevision");
+    const reviewer = requirePrincipal(input.reviewer);
+    if (requireRevision(input.authorityEpoch, 1, "authorityEpoch") !== authorityEpoch) {
+        throw new ReviewError("ReviewAuthorityMismatch", "withdrawal used a stale authority epoch");
+    }
+    const decidedAt = requireText(input.decidedAt, "decidedAt");
+    const reason = requireText(input.reason, "reason", MAX_REASON);
+    const source = sourceAccess === undefined ? (sources.refresh ?? sources.get).call(sources, sourceId) : sourceAccess();
+    if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
+        throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
+    }
+
+    const history = historyOf(sourceId, edgeObjectId);
+    const previous = history.at(-1);
+    if (previous === undefined || previous.state === "withdrawn") {
+        throw new ReviewError("ReviewConflict", "no active assertion to withdraw");
+    }
+    if (expected !== previous.assertionRevision) {
+        throw new ReviewError("ReviewConflict", `expected assertion revision ${expected}, current ${previous.assertionRevision}`);
+    }
+    return {
+        sourceId,
+        edgeObjectId,
+        contextRevision: previous.contextRevision,
+        assertionRevision: previous.assertionRevision + 1,
+        state: "withdrawn",
+        reviewer,
+        authorityEpoch,
+        decidedAt,
+        reason,
+        supersedes: previous.assertionRevision,
+    };
+}
+
+export class EdgeReviewStore implements EdgeReviewReader {
+    readonly #sources: HardwareSourceLookup;
     readonly #authorityEpoch: number;
     readonly #assertions = new Map<string, EdgeReviewAssertion[]>();
 
-    constructor(sources: HardwareSourceRegistry, authorityEpoch: number) {
+    constructor(sources: HardwareSourceLookup, authorityEpoch: number) {
         this.#sources = sources;
         this.#authorityEpoch = requireRevision(authorityEpoch, 1, "authorityEpoch");
-    }
-
-    #source(sourceId: string, reviewer: HardwareSourcePrincipal) {
-        const source = this.#sources.get(requireText(sourceId, "sourceId"));
-        if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
-            throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
-        }
-        return source;
     }
 
     #history(sourceId: string, edgeObjectId: string): EdgeReviewAssertion[] {
@@ -116,95 +242,26 @@ export class EdgeReviewStore {
     }
 
     decide(input: ReviewDecisionInput): EdgeReviewAssertion {
-        if (typeof input !== "object" || input === null) {
-            throw new ReviewError("ReviewInvalid", "decision must be an object");
-        }
-        const sourceId = requireText(input.sourceId, "sourceId");
-        const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
-        const expected = requireRevision(input.expectedAssertionRevision, 0, "expectedAssertionRevision");
-        const contextRevision = requireRevision(input.contextRevision, 1, "contextRevision");
-        if (input.state !== "confirmed" && input.state !== "rejected") {
-            throw new ReviewError("ReviewInvalid", "state must be confirmed or rejected");
-        }
-        const reviewer = requirePrincipal(input.reviewer);
-        if (requireRevision(input.authorityEpoch, 1, "authorityEpoch") !== this.#authorityEpoch) {
-            throw new ReviewError("ReviewAuthorityMismatch", "decision used a stale authority epoch");
-        }
-        const decidedAt = requireText(input.decidedAt, "decidedAt");
-        const reason = input.reason === undefined ? undefined : requireText(input.reason, "reason", MAX_REASON);
-        this.#source(sourceId, reviewer);
-
-        const history = this.#history(sourceId, edgeObjectId);
-        const previous = history.at(-1);
-        const current = previous?.assertionRevision ?? 0;
-        if (expected !== current) {
-            throw new ReviewError("ReviewConflict", `expected assertion revision ${expected}, current ${current}`);
-        }
-        if (previous !== undefined && previous.state !== input.state && reason === undefined) {
-            throw new ReviewError("ReviewReasonRequired", "changing a review decision requires a reason");
-        }
-        const assertion: EdgeReviewAssertion = {
-            sourceId,
-            edgeObjectId,
-            contextRevision,
-            assertionRevision: current + 1,
-            state: input.state,
-            reviewer,
-            authorityEpoch: this.#authorityEpoch,
-            decidedAt,
-            ...(reason === undefined ? {} : { reason }),
-            ...(previous === undefined ? {} : { supersedes: previous.assertionRevision }),
-        };
+        const assertion = prepareReviewDecision(this.#sources, (sourceId, edgeObjectId) =>
+            this.#history(sourceId, edgeObjectId), input, this.#authorityEpoch);
+        const history = this.#history(assertion.sourceId, assertion.edgeObjectId);
         history.push(assertion);
-        this.#assertions.set(key(sourceId, edgeObjectId), history);
+        this.#assertions.set(key(assertion.sourceId, assertion.edgeObjectId), history);
         return copy(assertion);
     }
 
     withdraw(input: ReviewWithdrawalInput): EdgeReviewAssertion {
-        if (typeof input !== "object" || input === null) {
-            throw new ReviewError("ReviewInvalid", "withdrawal must be an object");
-        }
-        const sourceId = requireText(input.sourceId, "sourceId");
-        const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
-        const expected = requireRevision(input.expectedAssertionRevision, 1, "expectedAssertionRevision");
-        const reviewer = requirePrincipal(input.reviewer);
-        if (requireRevision(input.authorityEpoch, 1, "authorityEpoch") !== this.#authorityEpoch) {
-            throw new ReviewError("ReviewAuthorityMismatch", "withdrawal used a stale authority epoch");
-        }
-        const decidedAt = requireText(input.decidedAt, "decidedAt");
-        const reason = requireText(input.reason, "reason", MAX_REASON);
-        this.#source(sourceId, reviewer);
-
-        const history = this.#history(sourceId, edgeObjectId);
-        const previous = history.at(-1);
-        if (previous === undefined || previous.state === "withdrawn") {
-            throw new ReviewError("ReviewConflict", "no active assertion to withdraw");
-        }
-        if (expected !== previous.assertionRevision) {
-            throw new ReviewError("ReviewConflict", `expected assertion revision ${expected}, current ${previous.assertionRevision}`);
-        }
-        const assertion: EdgeReviewAssertion = {
-            sourceId,
-            edgeObjectId,
-            contextRevision: previous.contextRevision,
-            assertionRevision: previous.assertionRevision + 1,
-            state: "withdrawn",
-            reviewer,
-            authorityEpoch: this.#authorityEpoch,
-            decidedAt,
-            reason,
-            supersedes: previous.assertionRevision,
-        };
+        const assertion = prepareReviewWithdrawal(this.#sources, (sourceId, edgeObjectId) =>
+            this.#history(sourceId, edgeObjectId), input, this.#authorityEpoch);
+        const history = this.#history(assertion.sourceId, assertion.edgeObjectId);
         history.push(assertion);
         return copy(assertion);
     }
 
     /** Latest non-withdrawn assertion, only while the source is active and visible. */
     current(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion | undefined {
-        let principal: HardwareSourcePrincipal;
         try {
-            principal = requirePrincipal(reviewer);
-            this.#source(sourceId, principal);
+            assertReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
         } catch {
             return undefined;
         }
@@ -215,7 +272,7 @@ export class EdgeReviewStore {
     /** Full assertion history, including withdrawals; empty when the reviewer cannot see the source. */
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[] {
         try {
-            this.#source(sourceId, requirePrincipal(reviewer));
+            assertReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
         } catch {
             return [];
         }
