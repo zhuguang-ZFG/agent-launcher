@@ -100,8 +100,8 @@ export const COMMANDS = [
     },
     {
         id: "hardware.review", aliases: ["review"],
-        summary: "提交或撤回单条网络边的审核断言并返回 CAS 回执；写入来源库旁的审核数据库",
-        params: [S("request", REQ, "审核请求 JSON 绝对路径（decide/withdraw/history/current）")],
+        summary: "只读列出单条网络边的审核历史或当前断言；写入需 Host authority 上下文（未接）",
+        params: [S("request", REQ, "只读审核请求 JSON 绝对路径（history/current）")],
         availability: LOCAL,
     },
     {

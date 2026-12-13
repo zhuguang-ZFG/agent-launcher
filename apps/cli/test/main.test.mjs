@@ -58,6 +58,27 @@ test("CLI26 help catalog and per-command help are Chinese and offline", async (t
     assert.match(missing.stderr, /UnknownCommand/);
 });
 
+test("hardware.review refuses self-asserted decisions without a Host authority context", async (t) => {
+    const { root, run } = fixture(t);
+    const request = join(root, "review-decide.json");
+    writeFileSync(request, JSON.stringify({
+        storeDirectory: root,
+        authorityEpoch: 7,
+        reviewer: { rootId: "root-1", principalIdentity: "dev" },
+        operation: "decide",
+        sourceId: "source-1",
+        edgeObjectId: "edge:VCC:U1:1",
+        expectedAssertionRevision: 0,
+        contextRevision: 1,
+        state: "confirmed",
+        decidedAt: "2026-12-13T00:00:00.000Z",
+    }));
+    const outcome = await run(["command", "hardware.review", "--request", request, "--json"]);
+    assert.equal(outcome.exitCode, 3);
+    assert.equal(json(outcome.stdout).error.code, "PermissionDenied");
+    assert.match(outcome.stderr, /Host authority/);
+});
+
 test("CLI26 version and structured catalog", async (t) => {
     const { run } = fixture(t);
     const version = await run(["--version"]);

@@ -37,7 +37,7 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 | `session.resume` / `/resume` | `--session`会话ID；可选`--mode`、`--domain`、可重复`--skill`（与`agent run`同义，默认ask） | 兼容性/权限检查及恢复回执；非法选择在冻结前exit 2；不重放未知工具 |
 | `environment.inspect` / `/env` | `--profile`环境配置ID | 已有工具版本/缺项快照；不自动安装或执行探测 |
 | `hardware.inspect` / `/hardware` | `--path`网表文件路径（KiCad .net） | 只读解析 KiCad 网表并返回元件/网络/边与诊断计数；不写入工程记录 |
-| `hardware.review` / `/review` | `--request`审核请求 JSON 绝对路径（decide/withdraw/history/current） | 逐边审核断言的结构化回执（assertionRevision/contextRevision/authorityEpoch）；CAS 冲突、来源撤权与越权失败关闭，写入来源库旁的审核数据库 |
+| `hardware.review` / `/review` | `--request`只读审核请求 JSON 绝对路径（history/current） | 逐边审核历史/当前断言的结构化回执（assertionRevision/contextRevision/authorityEpoch）；写入（decide/withdraw）需 Host authority 证明 reviewer/epoch，当前 CLI 以 PermissionDenied 失败关闭 |
 | `embedded.configure` / `/configure` | `--profile`环境配置；`--config`已保存配置ID | BuildPlan与配置产物；可运行工程配置脚本，需process范围 |
 | `embedded.build` / `/build` | 单构建：`--profile --configuration --intent`（incremental或rebuild）；多组件：`--input-file <SystemBuildRequest输入> --preview`；两分支互斥 | BuildResult或SystemBuildSet逐组件回执、诊断与manifest；执行编译进程，不隐式烧录 |
 | `embedded.clean` / `/clean` | `--directory`适配器登记的buildDirectoryId | 清理回执；只删除已核对属于适配器的生成目录 |
