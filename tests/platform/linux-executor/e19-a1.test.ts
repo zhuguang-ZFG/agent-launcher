@@ -13,10 +13,8 @@ import {
     handleRequestLine,
     HelperError,
     installHelperDistribution,
-    prepareRun,
     readExecutorManifest,
     signHelperDistribution,
-    startRun,
     verifyHelperDistributionSignature,
     type ExecutorCapabilityRegistry,
     type ProcessRunner,
@@ -24,7 +22,7 @@ import {
     type SpawnOutcome,
     type SystemFactsProvider,
 } from "../../../packages/linux-executor/src/index.ts";
-import { acquireLock, loadRecord } from "../../../packages/linux-executor/src/storage.ts";
+import { acquireLock, loadRecord, saveRecord } from "../../../packages/linux-executor/src/storage.ts";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const errorCatalogPath = join(repoRoot, "docs/e19/E19-A1-ERROR-SAMPLES.json");
@@ -176,12 +174,16 @@ async function replayHelperSample(sample: ErrorSample, root: string) {
         }), true);
     }
     if (sample.replay.setup === "vanished-run") {
+        // A helper restart leaves a running record whose process is gone and whose exit
+        // event no longer exists; only then is "unknown" the honest observation.
         const remoteRunId = String(params.remoteRunId);
-        const deps = { runner, registry, clock: () => new Date("2026-12-12T00:00:00.000Z") };
-        prepareRun(root, { remoteRunId, executable: "/bin/echo", args: [], authority }, deps);
-        const running = startRun(root, remoteRunId, deps);
-        assert.notEqual(running.pid, undefined);
-        runner.vanish(running.pid!);
+        mkdirSync(join(root, "state"), { recursive: true });
+        saveRecord(root, {
+            remoteRunId, status: "running", executable: "/bin/echo", args: [],
+            toolId: "echo", toolSha256: "0".repeat(64), authority: { ...authority },
+            pid: 9101, pgid: 9101, createdAt: "2026-12-12T00:00:00.000Z",
+            startedAt: "2026-12-12T00:00:00.000Z",
+        });
     }
     const deps = {
         facts, runner, registry,

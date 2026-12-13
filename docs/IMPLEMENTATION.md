@@ -2,7 +2,7 @@
 
 ## 2026-12-13 执行器状态竞态（gate 失败修复）
 
-`e194659` 的 gate 在 embedded-tools 的 `executor session persists real terminal state after run` 失败：真实子进程已退出、进程组已消失，但 helper 的退出事件尚未落盘时，`status` 依据 `groupAlive` 直接返回 `unknown`（CI 轮询恰好落在该窗口）。修复：`runs.ts` 记录本 helper 正在跟踪的运行；进程组消失但退出事件待结算时保持 `running`，结算后给出 `succeeded/failed/cancelled`；仅当本 helper 不再跟踪（如 helper 重启）才报 `unknown`。回归：新增 tracked-exit 用例（组消失→仍 running→deliverExit→succeeded），并把重启语义用例改为持久化 running 记录。`runs.test.ts` 19/19、`bridge.test.ts` 18/18、`platform:typecheck` 退出 0。
+`e194659` 的 gate 在 embedded-tools 的 `executor session persists real terminal state after run` 失败：真实子进程已退出、进程组已消失，但 helper 的退出事件尚未落盘时，`status` 依据 `groupAlive` 直接返回 `unknown`（CI 轮询恰好落在该窗口）。修复：`runs.ts` 记录本 helper 正在跟踪的运行；进程组消失但退出事件待结算时保持 `running`，结算后给出 `succeeded/failed/cancelled`；仅当本 helper 不再跟踪（如 helper 重启）才报 `unknown`。回归：新增 tracked-exit 用例（组消失→仍 running→deliverExit→succeeded），并把重启语义用例改为持久化 running 记录；E19 冻结样本 `run-status-unknown-observed` 的重放同样改为“前一 helper 留下的 running 记录”，不再用同进程消失模拟；trigger 摘要未变，e19-a1 7/7。`runs.test.ts` 19/19、`bridge.test.ts` 18/18、`platform:typecheck` 退出 0。
 
 ## 2026-12-13 工作区运行时供应形态（F11①）
 
