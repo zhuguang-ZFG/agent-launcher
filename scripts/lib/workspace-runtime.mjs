@@ -1,10 +1,13 @@
 // F11① 供应形态（已定）：产品包携带 lease 能校验的固定 TS 源树与 workspace-runtime.json，
 // 而不是编译后的 JS 图谱。清单逐文件 SHA-256，根摘要 = 清单字节的 SHA-256。
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const workspaceRuntimeEntry = "packages/workspace-service/src/bootstrap.ts";
+
+/** Bounds the Host lease enforces when it opens a runtime manifest. */
+export const workspaceRuntimeLimits = Object.freeze({ maxFiles: 512, maxManifestBytes: 65_536 });
 
 const packageNames = ["contracts", "workspace-service", "agent-runtime"];
 const runtimePath = /^(?:packages\/(?:contracts|workspace-service|agent-runtime)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/u;
@@ -19,6 +22,7 @@ function compare(left, right) {
 export function listWorkspaceRuntimeFiles(sourceRoot) {
     const files = [];
     const walk = relativeDirectory => {
+        if (!existsSync(join(sourceRoot, relativeDirectory))) return;
         for (const entry of readdirSync(join(sourceRoot, relativeDirectory), { withFileTypes: true })) {
             const relativePath = `${relativeDirectory}/${entry.name}`;
             if (entry.isDirectory()) {
@@ -41,6 +45,9 @@ export function listWorkspaceRuntimeFiles(sourceRoot) {
  */
 export function buildWorkspaceRuntime({ sourceRoot, targetDirectory }) {
     const files = listWorkspaceRuntimeFiles(sourceRoot);
+    if (files.length > workspaceRuntimeLimits.maxFiles) {
+        throw new Error(`workspace runtime tree exceeds the lease file limit: ${files.length} > ${workspaceRuntimeLimits.maxFiles}`);
+    }
     if (statSync(targetDirectory, { throwIfNoEntry: false }) !== undefined) {
         throw new Error(`workspace runtime target already exists: ${targetDirectory}`);
     }
@@ -54,6 +61,9 @@ export function buildWorkspaceRuntime({ sourceRoot, targetDirectory }) {
     }
     const manifest = { schemaVersion: 1, files: entries };
     const manifestBytes = Buffer.from(JSON.stringify(manifest), "utf8");
+    if (manifestBytes.length > workspaceRuntimeLimits.maxManifestBytes) {
+        throw new Error(`workspace runtime manifest exceeds the lease size limit: ${manifestBytes.length} > ${workspaceRuntimeLimits.maxManifestBytes}`);
+    }
     writeFileSync(join(targetDirectory, "workspace-runtime.json"), manifestBytes);
     return { manifestPath: join(targetDirectory, "workspace-runtime.json"),
         manifestSha256: sha256(manifestBytes), fileCount: entries.length };

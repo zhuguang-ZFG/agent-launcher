@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { buildWorkspaceRuntime, listWorkspaceRuntimeFiles, verifyWorkspaceRuntime,
-    workspaceRuntimeEntry, workspaceRuntimeManifestDigest } from "../../../scripts/lib/workspace-runtime.mjs";
+import { buildWorkspaceRuntime, listWorkspaceRuntimeFiles, verifyWorkspaceRuntime, workspaceRuntimeEntry,
+    workspaceRuntimeLimits, workspaceRuntimeManifestDigest } from "../../../scripts/lib/workspace-runtime.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 
@@ -42,6 +42,25 @@ test("F11 workspace runtime build is deterministic and self-verifying", t => {
     assert.equal(manifest.schemaVersion, 1);
     assert.equal(manifest.files.length, built.fileCount);
     assert.match(built.manifestSha256, /^[0-9a-f]{64}$/u);
+    assert.ok(built.fileCount <= workspaceRuntimeLimits.maxFiles, "manifest exceeds the lease file limit");
+    assert.ok(readFileSync(join(first, "workspace-runtime.json")).length <= workspaceRuntimeLimits.maxManifestBytes,
+        "manifest exceeds the lease byte limit");
+});
+
+test("F11 workspace runtime refuses a tree beyond the lease file limit", t => {
+    const directory = scratch(t);
+    const source = join(directory, "source");
+    for (const path of ["packages/contracts/package.json", "packages/workspace-service/package.json",
+        "packages/workspace-service/src/bootstrap.ts"]) {
+        mkdirSync(join(source, path, ".."), { recursive: true });
+        writeFileSync(join(source, path), "{}\n");
+    }
+    mkdirSync(join(source, "packages", "contracts", "src"), { recursive: true });
+    for (let index = 0; index <= workspaceRuntimeLimits.maxFiles; index += 1) {
+        writeFileSync(join(source, "packages", "contracts", "src", `f${index}.ts`), "export {};\n");
+    }
+    assert.throws(() => buildWorkspaceRuntime({ sourceRoot: source, targetDirectory: join(directory, "out") }),
+        /exceeds the lease file limit/u);
 });
 
 test("F11 workspace runtime rejects an occupied target and detects tampering", t => {

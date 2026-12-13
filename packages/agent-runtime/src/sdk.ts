@@ -1,8 +1,8 @@
-// F09 固定源码 SDK 装载：只从仓库 vendor/pi 的构建产物动态导入，不解析包名或全局安装。
-// 类型仅描述本适配器实际使用的最小表面，避免把 vendored d.ts 变成编译期依赖。
+// F09 固定源码 SDK 装载：只从仓库 vendor/pi 的构建产物或产品包内显式入口动态导入，
+// 不解析包名或全局安装。类型仅描述本适配器实际使用的最小表面。
 
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ContractError } from "../../contracts/src/index.ts";
 
@@ -112,8 +112,25 @@ export interface PiSdkModule {
 const sdkRelativePath = join("vendor", "pi", "packages", "coding-agent", "dist", "index.js");
 const maxAncestorHops = 12;
 
-/** 从本文件向上查找 vendor/pi 构建入口，固定为仓库内物理路径。 */
+function requireSdkEntry(candidate: string, label: string): string {
+    if (!isAbsolute(candidate) || !existsSync(candidate) || !statSync(candidate).isFile()) {
+        throw new ContractError("RuntimeUnavailable", `the Pi SDK entry named by ${label} is unavailable`);
+    }
+    return candidate;
+}
+
+/**
+ * Resolve the pinned Pi SDK build. The packaged product names the entry
+ * explicitly (EMBIT_PI_SDK_ENTRY, or PI_PACKAGE_DIR/dist/index.js as Pi itself
+ * uses); only the repository layout falls back to the ancestor search.
+ */
 export function piSdkEntryPath(): string {
+    const explicit = process.env.EMBIT_PI_SDK_ENTRY;
+    if (explicit !== undefined) return requireSdkEntry(explicit, "EMBIT_PI_SDK_ENTRY");
+    const packageDirectory = process.env.PI_PACKAGE_DIR;
+    if (packageDirectory !== undefined && packageDirectory.length > 0) {
+        return requireSdkEntry(join(packageDirectory, "dist", "index.js"), "PI_PACKAGE_DIR");
+    }
     let current = dirname(fileURLToPath(import.meta.url));
     for (let hop = 0; hop < maxAncestorHops; hop++) {
         const candidate = join(current, sdkRelativePath);
