@@ -176,12 +176,47 @@ export { createWorkbenchPromptRuntime };
 /**
  * Product model assembly: materialize the deployment provider descriptor into
  * agentDir/models.json (preserving other providers) and resolve its model via
- * the Pi ModelRuntime. No secret material is written here; provider auth stays
- * in Pi auth storage (agentDir/auth.json), provisioned by the operator.
+ * the Pi ModelRuntime. No secret material is written here: without an injected
+ * credential store, provider auth stays in Pi auth storage
+ * (agentDir/auth.json), provisioned by the operator; with one, resolution
+ * happens through the Host projection supplied by the caller.
  */
+export interface HostCredentialResolver {
+    /** Resolves the bound credential secret; rejects when missing or revoked so
+     *  Pi can never fall back to ambient env/auth sources for a bound provider. */
+    resolve(credentialId: string): Promise<string>;
+}
+
+/**
+ * Read-only Pi CredentialStore projection of one Host-held credential: the
+ * secret is resolved over the authenticated root pipe at read time and never
+ * written to auth.json or any other file. Writes fail closed.
+ */
+export function createHostCredentialStore(options: {
+    providerId: string;
+    credentialId: string;
+    resolve: HostCredentialResolver["resolve"];
+}) {
+    const readOnly = () => { throw new ContractError("PermissionDenied", "Host credential projection is read-only"); };
+    return {
+        async read(providerId: string) {
+            if (providerId !== options.providerId) return undefined;
+            const key = await options.resolve(options.credentialId);
+            if (key.length === 0) throw new ContractError("CredentialStoreCorrupt", "Host credential projection returned an empty secret");
+            return { type: "api_key" as const, key };
+        },
+        async list() {
+            return [{ providerId: options.providerId, type: "api_key" as const }];
+        },
+        async modify(_providerId: string, _fn?: unknown) { readOnly(); },
+        async delete(_providerId: string) { readOnly(); },
+    };
+}
+
 export async function createProductModelRuntime(
     agentDir: string,
     model: DeploymentModelConfig,
+    credentials?: ReturnType<typeof createHostCredentialStore>,
 ): Promise<{ modelRuntime: unknown; model: unknown }> {
     if (typeof agentDir !== "string" || agentDir.length === 0) invalid("agentDir is required");
     if (model === null || typeof model !== "object" || Array.isArray(model)) invalid("model descriptor is required");
@@ -212,6 +247,7 @@ export async function createProductModelRuntime(
     writeFileSync(modelsPath, JSON.stringify({ providers }, null, 2) + "\n", "utf8");
     const sdk = await loadPiSdk();
     const modelRuntime = await sdk.ModelRuntime.create({
+        credentials,
         authPath: join(agentDir, "auth.json"),
         modelsPath,
         refreshOnCreate: false,

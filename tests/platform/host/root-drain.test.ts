@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test, { type TestContext } from "node:test";
-import type { RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
+import type { DeploymentConfig, RootOwnerBinding, TerminalTarget } from "../../../packages/contracts/src/index.ts";
 import { SessionEventStore } from "../../../packages/workspace-service/src/events.ts";
 import { bindRootControl, checkedRootChildStop, checkedRootDrainIntent, checkedRootWriterReady, checkedRootWriterStop, type RootChildStop, type RootDrainIntent, type RootWriterReady, type RootWriterStop } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import { freezeOperationRequest } from "../../../packages/workspace-service/src/operations/digests.ts";
@@ -120,6 +120,85 @@ test("F11 session.attach creates only on request and returns the durable snapsho
     assert.deepEqual(await runtime.exchange({ name: "session.attach",
         request: { sessionId, ownerSid: binding.userSid } }), { error: "InvalidContract" });
     assert.equal(runtime.child.exitCode, null);
+});
+
+test("F08 deployment freezes after assembly and half-specified bindings fail closed", { timeout: 120_000 }, async t => {
+    const model: DeploymentConfig["model"] = {
+        providerId: "provider-chat", modelId: "test-model",
+        baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions",
+    };
+    const seedDeployment = (directory: string, seededModel: DeploymentConfig["model"]) => {
+        mkdirSync(join(directory, "sessions"), { recursive: true });
+        const seeded = WorkspaceStore.create(join(directory, "workspace.sqlite"),
+            { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, userSid: binding.userSid });
+        try {
+            seeded.transaction(draft => {
+                draft.policies = [{
+                    scopeId: "scope-f08", epoch: 1, grantVersion: 1, principals: [binding.userSid],
+                    allowedCapabilities: [], allowedResourceKeys: [], revokedSources: [], revokedCapabilities: [],
+                    canRead: true, canDispatch: true,
+                }];
+                draft.deployment = {
+                    egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                    budgetLimitTokens: 100_000, pricingVersion: "test",
+                    // Pi session storage rejects an agentDir inside the project root.
+                    agentDir: join(directory, "..", `agent-f08-${randomUUID()}`), model: seededModel,
+                };
+            });
+        } finally { seeded.close(); }
+    };
+    const attachRoot = async (runtime: Awaited<ReturnType<typeof workspace>>) =>
+        runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
+            launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId });
+    const promptOf = (sessionId: string) => {
+        const operationId = randomUUID();
+        return {
+            name: "session.prompt",
+            request: {
+                sessionId, operationId, prompt: "hello",
+                submission: {
+                    sessionId, draftId: randomUUID(), draftRevision: 0,
+                    submittedContentDigest: createHash("sha256").update("hello", "utf8").digest("hex"),
+                    operationId,
+                },
+            },
+        };
+    };
+
+    // Half-specified binding: assembly fails closed, so the prompt never reaches Pi.
+    {
+        const runtime = await workspace(t, directory => seedDeployment(directory, { ...model, credentialRef: randomUUID() }));
+        assert.deepEqual(await attachRoot(runtime), { result: null });
+        const sessionId = randomUUID();
+        const attached = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
+        assert.equal(attached.result.created, true, "stub attach still succeeds without assembly");
+        assert.deepEqual(await runtime.exchange(promptOf(sessionId)), { error: "HostAuthorityUnavailable" });
+    }
+
+    // Assembled ambient runtime: later deployment changes are rejected, and the
+    // assembled runtime keeps serving under the frozen configuration.
+    {
+        const runtime = await workspace(t, directory => seedDeployment(directory, model));
+        assert.deepEqual(await attachRoot(runtime), { result: null });
+        const sessionId = randomUUID();
+        const attached = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
+        // Product assembly succeeded (productParts cached) but Pi session creation
+        // currently fails: pi-session requires storage outside the project root
+        // while the backup design places transcripts under it (recorded blocker).
+        assert.deepEqual(attached, { error: "InvalidInput" });
+        const reconfigured = await runtime.exchange({
+            name: "deployment.configure",
+            request: {
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                budgetLimitTokens: 100_000, pricingVersion: "test",
+                agentDir: join(runtime.directory, "agent"),
+                model: { ...model, credentialRef: randomUUID(), credentialBindingRevision: 1 },
+            },
+        });
+        assert.deepEqual(reconfigured, { error: "OperationConflict" });
+        // The stale assembled runtime must not become promptable under a new config.
+        assert.deepEqual(await runtime.exchange(promptOf(sessionId)), { error: "OperationConflict" });
+    }
 });
 
 test("F11 session.snapshot is read-only and rejects unknown or malformed requests", { timeout: 10_000 }, async t => {

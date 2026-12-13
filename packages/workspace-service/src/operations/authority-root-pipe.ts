@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { connect, type Socket } from "node:net";
 import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../../contracts/src/index.ts";
 import { parseFrame } from "../../../contracts/src/json.ts";
@@ -109,7 +109,27 @@ export class AuthorityRootPipe {    readonly #path: string;
     stopWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopWriter", operationId, result => result); }
     queryWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryWriter", operationId, result => result); }
 
-    async #exchange<T>(name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T): Promise<T> {
+    resolveCredential(credentialId: Uuid, providerId: string, bindingRevision: number): Promise<{ secretVersion: number; secret: string }> {
+        validateContract("Uuid", credentialId);
+        if (typeof providerId !== "string" || providerId.length === 0 ||
+            !Number.isInteger(bindingRevision) || bindingRevision < 1)
+            throw new ContractError("InvalidInput", "credential resolve needs a provider and a positive binding revision");
+        return this.#exchange("credential.resolve", randomUUID(), result => {
+            if (!result || typeof result !== "object" || Array.isArray(result) ||
+                Object.keys(result).sort().join(",") !== "bindingRevision,credentialId,providerId,secret,secretVersion")
+                throw new ContractError("InvalidContract");
+            const value = result as Record<string, unknown>;
+            if (value.credentialId !== credentialId || value.providerId !== providerId ||
+                value.bindingRevision !== bindingRevision ||
+                !Number.isInteger(value.secretVersion) || (value.secretVersion as number) < 1 ||
+                typeof value.secret !== "string" || value.secret.length === 0)
+                throw new ContractError("OwnerIdentityMismatch");
+            return { secretVersion: value.secretVersion as number, secret: value.secret as string };
+        }, { credentialId, providerId, bindingRevision });
+    }
+
+    async #exchange<T>(name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T,
+        extra?: Record<string, unknown>): Promise<T> {
         validateContract("Uuid", operationId);
         if (!this.#key) throw new ContractError("HostAuthorityUnavailable");
         const until = Date.now() + pipeDeadlineMs;
@@ -121,13 +141,13 @@ export class AuthorityRootPipe {    readonly #path: string;
                 reject(new ContractError("HostAuthorityUnavailable"));
             }, pipeDeadlineMs);
         });
-        try { return await Promise.race([this.#call(until, abort.signal, name, operationId, accept), deadline]); }
+        try { return await Promise.race([this.#call(until, abort.signal, name, operationId, accept, extra), deadline]); }
         catch (error) { throw error instanceof ContractError ? error : new ContractError("HostAuthorityUnavailable"); }
         finally { clearTimeout(timer); }
     }
 
     async #call<T>(until: number, signal: AbortSignal, name: RootPipeName, operationId: Uuid,
-        accept: (result: unknown) => T): Promise<T> {
+        accept: (result: unknown) => T, extra?: Record<string, unknown>): Promise<T> {
         const socket = await connectBefore(this.#path, until, signal);
         // A deadline that fires mid-protocol destroys the socket; no command is half-sent and replayed.
         const onAbort = () => socket.destroy();
@@ -144,7 +164,7 @@ export class AuthorityRootPipe {    readonly #path: string;
             const nonce = challenge.toString("hex");
             await writeFrame(socket, Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
                 authorityId: this.#owner.hostAuthorityId, authorityEpoch: this.#owner.authorityEpoch,
-                owner: this.#owner, workspaceClaimId: this.#claimId, operationId })));
+                owner: this.#owner, workspaceClaimId: this.#claimId, operationId, ...extra })));
             const response = parseFrame(await reader.frame(MAX_FRAME_BYTES));
             if (!response || typeof response !== "object" || Array.isArray(response) ||
                 Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
@@ -160,4 +180,4 @@ export class AuthorityRootPipe {    readonly #path: string;
 }
 
 type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren"
-    | "root.readyWriter" | "root.stopWriter" | "root.queryWriter";
+    | "root.readyWriter" | "root.stopWriter" | "root.queryWriter" | "credential.resolve";

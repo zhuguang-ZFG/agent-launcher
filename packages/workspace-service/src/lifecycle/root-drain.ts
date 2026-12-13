@@ -48,6 +48,9 @@ export interface BoundRootControl {
     readonly owner: RootOwnerBinding;
     readonly workspaceClaimId: Uuid;
     dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady>;
+    /** Resolve one Host-held credential bound to this root's principal. Missing or
+     *  revoked credentials reject: a bound projection must never fall back. */
+    resolveCredential(credentialId: Uuid, providerId: string, bindingRevision: number): Promise<string>;
     dispose(): void;
 }
 
@@ -225,6 +228,13 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
                 ? await pipe.stopWriter(operationId)
                 : await pipe.queryWriter(operationId);
             return checkedRootWriterStop(receipt, claim, intent);
+        },
+        async resolveCredential(credentialId, providerId, bindingRevision) {
+            validateContract("Uuid", credentialId);
+            if (typeof providerId !== "string" || providerId.length === 0 ||
+                !Number.isInteger(bindingRevision) || bindingRevision < 1)
+                throw new ContractError("InvalidInput", "credential resolve needs a provider and a positive binding revision");
+            return (await pipe.resolveCredential(credentialId, providerId, bindingRevision)).secret;
         },
         dispose: () => pipe.dispose(),
     };

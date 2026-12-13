@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Credentials;
 using AgentLauncher.Host.Protocol;
+using AgentLauncher.Host.Transport;
 
 namespace AgentLauncher.Host.Processes;
 
@@ -10,6 +13,8 @@ namespace AgentLauncher.Host.Processes;
 /// that gate opens, this type is the component that holds the workspace instead of
 /// returning after a test-only bind.
 /// </summary>
+internal sealed record HostCredentialBinding(string CredentialId, string ProviderId, int BindingRevision);
+
 internal sealed class HostSessionRuntime : IDisposable
 {
     private readonly HostAuthority authority;
@@ -24,12 +29,63 @@ internal sealed class HostSessionRuntime : IDisposable
         this.workspace = workspace;
     }
 
+    /// <summary>
+    /// Resolves exactly the credential pinned at startup for this root. The
+    /// deployment reference is a dashed UUID while store IDs are undashed hex;
+    /// the pinned comparison happens on the dashed form before normalization.
+    /// Secret ownership transfers to the caller, which zeroes it after use.
+    /// </summary>
+    internal static RootCredentialResolution ResolvePinnedCredential(HostCredentialService credentials,
+        HostCredentialBinding binding, string credentialId, string providerId, int bindingRevision, RootOwnerBinding owner)
+    {
+        ArgumentNullException.ThrowIfNull(credentials);
+        ArgumentNullException.ThrowIfNull(binding);
+        ArgumentNullException.ThrowIfNull(owner);
+        if (credentialId != binding.CredentialId || providerId != binding.ProviderId ||
+            bindingRevision != binding.BindingRevision)
+            throw new ContractError("OwnerIdentityMismatch", "Credential is not the binding pinned for this root.");
+        var normalizedId = credentialId.Replace("-", "", StringComparison.Ordinal);
+        HostResolvedCredential resolved;
+        try { resolved = credentials.Resolve(normalizedId); }
+        catch (HostCredentialException error)
+        {
+            // Internal store codes are not on the wire: OperationErrorCode only
+            // carries the public credential outcomes.
+            var publicCode = error.Code is HostCredentialErrorCode.CredentialRevisionConflict or HostCredentialErrorCode.CredentialInvalid
+                ? "CredentialRebindRequired" : "CredentialExpired";
+            throw new ContractError(publicCode, error.Message);
+        }
+        try
+        {
+            if (resolved.Ref.Id != normalizedId || resolved.Ref.Provider != providerId ||
+                resolved.Ref.BindingRevision != bindingRevision ||
+                resolved.Ref.PrincipalIdentity != owner.UserSid || Array.IndexOf(resolved.Ref.Scope, "chat") < 0)
+                throw new ContractError("OwnerIdentityMismatch", "Credential binding does not match this root.");
+            return new RootCredentialResolution(resolved.SecretVersion, resolved.Secret);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(resolved.Secret);
+            throw;
+        }
+    }
+
+    internal static Func<string, string, int, RootOwnerBinding, RootCredentialResolution> CreateCredentialResolveDelegate(
+        HostCredentialService credentials, HostCredentialBinding binding)
+    {
+        ArgumentNullException.ThrowIfNull(credentials);
+        ArgumentNullException.ThrowIfNull(binding);
+        return (credentialId, providerId, bindingRevision, owner) =>
+            ResolvePinnedCredential(credentials, binding, credentialId, providerId, bindingRevision, owner);
+    }
+
     internal RootProcessClaim Claim => workspace.Claim;
     internal OwnerDescriptor Owner => owner.Descriptor;
 
     internal static async Task<HostSessionRuntime> StartNewRootAsync(string coordinationDirectory, string rootDirectory,
         string operationId, string node, string nodeDigest, string runtimePath, string manifestDigest,
-        ContractRegistry registry, string productVersion, bool? create = null)
+        ContractRegistry registry, string productVersion, bool? create = null, string? credentialDirectory = null,
+        HostCredentialBinding? credentialBinding = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
@@ -46,7 +102,11 @@ internal sealed class HostSessionRuntime : IDisposable
             var workspace = await WorkspaceBootstrap.BindAsync(authority, owner.Binding, operationId, node, nodeDigest,
                 runtimePath, manifestDigest, [], initialize).ConfigureAwait(false);
             stage = "attach-root-control";
-            await workspace.AttachRootControlAsync(authority).ConfigureAwait(false);
+            var credentials = credentialBinding is null ? null :
+                new HostCredentialService(credentialDirectory ?? HostCredentialService.DefaultDirectory);
+            Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve =
+                credentials is null ? null : CreateCredentialResolveDelegate(credentials, credentialBinding!);
+            await workspace.AttachRootControlAsync(authority, credentialResolve: credentialResolve).ConfigureAwait(false);
             stage = "attach-session";
             try
             {

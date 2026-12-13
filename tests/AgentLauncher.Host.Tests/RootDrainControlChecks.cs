@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentLauncher.Core;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Credentials;
 using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
@@ -240,8 +241,32 @@ internal static class RootDrainControlChecks
                 "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
                 "--coordination-store", coordinator,
             }, out _, out _), "A caller-supplied coordination store was accepted for production start.");
+            Require(!HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", root, "--node", node,
+                "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
+                "--credential-id", Id(),
+            }, out _, out _), "A partial credential binding was accepted for production start.");
+            var credentialId = Id();
+            Require(HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", root, "--node", node,
+                "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
+                "--credential-id", credentialId, "--credential-provider", "provider-chat", "--credential-revision", "1",
+            }, out var boundStart, out _) && boundStart!.CredentialId == credentialId &&
+                boundStart.CredentialProvider == "provider-chat" && boundStart.CredentialBindingRevision == 1,
+                "A complete credential binding was rejected for production start.");
+            var credentialScope = Path.Combine(scope, "credentials");
+            var credentialService = new HostCredentialService(credentialScope);
+            var createdCredential = credentialService.Create("provider-chat",
+                NativeIdentity.Current().UserSid, ["chat"], "f08-integration-secret"u8);
+            var pinnedCredentialId = Guid.ParseExact(createdCredential.Ref.Id, "N").ToString("D");
+            var credentialBinding = new HostCredentialBinding(pinnedCredentialId, "provider-chat",
+                createdCredential.Ref.BindingRevision);
             var runtime = HostSessionRuntime.StartNewRootAsync(coordinator, root, Id(), node, nodeDigest,
-                runtimePath, runtimeManifestDigest, registry, "0.1.0-alpha.1").GetAwaiter().GetResult();
+                runtimePath, runtimeManifestDigest, registry, "0.1.0-alpha.1",
+                credentialDirectory: credentialScope,
+                credentialBinding: credentialBinding).GetAwaiter().GetResult();
             var pid = runtime.Claim.Process.Identity.Pid;
             using var writerProcess = Process.GetProcessById(pid);
             var sessionId = Id();
@@ -269,6 +294,40 @@ internal static class RootDrainControlChecks
                 Require(state.GetProperty("sessionId").GetString() == sessionId &&
                     state.GetProperty("phase").GetString() == "idle",
                     "The held Host did not serve the minimal state projection.");
+                // F08: the pinned resolver boundary accepts exactly the pinned
+                // credential. (The root pipe itself only admits the bound
+                // workspace process as peer; the TS client exchange is covered
+                // by the platform runtime tests against a fake Host endpoint.)
+                var resolvedPinned = HostSessionRuntime.ResolvePinnedCredential(credentialService, credentialBinding,
+                    pinnedCredentialId, "provider-chat", createdCredential.Ref.BindingRevision, runtime.Claim.Owner);
+                Require(resolvedPinned.SecretVersion == createdCredential.SecretVersion &&
+                    resolvedPinned.Secret.AsSpan().SequenceEqual("f08-integration-secret"u8),
+                    "The pinned credential did not resolve through the pinned boundary.");
+                CryptographicOperations.ZeroMemory(resolvedPinned.Secret);
+                Require(Refusal(() => HostSessionRuntime.ResolvePinnedCredential(credentialService, credentialBinding,
+                    Id(), "provider-chat", createdCredential.Ref.BindingRevision, runtime.Claim.Owner)) == "OwnerIdentityMismatch",
+                    "A non-pinned credential id resolved through the pinned boundary.");
+                Require(Refusal(() => HostSessionRuntime.ResolvePinnedCredential(credentialService, credentialBinding,
+                    pinnedCredentialId, "other-provider", createdCredential.Ref.BindingRevision, runtime.Claim.Owner)) == "OwnerIdentityMismatch",
+                    "A mismatched provider resolved through the pinned boundary.");
+                Require(Refusal(() => HostSessionRuntime.ResolvePinnedCredential(credentialService, credentialBinding,
+                    pinnedCredentialId, "provider-chat", createdCredential.Ref.BindingRevision + 1, runtime.Claim.Owner)) == "OwnerIdentityMismatch",
+                    "A mismatched binding revision resolved through the pinned boundary.");
+                var foreignCredential = credentialService.Create("provider-chat",
+                    "S-1-5-21-999-999-999-1001", ["chat"], "foreign-principal-secret"u8);
+                var foreignDashed = Guid.ParseExact(foreignCredential.Ref.Id, "N").ToString("D");
+                Require(Refusal(() => HostSessionRuntime.ResolvePinnedCredential(credentialService,
+                    new HostCredentialBinding(foreignDashed, "provider-chat", foreignCredential.Ref.BindingRevision),
+                    foreignDashed, "provider-chat", foreignCredential.Ref.BindingRevision, runtime.Claim.Owner)) == "OwnerIdentityMismatch",
+                    "A foreign-principal credential resolved through the pinned boundary.");
+                var unscopedCredential = credentialService.Create("provider-chat",
+                    NativeIdentity.Current().UserSid, ["other"], "unscoped-secret"u8);
+                var unscopedDashed = Guid.ParseExact(unscopedCredential.Ref.Id, "N").ToString("D");
+                Require(Refusal(() => HostSessionRuntime.ResolvePinnedCredential(credentialService,
+                    new HostCredentialBinding(unscopedDashed, "provider-chat", unscopedCredential.Ref.BindingRevision),
+                    unscopedDashed, "provider-chat", unscopedCredential.Ref.BindingRevision, runtime.Claim.Owner)) == "OwnerIdentityMismatch",
+                    "An unscoped credential resolved through the pinned boundary.");
+                evidence["credentialResolved"] = true;
                 evidence["workspaceClaimId"] = runtime.Claim.ClaimId;
                 evidence["bound"] = true;
             }
@@ -278,6 +337,52 @@ internal static class RootDrainControlChecks
             }
             Require(writerProcess.WaitForExit(5000), "Disposing the held Host did not end its workspace writer.");
             evidence["writerExited"] = true;
+            // The resolved secret must exist only in memory: no file under the
+            // isolated scope (credential store, workspace, logs) may contain it.
+            var secretNeedle = "f08-integration-secret"u8.ToArray();
+            foreach (var file in Directory.EnumerateFiles(scope, "*", SearchOption.AllDirectories))
+            {
+                var content = File.ReadAllBytes(file);
+                Require(content.AsSpan().IndexOf(secretNeedle) < 0,
+                    "The resolved credential secret was persisted to disk: " + file);
+            }
+            evidence["secretNotPersisted"] = true;
+        });
+
+        Check("F08 bound writer resolves the pinned credential over the root pipe", evidence =>
+        {
+            var scope = NewDirectory(run, "credential-pipe");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            var credentialService = new HostCredentialService(Path.Combine(scope, "credentials"));
+            var created = credentialService.Create("provider-chat", owner.UserSid, ["chat"], "f08-pipe-secret"u8);
+            var pinnedId = Guid.ParseExact(created.Ref.Id, "N").ToString("D");
+            var resultPath = Path.Combine(scope, "credential-result.json");
+            var fixture = CreateControlCrashRuntime(scope, runtimePath,
+                CredentialProbeBootstrap(pinnedId, created.Ref.BindingRevision, resultPath.Replace('\\', '/')));
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                fixture.RuntimePath, fixture.ManifestDigest, [], true).GetAwaiter().GetResult();
+            workspace.AttachRootControlAsync(authority,
+                credentialResolve: HostSessionRuntime.CreateCredentialResolveDelegate(credentialService,
+                    new HostCredentialBinding(pinnedId, "provider-chat", created.Ref.BindingRevision))).GetAwaiter().GetResult();
+            var deadline = DateTime.UtcNow.AddSeconds(15);
+            while (!File.Exists(resultPath) && DateTime.UtcNow < deadline) Thread.Sleep(50);
+            Require(File.Exists(resultPath), "The credential probe writer did not report.");
+            var report = JsonDocument.Parse(File.ReadAllText(resultPath)).RootElement;
+            Require(report.GetProperty("validSecretMatches").GetBoolean(),
+                "The bound writer did not resolve the pinned credential over the root pipe.");
+            Require(report.GetProperty("validSecretVersion").GetInt32() == created.SecretVersion,
+                "The resolved secret version differed.");
+            Require(report.GetProperty("wrongIdError").GetString() == "OwnerIdentityMismatch",
+                "A non-pinned credential id resolved in the bound writer.");
+            Require(report.GetProperty("wrongProviderError").GetString() == "OwnerIdentityMismatch",
+                "A mismatched provider resolved in the bound writer.");
+            Require(report.GetProperty("wrongRevisionError").GetString() == "OwnerIdentityMismatch",
+                "A mismatched binding revision resolved in the bound writer.");
+            evidence["credentialResolvedByBoundWriter"] = true;
+            evidence["mismatchesRefused"] = true;
         });
 
         Check("F11 session attach client refuses a same-name pipe server with a foreign process", evidence =>
@@ -1371,7 +1476,8 @@ internal static class RootDrainControlChecks
         throw new InvalidOperationException("The refused root status query returned a result.");
     }
 
-    private static (string RuntimePath, string ManifestDigest, string EntryPath) CreateControlCrashRuntime(string scope, string source)
+    private static (string RuntimePath, string ManifestDigest, string EntryPath) CreateControlCrashRuntime(string scope, string source,
+        string entrySource = ControlCrashBootstrap)
     {
         var runtime = Path.Combine(scope, "runtime");
         var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "workspace-runtime.json")))!.AsObject();
@@ -1384,13 +1490,49 @@ internal static class RootDrainControlChecks
             File.Copy(Path.Combine(source, relative.Replace('/', Path.DirectorySeparatorChar)), target);
         }
         var entry = Path.Combine(runtime, WorkspaceRuntimeLease.Entry);
-        File.WriteAllText(entry, ControlCrashBootstrap);
+        File.WriteAllText(entry, entrySource);
         files.Single(file => file!["path"]!.GetValue<string>() == WorkspaceRuntimeLease.Entry)!["sha256"] =
             Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(entry)));
         var manifestBytes = AuthorityJson.Bytes(manifest);
         File.WriteAllBytes(Path.Combine(runtime, "workspace-runtime.json"), manifestBytes);
         return (runtime, Convert.ToHexStringLower(SHA256.HashData(manifestBytes)), entry);
     }
+
+    // Bound-writer credential probe: ACK startup, accept root.attach, then drive the
+    // real TS AuthorityRootPipe credential exchange and report only booleans/codes
+    // (never the secret) to the result file. Blocks on stdin until the Host closes it.
+    private static string CredentialProbeBootstrap(string pinnedId, int bindingRevision, string resultPath) => """
+        import { readSync, writeSync, writeFileSync } from 'node:fs';
+        import { AuthorityRootPipe } from './operations/authority-root-pipe.ts';
+        function exact(n) { const b=Buffer.alloc(n); for(let p=0;p<n;){const c=readSync(0,b,p,n-p,null);if(!c)throw Error('eof');p+=c;}return b; }
+        function read() { return JSON.parse(exact(exact(4).readUInt32LE()).toString()); }
+        function write(v) { const b=Buffer.from(JSON.stringify(v)),h=Buffer.alloc(4);h.writeUInt32LE(b.length);for(const part of [h,b])for(let p=0;p<part.length;)p+=writeSync(1,part,p,part.length-p); }
+        const start = read();
+        write({protocolVersion:1, nonce:start.nonce, owner:start.owner, claimId:start.claimId, pid:process.pid});
+        const attach = read();
+        write({ result: null });
+        const pipe = new AuthorityRootPipe(attach.endpoint, start.owner, start.claimId, Buffer.from(attach.launchKey, 'hex'));
+        async function attempt(credentialId, providerId, revision) {
+          try { const r = await pipe.resolveCredential(credentialId, providerId, revision); return { secret: r.secret, secretVersion: r.secretVersion }; }
+          catch (e) { return { error: e?.code ?? 'unknown' }; }
+        }
+        const valid = await attempt('__PINNED__', 'provider-chat', __REVISION__);
+        const wrongId = await attempt('__WRONG__', 'provider-chat', __REVISION__);
+        const wrongProvider = await attempt('__PINNED__', 'other-provider', __REVISION__);
+        const wrongRevision = await attempt('__PINNED__', 'provider-chat', __REVISION__ + 1);
+        writeFileSync('__RESULT__', JSON.stringify({
+          validSecretMatches: valid.secret === 'f08-pipe-secret',
+          validSecretVersion: valid.secretVersion ?? null,
+          wrongIdError: wrongId.error ?? null,
+          wrongProviderError: wrongProvider.error ?? null,
+          wrongRevisionError: wrongRevision.error ?? null,
+        }));
+        pipe.dispose();
+        for (;;) { read(); }
+        """.Replace("__PINNED__", pinnedId)
+            .Replace("__WRONG__", Guid.NewGuid().ToString("D"))
+            .Replace("__REVISION__", bindingRevision.ToString())
+            .Replace("__RESULT__", resultPath);
 
     // Protocol fault injection only: complete the private startup ACK, then exit on the state command.
     private const string ControlCrashBootstrap = """

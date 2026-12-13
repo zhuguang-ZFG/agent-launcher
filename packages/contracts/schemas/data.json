@@ -576,6 +576,14 @@
               "minLength": 1,
               "maxLength": 2048
             },
+            "credentialRef": {
+              "$ref": "#/$defs/Uuid"
+            },
+            "credentialBindingRevision": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
             "api": {
               "enum": [
                 "openai-responses",

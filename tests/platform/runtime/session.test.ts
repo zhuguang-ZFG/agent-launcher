@@ -1,24 +1,25 @@
 // F09 真实 Pi SDK 回合：本地 OpenAI 兼容接收器，文本→工具→工具结果→最终文本与取消。
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
     existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createPipeServer, type Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after } from "node:test";
 import type { TestContext } from "node:test";
-import { ContractError, validateContract } from "../../../packages/contracts/src/index.ts";
+import { ContractError, canonicalize, validateContract } from "../../../packages/contracts/src/index.ts";
 import type {
     ContextSnapshot, DataRootIdentity, EgressPolicy, ModelRequestLink, RootOwnerBinding, Uuid,
 } from "../../../packages/contracts/src/index.ts";
 import type { EgressDecision } from "../../../packages/workspace-service/src/policies/egress.ts";
 import { EgressPolicyEngine } from "../../../packages/workspace-service/src/policies/egress.ts";
-import type { BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
+import { bindRootControl, type BoundRootControl } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
 import type {
     RootChildStop, RootDrainIntent, RootWriterReady, RootWriterStop,
 } from "../../../packages/workspace-service/src/lifecycle/root-drain.ts";
@@ -302,6 +303,7 @@ async function startWorkspaceRun(
         owner,
         workspaceClaimId: randomUUID(),
         dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose: () => {},
     };
     const budgetLedger = new BudgetLedger({
@@ -441,6 +443,115 @@ function withTimeout<T>(promise: Promise<T>, milliseconds: number, label: string
         );
     });
 }
+
+test("host credential store projects only the bound provider credential", async () => {
+    const { createHostCredentialStore } = await import("../../../packages/agent-runtime/src/main.ts");
+    let calls = 0;
+    const store = createHostCredentialStore({
+        providerId: "provider-chat",
+        credentialId: randomUUID(),
+        resolve: async () => { calls += 1; return "secret-1"; },
+    });
+    assert.deepEqual(await store.read("provider-chat"), { type: "api_key", key: "secret-1" });
+    assert.equal(await store.read("other-provider"), undefined);
+    assert.equal(calls, 1, "other providers must not trigger resolution");
+    assert.deepEqual(await store.list(), [{ providerId: "provider-chat", type: "api_key" }]);
+    assert.equal(calls, 1, "listing must not resolve the secret");
+    await assert.rejects(store.modify("provider-chat", async () => undefined), /read-only/u);
+    await assert.rejects(store.delete("provider-chat"), /read-only/u);
+
+    const missing = createHostCredentialStore({
+        providerId: "provider-chat",
+        credentialId: randomUUID(),
+        resolve: async () => { throw new ContractError("CredentialExpired", "not found"); },
+    });
+    await assert.rejects(missing.read("provider-chat"),
+        (error: unknown) => error instanceof ContractError && error.code === "CredentialExpired");
+});
+
+class TestFrameReader {
+    #buffer: Buffer = Buffer.alloc(0);
+    readonly #iterator: AsyncIterator<unknown>;
+    constructor(socket: Socket) { this.#iterator = socket[Symbol.asyncIterator](); }
+    async frame(): Promise<Buffer> {
+        await this.#fill(4);
+        const length = this.#buffer.readUInt32LE(0);
+        await this.#fill(4 + length);
+        const frame = this.#buffer.subarray(4, 4 + length);
+        this.#buffer = this.#buffer.subarray(4 + length);
+        return Buffer.from(frame);
+    }
+    async #fill(count: number): Promise<void> {
+        while (this.#buffer.length < count) {
+            const next = await this.#iterator.next();
+            if (next.done) throw new Error("pipe closed");
+            this.#buffer = Buffer.concat([this.#buffer, next.value as Buffer]);
+        }
+    }
+}
+
+function writePipeFrame(socket: Socket, bytes: Buffer): void {
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(bytes.length);
+    socket.write(Buffer.concat([header, bytes]));
+}
+
+test("bound root control resolves the pinned credential over the pipe", async (t) => {
+    const key = randomBytes(32);
+    const claimId = randomUUID();
+    const credentialId = randomUUID();
+    const owner: RootOwnerBinding = {
+        rootId: randomUUID(), restoreGeneration: randomUUID(), ownerId: randomUUID(), ownerEpoch: randomUUID(),
+        userSid: "S-1-5-21-1-1-1-1001", hostAuthorityId: randomUUID(), authorityEpoch: randomUUID(), rootClaimId: randomUUID(),
+    };
+    let mode: "valid" | "revoked" | "mismatch" = "valid";
+    const seen: Record<string, unknown>[] = [];
+    const endpoint = `ChipDeck-Root-Test-${randomUUID()}`;
+    const pipePath = `\\\\.\\pipe\\${endpoint}`;
+    const server = createPipeServer((socket) => {
+        void (async () => {
+            const reader = new TestFrameReader(socket);
+            const challenge = await reader.frame();
+            const proof = createHmac("sha256", key).update(challenge).digest();
+            const proofHeader = Buffer.alloc(4);
+            proofHeader.writeUInt32LE(proof.length);
+            socket.write(Buffer.concat([proofHeader, proof]));
+            const request = JSON.parse((await reader.frame()).toString("utf8")) as Record<string, unknown>;
+            seen.push(request);
+            const base = { protocolVersion: 1, nonce: request.nonce, operationId: request.operationId };
+            const response = mode === "revoked"
+                ? { ...base, result: null, error: "CredentialExpired" }
+                : mode === "mismatch"
+                    ? { ...base, result: { credentialId: randomUUID(), providerId: "provider-chat", bindingRevision: 1, secretVersion: 1, secret: "pipe-secret" }, error: null }
+                    : { ...base, result: { credentialId, providerId: "provider-chat", bindingRevision: 1, secretVersion: 3, secret: "pipe-secret" }, error: null };
+            writePipeFrame(socket, Buffer.from(canonicalize(response)));
+        })().catch(() => socket.destroy());
+    });
+    await new Promise<void>((resolveListen, reject) => {
+        server.once("error", reject);
+        server.listen(pipePath, () => resolveListen());
+    });
+    t.after(() => server.close());
+    const control = bindRootControl({ name: "root.attach", endpoint, launchKey: key.toString("hex"), workspaceClaimId: claimId }, owner, claimId);
+    t.after(() => control.dispose());
+
+    assert.equal(await control.resolveCredential(credentialId, "provider-chat", 1), "pipe-secret");
+    assert.equal(seen[0]?.name, "credential.resolve");
+    assert.equal(seen[0]?.credentialId, credentialId);
+    assert.equal(seen[0]?.providerId, "provider-chat");
+    assert.equal(seen[0]?.bindingRevision, 1);
+    assert.notEqual(seen[0]?.operationId, credentialId, "operation id must stay independent of the credential id");
+
+    mode = "revoked";
+    await assert.rejects(
+        control.resolveCredential(credentialId, "provider-chat", 1),
+        (error: unknown) => error instanceof ContractError && error.code === "CredentialExpired");
+
+    mode = "mismatch";
+    await assert.rejects(
+        control.resolveCredential(credentialId, "provider-chat", 1),
+        (error: unknown) => error instanceof ContractError && error.code === "OwnerIdentityMismatch");
+});
 
 test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
@@ -1344,6 +1455,7 @@ test("F07 workspace factory closes only owned storage when Pi session creation f
     const control: BoundRootControl = {
         owner, workspaceClaimId: randomUUID(),
         dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose: () => {},
     };
 
@@ -1432,6 +1544,7 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
         owner,
         workspaceClaimId: randomUUID(),
         dispatch: async () => { throw new ContractError("HostAuthorityUnavailable"); },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose: () => {},
     };
     const budgetLedger = new BudgetLedger({
@@ -1834,6 +1947,7 @@ function durableStopControl(owner: RootOwnerBinding, workspaceClaimId: Uuid): Bo
             if (name === "root.readyWriter") return structuredClone(ready);
             throw new ContractError("InvalidContract");
         },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose(): void { /* in-memory fixture */ },
     };
 }

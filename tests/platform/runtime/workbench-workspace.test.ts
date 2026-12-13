@@ -186,6 +186,7 @@ function control(workspaceClaimId: Uuid, target: TerminalTarget, options: Contro
             if (name === "root.queryWriter") return structuredClone(writerStop);
             throw new ContractError("InvalidContract");
         },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose(): void { /* in-memory fixture */ },
     };
     return control;
@@ -251,6 +252,7 @@ test("F09 workspace refuses a root control from another owner before admitting a
         async dispatch(): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady> {
             throw new ContractError("InvalidContract");
         },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose(): void { /* in-memory fixture */ },
     });
     try {

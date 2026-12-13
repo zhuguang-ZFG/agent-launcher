@@ -174,6 +174,7 @@ function authority(t: TestContext, claimId: Uuid, target?: TerminalTarget, optio
             }
             throw new ContractError("InvalidContract");
         },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose(): void { /* in-memory double */ },
     };
     t.after(() => undefined);
@@ -654,6 +655,7 @@ test("AP12.04 the writer stops last, after settlements and the terminal tail wat
             order.push((input as { name: string }).name);
             return host.control.dispatch(input);
         },
+        resolveCredential: async () => { throw new ContractError("CredentialExpired", "fixture credential unavailable"); },
         dispose(): void { /* in-memory double */ },
     };
     const terminals = new TerminalService();

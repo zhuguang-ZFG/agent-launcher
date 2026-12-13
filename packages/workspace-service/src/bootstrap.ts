@@ -156,6 +156,7 @@ try {
     let productParts: {
         agent: {
             createProductModelRuntime: typeof AgentRuntimeMain.createProductModelRuntime;
+            createHostCredentialStore: typeof AgentRuntimeMain.createHostCredentialStore;
             createWorkbenchSession: typeof AgentRuntimeMain.createWorkbenchSession;
             createModelEgressGate: typeof AgentRuntimeMain.createModelEgressGate;
             createModelBudgetGate: typeof AgentRuntimeMain.createModelBudgetGate;
@@ -175,9 +176,12 @@ try {
     // or assembly failure leaves the fail-closed stub attach path. Lazy
     // imports break the agent-runtime -> workspace-service cycle (see above).
     const ensureProductWorkspace = async () => {
-        if (productParts !== undefined) return productParts;
         const deployment = store.read().deployment;
         const model = deployment?.model;
+        // Half-specified credential bindings fail closed even when a runtime is
+        // already assembled: never serve prompts from a stale ambient runtime.
+        if ((model?.credentialRef === undefined) !== (model?.credentialBindingRevision === undefined)) return undefined;
+        if (productParts !== undefined) return productParts;
         if (!deployment || !model) return undefined;
         const scopes = store.read().policies.filter(scope => scope.principals.includes(binding.userSid));
         if (scopes.length !== 1) return undefined;
@@ -195,7 +199,16 @@ try {
         try {
             const agent = await import("../../agent-runtime/src/main.ts");
             const resources = await import("../../agent-runtime/src/resources.ts");
-            const { modelRuntime, model: resolvedModel } = await agent.createProductModelRuntime(deployment.agentDir, model);
+            const credentials = model.credentialRef !== undefined && model.credentialBindingRevision !== undefined
+                ? agent.createHostCredentialStore({
+                    providerId: model.providerId,
+                    credentialId: model.credentialRef,
+                    resolve: (credentialId) => boundRoot.resolveCredential(
+                        credentialId as typeof model.credentialRef,
+                        model.providerId, model.credentialBindingRevision!),
+                })
+                : undefined;
+            const { modelRuntime, model: resolvedModel } = await agent.createProductModelRuntime(deployment.agentDir, model, credentials);
             const policy: EgressPolicy = {
                 id: uuidFromText(scope.scopeId),
                 revision: scope.grantVersion,
@@ -304,6 +317,11 @@ try {
                     result = { result: validateContract("SessionState", sessionService.state(query.sessionId)) };
                 } else if (name === "deployment.configure") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
+                    // Deployment is frozen at assembly: switching credential source
+                    // afterwards would leave the assembled runtime serving prompts
+                    // under the previous configuration.
+                    if (productParts !== undefined)
+                        throw new ContractError("OperationConflict", "deployment is frozen once the product workspace is assembled");
                     const deployment = validateContract("DeploymentConfig",
                         (request as Record<string, unknown>).request) as DeploymentConfig;
                     if (!isAbsolute(deployment.agentDir))

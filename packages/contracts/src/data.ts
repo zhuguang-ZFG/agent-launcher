@@ -123,6 +123,11 @@ export interface DeploymentModelConfig {
     modelId: string;
     baseUrl: string;
     api: DeploymentModelApi;
+    /** Optional Host credential reference resolved over the authenticated root
+     *  control pipe at assembly time; the secret itself is never persisted here.
+     *  When present, credentialBindingRevision must name the expected revision. */
+    credentialRef?: Uuid;
+    credentialBindingRevision?: number;
 }
 
 export interface DeploymentConfig {

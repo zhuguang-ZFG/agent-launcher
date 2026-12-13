@@ -321,8 +321,9 @@ internal static class ScenarioChecks
 
     internal static void CheckSchemaDigests(ContractRegistry registry)
     {
-        Require(registry.SchemaDigest("CommandEnvelope") == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
-            "Command envelope manifest digest differs");
+        var commandEnvelopeDigest = registry.SchemaDigest("CommandEnvelope");
+        Require(commandEnvelopeDigest == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
+            $"Command envelope manifest digest differs: {commandEnvelopeDigest}");
         // 2026-12-12: SessionStateRequest/SessionState/SessionSnapshotRequest joined the
         // session schema, so the transitive manifest moved. Recompute from the same files
         // rather than loosening the assertion.
@@ -331,8 +332,9 @@ internal static class ScenarioChecks
         var sessionSnapshotDigest = registry.SchemaDigest("SessionSnapshot");
         Require(sessionSnapshotDigest == "48d7a9a36eff4a7c8d410d869ed4d9baf1cf902e7cbd17cc7cc28b308d0419b9",
             $"Session snapshot manifest digest differs: {sessionSnapshotDigest}");
-        Require(registry.SchemaDigest("CommandAvailabilityRequest") == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
-            "Command availability request manifest digest differs");
+        var commandAvailabilityDigest = registry.SchemaDigest("CommandAvailabilityRequest");
+        Require(commandAvailabilityDigest == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
+            $"Command availability request manifest digest differs: {commandAvailabilityDigest}");
     }
 
     private static void RunWithExpectedError(JsonElement data, Action run)

@@ -241,14 +241,16 @@ internal sealed class WorkspaceBootstrap : IDisposable
         finally { commands.Release(); }
     }
 
-    internal async Task AttachRootControlAsync(HostAuthority authority, Func<string, CancellationToken, Task>? dropReply = null)
+    internal async Task AttachRootControlAsync(HostAuthority authority, Func<string, CancellationToken, Task>? dropReply = null,
+        Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve = null)
     {
         if (rootPipe is not null) throw new ContractError("OperationConflict");
         authority.ConfirmRootControlAttachment(Claim);
         var key = RandomNumberGenerator.GetBytes(32);
         try
         {
-            rootPipe = new AuthorityPipeServer(authority, [Claim.Process], root: new(Claim, key), dropRootReply: dropReply);
+            rootPipe = new AuthorityPipeServer(authority, [Claim.Process], root: new(Claim, key), dropRootReply: dropReply,
+                credentialResolve: credentialResolve);
             rootLaunchKey = key;
             var result = await ExchangeControlAsync(new { name = "root.attach", endpoint = rootPipe.Endpoint,
                 launchKey = Convert.ToHexStringLower(key), workspaceClaimId = Claim.ClaimId }).ConfigureAwait(false);
