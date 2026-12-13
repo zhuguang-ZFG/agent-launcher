@@ -91,6 +91,11 @@ export function projectPiHistory(messages: readonly PiHistoryMessage[]): PiHisto
         divergences.push({ messageIndex, reason });
         settledBlocked = true;
     };
+    // The settled prefix may only advance over fully closed tool traffic: an
+    // open call freezes it until every expected result has arrived.
+    const advance = (): void => {
+        if (!settledBlocked && open.size === 0) settledThrough = entries.length;
+    };
 
     messages.forEach((message, index) => {
         if (message === null || typeof message !== "object" || Array.isArray(message)) {
@@ -98,9 +103,12 @@ export function projectPiHistory(messages: readonly PiHistoryMessage[]): PiHisto
             return;
         }
         if (message.role === "user") {
+            // A user turn while tool results are outstanding means the transcript
+            // interleaves an unfinished tail; it can never settle past that call.
+            if (open.size > 0) block(index, "unpaired-tool-result");
             const text = textOf(message.content);
             push({ role: "user", ...(text === undefined ? {} : { text }) });
-            if (!settledBlocked) settledThrough = entries.length;
+            advance();
             return;
         }
         if (message.role === "assistant") {
@@ -112,8 +120,9 @@ export function projectPiHistory(messages: readonly PiHistoryMessage[]): PiHisto
                 if (contentBlock === null || typeof contentBlock !== "object") continue;
                 if (contentBlock.type === "text" && typeof contentBlock.text === "string" &&
                     contentBlock.text.length > 0) {
+                    if (open.size > 0) block(index, "unpaired-tool-result");
                     push({ role: "assistant", text: contentBlock.text });
-                    if (!settledBlocked) settledThrough = entries.length;
+                    advance();
                     continue;
                 }
                 if (contentBlock.type !== "toolCall") continue;
@@ -153,7 +162,7 @@ export function projectPiHistory(messages: readonly PiHistoryMessage[]): PiHisto
             entry.toolState = message.isError === true ? "failed" : "succeeded";
             const text = textOf(message.content);
             if (text !== undefined) entry.text = text;
-            if (!settledBlocked && open.size === 0) settledThrough = entries.length;
+            advance();
             return;
         }
         block(index, "unknown-role");

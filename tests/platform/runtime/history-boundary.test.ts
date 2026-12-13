@@ -60,6 +60,32 @@ test("F11 history projection marks failed tool results and keeps them settled", 
     assert.equal(projection.settledThrough, 1);
 });
 
+test("F11 history projection freezes the prefix when a user turn interleaves an open call", () => {
+    const projection = projectPiHistory([
+        { role: "user", content: "go" },
+        { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "call-4", name: "inspect" }] },
+        { role: "user", content: "too early" },
+    ]);
+    assert.deepEqual(projection.entries.map(entry => entry.role), ["user", "tool", "user"]);
+    assert.equal(projection.settledThrough, 1);
+    assert.deepEqual(projection.divergences, [{ messageIndex: 2, reason: "unpaired-tool-result" }]);
+    assert.deepEqual(projection.pendingToolCalls, [{ toolCallId: "call-4", toolName: "inspect" }]);
+});
+
+test("F11 history projection stays frozen once an interleaved tail was observed", () => {
+    const projection = projectPiHistory([
+        { role: "user", content: "go" },
+        { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "call-5", name: "inspect" }] },
+        { role: "user", content: "too early" },
+        { role: "toolResult", toolCallId: "call-5", toolName: "inspect", isError: false, content: [] },
+        { role: "user", content: "next" },
+    ]);
+    assert.deepEqual(projection.entries.map(entry => entry.role), ["user", "tool", "user", "user"]);
+    assert.equal(projection.entries[1]!.toolState, "succeeded");
+    assert.equal(projection.settledThrough, 1);
+    assert.deepEqual(projection.divergences, [{ messageIndex: 2, reason: "unpaired-tool-result" }]);
+});
+
 test("F11 history projection never settles an unpaired trailing tool call", () => {
     const projection = projectPiHistory([
         { role: "user", content: "go" },
