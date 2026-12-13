@@ -56,8 +56,8 @@ internal static class HardwareParseWorker
             Console.Error.WriteLine("解析 worker 无法启动。");
             return 5;
         }
-        var stdout = child.StandardOutput.ReadToEndAsync();
-        var stderr = child.StandardError.ReadToEndAsync();
+        var stdout = DrainAsync(child.StandardOutput, MaxStdoutBytes);
+        var stderr = DrainAsync(child.StandardError, MaxStderrBytes);
         if (!child.WaitForExit(TimeoutMilliseconds))
         {
             try { child.Kill(entireProcessTree: true); } catch { /* already gone */ }
@@ -72,15 +72,33 @@ internal static class HardwareParseWorker
             Console.Error.WriteLine("解析 worker 输出通道未在限定时间内关闭。");
             return 5;
         }
-        var output = stdout.GetAwaiter().GetResult();
-        var error = stderr.GetAwaiter().GetResult();
-        if (Encoding.UTF8.GetByteCount(output) > MaxStdoutBytes || Encoding.UTF8.GetByteCount(error) > MaxStderrBytes)
+        var (output, stdoutExceeded) = stdout.GetAwaiter().GetResult();
+        var (error, stderrExceeded) = stderr.GetAwaiter().GetResult();
+        if (stdoutExceeded || stderrExceeded)
         {
+            try { child.Kill(entireProcessTree: true); } catch { /* already gone */ }
             Console.Error.WriteLine("解析 worker 输出超出上限。");
             return 5;
         }
         if (error.Length > 0) Console.Error.Write(error);
         Console.Write(output);
         return child.ExitCode;
+    }
+
+    /// <summary>Read one pipe up to a hard byte budget instead of buffering without limit.</summary>
+    private static async Task<(string Text, bool Exceeded)> DrainAsync(StreamReader reader, int maxBytes)
+    {
+        var text = new StringBuilder();
+        var buffer = new char[8192];
+        var bytes = 0;
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(0, buffer.Length)).ConfigureAwait(false);
+            if (read == 0) return (text.ToString(), false);
+            var chunk = new string(buffer, 0, read);
+            bytes += Encoding.UTF8.GetByteCount(chunk);
+            if (bytes > maxBytes) return (text.ToString(), true);
+            text.Append(chunk);
+        }
     }
 }

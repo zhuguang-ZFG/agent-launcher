@@ -1,6 +1,8 @@
 // E17 解析 worker：把一条已登记来源的字节按声明的解析器投影为 HardwareContext。
 // 请求与响应都是 JSON 安全结构；任何输入/校验/解析错误都返回结构化拒绝，绝不向宿主
 // 抛异常，也不读写来源字节以外的文件。宿主（Host）后续可把该入口作为受控 sidecar。
+// `sourceStoreDirectory` 是调用方显式授权的来源库绝对路径（与请求文件同一用户权限），
+// worker 只在该目录的 sources/ 下写入，不做跨用户或提权访问。
 
 import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -98,7 +100,7 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
             source, revision: input.revision as number, fileName: input.fileName, content,
         });
         if (store !== undefined) {
-            store.register({
+            const durable = store.register({
                 sourceId: source.sourceId,
                 contentDigest: source.contentDigest,
                 format: source.format,
@@ -108,6 +110,15 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
                 boardRevision: source.boardRevision,
                 scope: source.scope,
             }, source.registeredAt);
+            // The returned record is the durable identity (for an idempotent replay it
+            // keeps the original registeredAt); the context projection must match it.
+            if (durable.sourceId !== source.sourceId || durable.contentDigest !== source.contentDigest ||
+                durable.format !== source.format || durable.parserVersion !== source.parserVersion ||
+                durable.project !== source.project || durable.target !== source.target ||
+                durable.boardRevision !== source.boardRevision ||
+                JSON.stringify(durable.scope) !== JSON.stringify(source.scope)) {
+                throw new HardwareSourceError("SourceConflict", "the durable source record differs from the request");
+            }
             return { ok: true, context, registered: true as const };
         }
         return { ok: true, context };

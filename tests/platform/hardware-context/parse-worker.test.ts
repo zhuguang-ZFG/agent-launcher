@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -162,4 +162,22 @@ test("E17 parse worker never registers a source whose bytes fail verification", 
     assert.deepEqual(records, [], "a failed verification must not pin a source record");
     const recovered = runParseWorker(request({ sourceStoreDirectory: store }));
     assert.equal(recovered.ok, true, "the same source registers normally after a failed attempt");
+});
+
+test("E17 parse worker keeps the durable registration timestamp on replay", t => {
+    const directory = scratch(t);
+    const store = join(directory, "source-store");
+    assert.equal(runParseWorker(request({ sourceStoreDirectory: store })).ok, true);
+    const sources = join(store, "sources");
+    const recordFile = readdirSync(sources).find(entry => entry.endsWith(".json"))!;
+    assert.equal(JSON.parse(readFileSync(join(sources, recordFile), "utf8")).record.registeredAt, "2026-12-13T00:00:00.000Z");
+    const replay = runParseWorker(request({
+        sourceStoreDirectory: store,
+        source: { ...request().source as object, registeredAt: "2026-12-14T00:00:00.000Z" },
+    }));
+    assert.equal(replay.ok, true);
+    if (!replay.ok) return;
+    assert.equal(replay.registered, true);
+    assert.equal(JSON.parse(readFileSync(join(sources, recordFile), "utf8")).record.registeredAt,
+        "2026-12-13T00:00:00.000Z", "an idempotent replay keeps the durable timestamp");
 });
