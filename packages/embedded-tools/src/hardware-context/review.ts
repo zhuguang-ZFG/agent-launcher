@@ -111,7 +111,19 @@ export interface EdgeReviewReader {
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[];
 }
 
-/** Fail closed before any assertion is read or written for this source. */
+/** Visibility for reads: use the snapshot already loaded, without taking a lock. */
+export function assertReadableReviewSource(
+    sources: HardwareSourceLookup,
+    sourceId: string,
+    reviewer: HardwareSourcePrincipal,
+): void {
+    const source = sources.get(requireText(sourceId, "sourceId"));
+    if (!source || source.status !== "active" || !hardwareSourceVisible(source.scope, reviewer)) {
+        throw new ReviewError("ReviewSourceUnavailable", `source ${sourceId} is not available to this reviewer`);
+    }
+}
+
+/** Fail closed before any assertion is written for this source. */
 export function assertReviewSource(
     sources: HardwareSourceLookup,
     sourceId: string,
@@ -261,7 +273,7 @@ export class EdgeReviewStore implements EdgeReviewReader {
     /** Latest non-withdrawn assertion, only while the source is active and visible. */
     current(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion | undefined {
         try {
-            assertReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
+            assertReadableReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
         } catch {
             return undefined;
         }
@@ -272,7 +284,7 @@ export class EdgeReviewStore implements EdgeReviewReader {
     /** Full assertion history, including withdrawals; empty when the reviewer cannot see the source. */
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[] {
         try {
-            assertReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
+            assertReadableReviewSource(this.#sources, sourceId, requirePrincipal(reviewer));
         } catch {
             return [];
         }

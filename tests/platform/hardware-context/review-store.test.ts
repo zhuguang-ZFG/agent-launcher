@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -194,6 +194,14 @@ test("the shared command decides, reads and rejects malformed requests", () => {
 
         const history = runHardwareReviewCommand({ ...base, operation: "history" });
         assert.equal(history.ok && history.operation === "history" ? history.assertions.length : 0, 1);
+
+        const beforeRoot = readdirSync(root).sort();
+        const beforeSources = readdirSync(join(root, "sources")).sort();
+        const reread = runHardwareReviewCommand({ ...base, operation: "current" });
+        assert.equal(reread.ok && reread.operation === "current" ? reread.assertion?.state : undefined, "confirmed");
+        assert.deepEqual(readdirSync(root).sort(), beforeRoot, "read-only commands must not create root entries");
+        assert.deepEqual(readdirSync(join(root, "sources")).sort(), beforeSources,
+            "read-only commands must not create source-library entries");
 
         const noReason = runHardwareReviewCommand({
             ...base, operation: "withdraw", expectedAssertionRevision: 1,

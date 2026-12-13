@@ -159,12 +159,15 @@ export class FileHardwareSourceStore {
     readonly #registry = new HardwareSourceRegistry();
     readonly #sources: string;
 
-    constructor(root: string) {
+    constructor(root: string, options: { create?: boolean } = {}) {
         if (typeof root !== "string" || !isAbsolute(root) || root.length < 3) invalid("store root must be an absolute path");
         const directory = resolve(root);
         const sources = join(directory, "sources");
+        if (options.create === false && !existsSync(sources)) {
+            throw new HardwareSourceError("SourceNotFound", "source library does not exist");
+        }
         try {
-            mkdirSync(sources, { recursive: true });
+            if (options.create !== false) mkdirSync(sources, { recursive: true });
             if (lstatSync(sources).isSymbolicLink() || !lstatSync(sources).isDirectory()) invalid("source library is not a directory");
             for (const entry of readdirSync(sources).sort()) {
                 if (entry.endsWith(".tmp") || entry.startsWith(".tmp-") || entry.endsWith(".lock")) continue;

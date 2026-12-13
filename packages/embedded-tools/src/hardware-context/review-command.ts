@@ -100,8 +100,8 @@ export function runHardwareReviewCommand(request: unknown): ReviewCommandResult 
                     ? { ok: true, operation, assertions: [] }
                     : { ok: true, operation, assertion: null };
             }
-            const sources = new FileHardwareSourceStore(storeDirectory);
-            const store = new FileEdgeReviewStore(storeDirectory, sources, authorityEpoch);
+            const sources = new FileHardwareSourceStore(storeDirectory, { create: false });
+            const store = new FileEdgeReviewStore(storeDirectory, sources, authorityEpoch, { create: false });
             try {
                 return operation === "history"
                     ? { ok: true, operation, assertions: store.history(sourceId, edgeObjectId, reviewer) }

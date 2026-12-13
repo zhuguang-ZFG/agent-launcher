@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
-    assertReviewSource,
+    assertReadableReviewSource,
     prepareReviewDecision,
     prepareReviewWithdrawal,
     ReviewError,
@@ -70,27 +70,33 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
     readonly #sources: HardwareSourceLookup;
     readonly #authorityEpoch: number;
     readonly #database: DatabaseSync;
+    readonly #writable: boolean;
     #closed = false;
 
-    constructor(root: string, sources: HardwareSourceLookup, authorityEpoch: number) {
+    constructor(root: string, sources: HardwareSourceLookup, authorityEpoch: number, options: { create?: boolean } = {}) {
         if (typeof root !== "string" || !isAbsolute(root) || root.length < 3) invalid("review store root must be an absolute path");
         if (!Number.isSafeInteger(authorityEpoch) || authorityEpoch < 1) invalid("authorityEpoch must be an integer >= 1");
         this.#sources = sources;
         this.#authorityEpoch = authorityEpoch;
+        this.#writable = options.create !== false;
         const directory = resolve(root);
         if (existsSync(directory)) {
             if (lstatSync(directory).isSymbolicLink() || !lstatSync(directory).isDirectory()) invalid("review store root is not a directory");
-        } else {
+        } else if (this.#writable) {
             mkdirSync(directory, { recursive: true });
+        } else {
+            invalid("review store root does not exist");
         }
         const path = join(directory, DATABASE_NAME);
         if (existsSync(path)) {
             const stat = lstatSync(path);
             if (stat.isSymbolicLink() || !stat.isFile()) invalid("review database is not a regular file");
+        } else if (!this.#writable) {
+            invalid("review database does not exist");
         }
         let database: DatabaseSync;
         try {
-            database = new DatabaseSync(path);
+            database = new DatabaseSync(path, this.#writable ? {} : { readOnly: true });
         } catch {
             invalid("review database cannot be opened");
         }
@@ -109,6 +115,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
     #ensureSchema(): void {
         const version = Number((this.#database.prepare("PRAGMA user_version").get() as { user_version?: unknown } | undefined)?.user_version);
         if (version === 0) {
+            if (!this.#writable) invalid("review database has no schema");
             this.#database.exec(`CREATE TABLE edge_reviews (
                 source_id TEXT NOT NULL,
                 edge_object_id TEXT NOT NULL,
@@ -213,6 +220,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
     }
 
     decide(input: ReviewDecisionInput): EdgeReviewAssertion {
+        if (!this.#writable) throw new ReviewError("ReviewInvalid", "review store is read-only");
         const sourceId = (input as { sourceId?: unknown } | null)?.sourceId;
         return this.#withSourceLock(sourceId, snapshot => this.#transaction(() => {
             const assertion = prepareReviewDecision(this.#sources, (id, edgeObjectId) =>
@@ -238,6 +246,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
     }
 
     withdraw(input: ReviewWithdrawalInput): EdgeReviewAssertion {
+        if (!this.#writable) throw new ReviewError("ReviewInvalid", "review store is read-only");
         const sourceId = (input as { sourceId?: unknown } | null)?.sourceId;
         return this.#withSourceLock(sourceId, snapshot => this.#transaction(() => {
             const assertion = prepareReviewWithdrawal(this.#sources, (id, edgeObjectId) =>
@@ -264,7 +273,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
 
     current(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion | undefined {
         try {
-            assertReviewSource(this.#sources, sourceId, reviewer);
+            assertReadableReviewSource(this.#sources, sourceId, reviewer);
         } catch {
             return undefined;
         }
@@ -274,7 +283,7 @@ export class FileEdgeReviewStore implements EdgeReviewReader {
 
     history(sourceId: string, edgeObjectId: string, reviewer: HardwareSourcePrincipal): EdgeReviewAssertion[] {
         try {
-            assertReviewSource(this.#sources, sourceId, reviewer);
+            assertReadableReviewSource(this.#sources, sourceId, reviewer);
         } catch {
             return [];
         }
