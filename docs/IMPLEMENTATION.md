@@ -1,5 +1,11 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 真实模型端点端到端（F08/F10）
+
+按用户提供的端点（Responses API，`https://api.xingchiapi.com/v1`）跑通产品链路：`createHostCredentialStore`（只读投影，密钥仅内存）→ `createProductModelRuntime(api=openai-responses)` → `createWorkbenchSession` 真实提示，返回 `pong`；`agentDir` 未生成 `auth.json`，密钥未写入任何文件、未回显（探针只在 `/d/temp`，未入库）。本轮同时发现并修复产品缺陷：Pi 自定义工具名 `project.read`/`project.inspect` 含点号，真实 provider 以 400 拒绝（OpenAI 函数名仅允许 `[A-Za-z0-9_-]`）；线上名改为 `project_read`/`project_inspect`，逻辑 ID（模式上限、grants）仍在 `main.ts` 的映射表保持 `project.inspect`/`project.read`。
+
+验证：`read-tool`/`session`/`modes`/`tool-admission` 56/56；新增工具名格式回归（仅 `[A-Za-z0-9_-]`）；`platform:typecheck` 退出 0。限制：该证据只覆盖真实 Responses 端点与凭据消费的单轮提示，不代表长对话、工具回合或产品安装包验收；端点客户端白名单与上游行为由第三方控制。
+
 ## 2026-12-13 执行器状态竞态（gate 失败修复）
 
 `e194659` 的 gate 在 embedded-tools 的 `executor session persists real terminal state after run` 失败：真实子进程已退出、进程组已消失，但 helper 的退出事件尚未落盘时，`status` 依据 `groupAlive` 直接返回 `unknown`（CI 轮询恰好落在该窗口）。修复：`runs.ts` 记录本 helper 正在跟踪的运行；进程组消失但退出事件待结算时保持 `running`，结算后给出 `succeeded/failed/cancelled`；仅当本 helper 不再跟踪（如 helper 重启）才报 `unknown`。回归：新增 tracked-exit 用例（组消失→仍 running→deliverExit→succeeded），并把重启语义用例改为持久化 running 记录；E19 冻结样本 `run-status-unknown-observed` 的重放同样改为“前一 helper 留下的 running 记录”，不再用同进程消失模拟；trigger 摘要未变，e19-a1 7/7。`runs.test.ts` 19/19、`bridge.test.ts` 18/18、`platform:typecheck` 退出 0。

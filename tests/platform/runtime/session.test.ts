@@ -76,7 +76,7 @@ const { loadPiSdk } = await import("../../../packages/agent-runtime/src/sdk.ts")
 type PiSdk = Awaited<ReturnType<typeof loadPiSdk>>;
 type WorkbenchSession = Awaited<ReturnType<typeof createWorkbenchSession>>;
 
-const systemPrompt = "You are a read-only workbench assistant. Use project.read and project.inspect only.";
+const systemPrompt = "You are a read-only workbench assistant. Use project_read and project_inspect only.";
 
 interface CapturedRequest {
     url: string;
@@ -560,7 +560,7 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_1", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_1", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "final answer");
             }
@@ -594,7 +594,7 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     });
     assert.equal(finalText, "final answer");
     assert.equal(run.session.getLastAssistantText(), "final answer");
-    assert.deepEqual(run.session.getActiveToolNames().sort(), ["project.inspect", "project.read"]);
+    assert.deepEqual(run.session.getActiveToolNames().sort(), ["project_inspect", "project_read"]);
     assert.equal(busyError instanceof ContractError, true);
     assert.equal((busyError as ContractError).code, "OperationConflict");
 
@@ -602,7 +602,7 @@ test("real Pi turn: prompt -> tool call -> tool result -> final text", { timeout
     assert.deepEqual(requests.map(request => request.url), ["/v1/chat/completions", "/v1/chat/completions"]);
     const declaredTools = requests[0].body.tools as Array<{ function?: { name?: string }; name?: string }>;
     const toolNames = declaredTools.map(tool => tool.function?.name ?? tool.name).sort();
-    assert.deepEqual(toolNames, ["project.inspect", "project.read"]);
+    assert.deepEqual(toolNames, ["project_inspect", "project_read"]);
     const systemMessages = (requests[0].body.messages as Array<Record<string, any>>)
         .filter(message => message.role === "system");
     assert.equal(systemMessages.length, 1);
@@ -673,7 +673,7 @@ test("F09 tool bodies require the admitted final model response", { timeout: 120
         void readBody(request).then(raw => {
             requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_unadmitted", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_unadmitted", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "the rejected call was reported");
             }
@@ -727,7 +727,7 @@ test("F09 tool policy registers only the granted mode tools", { timeout: 120_000
     };
     const run = await startRun(port, "tool-policy", undefined, policy);
     t.after(() => run.session.dispose());
-    assert.deepEqual(run.session.getActiveToolNames(), ["project.inspect"],
+    assert.deepEqual(run.session.getActiveToolNames(), ["project_inspect"],
         "the granted intersection must exclude project.read before Pi starts");
 
     await assert.rejects(
@@ -745,7 +745,7 @@ test("F09 stale mode binding blocks undispatched tools and the next model reques
             if (requests.length === 1) {
                 // The binding becomes stale while the first model response is in flight.
                 currentRevision = 2;
-                toolCallResponse(response, "project.read", "call_stale", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_stale", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "must not be requested");
             }
@@ -819,7 +819,7 @@ test("F09 mode change after tool-start blocks the tool body", { timeout: 120_000
         void readBody(request).then(raw => {
             requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_start_race", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_start_race", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "must not be requested");
             }
@@ -902,8 +902,8 @@ test("F09 already-dispatched parallel tools finish before the stale binding bloc
             requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
             if (requests.length === 1) {
                 twoToolCallResponse(response, [
-                    { toolName: "project.read", toolCallId: "call_first", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
-                    { toolName: "project.read", toolCallId: "call_second", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                    { toolName: "project_read", toolCallId: "call_first", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
+                    { toolName: "project_read", toolCallId: "call_second", argumentsJson: JSON.stringify({ path: "hello.txt" }) },
                 ]);
             } else {
                 textResponse(response, "must not be requested");
@@ -984,7 +984,7 @@ test("F09 mode change after a tool result blocks the next model request", { time
         void readBody(request).then(raw => {
             requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_between", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_between", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "the follow-up request must not be sent");
             }
@@ -1046,7 +1046,7 @@ test("real Pi cancel stops the next model request and settles cancelled", { time
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_cancel", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_cancel", JSON.stringify({ path: "hello.txt" }));
                 return;
             }
             if (requests.length === 2) {
@@ -1128,7 +1128,7 @@ test("F09 SessionService supplies Pi identities and owns the parent settled rece
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_session_service", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_session_service", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "bridge answer");
             }
@@ -1228,7 +1228,7 @@ test("F09 SessionService cancellation persists Pi's settled receipt once", { tim
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_session_cancel", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_session_cancel", JSON.stringify({ path: "hello.txt" }));
                 return;
             }
             if (requests.length === 2) {
@@ -1379,7 +1379,7 @@ test("F08 failed tool result becomes the next request's context parent", { timeo
         void readBody(request).then(raw => {
             requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) as Record<string, any> });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_missing", JSON.stringify({ path: "missing.txt" }));
+                toolCallResponse(response, "project_read", "call_missing", JSON.stringify({ path: "missing.txt" }));
             } else {
                 textResponse(response, "the missing file was reported");
             }
@@ -1389,11 +1389,11 @@ test("F08 failed tool result becomes the next request's context parent", { timeo
     t.after(() => closeServer(server));
     const tools: PiToolDefinition[] = [
         {
-            name: "project.inspect", label: "Inspect", description: "unused in this test",
+            name: "project_inspect", label: "Inspect", description: "unused in this test",
             parameters: { type: "object" }, execute: async () => ({ ok: true }),
         },
         {
-            name: "project.read", label: "Read", description: "fails for this test",
+            name: "project_read", label: "Read", description: "fails for this test",
             parameters: { type: "object" },
             execute: async () => {
                 throw new ContractError("PermissionDenied", "the test read failed");
@@ -1489,7 +1489,7 @@ test("F09 app-layer workspace gates Pi egress and owns the parent receipt", { ti
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_workspace_assembly", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_workspace_assembly", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "workspace assembly answer");
             }
@@ -1738,7 +1738,7 @@ test("truncated OpenAI SSE without [DONE] never admits a tool call", { timeout: 
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
                 toolCallResponse(
-                    response, "project.read", "call_truncated", JSON.stringify({ path: "hello.txt" }),
+                    response, "project_read", "call_truncated", JSON.stringify({ path: "hello.txt" }),
                     { input: 7, output: 2 }, false,
                 );
             } else {
@@ -2177,7 +2177,7 @@ test("F09 cancellation at tool-start blocks the tool body and the next model req
             const body = JSON.parse(raw) as Record<string, any>;
             requests.push({ url: request.url ?? "", raw, body });
             if (requests.length === 1) {
-                toolCallResponse(response, "project.read", "call_cancel_body", JSON.stringify({ path: "hello.txt" }));
+                toolCallResponse(response, "project_read", "call_cancel_body", JSON.stringify({ path: "hello.txt" }));
             } else {
                 textResponse(response, "cancel did not win");
             }
@@ -2271,7 +2271,7 @@ async function backupWorkspace(t: TestContext, port: number) {
 test("F10 AP13.05 a real workbench backup freezes the Pi transcript and sealed content", { timeout: 30_000 }, async (t) => {
     let requests = 0;
     const server = createServer((_request, response) => {
-        if (++requests === 1) toolCallResponse(response, "project.read", "call_backup_transcript", JSON.stringify({ path: "hello.txt" }));
+        if (++requests === 1) toolCallResponse(response, "project_read", "call_backup_transcript", JSON.stringify({ path: "hello.txt" }));
         else textResponse(response, "backup transcript answer");
     });
     const port = await listen(server);

@@ -229,9 +229,11 @@ test("SDK tool wrappers pass through toolCallId and map errors", async (t) => {
     const { project } = tempDir(t);
     write(project, "hello.txt", "hello world\n");
     const tools = createProjectTools(project);
-    assert.deepEqual(tools.map(tool => tool.name), ["project.inspect", "project.read"]);
-    const read = tools.find(tool => tool.name === "project.read");
-    const inspect = tools.find(tool => tool.name === "project.inspect");
+    assert.deepEqual(tools.map(tool => tool.name), ["project_inspect", "project_read"]);
+    assert.ok(tools.every(tool => /^[A-Za-z0-9_-]+$/u.test(tool.name)),
+        "provider tool names must only use [A-Za-z0-9_-]");
+    const read = tools.find(tool => tool.name === "project_read");
+    const inspect = tools.find(tool => tool.name === "project_inspect");
     assert.ok(read);
     assert.ok(inspect);
 

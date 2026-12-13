@@ -1,4 +1,6 @@
-// F09 工作台会话装配入口：显式校验隔离路径/模型/资源，只注册 project.inspect 与 project.read。
+// F09 工作台会话装配入口：显式校验隔离路径/模型/资源，只注册 project_inspect 与 project_read。
+// 模型 API 只接受 [A-Za-z0-9_-] 的函数名，点号会被真实 provider 以 400 拒绝；产品契约里的
+// 逻辑 ID 仍是 project.inspect / project.read，只在模式层做映射。
 // 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -32,13 +34,17 @@ export interface WorkbenchToolPolicy {
 }
 
 export interface CreateWorkbenchSessionOptions extends Omit<WorkbenchAgentSessionOptions, "customTools"> {
-    /** 可选显式工具集；只允许 project.inspect/project.read，缺省由本模块构建。 */
+    /** 可选显式工具集；只允许 project_inspect/project_read，缺省由本模块构建。 */
     customTools?: PiToolDefinition[];
     /** Optional F09 effective-tool policy; absent keeps the full read-only adapter set. */
     toolPolicy?: WorkbenchToolPolicy;
 }
 
-const allowedToolNames = new Set(["project.inspect", "project.read"]);
+const logicalToolIds: Record<string, string> = Object.freeze({
+    project_inspect: "project.inspect",
+    project_read: "project.read",
+});
+const allowedToolNames = new Set(Object.keys(logicalToolIds));
 
 function invalid(message: string): never {
     throw new ContractError("InvalidInput", message);
@@ -63,10 +69,10 @@ function aborted(signal: AbortSignal | undefined): void {
 /** 构建受限只读工具定义；参数 schema 是纯 JSON Schema，由 vendored pi-schema 校验。 */
 export function createProjectTools(projectRoot: string): PiToolDefinition[] {
     const inspect: PiToolDefinition = {
-        name: "project.inspect",
+        name: "project_inspect",
         label: "Inspect project path",
         description: "Inspect metadata for a path inside the project root and list at most 200 direct directory entries.",
-        promptSnippet: "project.inspect {path} - show project path metadata and a shallow directory listing",
+        promptSnippet: "project_inspect {path} - show project path metadata and a shallow directory listing",
         parameters: {
             type: "object",
             properties: {
@@ -91,10 +97,10 @@ export function createProjectTools(projectRoot: string): PiToolDefinition[] {
         },
     };
     const read: PiToolDefinition = {
-        name: "project.read",
+        name: "project_read",
         label: "Read project file",
         description: "Read a UTF-8/UTF-16/GBK text file inside the project root, optionally limited to a line range.",
-        promptSnippet: "project.read {path, startLine?, endLine?} - read a text file inside the project root",
+        promptSnippet: "project_read {path, startLine?, endLine?} - read a text file inside the project root",
         parameters: {
             type: "object",
             properties: {
@@ -140,11 +146,11 @@ export function createProjectTools(projectRoot: string): PiToolDefinition[] {
 
 function validateExplicitTools(value: PiToolDefinition[]): PiToolDefinition[] {
     if (!Array.isArray(value) || value.length !== allowedToolNames.size) {
-        invalid("customTools must contain exactly project.inspect and project.read");
+        invalid("customTools must contain exactly project_inspect and project_read");
     }
     const names = new Set(value.map(tool => tool.name));
     if (names.size !== allowedToolNames.size || [...names].some(name => !allowedToolNames.has(name))) {
-        invalid("customTools may only contain project.inspect and project.read");
+        invalid("customTools may only contain project_inspect and project_read");
     }
     return value;
 }
@@ -155,7 +161,7 @@ function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy)
     const ceiling = evaluateToolCeiling({
         selection: policy.selection,
         grants: policy.grants,
-        adapterTools: tools.map(tool => tool.name),
+        adapterTools: tools.map(tool => logicalToolIds[tool.name] ?? tool.name),
     });
     const definition = modeDefinition(policy.selection.workMode);
     if (definition === undefined) {
@@ -163,7 +169,7 @@ function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy)
     }
     validateSelectionForDefinition(policy.selection, definition);
     const allowed = new Set(ceiling.allowed);
-    const effective = tools.filter(tool => allowed.has(tool.name));
+    const effective = tools.filter(tool => allowed.has(logicalToolIds[tool.name] ?? tool.name));
     if (effective.length === 0) {
         throw new ContractError("PermissionDenied", "the mode and grants admit none of the explicit read-only tools");
     }

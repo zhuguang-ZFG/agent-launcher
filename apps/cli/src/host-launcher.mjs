@@ -6,6 +6,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ChipdeckError } from "./errors.mjs";
+import { queryHostSessions } from "./host-session.mjs";
 
 const sha256File = path => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -58,20 +59,33 @@ export function hostStartInvocation(supply, { rootPath, operationId }) {
 }
 
 /**
- * Spawn the packaged Host detached and wait until the root's owner descriptor
- * appears. A Host that exits first, or a timeout, fails closed without retry.
+ * Spawn the packaged Host detached and report success only after the native
+ * client accepts the new owner over the authenticated pipe. An existing owner
+ * is never adopted: a stale descriptor must not mask a failed launch.
  */
-export function startPackagedHost(supply, { rootPath, operationId, timeoutMs = 30_000 }) {
-    const invocation = hostStartInvocation(supply, { rootPath, operationId });
+export function startPackagedHost(supply, { rootPath, operationId, timeoutMs = 30_000, verifyOwner = undefined }) {
+    const root = resolve(rootPath);
+    const ownerPath = join(root, ".chipdeck-owner.json");
+    if (existsSync(ownerPath)) {
+        throw new ChipdeckError("HostAuthorityUnavailable", "root 已有 Host owner；不自动重复启动", { ownerPath });
+    }
+    const verify = verifyOwner ?? (async () => {
+        await queryHostSessions({
+            cwd: root, ownerPath, hostExecutable: supply.hostExe, env: supply.env,
+            timeoutMs: Math.min(8_000, timeoutMs),
+        });
+    });
+    const invocation = hostStartInvocation(supply, { rootPath: root, operationId });
     const child = spawn(invocation.command, invocation.args,
         { env: invocation.env, detached: true, stdio: "ignore", windowsHide: true });
     child.unref();
-    const ownerPath = join(resolve(rootPath), ".chipdeck-owner.json");
     return new Promise((resolvePromise, reject) => {
         const started = Date.now();
         let timer;
         let done = false;
+        let polling = false;
         let exitCode = null;
+        let verifyError;
         const finish = (error, value) => {
             if (done) return;
             done = true;
@@ -81,15 +95,33 @@ export function startPackagedHost(supply, { rootPath, operationId, timeoutMs = 3
         child.once("exit", code => { exitCode = code; });
         child.once("error", error => finish(new ChipdeckError("HostAuthorityUnavailable",
             `Host 无法启动：${error?.message ?? error}`, { command: invocation.command })));
-        const poll = () => {
-            if (done) return;
-            if (existsSync(ownerPath)) return finish(undefined, { pid: child.pid, ownerPath });
-            if (exitCode !== null) return finish(new ChipdeckError("HostAuthorityUnavailable",
-                `Host start 退出码 ${exitCode}，未产生 owner`, { ownerPath, exitCode }));
-            if (Date.now() - started > timeoutMs) return finish(new ChipdeckError("HostAuthorityUnavailable",
-                "Host start 在限定时间内未产生 owner", { ownerPath, timeoutMs }));
-            timer = setTimeout(poll, 100);
+        const poll = async () => {
+            if (done || polling) return;
+            polling = true;
+            try {
+                if (existsSync(ownerPath)) {
+                    if (exitCode !== null) return finish(new ChipdeckError("HostAuthorityUnavailable",
+                        `Host start 退出码 ${exitCode}，owner 未被认证`, { ownerPath, exitCode }));
+                    try {
+                        await verify({ ownerPath, rootPath: root });
+                        return finish(undefined, { pid: child.pid, ownerPath });
+                    } catch (error) {
+                        verifyError = error;
+                    }
+                } else if (exitCode !== null) {
+                    return finish(new ChipdeckError("HostAuthorityUnavailable",
+                        `Host start 退出码 ${exitCode}，未产生 owner`, { ownerPath, exitCode }));
+                }
+                if (Date.now() - started > timeoutMs) {
+                    return finish(new ChipdeckError("HostAuthorityUnavailable",
+                        "Host start 在限定时间内未产生已认证 owner",
+                        { ownerPath, timeoutMs, verifyCode: verifyError?.code }));
+                }
+                timer = setTimeout(() => { polling = false; void poll(); }, 100);
+            } finally {
+                if (!done) polling = false;
+            }
         };
-        poll();
+        void poll();
     });
 }

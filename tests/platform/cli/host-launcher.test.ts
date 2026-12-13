@@ -71,3 +71,13 @@ test("F11 agent host refuses a checkout without a packaged supply", async t => {
     assert.notEqual(result.status, 0);
     assert.match(result.stdout + result.stderr, /RuntimeUnavailable|产品包缺少/u);
 });
+
+test("F11 agent host refuses a stale owner instead of reporting success", t => {
+    const root = scratch(t);
+    writeFileSync(join(root, ".chipdeck-owner.json"), JSON.stringify({ pid: 999999 }));
+    assert.throws(() => startPackagedHost({ hostExe: process.execPath, nodeExe: process.execPath,
+        nodeDigest: digest(Buffer.from("node")), runtimeDirectory: root, manifestDigest: "0".repeat(64),
+        env: { ...process.env } }, { rootPath: root,
+        operationId: "0".repeat(8) + "-0000-4000-8000-" + "0".repeat(12) }),
+    /已有 Host owner/u);
+});
