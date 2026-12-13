@@ -13,8 +13,21 @@ internal sealed class WorkspaceBootstrapChannel : IDisposable
     private readonly AnonymousPipeServerStream output;
     private readonly AnonymousPipeServerStream error;
 
-    internal WorkspaceBootstrapChannel()
+    private readonly IReadOnlyDictionary<string, string> environment;
+
+    internal WorkspaceBootstrapChannel(IReadOnlyDictionary<string, string>? extraEnvironment = null)
     {
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["SystemRoot"] = Path.GetDirectoryName(System.Environment.SystemDirectory)!,
+        };
+        foreach (var pair in extraEnvironment ?? new Dictionary<string, string>())
+        {
+            if (string.IsNullOrEmpty(pair.Key) || pair.Key.Contains('=') || pair.Value.Contains('\0'))
+                throw new ArgumentException("环境变量含非法字符。", nameof(extraEnvironment));
+            merged[pair.Key] = pair.Value;
+        }
+        environment = merged;
         input = new(PipeDirection.Out, HandleInheritability.Inheritable);
         try
         {
@@ -26,7 +39,7 @@ internal sealed class WorkspaceBootstrapChannel : IDisposable
     }
 
     internal ChildStdio ChildHandles => new(input.ClientSafePipeHandle, output.ClientSafePipeHandle, error.ClientSafePipeHandle,
-        new Dictionary<string, string> { ["SystemRoot"] = Path.GetDirectoryName(System.Environment.SystemDirectory)! });
+        environment);
     internal Stream ToChild => input;
     internal Stream FromChild => output;
     internal Stream StandardError => error;

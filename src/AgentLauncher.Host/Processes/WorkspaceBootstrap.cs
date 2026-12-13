@@ -36,6 +36,27 @@ internal sealed class WorkspaceBootstrap : IDisposable
 
     internal RootProcessClaim Claim { get; }
 
+    /// <summary>
+    /// The piped workspace child inherits only the entries supplied here, not the
+    /// Host environment. A packaged install therefore passes its own SDK location
+    /// explicitly; a checkout keeps the adapter's repository ancestor search.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> WorkspaceEnvironment()
+    {
+        var runtimeDirectory = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        if (!File.Exists(Path.Combine(runtimeDirectory, "workspace-runtime", "workspace-runtime.json")))
+            return new Dictionary<string, string>();
+        var productRoot = Path.GetDirectoryName(runtimeDirectory);
+        var sdkEntry = Path.Combine(productRoot ?? runtimeDirectory, "dist", "index.js");
+        if (!File.Exists(sdkEntry))
+            throw new ContractError("CapabilityUnavailable", "The packaged Pi SDK entry is missing next to the workspace runtime.");
+        return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["EMBIT_PI_SDK_ENTRY"] = sdkEntry,
+            ["PI_PACKAGE_DIR"] = productRoot!,
+        };
+    }
+
     internal static async Task<WorkspaceBootstrap> BindAsync(HostAuthority authority, RootOwnerBinding owner, string operationId,
         string node, string nodeDigest, string runtimePath, string runtimeManifestDigest, IReadOnlyList<Job> jobs, bool create,
         Action? afterAcknowledged = null)
@@ -46,7 +67,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
         RootProcessClaim? claim = null;
         try
         {
-            channel = new WorkspaceBootstrapChannel();
+            channel = new WorkspaceBootstrapChannel(WorkspaceEnvironment());
             claim = authority.PrepareRootProcess(owner, operationId, new CommandSpec(node, [runtime.EntryPath], "exe"),
                 rootPath, jobs, nodeDigest, channel.ChildHandles, workspaceWriter: true);
             channel.ReleaseChildHandles();
@@ -100,7 +121,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
         try
         {
             runtime = WorkspaceRuntimeLease.Open(runtimePath, runtimeManifestDigest);
-            channel = new WorkspaceBootstrapChannel();
+            channel = new WorkspaceBootstrapChannel(WorkspaceEnvironment());
             stage = "prepare-workspace-process";
             process = coordinator.PrepareWorkspaceProcess(owner, operationId,
                 new CommandSpec(node, [runtime.EntryPath], "exe"), jobs, nodeDigest, channel.ChildHandles);

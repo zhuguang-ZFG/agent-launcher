@@ -1,5 +1,11 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 Host 向 workspace 子进程传递包内 SDK
+
+独立审查发现 P1：piped workspace 子进程不继承父环境（`Native.cs` 在 childPipes 模式下只用显式环境），而 `WorkspaceBootstrapChannel` 仅传 `SystemRoot`；干净安装没有 `vendor/pi` 祖先，`sdk.ts` 会抛 `RuntimeUnavailable` 并静默退回 stub attach。修复：`WorkspaceBootstrapChannel` 接受显式环境并合并；`WorkspaceBootstrap` 在检测到包内 `runtime/workspace-runtime/workspace-runtime.json` 时，按 `<product>/runtime` 推出 `<product>/dist/index.js`，向子进程注入 `EMBIT_PI_SDK_ENTRY` 与 `PI_PACKAGE_DIR`；包内缺 SDK 时在 bind 前以 `CapabilityUnavailable` 失败而不是静默 stub。checkout/test 布局（无包内清单）保持原有祖先搜索行为。
+
+验证：钉住 SDK 构建 Host 0 警告/0 错误。本机 host-foundation 套件在 `authority-status-readonly-absent` 处按 F06 已知 ACL 限制退出 4，未进入原生 bootstrap 检查，不能作为本机证据；正路径由干净 CI 的 host-foundation 作业覆盖。
+
 ## 2026-12-13 E17 受控解析 worker（Host 侧）
 
 新增 `packages/embedded-tools/src/hardware-context/parse-worker.ts`：worker 请求为 JSON 结构（source 快照 + revision + fileName + contentBase64），经 `validateContract("HardwareContextSource")` 校验投影、base64 传输上限 8 MiB，再走既有 `buildHardwareContext`（内容摘要/解析器版本/撤销状态校验）。所有输入、校验、解析错误返回 `{ok:false,code,message}`；任何异常折叠为 `WorkerCrashed`，不向宿主抛出。另提供文件入口：读一个请求文件、stdout 输出单个 JSON 结果，缺参/不可读/坏 JSON 退出 2。
