@@ -1,5 +1,13 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 E17 受控解析 worker（Host 侧）
+
+新增 `packages/embedded-tools/src/hardware-context/parse-worker.ts`：worker 请求为 JSON 结构（source 快照 + revision + fileName + contentBase64），经 `validateContract("HardwareContextSource")` 校验投影、base64 传输上限 8 MiB，再走既有 `buildHardwareContext`（内容摘要/解析器版本/撤销状态校验）。所有输入、校验、解析错误返回 `{ok:false,code,message}`；任何异常折叠为 `WorkerCrashed`，不向宿主抛出。另提供文件入口：读一个请求文件、stdout 输出单个 JSON 结果，缺参/不可读/坏 JSON 退出 2。
+
+Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `hardware parse --request <abs>` 动词：从产品 `runtime/node.exe` 与编译后的 `runtime/packages/embedded-tools/src/hardware-context/parse-worker.js` 启动，stdout ≤16 MiB、stderr ≤64 KiB、60 s 超时；超时杀进程树，缺包返回 4，崩溃/超限返回 5。钉住 SDK 构建 Host 0 警告/0 错误。
+
+验证：`tests/platform/hardware-context/parse-worker.test.ts` 4/4（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`。限制：Host 原生测试未覆盖该动词，UI 与真实来源登记仍未接；worker 只支持已注册的 `kicad-netlist`。
+
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 
 按用户提供的端点（Responses API，`https://api.xingchiapi.com/v1`）跑通产品链路：`createHostCredentialStore`（只读投影，密钥仅内存）→ `createProductModelRuntime(api=openai-responses)` → `createWorkbenchSession` 真实提示，返回 `pong`；`agentDir` 未生成 `auth.json`，密钥未写入任何文件、未回显（探针只在 `/d/temp`，未入库）。本轮同时发现并修复产品缺陷：Pi 自定义工具名 `project.read`/`project.inspect` 含点号，真实 provider 以 400 拒绝（OpenAI 函数名仅允许 `[A-Za-z0-9_-]`）；线上名改为 `project_read`/`project_inspect`，逻辑 ID（模式上限、grants）仍在 `main.ts` 的映射表保持 `project.inspect`/`project.read`。

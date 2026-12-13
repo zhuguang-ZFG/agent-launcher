@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Hardware;
 using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
@@ -36,6 +37,7 @@ internal static class Program
             Console.WriteLine("session status --owner <.chipdeck-owner.json> --session-id <UUID> [--page-size <1..64>]：返回权威 SessionSnapshot；不创建会话、不启动回合、不改变阶段，但分页会持久化页 artifact。");
             Console.WriteLine("session list --owner <.chipdeck-owner.json>：只读枚举已存会话的 sessionId/phase；不创建会话。");
             Console.WriteLine("session prompt --owner <.chipdeck-owner.json> --session-id <UUID> --operation-id <UUID> --draft-id <UUID> --draft-revision <n> --prompt-file <abs>：经认证管道提交提示并返回终态回执；发送后失败为 SessionAttachUncertain（hostMayHaveMutated=true），须以 session state 核对。");
+            Console.WriteLine("hardware parse --request <abs>：以包内固定 Node 与受控解析 worker 解析一条请求文件；输出单个 JSON 结果，worker 崩溃/超时/超限单独失败。");
             Console.WriteLine("start --root <abs> --operation-id <UUID> --node <abs> --node-digest <SHA-256> --runtime <abs> --manifest-digest <SHA-256>：固定协调存储就绪后绑定并持有该根 workspace，直到进程被中断（Ctrl+C）；未就绪时拒绝执行（退出 4）；--credential-id/--credential-provider/--credential-revision 三件套可选，绑定本根唯一可解析凭据。");
             Console.WriteLine("plan 和 status 只读，不创建目录、不启动服务、不请求提权。证据不足时列出阻塞项并退出 4。");
             Console.WriteLine("apply/resume/repair 仅可在已提权的管理员上下文中运行，不会自行请求 UAC；apply 只沿原 OperationId 建立原记录，重复 apply 只查询原回执；resume 不新建操作、不重置 claim、不改计划；repair 必须另行批准 action=repair 计划，并沿原 OperationId/原计划摘要继续已知安全阶段。");
@@ -81,6 +83,7 @@ internal static class Program
         if (args is ["session", "status", ..]) return RunSessionStatus(args);
         if (args is ["session", "list", ..]) return RunSessionList(args);
         if (args is ["session", "prompt", ..]) return RunSessionPrompt(args);
+        if (args is ["hardware", "parse", ..]) return HardwareParseWorker.Run(args);
         if (args is ["authority", "apply" or "resume" or "repair", ..]) return RunApplyOrResume(args, version);
         if (args is ["bootstrap", "provision", ..]) return RunBootstrap(args, version);
         if (args is ["authority", "serve"]) return CoordinatorServiceRuntime.Run(version);

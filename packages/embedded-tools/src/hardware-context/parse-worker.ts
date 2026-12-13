@@ -1,0 +1,123 @@
+// E17 解析 worker：把一条已登记来源的字节按声明的解析器投影为 HardwareContext。
+// 请求与响应都是 JSON 安全结构；任何输入/校验/解析错误都返回结构化拒绝，绝不向宿主
+// 抛异常，也不读写来源字节以外的文件。宿主（Host）后续可把该入口作为受控 sidecar。
+
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { validateContract } from "../../../contracts/src/index.ts";
+import { buildHardwareContext, HardwareContextError } from "./context.ts";
+import type { HardwareContext } from "./context.ts";
+import type { HardwareSourceSnapshot } from "./sources.ts";
+
+export type ParseWorkerErrorCode =
+    | "WorkerRequestInvalid"
+    | "WorkerRequestTooLarge"
+    | "WorkerRequestUnreadable"
+    | "WorkerCrashed"
+    | "ContextInvalid"
+    | "ContextMismatch";
+
+export type ParseWorkerResult =
+    | { ok: true; context: HardwareContext }
+    | { ok: false; code: ParseWorkerErrorCode; message: string };
+
+/** Base64 transport guard: the kicad parser itself bounds decoded text at 4 MiB. */
+export const maxParseWorkerBase64Chars = 8 * 1024 * 1024;
+const maxRequestBytes = 16 * 1024 * 1024;
+
+function fail(code: ParseWorkerErrorCode, message: string): ParseWorkerResult {
+    return { ok: false, code, message: message.slice(0, 512) };
+}
+
+function objectOf(value: unknown, label: string): Record<string, unknown> {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new HardwareContextError("ContextInvalid", `${label} must be an object`);
+    }
+    return value as Record<string, unknown>;
+}
+
+/** Validate exactly the projection buildHardwareContext consumes, with the public contract. */
+function snapshotOf(value: unknown): HardwareSourceSnapshot {
+    const source = objectOf(value, "source");
+    if (source.status !== "active") {
+        throw new HardwareContextError("ContextInvalid", `source ${String(source.sourceId)} is not active`);
+    }
+    const projection = validateContract("HardwareContextSource", {
+        sourceId: source.sourceId,
+        contentDigest: source.contentDigest,
+        format: source.format,
+        parserVersion: source.parserVersion,
+        project: source.project,
+        target: source.target,
+        boardRevision: source.boardRevision,
+        scope: source.scope,
+    }) as Omit<HardwareSourceSnapshot, "status" | "registeredAt">;
+    return { ...projection, status: "active" } as HardwareSourceSnapshot;
+}
+
+/** Parse one registered source revision. Never throws for any request value. */
+export function runParseWorker(request: unknown): ParseWorkerResult {
+    if (request === null || typeof request !== "object" || Array.isArray(request)) {
+        return fail("WorkerRequestInvalid", "worker request must be an object");
+    }
+    try {
+        const input = request as Record<string, unknown>;
+        if (typeof input.contentBase64 !== "string") {
+            return fail("WorkerRequestInvalid", "contentBase64 is required");
+        }
+        if (input.contentBase64.length > maxParseWorkerBase64Chars) {
+            return fail("WorkerRequestTooLarge", `content exceeds ${maxParseWorkerBase64Chars} base64 characters`);
+        }
+        if (!Number.isSafeInteger(input.revision)) {
+            return fail("WorkerRequestInvalid", "revision must be a safe integer");
+        }
+        if (typeof input.fileName !== "string" || input.fileName.length === 0) {
+            return fail("WorkerRequestInvalid", "fileName is required");
+        }
+        const source = snapshotOf(input.source);
+        const content = Buffer.from(input.contentBase64, "base64");
+        const context = buildHardwareContext({
+            source, revision: input.revision as number, fileName: input.fileName, content,
+        });
+        return { ok: true, context };
+    } catch (error) {
+        if (error instanceof HardwareContextError) return fail(error.code, error.message);
+        const message = error instanceof Error ? error.message : "the parse worker failed";
+        return fail("WorkerCrashed", message);
+    }
+}
+
+/** CLI entry for the controlled sidecar: read one request file, print one JSON result. */
+function main(argv: readonly string[]): number {
+    const requestPath = argv[2];
+    if (typeof requestPath !== "string" || requestPath.length === 0) {
+        process.stdout.write(JSON.stringify(fail("WorkerRequestUnreadable", "request file path is required")) + "\n");
+        return 2;
+    }
+    let raw: Buffer;
+    try {
+        raw = readFileSync(resolve(requestPath));
+    } catch {
+        process.stdout.write(JSON.stringify(fail("WorkerRequestUnreadable", "request file cannot be read")) + "\n");
+        return 2;
+    }
+    if (raw.length > maxRequestBytes) {
+        process.stdout.write(JSON.stringify(fail("WorkerRequestTooLarge", `request exceeds ${maxRequestBytes} bytes`)) + "\n");
+        return 2;
+    }
+    let request: unknown;
+    try {
+        request = JSON.parse(raw.toString("utf8"));
+    } catch {
+        process.stdout.write(JSON.stringify(fail("WorkerRequestInvalid", "request is not valid JSON")) + "\n");
+        return 2;
+    }
+    const result = runParseWorker(request);
+    process.stdout.write(JSON.stringify(result) + "\n");
+    return 0;
+}
+
+if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+    process.exitCode = main(process.argv);
+}
