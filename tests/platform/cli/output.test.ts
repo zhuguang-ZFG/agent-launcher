@@ -38,7 +38,7 @@ test("AP22.02 JSON queries emit one receipt on stdout with diagnostics kept on s
 
     const help = run(["command", "command.help", "--json"]);
     assert.equal(help.status, 0);
-    assert.equal((singleJson(help.stdout).data as { commands: unknown[] }).commands.length, 32);
+    assert.equal((singleJson(help.stdout).data as { commands: unknown[] }).commands.length, 33);
 
     const doctor = run(["doctor", "--json"]);
     assert.equal(doctor.status, 4);

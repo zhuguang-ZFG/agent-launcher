@@ -242,6 +242,7 @@ test("agent run attaches a Host session and binds Pi to that same session", asyn
     const hook = write("fake-host.cjs", [
         'const { appendFileSync } = require("node:fs");',
         'const { basename } = require("node:path");',
+        'if (process.argv[2] === "prompt") { process.stdout.write(JSON.stringify({ error: "HostAuthorityUnavailable", hostMayHaveMutated: false })); process.exit(1); }',
         'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
         "const args = process.argv.slice(3);",
         'const sessionId = args[args.indexOf("--session-id") + 1];',
@@ -277,6 +278,98 @@ test("agent run attaches a Host session and binds Pi to that same session", asyn
     assert.deepEqual(call.argv.slice(-2), ["--session-id", request.sessionId]);
 });
 
+test("agent run submits the prompt through the attached Host session", async (t) => {
+    const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
+    const log = join(root, "fake-host.jsonl");
+    const hook = write("fake-host.cjs", [
+        'const { appendFileSync, readFileSync } = require("node:fs");',
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session") return;',
+        "const args = process.argv.slice(3);",
+        'const sessionId = args[args.indexOf("--session-id") + 1];',
+        'if (process.argv[2] === "prompt") {',
+        '    const operationId = args[args.indexOf("--operation-id") + 1];',
+        '    const promptFile = args[args.indexOf("--prompt-file") + 1];',
+        '    appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: "prompt", sessionId, operationId, prompt: readFileSync(promptFile, "utf8") }) + "\\n");',
+        '    process.stdout.write(JSON.stringify({ result: { receipt: { operationId, state: "succeeded" }, resumed: false } }));',
+        "    process.exit(0);",
+        "}",
+        'if (process.argv[2] !== "attach") return;',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: "attach", sessionId, create: args.includes("--create") }) + "\\n");',
+        "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
+        '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const operationId = randomUUID();
+    const result = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input: "经 Host 提交提示",
+        env: {
+            EMBIT_PI_BUNDLE: fakeBundle({ stdout: "must-not-run-locally" }),
+            CHIPDECK_HOST_EXECUTABLE: process.execPath,
+            NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+            FAKE_HOST_LOG: log,
+            PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+        },
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const receipt = receiptOf(result.stdout);
+    assert.equal(receipt.state, "completed");
+    assert.equal((receipt.data?.hostPrompt as { state?: string } | undefined)?.state, "succeeded");
+    assert.equal(sideEffects().length, 0, "a Host-submitted prompt must not also run locally");
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        name: string; sessionId: string; operationId?: string; prompt?: string;
+    });
+    assert.deepEqual(calls.map((call) => call.name), ["attach", "prompt"]);
+    assert.equal(receipt.data?.sessionId, calls[0].sessionId);
+    assert.equal(calls[1].sessionId, calls[0].sessionId, "the prompt must target the attached session");
+    assert.equal(calls[1].operationId, operationId);
+    assert.match(calls[1].prompt ?? "", /经 Host 提交提示/u);
+});
+
+test("agent run keeps the freeze and starts no Pi when the Host prompt reply is unproven", async (t) => {
+    const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
+    const log = join(root, "fake-host.jsonl");
+    const hook = write("fake-host.cjs", [
+        'const { appendFileSync } = require("node:fs");',
+        'const { basename } = require("node:path");',
+        'if (basename(process.argv[1] ?? "") !== "session") return;',
+        "const args = process.argv.slice(3);",
+        'const sessionId = args[args.indexOf("--session-id") + 1];',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: process.argv[2], sessionId }) + "\\n");',
+        'if (process.argv[2] === "prompt") { process.stdout.write(JSON.stringify({ error: "HostAuthorityUnavailable", hostMayHaveMutated: true })); process.exit(1); }',
+        'if (process.argv[2] === "state") { process.stdout.write(JSON.stringify({ result: { sessionId, revision: 2, phase: "running" } })); process.exit(0); }',
+        'if (process.argv[2] !== "attach") return;',
+        "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
+        '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
+        "process.exit(0);",
+    ].join("\n"));
+    write(".chipdeck-owner.json", "{}");
+    const operationId = randomUUID();
+    const result = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input: "未证拒绝不得重放",
+        env: {
+            EMBIT_PI_BUNDLE: fakeBundle({ stdout: "must-not-run" }),
+            CHIPDECK_HOST_EXECUTABLE: process.execPath,
+            NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
+            FAKE_HOST_LOG: log,
+            PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
+        },
+    });
+    assert.equal(result.status, 5, `${result.stdout}\n${result.stderr}`);
+    const receipt = receiptOf(result.stdout);
+    assert.equal(receipt.error?.code, "ResultUnknown");
+    assert.equal((receipt.error?.details?.probe as { state?: string } | undefined)?.state, "exists");
+    assert.equal(sideEffects().length, 0, "an unproven prompt refusal must not re-run locally");
+    const submission = join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`);
+    assert.ok(existsSync(submission), "the frozen submission must survive an uncertain prompt");
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        name: string; sessionId: string;
+    });
+    assert.deepEqual(calls.map((call) => call.name), ["attach", "prompt", "state"]);
+    assert.ok(calls.every((call) => call.sessionId === calls[0].sessionId));
+});
+
 test("agent run falls back to task-runtime only when the Host owner is unavailable", async (t) => {
     const { runAsync, fakeBundle, sideEffects } = fixture(t);
     const result = await runAsync(["agent", "run", "--operation-id", randomUUID(), "--json"], {
@@ -295,10 +388,21 @@ test("agent run keeps the freeze and starts no Pi when the Host attach reply is 
     const hook = write("fake-host.cjs", [
         'const { appendFileSync } = require("node:fs");',
         'const { basename } = require("node:path");',
-        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        'if (basename(process.argv[1] ?? "") !== "session") return;',
+        'const command = process.argv[2];',
+        'if (command !== "attach" && command !== "state" && command !== "status") return;',
         "const args = process.argv.slice(3);",
         'const sessionId = args[args.indexOf("--session-id") + 1];',
-        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ sessionId, create: args.includes("--create") }) + "\\n");',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: command, sessionId, create: command === "attach" && args.includes("--create") }) + "\\n");',
+        'if (command === "state") {',
+        '    process.stdout.write(JSON.stringify({ result: { sessionId, revision: 2, phase: "idle" } }));',
+        "    process.exit(0);",
+        "}",
+        'if (command === "status") {',
+        '    process.stdout.write(JSON.stringify({ result: { sessionId, revision: 2, phase: "idle",',
+        '        cursor: { streamId: sessionId, streamEpoch: sessionId, sequence: 2 } } }));',
+        "    process.exit(0);",
+        "}",
         'if (process.env.FAKE_HOST_MODE === "ack-loss") process.exit(0);',
         "process.stdout.write(JSON.stringify({ result: { sessionId, created: false,",
         '    snapshot: { sessionId, revision: 2, phase: "idle" } } }));',
@@ -322,9 +426,11 @@ test("agent run keeps the freeze and starts no Pi when the Host attach reply is 
     assert.equal(firstReceipt.error?.code, "ResultUnknown");
     assert.equal(sideEffects().length, 0, "a lost attach reply must not start a local Pi run");
     const firstCalls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
-        sessionId: string; create: boolean;
+        name: string; sessionId: string; create: boolean;
     });
     assert.equal(firstCalls.length, 1);
+    assert.equal(firstCalls[0].name, "attach");
+    assert.equal(firstCalls[0].create, true);
     const sessionId = firstCalls[0].sessionId;
     assert.equal(firstReceipt.error?.details?.sessionId, sessionId);
     const submission = join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`);
@@ -344,24 +450,41 @@ test("agent run keeps the freeze and starts no Pi when the Host attach reply is 
     assert.equal(secondReceipt.error?.details?.sessionId, sessionId);
     assert.deepEqual((secondReceipt.error?.details?.probe as { state: string }).state, "exists");
     const retryCalls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
-        sessionId: string; create: boolean;
+        name: string; sessionId: string; create: boolean;
     });
     assert.equal(retryCalls.length, 2);
+    assert.equal(retryCalls[1].name, "state", "retry must use the non-writing state probe");
     assert.equal(retryCalls[1].sessionId, sessionId, "retry must probe the original Host session");
     assert.equal(retryCalls[1].create, false, "retry must never create a second Host session");
     assert.equal(sideEffects().length, 0, "retry must not start Pi without the frozen prompt");
 });
 
-test("concurrent agent runs with one operation id create one Host session and one Pi run", async (t) => {
+test("concurrent agent runs with one operation id create one Host session and one Host prompt", async (t) => {
     const { root, env, write, fakeBundle, sideEffects } = fixture(t);
     const log = join(root, "fake-host.jsonl");
     const hook = write("fake-host.cjs", [
         'const { appendFileSync } = require("node:fs");',
         'const { basename } = require("node:path");',
-        'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
+        'if (basename(process.argv[1] ?? "") !== "session") return;',
+        'const command = process.argv[2];',
+        'if (command !== "attach" && command !== "state" && command !== "status" && command !== "prompt") return;',
         "const args = process.argv.slice(3);",
         'const sessionId = args[args.indexOf("--session-id") + 1];',
-        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ sessionId, create: args.includes("--create") }) + "\\n");',
+        'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: command, sessionId, create: command === "attach" && args.includes("--create"), operationId: command === "prompt" ? args[args.indexOf("--operation-id") + 1] : undefined }) + "\\n");',
+        'if (command === "prompt") {',
+        '    const promptOperationId = args[args.indexOf("--operation-id") + 1];',
+        '    process.stdout.write(JSON.stringify({ result: { receipt: { operationId: promptOperationId, state: "succeeded" }, resumed: false } }));',
+        "    process.exit(0);",
+        "}",
+        'if (command === "state") {',
+        '    process.stdout.write(JSON.stringify({ result: { sessionId, revision: 1, phase: "idle" } }));',
+        "    process.exit(0);",
+        "}",
+        'if (command === "status") {',
+        '    process.stdout.write(JSON.stringify({ result: { sessionId, revision: 1, phase: "idle",',
+        '        cursor: { streamId: sessionId, streamEpoch: sessionId, sequence: 1 } } }));',
+        "    process.exit(0);",
+        "}",
         "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);",
         "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
         '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
@@ -410,15 +533,16 @@ test("concurrent agent runs with one operation id create one Host session and on
     assert.ok(statuses.includes(0), report);
 
     const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
-        sessionId: string; create: boolean;
+        name: string; sessionId: string; create: boolean; operationId?: string;
     });
     const creating = calls.filter((call) => call.create);
     assert.equal(creating.length, 1, "only the claim winner may send create=true");
     assert.ok(calls.every((call) => call.sessionId === creating[0].sessionId),
         "every Host request must use the winner's session UUID");
-    const effects = sideEffects();
-    assert.equal(effects.length, 1, "the losing process must not start a second Pi run");
-    assert.deepEqual(effects[0].argv.slice(-2), ["--session-id", creating[0].sessionId]);
+    const prompts = calls.filter((call) => call.name === "prompt");
+    assert.equal(prompts.length, 1, "only the claim winner may submit the prompt");
+    assert.equal(prompts[0].operationId, operationId);
+    assert.equal(sideEffects().length, 0, "the winner submits through Host; neither process starts a local Pi run");
 
     const claim = JSON.parse(readFileSync(
         join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json`), "utf8")) as {
@@ -432,6 +556,7 @@ test("agent run fails closed for an explicit Host session without a trusted owne
     const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
     const hook = write("fake-host.cjs", [
         'const { basename } = require("node:path");',
+        'if (process.argv[2] === "prompt") { process.stdout.write(JSON.stringify({ error: "HostAuthorityUnavailable", hostMayHaveMutated: false })); process.exit(1); }',
         'if (basename(process.argv[1] ?? "") !== "session" || process.argv[2] !== "attach") return;',
         'process.stdout.write(JSON.stringify({ error: process.env.FAKE_HOST_ERROR, hostMayHaveMutated: false }));',
         "process.exit(0);",

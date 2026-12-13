@@ -93,6 +93,12 @@ export const COMMANDS = [
         availability: unavailable(service.environment),
     },
     {
+        id: "hardware.inspect", aliases: ["hardware"],
+        summary: "只读解析 KiCad 网表并返回元件/网络/边与诊断计数；不写入工程记录",
+        params: [S("path", REQ, "网表文件路径（KiCad .net）")],
+        availability: LOCAL,
+    },
+    {
         id: "embedded.configure", aliases: ["configure"],
         summary: "生成 BuildPlan 与配置产物；可运行工程配置脚本，需 process 范围授权",
         params: [S("profile", REQ, "环境配置"), S("config", REQ, "已保存配置 ID")],

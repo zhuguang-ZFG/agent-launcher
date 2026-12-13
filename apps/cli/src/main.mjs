@@ -13,7 +13,7 @@ import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { renderHome } from "./home.mjs";
 import {
     stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
-    loadCompletion, submissionPath, legacyHostSessionPath, loadLegacyHostSession,
+    loadCompletion, saveCompletion, submissionPath, legacyHostSessionPath, loadLegacyHostSession,
 } from "./state.mjs";
 import { inspectProjectPath, createPreview, executeProjectOpen, projectFingerprint } from "./backends/project.mjs";
 import { listSkills, loadSkill, agentDir } from "./backends/skills.mjs";
@@ -24,7 +24,8 @@ import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv, produc
 import { cancelTask, findTaskRecordByTaskId, isProcessAlive, readTaskRecord, taskOutputPaths, taskRecordPath } from "./task-store.mjs";
 import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./task-runtime.mjs";
 import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoot } from "./runtime-profile.mjs";
-import { attachHostSession } from "./host-session.mjs";
+import { attachHostSession, probeHostOwner, queryHostSessionState, queryHostSessions, submitHostPrompt } from "./host-session.mjs";
+import { inspectHardwareNetlist } from "./backends/hardware.mjs";
 
 export function defaultContext() {
     return {
@@ -227,6 +228,7 @@ async function runCommand(rest, ctx, session) {
     switch (command.id) {
         case "command.help": return runCommandHelp(values, flags, ctx, json);
         case "project.open": return runProjectOpen(root, values, flags, ctx, json, rootIdentity);
+        case "hardware.inspect": return await runHardwareInspect(values, ctx, json);
         case "extension.mcp": return await runMcp(values, flags, ctx, json, action);
         case "extension.skill": return runSkill(values, ctx, json, action);
         case "extension.plugin": return runPlugin(values, ctx, json, action);
@@ -454,6 +456,13 @@ async function runResume(root, values, flags, ctx, json, rootIdentity, selection
     const sessionId = values.get("session");
     if (!sessionId) throw new ChipdeckError("InvalidInput", "session.resume 需要 --session");
     const session = findSession(ctx.env, sessionId);
+    // When a Host workspace owns this root, a UUID session must also exist in
+    // the Host ledger (fail closed); Pi-only non-UUID ids cannot be verified.
+    if (probeHostOwner(ctx.cwd) !== undefined) {
+        let hostVerifiable = true;
+        try { assertUuid(sessionId, "--session"); } catch { hostVerifiable = false; }
+        if (hostVerifiable) await queryHostSessionState({ sessionId, cwd: ctx.cwd, env: ctx.env });
+    }
     const data = { ...session, note: "不重放未知工具；沿原会话继续" };
     // 显式选择在两种输出模式下都校验；默认档案只在真正打开会话时解析。
     const hasSelection = selection.mode !== undefined || selection.domain !== undefined || (selection.skills?.length ?? 0) > 0;
@@ -496,10 +505,34 @@ function runProjectList(root, args, ctx) {
     return EXIT.OK;
 }
 
-function runAgentSessions(args, ctx) {
+async function runHardwareInspect(values, ctx, json) {
+    const path = values.get("path");
+    if (!path) throw new ChipdeckError("InvalidInput", "hardware.inspect 需要 --path <网表文件>");
+    const data = await inspectHardwareNetlist(path);
+    emit(ctx, json, queryResult({ commandId: "hardware.inspect", data }),
+        [`网表：${data.path}（${data.format} / ${data.parserVersion}）`,
+            `元件 ${data.components} · 网络 ${data.nets} · 边 ${data.edges} · 诊断 ${data.diagnostics}（错误 ${data.errors}，警告 ${data.warnings}）`,
+            data.ok ? "解析状态：ok" : "解析状态：存在错误诊断"]);
+    return EXIT.OK;
+}
+
+async function runAgentSessions(args, ctx) {
     const json = args.includes("--json");
     for (const token of args) {
         if (token !== "--json") throw new ChipdeckError("InvalidInput", `agent sessions 不接受参数「${token}」；用法 embit agent sessions [--json]`);
+    }
+    // A bound Host workspace is authoritative for its ledger: enumerate there
+    // and fail closed on Host errors instead of silently mixing Pi files.
+    // Without an owner file the Pi-file listing below remains the fallback.
+    const ownerPath = probeHostOwner(ctx.cwd);
+    if (ownerPath !== undefined) {
+        const result = await queryHostSessions({ cwd: ctx.cwd, ownerPath, env: ctx.env });
+        emit(ctx, json, queryResult({ commandId: "agent.sessions", data: { source: "host", sessions: result.sessions } }),
+            result.sessions.length === 0
+                ? ["Host 会话存储中没有会话"]
+                : [`Host 会话 ${result.sessions.length} 个：`,
+                    ...result.sessions.map((item) => `  ${item.sessionId}  ${item.phase}`)]);
+        return EXIT.OK;
     }
     const store = listSessions(ctx.env);
     emit(ctx, json, queryResult({ commandId: "agent.sessions", data: store }),
@@ -522,7 +555,7 @@ async function runAgent(rest, ctx, session) {
         const selected = takeRuntimeSelection(flagArgs, RESUME_SELECTION_FLAGS);
         return await runResume(session.root, parseAgentResume(selected.rest), new Set(), ctx, flagArgs.includes("--json"), "rootless", selected.selection);
     }
-    if (action === "sessions") return runAgentSessions(flagArgs, ctx);
+    if (action === "sessions") return await runAgentSessions(flagArgs, ctx);
     throw new ChipdeckError("InvalidInput", `未知 agent 动作「${action ?? ""}」；支持 run/resume/sessions/status/cancel`);
 }
 
@@ -715,11 +748,11 @@ async function attachRunHostSession({ sessionId, create, ctx }) {
 
 async function probeHostSession({ sessionId, ctx }) {
     try {
-        const attached = await attachHostSession({ sessionId, create: false, cwd: ctx.cwd, env: ctx.env });
+        const state = await queryHostSessionState({ sessionId, cwd: ctx.cwd, env: ctx.env });
         return {
             state: "exists",
-            revision: attached.snapshot?.revision ?? null,
-            phase: attached.snapshot?.phase ?? null,
+            revision: state.revision ?? null,
+            phase: state.phase ?? null,
         };
     } catch (error) {
         const code = error instanceof ChipdeckError ? error.code : "OperationFailed";
@@ -896,6 +929,56 @@ async function runAgentRun(flagArgs, ctx, session) {
     }
     // Host 在发出请求前已证明不可达：认领记录保留，本地 task-runtime 沿用同一操作 ID。
     // 候选 UUID 没有对应的 Host 会话，但它是认领的一部分，不能单独删除或改写。
+
+    // Host prompt path: when the Host session attached and the prompt fits the
+    // session pipe frame, submit through the assembled product workspace
+    // instead of the local task-runtime. Pre-send unavailability falls back
+    // below; post-send uncertainty never re-runs locally.
+    if (hostSession && !detach && prompt.trim().length > 0 && Buffer.byteLength(prompt, "utf8") <= 60000) {
+        try {
+            const outcome = await submitHostPrompt({
+                sessionId: claimedSessionId, operationId: id, prompt, cwd: ctx.cwd, env: ctx.env,
+            });
+            const receipt = outcome.receipt;
+            const data = {
+                sessionId: claimedSessionId,
+                hostSessionId: claimedSessionId,
+                hostSessionCreated: hostSession.created,
+                hostSessionRevision: hostSession.snapshot?.revision ?? null,
+                hostSessionPhase: hostSession.snapshot?.phase ?? null,
+                promptDigest,
+                hostPrompt: receipt,
+                resumed: outcome.resumed,
+            };
+            if (receipt.state === "succeeded") {
+                saveCompletion(session.root, identity, id, data);
+                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data }),
+                    [`代理运行完成；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
+                return EXIT.OK;
+            }
+            if (receipt.state === "failed" || receipt.state === "cancelled") {
+                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: receipt.state, operationId: id, data }),
+                    [`代理运行${receipt.state === "failed" ? "失败" : "已取消"}；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
+                return receipt.state === "failed" ? EXIT.FAILED : EXIT.CANCELLED;
+            }
+            throw hostResultUnknown({
+                operationId: id, sessionId: claimedSessionId, root: session.root, identity,
+                probe: await probeHostSession({ sessionId: claimedSessionId, ctx }),
+            });
+        } catch (error) {
+            if (error instanceof ChipdeckError && error.code === "HostAuthorityUnavailable"
+                && error.details?.hostMayHaveMutated === false) {
+                ctx.stderr.write(`Host 提示路径不可用，回退 task-runtime：${error.message}\n`);
+            } else if (error instanceof ChipdeckError && error.code === "SessionAttachUncertain") {
+                throw hostResultUnknown({
+                    operationId: id, sessionId: claimedSessionId, root: session.root, identity,
+                    probe: await probeHostSession({ sessionId: claimedSessionId, ctx }), cause: error,
+                });
+            } else {
+                throw error;
+            }
+        }
+    }
 
     ctx.stderr.write(`提交恢复ID：${id}\n`);
     const started = await startTask({

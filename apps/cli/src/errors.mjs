@@ -25,6 +25,7 @@ const CATALOG = {
     InvalidContract: { exit: EXIT.FAILED, hint: "Host 与 CLI 的协议不一致；使用同版本客户端与服务，不重试破坏性操作" },
     OperationFailed: { exit: EXIT.FAILED, hint: "查看 error.code 与原始证据；修正后建立新操作" },
     ResultUnknown: { exit: EXIT.UNKNOWN, hint: "查询权威状态恢复原操作；不能换 ID 绕过重复执行保护" },
+    SessionAttachUncertain: { exit: EXIT.UNKNOWN, hint: "先以 session state 核对原操作状态；不要换操作 ID 重放" },
     Cancelled: { exit: EXIT.CANCELLED, hint: "查看已发生的副作用/部分产物，不把取消当回滚" },
 };
 

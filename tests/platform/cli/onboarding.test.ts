@@ -93,6 +93,21 @@ test("AP22.01 project list and agent sessions are read-only discovery", (t) => {
     assert.equal(listed.data.projects.length, 1);
     assert.equal(listed.data.projects[0].projectId, preview.dto.projectId);
     assert.match(listed.data.projects[0].path, /project$/i);
+    // Project identity is a deterministic UUID (Host session contract requires Uuid),
+    // and a legacy prj_<hash> association for the same path migrates instead of duplicating.
+    assert.match(listed.data.projects[0].projectId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    writeFileSync(preview.dto.associationFile, JSON.stringify({
+        schemaVersion: 1,
+        projects: [{ projectId: "prj_0123456789abcdef", path: preview.dto.path, name: "project", candidates: [], operationId: "legacy", openedAt: "2026-01-01T00:00:00.000Z" }],
+    }));
+    const reopened = JSON.parse(run(["command", "project.open", "--path", marker, "--preview", "--json"]).stdout);
+    assert.equal(reopened.dto.projectId, preview.dto.projectId);
+    const reExecuted = run(["command", "project.open", "--preview-id", reopened.previewId,
+        "--preview-digest", reopened.previewDigest, "--operation-id", "123e4567-e89b-42d3-a456-426614174001", "--json"]);
+    assert.equal(reExecuted.status, 0);
+    const relisted = JSON.parse(run(["project", "list", "--json"]).stdout);
+    assert.equal(relisted.data.projects.length, 1);
+    assert.equal(relisted.data.projects[0].projectId, preview.dto.projectId);
 
     const sessionDir = join(root, "sessions", "2026-01-01");
     mkdirSync(sessionDir, { recursive: true });
