@@ -83,14 +83,22 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
         if (typeof input.fileName !== "string" || input.fileName.length === 0) {
             return fail("WorkerRequestInvalid", "fileName is required");
         }
-        let source = snapshotOf(input.source);
-        let registered = false;
+        const source = snapshotOf(input.source);
+        let store: FileHardwareSourceStore | undefined;
         if (input.sourceStoreDirectory !== undefined) {
             if (typeof input.sourceStoreDirectory !== "string" || !isAbsolute(input.sourceStoreDirectory)) {
                 return fail("WorkerRequestInvalid", "sourceStoreDirectory must be an absolute path");
             }
-            const store = new FileHardwareSourceStore(input.sourceStoreDirectory);
-            source = store.register({
+            store = new FileHardwareSourceStore(input.sourceStoreDirectory);
+        }
+        const content = Buffer.from(input.contentBase64, "base64");
+        // Verify the source identity and bytes before any durable registration, so a
+        // mismatched or unparsable request can never pin a wrong record in the store.
+        const context = buildHardwareContext({
+            source, revision: input.revision as number, fileName: input.fileName, content,
+        });
+        if (store !== undefined) {
+            store.register({
                 sourceId: source.sourceId,
                 contentDigest: source.contentDigest,
                 format: source.format,
@@ -100,13 +108,9 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
                 boardRevision: source.boardRevision,
                 scope: source.scope,
             }, source.registeredAt);
-            registered = true;
+            return { ok: true, context, registered: true as const };
         }
-        const content = Buffer.from(input.contentBase64, "base64");
-        const context = buildHardwareContext({
-            source, revision: input.revision as number, fileName: input.fileName, content,
-        });
-        return { ok: true, context, ...(registered ? { registered: true as const } : {}) };
+        return { ok: true, context };
     } catch (error) {
         if (error instanceof HardwareSourceError) return fail(error.code, error.message);
         if (error instanceof HardwareContextError) return fail(error.code, error.message);

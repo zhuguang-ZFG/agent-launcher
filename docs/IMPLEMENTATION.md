@@ -12,7 +12,7 @@
 
 Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `hardware parse --request <abs>` 动词：从产品 `runtime/node.exe` 与编译后的 `runtime/packages/embedded-tools/src/hardware-context/parse-worker.js` 启动，stdout ≤16 MiB、stderr ≤64 KiB、60 s 超时；超时杀进程树，缺包返回 4，崩溃/超限返回 5。钉住 SDK 构建 Host 0 警告/0 错误。
 
-验证：`tests/platform/hardware-context/parse-worker.test.ts` 6/6（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码、幂等登记与冲突/相对库路径）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`；带 `sourceStoreDirectory` 时首次登记写入来源库、重复请求幂等（`registered=true`）、不同摘要 `SourceConflict`。Host 侧输出排空也改为有界等待（进程退出但孙进程仍持有继承管道时不再绕过超时）。限制：Host 原生测试未覆盖该动词，UI 仍未接；worker 只支持已注册的 `kicad-netlist`。
+验证：`tests/platform/hardware-context/parse-worker.test.ts` 7/7（成功投影、摘要不符/撤销/畸形请求、base64 上限、文件入口退出码、幂等登记与冲突/相对库路径、失败不落库）；已登记 embedded-tools 套件（runner 输入待审）。真实打包实测：`AgentLauncher.Host.exe hardware parse --request ...` 正常请求 exit 0 输出 `status=parsed` 上下文，坏 JSON exit 2 输出 `WorkerRequestInvalid`；带 `sourceStoreDirectory` 时先校验内容摘要与解析、成功后才幂等登记（错字节 `ContextMismatch` 且 0 条记录，重复请求幂等 `registered=true`，不同摘要 `SourceConflict`），真实打包复核“错字节 0 记录→正确请求登记成功”。Host 侧输出排空也改为有界等待（进程退出但孙进程仍持有继承管道时不再绕过超时）。限制：Host 原生测试未覆盖该动词，UI 仍未接；worker 只支持已注册的 `kicad-netlist`。
 
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 

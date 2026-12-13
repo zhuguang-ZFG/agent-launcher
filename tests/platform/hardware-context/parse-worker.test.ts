@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,13 +125,41 @@ test("E17 parse worker rejects conflicting registrations and relative store root
     const directory = scratch(t);
     const store = join(directory, "source-store");
     assert.equal(runParseWorker(request({ sourceStoreDirectory: store })).ok, true);
+    const alternate = [
+        "(export (version D)",
+        "  (components",
+        "    (comp (ref U2) (value 74LS02)))",
+        "  (nets",
+        "    (net (code 1) (name GND)",
+        "      (node (ref U2) (pin 7)))))",
+    ].join("\n");
+    const alternateBytes = Buffer.from(alternate, "utf8");
     const conflicting = runParseWorker(request({
         sourceStoreDirectory: store,
-        source: { ...request().source as object, contentDigest: "a".repeat(64) },
+        fileName: "alternate.net",
+        contentBase64: alternateBytes.toString("base64"),
+        source: { ...request().source as object,
+            contentDigest: createHash("sha256").update(alternateBytes).digest("hex") },
     }));
     assert.equal(conflicting.ok, false);
     if (!conflicting.ok) assert.equal(conflicting.code, "SourceConflict");
     const relative = runParseWorker(request({ sourceStoreDirectory: "source-store" }));
     assert.equal(relative.ok, false);
     if (!relative.ok) assert.equal(relative.code, "WorkerRequestInvalid");
+});
+
+test("E17 parse worker never registers a source whose bytes fail verification", t => {
+    const directory = scratch(t);
+    const store = join(directory, "source-store");
+    const mismatched = runParseWorker(request({
+        sourceStoreDirectory: store,
+        contentBase64: Buffer.from("(export (version D))").toString("base64"),
+    }));
+    assert.equal(mismatched.ok, false);
+    if (!mismatched.ok) assert.equal(mismatched.code, "ContextMismatch");
+    const sources = join(store, "sources");
+    const records = existsSync(sources) ? readdirSync(sources).filter(entry => entry.endsWith(".json")) : [];
+    assert.deepEqual(records, [], "a failed verification must not pin a source record");
+    const recovered = runParseWorker(request({ sourceStoreDirectory: store }));
+    assert.equal(recovered.ok, true, "the same source registers normally after a failed attempt");
 });
