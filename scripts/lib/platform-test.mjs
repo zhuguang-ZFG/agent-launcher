@@ -341,6 +341,7 @@ try {
                 file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000,
                 expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 8
                     : file === 'tests/platform/hardware-context/review-store.test.ts' ? 7
+                    : file === 'tests/platform/hardware-context/review-store.test.ts' ? 12
                     : undefined,
             });
             report.checks.push(check);
