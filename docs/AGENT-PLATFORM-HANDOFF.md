@@ -168,6 +168,8 @@
 | AP32 | 8 | 0 | 0 | 受阻（FPGA 真实环境） |
 | AP33 | 8 | 0 | 0 | 受阻（PLC 真实环境） |
 
+- 并行派单切片集成（2026-12-14，主 Agent＋3 开发子代理＋独立审查）：按 AGENT-PLATFORM-PARALLEL 实际派发 S16Mapping（全量映射丰富化）、E17Fixture（真实 KiCad 夹具）、SetupVerb（唯读 setup 动词），文件所有权互斥；原 reviewer 模型两次上游 HTTP/2 失败无结论，改派 task 模型独立审查三项全 PASS、无必修，主代理另行覆跑 onboarding+help 14/14、kicad 11/11。`embit setup [--json]` 复用既有 `setupSteps` 只读输出六步状态，全就绪退出 0、任一缺项退出 4、额外参数退出 2，不写状态不输出秘密（credentials handler 仍未交接）；KiCad 多段夹具（含 design/lib_symbols 嵌套、3 元件/3 网络/7 边）从磁盘解析回归通过，parser 未改；208 项丰富化映射确认每项有责任行候选包、仅 32 项有 AP 词条测试文件（required 17 项中 9 项有词条、8 项 AP02.01/AP04.01/AP04.04/AP09.09/AP16.05/AP18.03/AP19.02/AP25.04 无，含 AP19.03 的有词条仅 gate-report 合成引用），映射仍为索引不是通过证据。PR #64 文档提交 226fb94 重跑 CI 亦 completed/success；本切片提交后重跑再议合并。
+
 ### 最近实现交接（本轮规格维护不改变其验收状态）
 
 - 续接单一目录与规格收尾（2026-12-07）：已复用Core/Windows目录收敛`3e8d307`/`bf994dd`、Tauri桌面壳脚手架`9b2e67c`与App目录适配`59594d4`。旧WPF只做维护适配，旧profile/配置和任务历史保留，不宣称旧工作台全部退场或Tauri成品已交付。WPF 908项、内嵌终端、四窗格排水、关闭窗口、原型与浏览器剩余阶段退出0；首次完整旧门禁原生272/272、repair37/37、stop-api14/14、cutover1/1及其余套件通过，在F09隔离worktree夹具因默认槽位启用状态变化而失败1项。夹具已显式启用两个槽位，整套integration复测退出0、零失败，不复跑已通过且输入未变的阶段；随后完整门禁整套复跑`artifacts/gate-g2.log`为`gate-exit=0`（原生272/272、repair37/37、stop-api14/14、cutover1/1、unlimited-memory6/6、task-stop11/11、Admission/Integration/MR零失败、WPF UI与尾部阶段通过），G阶段本地关闭。三项规格阻断（F06后置擦除回执环、Host性能BuildPlan、系统浏览器Egress）已修订并由独立只读Agent限定复核；已同步Debug subject跨文档名称、MCP用途与Tauri职责。证据统一在`artifacts/continue-chipdeck-20261207`，REVIEW记录限定审查范围。本批精确提交、推送与同SHA CI按Git历史及实际回执核对，CI未成功不推进阶段。下一步按F03/F12补Tauri依赖锁、固定WebView2/Node sidecar及具名Host桥的隔离probe。F06真实管理员/SCM/第二SID、模型/OCR/板卡与正式安装仍开放。本轮未切生产配置或选中运行包。

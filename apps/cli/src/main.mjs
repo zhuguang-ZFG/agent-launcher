@@ -10,7 +10,7 @@ import { readTypedInput } from "./input-file.mjs";
 import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
 import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
-import { renderHome } from "./home.mjs";
+import { renderHome, setupSteps } from "./home.mjs";
 import {
     stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
     loadCompletion, saveCompletion, submissionPath, legacyHostSessionPath, loadLegacyHostSession,
@@ -138,6 +138,7 @@ async function dispatch(argv, ctx) {
     refuseSessionControls(session, ctx);
     if (verb === "help") return runHelp(tail, ctx);
     if (verb === "doctor") return runDoctor(tail, ctx, session.root);
+    if (verb === "setup") return runSetup(tail, ctx, session.root);
     if (verb === "project") {
         if (tail[0] !== "list") {
             throw new ChipdeckError("InvalidInput", `project 只支持 list；打开工程用 embit command project.open --path <目录> --preview`);
@@ -1124,6 +1125,27 @@ async function passthrough(argv, ctx) {
 function runRuntimeInherit(ctx, args, profile) {
     return runPiInherit(ctx, [...runtimeArguments(profile), ...args],
         runtimeEnvironment(profile, piEnv(ctx.env), ctx.cwd));
+}
+
+function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
+    const json = rest.includes("--json");
+    for (const token of rest) {
+        if (token !== "--json") throw new ChipdeckError("InvalidInput", `setup 不接受参数「${token}」；用法 embit setup [--json]`);
+    }
+    const steps = setupSteps(ctx, root);
+    const ok = steps.every((step) => step.state === "ready");
+    if (json) {
+        printJson(ctx.stdout, queryResult({ commandId: "setup", state: ok ? "completed" : "unavailable", data: { setup: steps } }));
+    } else {
+        printHuman(ctx.stdout, [
+            `Embit 首次使用 setup（embit ${VERSION}）：`,
+            ...steps.map((step) => `  [${step.state === "ready" ? "就绪" : "缺项"}] ${step.id}：${step.detail}`),
+            ok
+                ? "所有步骤就绪；凭据 handler（S02/S04）仍未交接，本命令不接收凭据。"
+                : "缺项步骤尚未就绪；按上表修复后重试。凭据 handler（S02/S04）未交接，本命令不接收凭据。",
+        ]);
+    }
+    return ok ? EXIT.OK : EXIT.UNAVAILABLE;
 }
 
 function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {

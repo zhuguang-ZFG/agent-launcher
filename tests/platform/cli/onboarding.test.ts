@@ -163,3 +163,50 @@ test("AP25.02 session control flags ship same-version help, ranges and refuse un
     assert.equal(ttyCredential.status, 2);
     assert.match(ttyCredential.stderr, /终端直连会回显/);
 });
+
+test("AP25.02 setup verb reports missing first-run facts read-only and never prints secrets", async (t) => {
+    const { root, env, run } = fixture(t);
+
+    const jsonSetup = run(["setup", "--json"]);
+    assert.equal(jsonSetup.status, 4);
+    const receipt = JSON.parse(jsonSetup.stdout) as Receipt & { commandId: string; kind: string; state: string };
+    assert.equal(receipt.commandId, "setup");
+    assert.equal(receipt.kind, "QueryResult");
+    assert.equal(receipt.state, "unavailable");
+    assert.deepEqual(receipt.data.setup.map((step) => step.id), ["runtime", "state", "project-registry", "sessions", "model-config", "credentials"]);
+
+    const runtime = setupStep(receipt, "runtime");
+    const state = setupStep(receipt, "state");
+    const credentials = setupStep(receipt, "credentials");
+    const modelConfig = setupStep(receipt, "model-config");
+    assert.equal(runtime.state, "missing");
+    assert.equal(state.state, "missing");
+    assert.equal(credentials.state, "missing");
+    assert.equal(modelConfig.state, "ready");
+    assert.match(credentials.detail, /S02\/S04/);
+    assert.match(credentials.detail, /不接收凭据|不冒充首配已可用/);
+
+    const secretLike = /(sk-[A-Za-z0-9]{8,}|AIza[0-9A-Za-z\-_]{10,}|ghp_[A-Za-z0-9]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|api[_-]?key|password|secret\s*:)/i;
+    assert.doesNotMatch(jsonSetup.stdout, secretLike);
+    assert.doesNotMatch(jsonSetup.stderr, secretLike);
+    assert.equal(existsSync(join(root, "state")), false, "setup must not create state root");
+
+    const human = run(["setup"]);
+    assert.equal(human.status, 4);
+    assert.match(human.stdout, /Embit 首次使用 setup/);
+    for (const id of ["runtime", "state", "project-registry", "sessions", "model-config", "credentials"]) {
+        assert.match(human.stdout, new RegExp(`\\b${id}\\b`));
+    }
+    assert.match(human.stdout, /缺项步骤尚未就绪/);
+    assert.match(human.stdout, /凭据 handler（S02\/S04）未交接/);
+    assert.doesNotMatch(human.stdout, secretLike);
+
+    const bad = run(["setup", "--extra"]);
+    assert.equal(bad.status, 2);
+    assert.match(bad.stderr, /setup 不接受参数/);
+
+    // In-process TTY surface also works (same command path).
+    const tty = await runInProcess(env, root, ["setup"], { stdinIsTTY: true });
+    assert.equal(tty.status, 4);
+    assert.match(tty.stdout, /\[缺项\] credentials：/);
+});

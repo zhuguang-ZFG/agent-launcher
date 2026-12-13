@@ -152,3 +152,83 @@ test("same-name nets with different codes stay distinct", () => {
     assert.deepEqual(context.edges.map((edge) => edge.netCode), ["1", "2"]);
     assert.ok(context.nets.every((net) => net.status === "confirmed"));
 });
+
+test("realistic KiCad export with design/lib_symbols sections parses components, nets, and edges from disk", () => {
+    const multiFixturePath = fileURLToPath(new URL("./fixtures/kicad-multi-section.net", import.meta.url));
+    const context = parseKicadNetlist(readFileSync(multiFixturePath, "utf8"), "kicad-multi-section.net");
+
+    assert.equal(context.ok, true);
+    assert.deepEqual(context.diagnostics, []);
+    assert.equal(context.components.length, 3);
+    assert.equal(context.nets.length, 3);
+    assert.equal(context.edges.length, 7);
+
+    const u1 = context.components.find((component) => component.ref === "U1");
+    assert.ok(u1);
+    assert.equal(u1.value, "STM32F103");
+    assert.equal(u1.footprint, "Package_QFP:LQFP-48_7x7mm_P0.5mm");
+    assert.equal(u1.status, "confirmed");
+    assert.equal(u1.source.file, "kicad-multi-section.net");
+    assert.equal(u1.source.objectId, "component:U1");
+    assert.ok(u1.source.line > 0);
+
+    const r1 = context.components.find((component) => component.ref === "R1");
+    assert.ok(r1);
+    assert.equal(r1.value, "10k");
+    assert.equal(r1.footprint, "Resistor_SMD:R_0603_1608Metric");
+    assert.equal(r1.status, "confirmed");
+
+    const c1 = context.components.find((component) => component.ref === "C1");
+    assert.ok(c1);
+    assert.equal(c1.value, "100nF");
+    assert.equal(c1.footprint, "Capacitor_SMD:C_0603_1608Metric");
+    assert.equal(c1.status, "confirmed");
+
+    const vcc = context.nets.find((net) => net.code === "1");
+    assert.ok(vcc);
+    assert.equal(vcc.name, "VCC");
+    assert.equal(vcc.status, "confirmed");
+    assert.equal(vcc.source.objectId, "net:1");
+
+    const gnd = context.nets.find((net) => net.code === "2");
+    assert.ok(gnd);
+    assert.equal(gnd.name, "GND");
+    assert.equal(gnd.status, "confirmed");
+
+    const sig = context.nets.find((net) => net.code === "3");
+    assert.ok(sig);
+    assert.equal(sig.name, "Net-(U1-Pad3)");
+    assert.equal(sig.status, "confirmed");
+    assert.equal(sig.source.objectId, "net:3");
+
+    const u1Vcc = context.edges.find((entry) => entry.netCode === "1" && entry.ref === "U1" && entry.pin === "1");
+    assert.ok(u1Vcc);
+    assert.equal(u1Vcc.netName, "VCC");
+    assert.equal(u1Vcc.status, "confirmed");
+    assert.equal(u1Vcc.source.file, "kicad-multi-section.net");
+    assert.equal(u1Vcc.source.objectId, "edge:1:U1:1");
+    assert.ok(u1Vcc.source.line > 0);
+
+    const r1Vcc = context.edges.find((entry) => entry.netCode === "1" && entry.ref === "R1" && entry.pin === "1");
+    assert.ok(r1Vcc);
+    assert.equal(r1Vcc.netName, "VCC");
+    assert.equal(r1Vcc.status, "confirmed");
+
+    const u1Gnd = context.edges.find((entry) => entry.netCode === "2" && entry.ref === "U1" && entry.pin === "2");
+    assert.ok(u1Gnd);
+    assert.equal(u1Gnd.netName, "GND");
+
+    const c1Gnd = context.edges.find((entry) => entry.netCode === "2" && entry.ref === "C1" && entry.pin === "2");
+    assert.ok(c1Gnd);
+    assert.equal(c1Gnd.netName, "GND");
+
+    const u1Sig = context.edges.find((entry) => entry.netCode === "3" && entry.ref === "U1" && entry.pin === "3");
+    assert.ok(u1Sig);
+    const r1Sig = context.edges.find((entry) => entry.netCode === "3" && entry.ref === "R1" && entry.pin === "2");
+    assert.ok(r1Sig);
+    const c1Sig = context.edges.find((entry) => entry.netCode === "3" && entry.ref === "C1" && entry.pin === "1");
+    assert.ok(c1Sig);
+    assert.equal(c1Sig.netName, "Net-(U1-Pad3)");
+    assert.equal(c1Sig.status, "confirmed");
+    assert.equal(c1Sig.source.objectId, "edge:3:C1:1");
+});
