@@ -130,6 +130,44 @@
 
 - E17 复核摘要绑定与 E19 活体执行器身份复核（2026-12-14）：`EdgeReviewAssertion` 新增必填 `contextDigest`（小写 SHA-256，`decide` 校验、`withdraw` 沿用前版、`gate` 同时比对 `contextRevision` 与 digest），持久层 SQLite schema v1→v2 在写锁事务内迁移，v1 历史保留且不猜测 digest、只读读者不迁移、表结构严格校验、忙碌回滚后可重试，旧确认不再被 `current`/门禁承认为现行确认。workspace `dispatchLinuxRun` 与 Host `DispatchAsync` 均在 `prepare` 前 `inspect` 复核已连接 helper 的 protocol/host/boot/user/distribution（双缺席允许）与 filesystem 身份/语义（`freeBytes` 不比对），binding 的 bootId 与 `remoteRoot` 须与 sealed profile 一致，调用方输入在首个 await 前快照。验证：hardware-context 四档 34/34（review-store 12/12、runner 期望同步修正为 12）、`bridge.test.ts` 21/21、Host bridge checks 14/14（.NET 10.0.404 Release 构建 0 警告/0 错误，证据 `artifacts/spec-e17-e19-20261214/host-bridge-checks.json`），`platform:typecheck` 退出 0、文档检查 0 失败。仍缺真实 SSH inspect/prepare/run、签名发布与节点纳管，E17 与 E19-A-1/AP29.15 未关闭。
 
+- 全量矩阵处置与可用交付冒烟（2026-12-14）：以 gate-requirements.json 注册表对 208 个稳定 ID 做索引盘点（已映射场景数 ≠ 通过回执）：foundation 已映射 38 项、fullProduct.requiredScenarios 已映射 17 项（15 行/26 场景，仍为必需子集，requirements 未登记，不复制为全量 inventory），仅 AP12 的 9 项全部有 foundation 映射；其余约 150 项无注册映射，保持未执行/受阻，逐项通过证据以各 suite 回执为准；PR #64 CI gate run 49143480783 已 `completed/success`（9/9 作业 pass，含 host-foundation 8m13s 与 test 17m47s，结论由 `gh run view --json status,conclusion` 核对，不取 watch 管道退出码）。HEAD 可携包在 repo 外隔离目录实测：`--version`、`doctor` 6/6、`help`（34 条命令）、包内 Host `--version`（未设 DOTNET_ROOT）、`project list`、`agent sessions`、`project.open --preview`、`hardware.inspect`（夹具 2 元件/2 网络/4 边/0 诊断）均退出 0；`agent run` 两轮：首轮通用问候（仅证明 Pi 子进程完成），第二轮只读 plan 实际调用 `project_inspect`+`project_read` 读取 board.net 并正确报告 U1/MCU、R1/10k 与 VCC/GND 节点（session 记录 3 个模型回合 toolUse/toolUse/stop；本地 task-runtime 路径，凭据来自环境继承而非包内首配，不冒充 Host 会话或完整工程任务能力）。历史复核三项缺陷在现行源码均已修复（SDK 入口走 `dist/bundle/index.js` 且缺失时 CapabilityUnavailable、parse-worker 先 fstat 再读、HardwareParseWorker 有界并发 drain 且只转发 0/2）。仍受阻：fullProduct 全量登记与 8 个缺失 suite/exact-package 执行（开发自有，S16；required 场景承载测试经检索不存在，仅注册表与 gate-report 合成引用，suite 注册须待 S06/S10 等功能实现）、E19 签名发布与节点纳管（DP-02，需密钥保管与带外指纹等外部输入）、F13/S16 安装器实现与签名证书、AP29/AP32/AP33 各系统类别真实工程/设备验收、模型首配 `embit setup`。产品整项、E17、E19-A-1 与 AP29.15 未关闭。
+
+| 组 | 项数 | 已映射 foundation | 已映射 required | 实际证据/处置 |
+|---|---:|---:|---:|---|
+| AP01 | 4 | 0 | 0 | 未执行 |
+| AP02 | 8 | 7 | 2 | foundation 映射；通过以 contracts/host/sessions 回执为准 |
+| AP03 | 6 | 0 | 0 | 未执行 |
+| AP04 | 7 | 0 | 2 | required 已映射待登记 |
+| AP05 | 6 | 1 | 0 | 仅映射 |
+| AP06 | 3 | 0 | 0 | 未执行 |
+| AP07 | 5 | 0 | 0 | 未执行 |
+| AP08 | 4 | 0 | 0 | 未执行 |
+| AP09 | 12 | 2 | 1 | 映射子集 |
+| AP10 | 6 | 0 | 0 | 未执行 |
+| AP11 | 3 | 0 | 0 | user-removed（不计通过/不阻发行） |
+| AP12 | 9 | 9 | 1 | 9/9 已映射 foundation，通过证据见 CI desktop/host/sessions 作业 |
+| AP13 | 10 | 6 | 0 | foundation 映射子集 |
+| AP14 | 3 | 0 | 0 | 未执行 |
+| AP15 | 7 | 1 | 0 | 仅映射 |
+| AP16 | 6 | 3 | 2 | 映射子集 |
+| AP17 | 3 | 0 | 0 | 无注册映射（embedded-tools 套件有 hardware-context 测试但未映射到 AP17） |
+| AP18 | 3 | 0 | 1 | required 已映射待登记 |
+| AP19 | 6 | 1 | 3 | 映射子集 |
+| AP20 | 4 | 3 | 1 | 映射子集 |
+| AP21 | 6 | 1 | 1 | 映射子集 |
+| AP22 | 3 | 2 | 2 | 映射子集 |
+| AP23 | 9 | 0 | 0 | 未执行 |
+| AP24 | 5 | 0 | 0 | 未执行 |
+| AP25 | 4 | 2 | 1 | 映射子集 |
+| AP26 | 6 | 0 | 0 | 未执行 |
+| AP27 | 7 | 0 | 0 | 未执行 |
+| AP28 | 10 | 0 | 0 | 未执行 |
+| AP29 | 15 | 0 | 0 | 受阻（真实工程/设备/节点） |
+| AP30 | 6 | 0 | 0 | 未执行 |
+| AP31 | 6 | 0 | 0 | 未执行 |
+| AP32 | 8 | 0 | 0 | 受阻（FPGA 真实环境） |
+| AP33 | 8 | 0 | 0 | 受阻（PLC 真实环境） |
+
 ### 最近实现交接（本轮规格维护不改变其验收状态）
 
 - 续接单一目录与规格收尾（2026-12-07）：已复用Core/Windows目录收敛`3e8d307`/`bf994dd`、Tauri桌面壳脚手架`9b2e67c`与App目录适配`59594d4`。旧WPF只做维护适配，旧profile/配置和任务历史保留，不宣称旧工作台全部退场或Tauri成品已交付。WPF 908项、内嵌终端、四窗格排水、关闭窗口、原型与浏览器剩余阶段退出0；首次完整旧门禁原生272/272、repair37/37、stop-api14/14、cutover1/1及其余套件通过，在F09隔离worktree夹具因默认槽位启用状态变化而失败1项。夹具已显式启用两个槽位，整套integration复测退出0、零失败，不复跑已通过且输入未变的阶段；随后完整门禁整套复跑`artifacts/gate-g2.log`为`gate-exit=0`（原生272/272、repair37/37、stop-api14/14、cutover1/1、unlimited-memory6/6、task-stop11/11、Admission/Integration/MR零失败、WPF UI与尾部阶段通过），G阶段本地关闭。三项规格阻断（F06后置擦除回执环、Host性能BuildPlan、系统浏览器Egress）已修订并由独立只读Agent限定复核；已同步Debug subject跨文档名称、MCP用途与Tauri职责。证据统一在`artifacts/continue-chipdeck-20261207`，REVIEW记录限定审查范围。本批精确提交、推送与同SHA CI按Git历史及实际回执核对，CI未成功不推进阶段。下一步按F03/F12补Tauri依赖锁、固定WebView2/Node sidecar及具名Host桥的隔离probe。F06真实管理员/SCM/第二SID、模型/OCR/板卡与正式安装仍开放。本轮未切生产配置或选中运行包。
