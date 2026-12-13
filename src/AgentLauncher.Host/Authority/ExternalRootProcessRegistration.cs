@@ -7,6 +7,11 @@ namespace AgentLauncher.Host.Authority;
 
 internal sealed partial class HostAuthority
 {
+    internal void AuthorizeExternalRootProcessRegistration(ProcessEvidence peer, RootOwnerBinding owner)
+    {
+        lock (sync) RequireRootOwnerPeer(owner, peer);
+    }
+
     internal RootProcessClaim RegisterExternalRootProcess(ProcessEvidence peer, RootProcessClaim requested, long sourceJobHandle)
     {
         lock (sync)
@@ -119,6 +124,26 @@ internal sealed partial class HostAuthority
         }
     }
 
+    internal RootProcessClaim ConfirmExternalWorkspaceStartup(ProcessEvidence peer, RootOwnerBinding owner,
+        string claimId, string operationId)
+    {
+        lock (sync)
+        {
+            RequireRootOwnerPeer(owner, peer);
+            var claim = RequireExternalProcess(owner, claimId, operationId);
+            if (claim.State != "registered" || claim.ExternalStage != "resume-reported" ||
+                !claim.WorkspaceWriter)
+                throw new ContractError("OperationConflict");
+            if (!externalProcesses.ContainsKey(claimId))
+                throw HostAuthority.Recovery();
+            RequireExternalProcessAdmission(owner);
+            NativeIdentity.Verify(peer);
+            NativeIdentity.Verify(claim.Process);
+            if (claim.RootOwnerProcess is not null) NativeIdentity.Verify(claim.RootOwnerProcess);
+            return claim;
+        }
+    }
+
     internal RootDrainIntent BeginExternalRootDrainOperation(ProcessEvidence peer, RootOwnerBinding owner,
         string workspaceClaimId, string operationId)
     {
@@ -184,6 +209,8 @@ internal sealed partial class HostAuthority
         "root.process.completeResume" => new(Claim: CompleteExternalRootProcessResume(peer, request.Owner,
             request.ClaimId, request.OperationId)),
         "root.process.query" => new(Claim: QueryExternalRootProcess(peer, request.Owner,
+            request.ClaimId, request.OperationId)),
+        "root.process.confirmWorkspaceStartup" => new(Claim: ConfirmExternalWorkspaceStartup(peer, request.Owner,
             request.ClaimId, request.OperationId)),
         "root.process.stop" => new(Claim: StopExternalRootProcess(peer, request.Owner,
             request.ClaimId, request.OperationId)),

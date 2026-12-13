@@ -16,7 +16,8 @@ internal sealed record HostAuthorityDescriptor(
 internal sealed record RootOwnerBinding(
     string RootId, string RestoreGeneration, string OwnerId, string OwnerEpoch, string UserSid,
     string HostAuthorityId, string AuthorityEpoch, string RootClaimId,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OwnerLogonSessionId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OwnerLogonSessionId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProductVersion = null);
 
 // Client evidence is bound to the authenticated pipe peer and the root's
 // durable physical identity. The service reopens the root read-only to verify

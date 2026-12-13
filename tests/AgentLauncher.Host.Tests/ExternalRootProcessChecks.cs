@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentLauncher.Core;
@@ -79,6 +80,8 @@ internal static class ExternalRootProcessChecks
                 Require(before.SequenceEqual(File.ReadAllBytes(recordPath)),
                     "A different authenticated process changed the admitted root record.");
                 evidence["differentPipePeerRejected"] = true;
+                evidence["sameSidNonOwnerMalformedJobHandleRejectedBeforeDecoding"] = true;
+                evidence["malformedJobHandleRefusalLeftAuthorityRecordUnchanged"] = true;
 
                 var foreignResult = Send(host, "register-foreign-job");
                 Require(foreignResult.Error == "OwnerIdentityMismatch",
@@ -370,16 +373,51 @@ internal static class ExternalRootProcessChecks
                 ExternalStage = "not-started", ExecutionResourceClaimIds = ImmutableArray<string>.Empty,
                 WorkspaceWriter = false
             };
-            _ = AuthorityPipeClient.RegisterRootProcessAsync(attempt.Authority, attempt.Server, claim, 0,
-                PipeTimeout).GetAwaiter().GetResult();
-            return 2;
+            Require(current.UserSid == attempt.Claim.Owner.UserSid && current != attempt.Claim.RootOwnerProcess,
+                "The competing peer must share the admitted SID without being its frozen RootOwner process.");
+            ExpectMalformedPeerRegistrationRefusalAsync(attempt, claim).GetAwaiter().GetResult();
+            try
+            {
+                _ = AuthorityPipeClient.RegisterRootProcessAsync(attempt.Authority, attempt.Server, claim, 0,
+                    PipeTimeout).GetAwaiter().GetResult();
+                return 2;
+            }
+            catch (ContractError error) when (error.Code == "OwnerIdentityMismatch") { return 0; }
         }
-        catch (ContractError error) when (error.Code == "OwnerIdentityMismatch") { return 0; }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
             Console.Error.WriteLine(error is ContractError contract ? contract.Code : error.GetType().Name);
             return 1;
         }
+    }
+
+    private static async Task ExpectMalformedPeerRegistrationRefusalAsync(PeerAttempt attempt, RootProcessClaim claim)
+    {
+        using var deadline = new CancellationTokenSource(PipeTimeout);
+        using var pipe = new NamedPipeClientStream(".", AuthorityPipeServer.QueryEndpoint(attempt.Authority.Endpoint),
+            PipeDirection.InOut, PipeOptions.Asynchronous);
+        NativeIdentity.Verify(attempt.Server);
+        await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
+        Require(NativeIdentity.PipePeer(pipe, serverSide: false) == attempt.Server,
+            "The malformed registration connected to another authority process.");
+        var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        var request = AuthorityJson.Bytes(new
+        {
+            ProtocolVersion = 1, Name = "root.process.register", Nonce = nonce,
+            attempt.Authority.AuthorityId, attempt.Authority.AuthorityEpoch, Claim = claim,
+            JobHandle = "not-a-job-handle"
+        });
+        await AuthorityPipeFrame.WriteAsync(pipe, request, deadline.Token).ConfigureAwait(false);
+        var bytes = await AuthorityPipeFrame.ReadAsync(pipe, deadline.Token).ConfigureAwait(false);
+        Require(NativeIdentity.PipePeer(pipe, serverSide: false) == attempt.Server,
+            "The malformed registration response came from another authority process.");
+        NativeIdentity.Verify(attempt.Server);
+        var response = AuthorityJson.Read<RootProcessResponse>(bytes);
+        Require(response.ProtocolVersion == 1 && response.Nonce == nonce && response.ClaimId == claim.ClaimId &&
+            response.OperationId == claim.OperationId,
+            "The malformed registration refusal did not preserve its authenticated request identity.");
+        Require(response.Error == "OwnerIdentityMismatch" && response.Claim is null && response.Drain is null,
+            "A same-SID non-owner reached capability decoding instead of receiving OwnerIdentityMismatch.");
     }
 
     internal static int RunMarkerChild(string markerPath)

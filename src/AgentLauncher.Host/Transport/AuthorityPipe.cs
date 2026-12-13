@@ -52,7 +52,7 @@ internal sealed record RootProcessResponse(int ProtocolVersion, string Nonce, st
 internal sealed record UserSessionRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId,
     string AuthorityEpoch, RootOwnerBinding Owner, JsonElement Request);
 internal sealed record UserSessionResponse(int ProtocolVersion, string Nonce, JsonElement? Result, string? Error);
-internal sealed record UserSessionBinding(RootProcessClaim Workspace, Func<JsonElement, Task<JsonElement>> Attach);
+internal sealed record UserSessionBinding(RootProcessClaim Workspace, Func<string, JsonElement, Task<JsonElement>> Command);
 
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
@@ -229,23 +229,32 @@ internal sealed class AuthorityPipeServer : IDisposable
                 else if (name.GetString() == "root.process.register" && rootProcessRegister is { } register &&
                     peer is not null && frame.Length <= AuthorityJson.MaxBytes)
                 {
-                    var request = AuthorityJson.Read<RootProcessRegistrationRequest>(payload);
-                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
-                    if (request.Name != name.GetString()) throw new ContractError("InvalidContract");
-                    try
+                    var registration = ReadAuthorizedRootProcessRegistration(payload, name.GetString()!, peer,
+                        ValidateEnvelope, authority.AuthorizeExternalRootProcessRegistration);
+                    if (registration.Error is { } authorizationError)
                     {
-                        var registrationPeer = NativeIdentity.PipePeer(pipe, serverSide: true);
-                        if (registrationPeer != peer || provisioningUserSid is not null &&
-                            !StringComparer.OrdinalIgnoreCase.Equals(registrationPeer.UserSid, provisioningUserSid))
-                            throw new ContractError("OwnerIdentityMismatch");
-                        var claim = register(registrationPeer, request);
-                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, claim.ClaimId,
-                            claim.OperationId, claim, null, null));
+                        var identity = registration.Identity;
+                        response = AuthorityJson.Bytes(new RootProcessResponse(1, identity.Nonce, identity.ClaimId,
+                            identity.OperationId, null, null, authorizationError));
                     }
-                    catch (ContractError error)
+                    else
                     {
-                        response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, request.Claim.ClaimId,
-                            request.Claim.OperationId, null, null, error.Code));
+                        var request = registration.Request!;
+                        try
+                        {
+                            var registrationPeer = NativeIdentity.PipePeer(pipe, serverSide: true);
+                            if (registrationPeer != peer || provisioningUserSid is not null &&
+                                !StringComparer.OrdinalIgnoreCase.Equals(registrationPeer.UserSid, provisioningUserSid))
+                                throw new ContractError("OwnerIdentityMismatch");
+                            var claim = register(registrationPeer, request);
+                            response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, claim.ClaimId,
+                                claim.OperationId, claim, null, null));
+                        }
+                        catch (ContractError error)
+                        {
+                            response = AuthorityJson.Bytes(new RootProcessResponse(1, request.Nonce, request.Claim.ClaimId,
+                                request.Claim.OperationId, null, null, error.Code));
+                        }
                     }
                 }
                 else if (name.GetString() is { } commandName && commandName.StartsWith("root.process.", StringComparison.Ordinal) &&
@@ -294,7 +303,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                         response = AuthorityJson.Bytes(new RootAdmitResponse(1, request.Nonce, null, null, error.Code));
                     }
                 }
-                else if (name.GetString() == "session.attach" && userSession is { } session &&
+                else if (name.GetString() is "session.attach" or "session.state" or "session.list" or "session.prompt" or "session.snapshot" && userSession is { } session &&
                     frame.Length <= AuthorityJson.MaxBytes)
                 {
                     var request = AuthorityJson.Read<UserSessionRequest>(payload);
@@ -309,10 +318,38 @@ internal sealed class AuthorityPipeServer : IDisposable
                     {
                         if (request.Owner != session.Workspace.Owner)
                             throw new ContractError("OperationConflict");
-                        var attachRequest = authority.Registry.Validate("SessionAttachRequest", request.Request);
-                        var result = await session.Attach(attachRequest).ConfigureAwait(false);
-                        response = AuthorityJson.Bytes(new UserSessionResponse(1, request.Nonce,
-                            authority.Registry.Validate("SessionAttachResult", result), null));
+                        JsonElement result;
+                        if (request.Name == "session.attach")
+                        {
+                            var attachRequest = authority.Registry.Validate("SessionAttachRequest", request.Request);
+                            result = authority.Registry.Validate("SessionAttachResult",
+                                await session.Command(request.Name, attachRequest).ConfigureAwait(false));
+                        }
+                        else if (request.Name == "session.state")
+                        {
+                            var stateRequest = authority.Registry.Validate("SessionStateRequest", request.Request);
+                            result = authority.Registry.Validate("SessionState",
+                                await session.Command(request.Name, stateRequest).ConfigureAwait(false));
+                        }
+                        else if (request.Name == "session.list")
+                        {
+                            var listRequest = authority.Registry.Validate("SessionListRequest", request.Request);
+                            result = authority.Registry.Validate("SessionListResult",
+                                await session.Command(request.Name, listRequest).ConfigureAwait(false));
+                        }
+                        else if (request.Name == "session.prompt")
+                        {
+                            var promptRequest = authority.Registry.Validate("SessionPromptRequest", request.Request);
+                            result = authority.Registry.Validate("SessionPromptResult",
+                                await session.Command(request.Name, promptRequest).ConfigureAwait(false));
+                        }
+                        else
+                        {
+                            var snapshotRequest = authority.Registry.Validate("SessionSnapshotRequest", request.Request);
+                            result = authority.Registry.Validate("SessionSnapshot",
+                                await session.Command(request.Name, snapshotRequest).ConfigureAwait(false));
+                        }
+                        response = AuthorityJson.Bytes(new UserSessionResponse(1, request.Nonce, result, null));
                     }
                     catch (ContractError error)
                     {
@@ -457,6 +494,47 @@ internal sealed class AuthorityPipeServer : IDisposable
         }
     }
 
+    private sealed record RootProcessRegistrationIdentity(int ProtocolVersion, string Name, string Nonce,
+        string AuthorityId, string AuthorityEpoch, string ClaimId, string OperationId, RootOwnerBinding Owner);
+    private sealed record RootProcessRegistrationRead(RootProcessRegistrationIdentity Identity,
+        RootProcessRegistrationRequest? Request, string? Error);
+
+    private static RootProcessRegistrationRead ReadAuthorizedRootProcessRegistration(JsonElement payload,
+        string expectedName, ProcessEvidence peer, Action<int, string, string, string> validateEnvelope,
+        Action<ProcessEvidence, RootOwnerBinding> authorize)
+    {
+        var identity = ReadRootProcessRegistrationIdentity(payload);
+        validateEnvelope(identity.ProtocolVersion, identity.Nonce, identity.AuthorityId, identity.AuthorityEpoch);
+        if (identity.Name != expectedName) throw new ContractError("InvalidContract");
+        try { authorize(peer, identity.Owner); }
+        catch (ContractError error) { return new(identity, null, error.Code); }
+        return new(identity, AuthorityJson.Read<RootProcessRegistrationRequest>(payload), null);
+    }
+
+    private static RootProcessRegistrationIdentity ReadRootProcessRegistrationIdentity(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object ||
+            !payload.TryGetProperty("protocolVersion", out var versionValue) ||
+            versionValue.ValueKind != JsonValueKind.Number || !versionValue.TryGetInt32(out var version) ||
+            !payload.TryGetProperty("claim", out var claim) || claim.ValueKind != JsonValueKind.Object ||
+            !claim.TryGetProperty("owner", out var owner) || owner.ValueKind != JsonValueKind.Object ||
+            !claim.TryGetProperty("claimId", out var claimId) || claimId.ValueKind != JsonValueKind.String ||
+            !claim.TryGetProperty("operationId", out var operationId) || operationId.ValueKind != JsonValueKind.String)
+            throw new ContractError("InvalidContract");
+
+        return new(version, ReadRequiredString(payload, "name"), ReadRequiredString(payload, "nonce"),
+            ReadRequiredString(payload, "authorityId"), ReadRequiredString(payload, "authorityEpoch"),
+            claimId.GetString()!, operationId.GetString()!, AuthorityJson.Read<RootOwnerBinding>(owner));
+    }
+
+    private static string ReadRequiredString(JsonElement value, string propertyName)
+    {
+        if (value.ValueKind != JsonValueKind.Object ||
+            !value.TryGetProperty(propertyName, out var property) || property.ValueKind != JsonValueKind.String)
+            throw new ContractError("InvalidContract");
+        return property.GetString()!;
+    }
+
     private void ValidateEnvelope(int version, string nonce, string authorityId, string epoch)
     {
         if (version != 1 || nonce.Length != 64 || !nonce.All(char.IsAsciiHexDigit)) throw new ContractError("InvalidContract");
@@ -464,9 +542,12 @@ internal sealed class AuthorityPipeServer : IDisposable
             throw new ContractError("OwnerEpochStale");
     }
 
+    // A command callback may request shutdown, but only the lifetime owner may join serving.
+    internal void RequestStop() => stop.Cancel();
+
     public void Dispose()
     {
-        stop.Cancel();
+        RequestStop();
         try { serving.GetAwaiter().GetResult(); }
         finally
         {
@@ -652,6 +733,11 @@ internal static class AuthorityPipeClient
         ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
         CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
         "root.process.stop", owner, claimId, operationId, timeout, cancellationToken);
+
+    internal static Task<RootProcessClaim> ConfirmExternalWorkspaceStartupAsync(HostAuthorityDescriptor expected,
+        ProcessEvidence trustedServer, RootOwnerBinding owner, string claimId, string operationId, TimeSpan timeout,
+        CancellationToken cancellationToken = default) => ReadExternalProcessCommandAsync(expected, trustedServer,
+        "root.process.confirmWorkspaceStartup", owner, claimId, operationId, timeout, cancellationToken);
 
     internal static Task<RootDrainIntent> BeginExternalRootDrainAsync(HostAuthorityDescriptor expected,
         ProcessEvidence trustedServer, RootOwnerBinding owner, string workspaceClaimId, string operationId, TimeSpan timeout,

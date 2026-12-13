@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Executors;
 using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Terminals;
@@ -30,9 +31,47 @@ internal static class Program
             return ExternalRootProcessChecks.RunPeerChild(peerState);
         if (args is ["--external-root-process-marker-child", var markerPath])
             return ExternalRootProcessChecks.RunMarkerChild(markerPath);
+        if (args is ["--user-workspace-host-child", var userHostState])
+            return UserWorkspaceBootstrapChecks.RunHostChild(userHostState);
+        if (args is ["--user-workspace-peer-child", var userPeerState])
+            return UserWorkspaceBootstrapChecks.RunPeerChild(userPeerState);
         if (args is ["--root-drain-recovery-child", "--scratch", var recoveryScratch, "--schemas", var recoverySchemas,
             "--node", var recoveryNode])
             return RootDrainControlChecks.RunRecoveryChild(ValidateScratch(recoveryScratch), recoverySchemas, recoveryNode);
+        if (args is ["--credential-service-checks", "--scratch", var credentialScratch])
+        {
+            var credentialChecks = HostCredentialServiceChecks.Run(ValidateScratch(credentialScratch));
+            var credentialFailures = credentialChecks.Count(check => !check.Passed);
+            var credentialNames = credentialChecks.Select(check => check.Name).ToHashSet(StringComparer.Ordinal);
+            var credentialExitCode = credentialFailures == 0 &&
+                credentialChecks.Count == HostCredentialServiceChecks.RequiredNames.Length &&
+                credentialNames.SetEquals(HostCredentialServiceChecks.RequiredNames) ? 0 : 1;
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = credentialChecks.Count,
+                passed = credentialChecks.Count - credentialFailures, failed = credentialFailures, skipped = 0,
+                setupError = (string?)null, exitCode = credentialExitCode, checks = credentialChecks }, Json));
+            return credentialExitCode;
+        }
+        if (args is ["--root-drain-checks", "--scratch", var drainScratch, "--schemas", var drainSchemas,
+            "--node", var drainNode, "--workspace-runtime", var drainRuntime, "--manifest-digest", var drainManifest])
+            return RunRootDrainChecks(drainScratch, drainSchemas, drainNode, drainRuntime, drainManifest);
+        if (args is ["--user-workspace-checks", "--scratch", var userWorkspaceScratch, "--schemas", var userWorkspaceSchemas,
+            "--node", var userWorkspaceNode, "--workspace-runtime", var userWorkspaceRuntime, "--manifest-digest", var userWorkspaceManifest])
+        {
+            var scratch = ValidateScratch(userWorkspaceScratch);
+            Require(Path.IsPathFullyQualified(userWorkspaceNode) && File.Exists(userWorkspaceNode),
+                "Node must be an existing absolute executable path.");
+            using (var executable = File.OpenRead(userWorkspaceNode))
+                Require(Convert.ToHexString(SHA256.HashData(executable)).ToLowerInvariant() == ExpectedNodeSha256,
+                    "The supplied Node executable does not match the repository pin.");
+            var checks = UserWorkspaceBootstrapChecks.Run(scratch, userWorkspaceSchemas, userWorkspaceNode,
+                userWorkspaceRuntime, userWorkspaceManifest);
+            var failures = checks.Count(check => !check.Passed);
+            var userWorkspaceExitCode = failures == 0 && checks.Count > 0 ? 0 : 1;
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = checks.Count,
+                passed = checks.Count - failures, failed = failures, skipped = 0, setupError = (string?)null,
+                exitCode = userWorkspaceExitCode, checks }, Json));
+            return userWorkspaceExitCode;
+        }
         if (args is ["--root-drain-query-child", "--coordination-store", var queryStore, "--operation-id", var queryOperation,
             "--product-version", var queryVersion])
         {
@@ -48,18 +87,11 @@ internal static class Program
                 return 1;
             }
         }
-        if (args is ["--root-drain-checks", "--scratch", var drainScratch, "--schemas", var drainSchemas,
-            "--node", var drainNode, "--workspace-runtime", var drainRuntime, "--manifest-digest", var drainManifest])
-        {
-            using var executable = File.OpenRead(drainNode);
-            var digest = Convert.ToHexStringLower(SHA256.HashData(executable));
-            Require(digest == ExpectedNodeSha256, "The supplied Node executable does not match the repository pin.");
-            var checks = RootDrainControlChecks.Run(ValidateScratch(drainScratch), drainSchemas, drainNode, digest, drainRuntime, drainManifest);
-            var failures = checks.Count(check => !check.Passed);
-            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = checks.Count,
-                passed = checks.Count - failures, failed = failures, skipped = 0, checks }, Json));
-            return failures == 0 && checks.Count > 0 ? 0 : 1;
-        }
+        if (args is ["--root-drain-checks", "--check", var selectedDrainCheck, "--scratch", var selectedDrainScratch,
+            "--schemas", var selectedDrainSchemas, "--node", var selectedDrainNode, "--workspace-runtime", var selectedDrainRuntime,
+            "--manifest-digest", var selectedDrainManifest])
+            return RunRootDrainChecks(selectedDrainScratch, selectedDrainSchemas, selectedDrainNode, selectedDrainRuntime,
+                selectedDrainManifest, selectedDrainCheck);
         if (args is ["--provisioning-apply-checks", "--scratch", var applyScratch, "--schemas", var applySchemas])
         {
             var checks = ProvisioningApplyChecks.Run(ValidateScratch(applyScratch), applySchemas);
@@ -86,6 +118,16 @@ internal static class Program
                 setupError = (string?)null, exitCode = discoveryFailures == 0 && discoveryChecks.Count > 0 ? 0 : 1,
                 checks = discoveryChecks }, Json));
             return discoveryFailures == 0 && discoveryChecks.Count > 0 ? 0 : 1;
+        }
+        if (args is ["--linux-executor-bridge-checks", "--schemas", var bridgeSchemas])
+        {
+            var bridgeChecks = LinuxExecutorBridgeChecks.Run(bridgeSchemas);
+            var bridgeFailures = bridgeChecks.Count(check => !check.Passed);
+            Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = bridgeChecks.Count,
+                passed = bridgeChecks.Count - bridgeFailures, failed = bridgeFailures, skipped = 0,
+                setupError = (string?)null, exitCode = bridgeFailures == 0 && bridgeChecks.Count > 0 ? 0 : 1,
+                checks = bridgeChecks }, Json));
+            return bridgeFailures == 0 && bridgeChecks.Count > 0 ? 0 : 1;
         }
         if (args is ["--command-boundary-checks"])
         {
@@ -1317,6 +1359,7 @@ internal static class Program
                 cases.AddRange(checks.Select(check => new CaseResult(check.Name, check.Passed, 0, check.Error, check.Evidence)));
                 var additionalChecks = new List<OwnershipCheckResult>();
                 additionalChecks.AddRange(RootDrainControlChecks.Run(scratch, args[5], node, nodeDigest, args[7], args[10]));
+                additionalChecks.AddRange(UserWorkspaceBootstrapChecks.Run(scratch, args[5], node, args[7], args[10]));
                 additionalChecks.AddRange(ProvisioningApplyChecks.Run(scratch, args[5]));
                 additionalChecks.AddRange(HostCommandBoundaryChecks.Run());
                 additionalChecks.AddRange(AuthorityPathObservationChecks.Run(scratch));
@@ -1391,6 +1434,22 @@ internal static class Program
             }
             Console.Error.WriteLine($"END {name} ({watch.ElapsedMilliseconds} ms; passed={cases[^1].Passed})");
         }
+    }
+
+    private static int RunRootDrainChecks(string scratch, string schemas, string node, string runtimePath, string manifestDigest,
+        string? onlyCheck = null)
+    {
+        using var executable = File.OpenRead(node);
+        var digest = Convert.ToHexStringLower(SHA256.HashData(executable));
+        Require(digest == ExpectedNodeSha256, "The supplied Node executable does not match the repository pin.");
+        var checks = RootDrainControlChecks.Run(ValidateScratch(scratch), schemas, node, digest, runtimePath, manifestDigest, onlyCheck);
+        if (onlyCheck is not null)
+            Require(checks.Count == 1 && string.Equals(checks[0].Name, onlyCheck, StringComparison.Ordinal),
+                "The requested root-drain check was not found: " + onlyCheck);
+        var failures = checks.Count(check => !check.Passed);
+        Console.WriteLine(JsonSerializer.Serialize(new { schemaVersion = 1, total = checks.Count,
+            passed = checks.Count - failures, failed = failures, skipped = 0, checks }, Json));
+        return failures == 0 && checks.Count > 0 ? 0 : 1;
     }
 
     private static string PtyMarker(string scratch, Guid fixtureId) => Path.Combine(scratch, $"pty-{fixtureId:N}.started");

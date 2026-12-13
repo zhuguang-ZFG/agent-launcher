@@ -2,7 +2,7 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Exe</OutputType>
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.1.0-1</Version>
     <RuntimeFrameworkVersion>10.0.15</RuntimeFrameworkVersion>
     <RollForward>Disable</RollForward>
     <UseAppHost>false</UseAppHost>

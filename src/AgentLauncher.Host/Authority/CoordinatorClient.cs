@@ -1,6 +1,9 @@
+using System.Collections.Immutable;
+using AgentLauncher.Core;
 using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
+using AgentLauncher.Windows;
 
 namespace AgentLauncher.Host.Authority;
 
@@ -118,4 +121,44 @@ internal sealed class CoordinatorClient
         string operationId, CancellationToken cancellationToken = default) =>
         AuthorityPipeClient.QueryExternalRootDrainAsync(authority, server, owner, workspace.ClaimId,
             operationId, timeout, cancellationToken);
+
+    internal RootProcess PrepareWorkspaceProcess(RootOwner owner, string operationId, CommandSpec command,
+        IReadOnlyList<Job> jobs, string nodeDigest, ChildStdio stdio)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(jobs);
+        ArgumentNullException.ThrowIfNull(stdio);
+        AuthorityJson.Validate(registry, "Uuid", operationId);
+        owner.VerifyPublished();
+        var current = NativeIdentity.Current();
+        NativeIdentity.Verify(current);
+        NativeIdentity.Verify(server);
+        if (owner.Binding.HostAuthorityId != authority.AuthorityId ||
+            owner.Binding.AuthorityEpoch != authority.AuthorityEpoch)
+            throw new ContractError("OwnerEpochStale");
+        var expectedLogonSessionId = owner.Binding.OwnerLogonSessionId ?? server.LogonSessionId;
+        if (owner.Binding.UserSid != current.UserSid || current.LogonSessionId != expectedLogonSessionId ||
+            authority.BootIdentity != current.BootIdentity)
+            throw new ContractError("OwnerIdentityMismatch");
+        AuthorityJson.Validate(registry, "RootOwnerBinding", owner.Binding);
+        return RootProcess.PrepareExternal(owner.Binding, current, server, operationId, command,
+            owner.RootPath, jobs, nodeDigest, stdio, ImmutableArray<string>.Empty, workspaceWriter: true);
+    }
+
+    internal async Task<RootProcessClaim> ConfirmWorkspaceStartupAsync(RootProcessClaim claim,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(claim);
+        var returned = await AuthorityPipeClient.ConfirmExternalWorkspaceStartupAsync(authority, server,
+            claim.Owner, claim.ClaimId, claim.OperationId, timeout, cancellationToken).ConfigureAwait(false);
+        if (returned.Owner != claim.Owner || returned.ClaimId != claim.ClaimId ||
+            returned.OperationId != claim.OperationId || returned.Process != claim.Process ||
+            returned.RootOwnerProcess != NativeIdentity.Current() ||
+            returned.WorkspaceWriter != claim.WorkspaceWriter || returned.Terminal != claim.Terminal ||
+            returned.State != "registered" || returned.ExternalStage != "resume-reported" ||
+            !returned.ExecutionResourceClaimIds.SequenceEqual(claim.ExecutionResourceClaimIds))
+            throw new ContractError("OwnerIdentityMismatch");
+        return returned;
+    }
 }

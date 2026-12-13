@@ -16,9 +16,9 @@ namespace AgentLauncher.Host.Tests;
 internal static class RootDrainControlChecks
 {
     internal static IReadOnlyList<OwnershipCheckResult> Run(string scratch, string schemaDirectory, string node,
-        string nodeDigest, string runtimePath, string runtimeManifestDigest)
+        string nodeDigest, string runtimePath, string runtimeManifestDigest, string? onlyCheck = null)
     {
-        var run = NewDirectory(scratch, "root-drain");
+        var run = Directory.CreateDirectory(Path.Combine(scratch, "r")).FullName;
         var registry = ContractRegistry.Load(schemaDirectory);
         var checks = new List<OwnershipCheckResult>();
         Check("F06 root drain persists original operation and freezes exact claims without stopping writer", evidence =>
@@ -91,12 +91,12 @@ internal static class RootDrainControlChecks
             workspace.AttachSession(authority);
             var endpoint = "ChipDeck-Session-" + owner.RootClaimId;
 
-            UserSessionResponse Send(RootOwnerBinding requestOwner, object request)
+            UserSessionResponse Send(RootOwnerBinding requestOwner, object request, string name = "session.attach")
             {
                 using var client = new NamedPipeClientStream(".", endpoint, PipeDirection.InOut, PipeOptions.Asynchronous);
                 client.Connect(3000);
                 var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-                var message = new UserSessionRequest(1, "session.attach", nonce, authority.Descriptor.AuthorityId,
+                var message = new UserSessionRequest(1, name, nonce, authority.Descriptor.AuthorityId,
                     authority.Descriptor.AuthorityEpoch, requestOwner,
                     JsonSerializer.SerializeToElement(request, AuthorityJson.Options));
                 AuthorityPipeFrame.WriteAsync(client, AuthorityJson.Bytes(message), CancellationToken.None)
@@ -110,15 +110,38 @@ internal static class RootDrainControlChecks
 
             var sessionId = Id();
             var created = Send(owner, new { sessionId, create = true });
-            Require(created.Error is null && created.Result is { } createdResult &&
-                createdResult.GetProperty("created").GetBoolean() &&
-                createdResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
+            Require(created.Error is null && created.Result is not null &&
+                created.Result.Value.GetProperty("created").GetBoolean() &&
+                created.Result.Value.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
                 "Creating a session through the user pipe did not return the authoritative snapshot.");
+            var createdSnapshot = created.Result!.Value.GetProperty("snapshot");
             var again = Send(owner, new { sessionId });
             Require(again.Error is null && again.Result is { } againResult &&
                 !againResult.GetProperty("created").GetBoolean() &&
                 againResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
                 "Re-attaching an existing session reported a second creation.");
+            var status = Send(owner, new { sessionId, pageSize = 64 }, "session.snapshot");
+            Require(status.Error is null && status.Result is { } statusResult &&
+                statusResult.GetProperty("sessionId").GetString() == sessionId &&
+                statusResult.GetProperty("revision").GetInt64() ==
+                    createdSnapshot.GetProperty("revision").GetInt64() &&
+                statusResult.GetProperty("phase").GetString() == "idle",
+                "Read-only session status did not return the unchanged authoritative snapshot.");
+            var state = Send(owner, new { sessionId }, "session.state");
+            Require(state.Error is null && state.Result is { } stateResult &&
+                stateResult.GetProperty("sessionId").GetString() == sessionId &&
+                stateResult.GetProperty("revision").GetInt64() == createdSnapshot.GetProperty("revision").GetInt64() &&
+                stateResult.GetProperty("phase").GetString() == "idle",
+                "The minimal session state projection disagreed with the authoritative snapshot.");
+            var missingState = Send(owner, new { sessionId = Id() }, "session.state");
+            Require(missingState.Error == "InvalidInput" && missingState.Result is null,
+                "Querying state for a missing session did not fail explicitly.");
+            var missingStatus = Send(owner, new { sessionId = Id() }, "session.snapshot");
+            Require(missingStatus.Error == "InvalidInput" && missingStatus.Result is null,
+                "Querying a missing session did not fail explicitly.");
+            var foreignStatus = Send(owner with { RootId = Id() }, new { sessionId }, "session.snapshot");
+            Require(foreignStatus.Error == "OperationConflict" && foreignStatus.Result is null,
+                "A foreign owner tuple reached the session status handler.");
             var missing = Send(owner, new { sessionId = Id() });
             Require(missing.Error == "InvalidInput" && missing.Result is null,
                 "Attaching a missing session without create=true did not fail explicitly.");
@@ -131,9 +154,130 @@ internal static class RootDrainControlChecks
             Require(helperResult.GetProperty("created").GetBoolean() &&
                 helperResult.GetProperty("snapshot").GetProperty("sessionId").GetString() == helperSession,
                 "The native CLI client did not attach through the verified Host process.");
+            var helperStatus = SessionAttachClient.SnapshotAsync(Path.Combine(root, ".chipdeck-owner.json"),
+                helperSession, 64, registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            Require(helperStatus.GetProperty("sessionId").GetString() == helperSession &&
+                helperStatus.GetProperty("revision").GetInt64() == 1 &&
+                helperStatus.GetProperty("phase").GetString() == "idle",
+                "The native CLI client did not read the authoritative snapshot.");
+            var helperState = SessionAttachClient.StateAsync(Path.Combine(root, ".chipdeck-owner.json"),
+                helperSession, registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+            Require(helperState.GetProperty("sessionId").GetString() == helperSession &&
+                helperState.GetProperty("revision").GetInt64() == 1 &&
+                helperState.GetProperty("phase").GetString() == "idle",
+                "The native CLI client did not read the minimal session state.");
             evidence["nativeClient"] = true;
+            evidence["nativeStatus"] = true;
+            evidence["nativeState"] = true;
             evidence["created"] = true;
             evidence["foreignOwnerRefused"] = true;
+        });
+
+        Check("F06 session control disconnect releases the runtime without joining its own handler", evidence =>
+        {
+            var scope = NewDirectory(run, "control-disconnect");
+            var coordinator = NewDirectory(scope, "authority");
+            using var authority = HostAuthority.Open(coordinator, registry, "0.1.0-alpha.1");
+            var root = NewDirectory(scope, "root");
+            var owner = authority.ClaimRoot(root).Binding;
+            var fixture = CreateControlCrashRuntime(scope, runtimePath);
+            using var workspace = WorkspaceBootstrap.BindAsync(authority, owner, Id(), node, nodeDigest,
+                fixture.RuntimePath, fixture.ManifestDigest, [], true).GetAwaiter().GetResult();
+            using var writer = Process.GetProcessById(workspace.Claim.Process.Identity.Pid);
+            _ = writer.Handle;
+            workspace.AttachSession(authority);
+            var refusal = Refusal(() => SessionAttachClient.StateAsync(Path.Combine(root, ".chipdeck-owner.json"),
+                Id(), registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult());
+            Require(refusal == "HostAuthorityUnavailable", "The lost session response was reported as a successful state.");
+            Require(writer.WaitForExit(2000) && writer.ExitCode == 54,
+                "The workspace fixture did not exit while handling the authenticated session command.");
+            const string replacement = "// runtime lease released after control disconnect\n";
+            try { File.WriteAllText(fixture.EntryPath, replacement); }
+            catch (IOException error)
+            {
+                throw new InvalidOperationException("The exited workspace still pins its runtime after the session control disconnect.", error);
+            }
+            Require(File.ReadAllText(fixture.EntryPath) == replacement,
+                "The released runtime could not be replaced after the control disconnect.");
+            workspace.Dispose();
+            Require(writer.HasExited, "Disposing the failed workspace revived its writer.");
+            evidence["scope"] = "isolated-real-host-node-control-crash-fixture";
+            evidence["refusal"] = refusal;
+            evidence["writerExitCode"] = writer.ExitCode;
+            evidence["runtimeLeaseReleased"] = true;
+        });
+
+        Check("F11 production session host holds one bound workspace and serves its session pipe", evidence =>
+        {
+            var scope = NewDirectory(run, "session-host-runtime");
+            var coordinator = NewDirectory(scope, "authority");
+            var root = NewDirectory(scope, "root");
+            var startOperationId = Id();
+            Require(HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", root, "--node", node,
+                "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
+            }, out var parsedStart, out var parseError) && parsedStart!.OperationId == startOperationId &&
+                parsedStart.Root == Path.GetFullPath(root) && parsedStart.NodeDigest == nodeDigest &&
+                parsedStart.ManifestDigest == runtimeManifestDigest,
+                "Valid production start arguments were rejected: " + parseError);
+            Require(!HostStart.TryParse(new[] { "--operation-id", startOperationId }, out _, out _),
+                "Incomplete production start arguments were accepted.");
+            Require(!HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", root, "--node", node,
+                "--node-digest", nodeDigest.ToUpperInvariant(), "--runtime", runtimePath,
+                "--manifest-digest", runtimeManifestDigest,
+            }, out _, out _), "An uppercase node digest was accepted for production start.");
+            Require(!HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", "relative-root", "--node", node,
+                "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
+            }, out _, out _), "A relative root was accepted for production start.");
+            Require(!HostStart.TryParse(new[]
+            {
+                "--operation-id", startOperationId, "--root", root, "--node", node,
+                "--node-digest", nodeDigest, "--runtime", runtimePath, "--manifest-digest", runtimeManifestDigest,
+                "--coordination-store", coordinator,
+            }, out _, out _), "A caller-supplied coordination store was accepted for production start.");
+            var runtime = HostSessionRuntime.StartNewRootAsync(coordinator, root, Id(), node, nodeDigest,
+                runtimePath, runtimeManifestDigest, registry, "0.1.0-alpha.1").GetAwaiter().GetResult();
+            var pid = runtime.Claim.Process.Identity.Pid;
+            using var writerProcess = Process.GetProcessById(pid);
+            var sessionId = Id();
+            try
+            {
+                Require(File.Exists(Path.Combine(root, ".chipdeck-owner.json")),
+                    "The held Host did not publish the root owner descriptor.");
+                string stage = "attach";
+                JsonElement attached, state;
+                try
+                {
+                    attached = SessionAttachClient.AttachAsync(Path.Combine(root, ".chipdeck-owner.json"), sessionId,
+                        true, null, null, registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                    stage = "state";
+                    state = SessionAttachClient.StateAsync(Path.Combine(root, ".chipdeck-owner.json"), sessionId,
+                        registry, TimeSpan.FromSeconds(3)).GetAwaiter().GetResult();
+                }
+                catch (Exception error) when (error is not OutOfMemoryException)
+                {
+                    throw new InvalidOperationException(stage + ": " + error.GetType().Name + ": " + error.Message, error);
+                }
+                Require(attached.GetProperty("created").GetBoolean() &&
+                    attached.GetProperty("snapshot").GetProperty("sessionId").GetString() == sessionId,
+                    "The held Host did not serve attach on its authenticated session pipe.");
+                Require(state.GetProperty("sessionId").GetString() == sessionId &&
+                    state.GetProperty("phase").GetString() == "idle",
+                    "The held Host did not serve the minimal state projection.");
+                evidence["workspaceClaimId"] = runtime.Claim.ClaimId;
+                evidence["bound"] = true;
+            }
+            finally
+            {
+                runtime.Dispose();
+            }
+            Require(writerProcess.WaitForExit(5000), "Disposing the held Host did not end its workspace writer.");
+            evidence["writerExited"] = true;
         });
 
         Check("F11 session attach client refuses a same-name pipe server with a foreign process", evidence =>
@@ -1173,11 +1317,17 @@ internal static class RootDrainControlChecks
         CommandSpec Idle() => new(node, ["-e", "setInterval(()=>{},1000)"], "exe");
         void Check(string name, Action<Dictionary<string, object?>> action)
         {
+            if (onlyCheck is not null && !string.Equals(name, onlyCheck, StringComparison.Ordinal)) return;
             Console.Error.WriteLine("START " + name);
             var evidence = new Dictionary<string, object?> { ["scope"] = "isolated-real-host-node" };
+            var elapsed = Stopwatch.StartNew();
             try { action(evidence); checks.Add(new(name, true, null, evidence)); }
             catch (Exception error) when (error is not OutOfMemoryException)
-            { checks.Add(new(name, false, error.GetType().Name + ": " + error.Message, evidence)); }
+            {
+                evidence["elapsedMilliseconds"] = elapsed.ElapsedMilliseconds;
+                evidence["exception"] = error.ToString();
+                checks.Add(new(name, false, error.GetType().Name + ": " + error.Message, evidence));
+            }
             Console.Error.WriteLine($"END {name} (passed={checks[^1].Passed})");
         }
     }
@@ -1220,6 +1370,37 @@ internal static class RootDrainControlChecks
         catch (ContractError error) { return error.Code; }
         throw new InvalidOperationException("The refused root status query returned a result.");
     }
+
+    private static (string RuntimePath, string ManifestDigest, string EntryPath) CreateControlCrashRuntime(string scope, string source)
+    {
+        var runtime = Path.Combine(scope, "runtime");
+        var manifest = JsonNode.Parse(File.ReadAllText(Path.Combine(source, "workspace-runtime.json")))!.AsObject();
+        var files = manifest["files"]!.AsArray();
+        foreach (var file in files)
+        {
+            var relative = file!["path"]!.GetValue<string>();
+            var target = Path.Combine(runtime, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(Path.Combine(source, relative.Replace('/', Path.DirectorySeparatorChar)), target);
+        }
+        var entry = Path.Combine(runtime, WorkspaceRuntimeLease.Entry);
+        File.WriteAllText(entry, ControlCrashBootstrap);
+        files.Single(file => file!["path"]!.GetValue<string>() == WorkspaceRuntimeLease.Entry)!["sha256"] =
+            Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(entry)));
+        var manifestBytes = AuthorityJson.Bytes(manifest);
+        File.WriteAllBytes(Path.Combine(runtime, "workspace-runtime.json"), manifestBytes);
+        return (runtime, Convert.ToHexStringLower(SHA256.HashData(manifestBytes)), entry);
+    }
+
+    // Protocol fault injection only: complete the private startup ACK, then exit on the state command.
+    private const string ControlCrashBootstrap = """
+        import { readSync, writeSync } from 'node:fs';
+        function exact(n) { const b=Buffer.alloc(n); for(let p=0;p<n;){const c=readSync(0,b,p,n-p,null);if(!c)throw Error('eof');p+=c;}return b; }
+        function read() { return JSON.parse(exact(exact(4).readUInt32LE()).toString()); }
+        function write(v) { const b=Buffer.from(JSON.stringify(v)),h=Buffer.alloc(4);h.writeUInt32LE(b.length);for(const part of [h,b])for(let p=0;p<part.length;)p+=writeSync(1,part,p,part.length-p); }
+        const start=read();write({protocolVersion:1,nonce:start.nonce,owner:start.owner,claimId:start.claimId,pid:process.pid});
+        const command=read();if(command.name!=='session.state')process.exit(53);process.exit(54);
+        """;
 
     private const string TransportFixture = """
         const fs = require('node:fs');
