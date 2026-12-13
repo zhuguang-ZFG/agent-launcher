@@ -86,6 +86,20 @@ test("F11 history projection stays frozen once an interleaved tail was observed"
     assert.deepEqual(projection.divergences, [{ messageIndex: 2, reason: "unpaired-tool-result" }]);
 });
 
+test("F11 history projection rejects duplicate tool call ids without settling past them", () => {
+    const projection = projectPiHistory([
+        { role: "user", content: "go" },
+        { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "dup", name: "inspect" }] },
+        { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "dup", name: "inspect" }] },
+        { role: "toolResult", toolCallId: "dup", toolName: "inspect", isError: false, content: [] },
+    ]);
+    // user, first call (closed by the result), duplicate call (stays pending)
+    assert.deepEqual(projection.entries.map(entry => entry.toolState),
+        [undefined, "succeeded", "pending"]);
+    assert.equal(projection.settledThrough, 1);
+    assert.deepEqual(projection.divergences, [{ messageIndex: 2, reason: "unpaired-tool-result" }]);
+});
+
 test("F11 history projection never settles an unpaired trailing tool call", () => {
     const projection = projectPiHistory([
         { role: "user", content: "go" },

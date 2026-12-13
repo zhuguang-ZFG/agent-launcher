@@ -6,7 +6,7 @@
 
 决策（按授权）：Host `SessionEventStore` 保持唯一权威索引；Pi 投影只作历史显示输入，不做写入、合并或迁移，因此不引入未定义的权威源/分歧算法。§16.7 的 fork preview/apply、索引与 UI 仍归 F12。
 
-验证：`node --test tests/platform/runtime/history-boundary.test.ts` 直接运行退出 0、10/10；`platform:typecheck` 退出 0。新测试已在 `scripts/lib/platform-test.mjs` 的 runtime 套件登记（runner 输入变更待独立审阅）。限制：未接 SessionService/UI/CLI 调用方，未实现走查真实 Pi JSONL 文件（投影输入为会话已加载消息）；真实模型端到端未验证。
+验证：`node --test tests/platform/runtime/history-boundary.test.ts` 直接运行退出 0、11/11；`platform:typecheck` 退出 0。新测试已在 `scripts/lib/platform-test.mjs` 的 runtime 套件登记（runner 输入变更待独立审阅）。限制：未接 SessionService/UI/CLI 调用方，未实现走查真实 Pi JSONL 文件（投影输入为会话已加载消息）；真实模型端到端未验证。
 
 ## 2026-12-13 Pi 会话存储接缝（F08/F10 端到端）
 

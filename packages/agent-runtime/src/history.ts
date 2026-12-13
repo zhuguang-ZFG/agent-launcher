@@ -143,6 +143,12 @@ export function projectPiHistory(messages: readonly PiHistoryMessage[]): PiHisto
                     ...(toolName === undefined ? {} : { toolName }),
                     toolCallId, toolState: "pending",
                 });
+                // A duplicate id would let one result close both calls and advance the
+                // prefix over the first pending entry; keep the first call authoritative.
+                if (open.has(toolCallId)) {
+                    block(index, "unpaired-tool-result");
+                    continue;
+                }
                 open.set(toolCallId, entry);
             }
             if (message.stopReason === "toolUse" && calls === 0) {
