@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Authority;
@@ -229,6 +230,63 @@ internal static class LinuxExecutorBridge
         if (profile.AgentBinaryDigest.Length != 64 || !profile.AgentBinaryDigest.All(Uri.IsHexDigit))
             throw new ContractError("InvalidContract", "agentBinaryDigest must be 64 hex characters");
         return profile;
+    }
+
+    /// <summary>
+    /// Verifies sealed profile bytes against an immutable ref before any dispatch
+    /// exchange. Digest is computed over canonicalized JSON bytes (same shape as
+    /// TS sealLinuxProfile/canonicalDigest) and compared case-sensitively to the
+    /// expected lowercase-hex digest. Revision must match the ref version.
+    /// </summary>
+    private static readonly JsonSerializerOptions SealedProfileReadOptions = new(AuthorityJson.Options)
+    {
+        RespectRequiredConstructorParameters = false,
+    };
+
+    internal static LinuxBuildExecutorProfile VerifySealedProfileBytes(
+        byte[] sealedBytes, ImmutableReference expectedRef, ContractRegistry registry)
+    {
+        if (sealedBytes is null) throw new ContractError("InvalidContract", "sealed profile bytes are required");
+        if (expectedRef is null) throw new ContractError("InvalidContract", "executor profile ref is required");
+        RequireDigest(expectedRef.Digest);
+
+        JsonElement parsed;
+        try { parsed = WireJson.Parse(sealedBytes); }
+        catch (ContractError error) when (error.Code is "InvalidJson" or "FrameTooLarge" or "FrameTooDeep" or "DuplicateJsonKey")
+        {
+            throw new ContractError("InvalidContract", "sealed executor profile is not valid canonical JSON");
+        }
+        var actualDigest = WireJson.Hash(WireJson.CanonicalizeValue(parsed));
+        if (!string.Equals(actualDigest, expectedRef.Digest, StringComparison.Ordinal))
+            throw new ContractError("AttachmentInvalid", "executor profile digest mismatch");
+
+        LinuxBuildExecutorProfile profile;
+        try
+        {
+            profile = parsed.Deserialize<LinuxBuildExecutorProfile>(SealedProfileReadOptions)
+                ?? throw new ContractError("InvalidContract");
+        }
+        catch (JsonException)
+        {
+            throw new ContractError("InvalidContract", "sealed executor profile could not be parsed");
+        }
+        if (profile is null) throw new ContractError("InvalidContract", "sealed executor profile could not be parsed");
+        if (!int.TryParse(expectedRef.Version, NumberStyles.None, CultureInfo.InvariantCulture, out var expectedRevision)
+            || profile.Revision != expectedRevision)
+            throw new ContractError("AttachmentInvalid", "executor profile revision mismatch");
+        return ValidateLinuxProfile(profile, registry);
+    }
+
+    private static void RequireDigest(string digest)
+    {
+        if (digest is null || digest.Length != 64)
+            throw new ContractError("InvalidContract", "executor profile digest must be 64 lowercase hex characters");
+        for (var i = 0; i < digest.Length; i++)
+        {
+            var c = digest[i];
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+                throw new ContractError("InvalidContract", "executor profile digest must be 64 lowercase hex characters");
+        }
     }
 
     private static void RequireField(string value, string name)

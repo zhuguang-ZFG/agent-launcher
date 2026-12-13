@@ -143,6 +143,32 @@ internal static class LinuxExecutorDispatch
     }
 
     /// <summary>
+    /// Production entry: verifies sealed profile bytes against the expected
+    /// immutable ref (digest + revision) before any exchange, then delegates to
+    /// the validated dispatch path.
+    /// </summary>
+    internal static Task<LinuxExecutorDispatchResult> DispatchAsync(
+        Func<object, Task<JsonElement>> exchange,
+        ContractRegistry registry,
+        HostAuthorityDescriptor descriptor,
+        long liveFencingToken,
+        byte[] sealedProfileBytes,
+        ImmutableReference profileRef,
+        ExecutorRunBinding binding,
+        ExecutorInstallation installation,
+        IExecutorCredentialResolver resolver,
+        string executable,
+        string[] args,
+        TimeSpan timeout,
+        Func<DateTimeOffset>? now = null,
+        Func<int, Task>? delay = null)
+    {
+        var profile = LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfileBytes, profileRef, registry);
+        return DispatchAsync(exchange, registry, descriptor, liveFencingToken, profile, binding,
+            installation, resolver, executable, args, timeout, now, delay);
+    }
+
+    /// <summary>
     /// Validates the profile/binding against live authority state, opens one
     /// persistent helper session, prepares and runs, then polls status until a
     /// terminal state or the timeout. The session is always closed.

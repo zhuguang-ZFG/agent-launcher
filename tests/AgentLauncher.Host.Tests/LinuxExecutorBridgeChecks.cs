@@ -303,6 +303,69 @@ internal static class LinuxExecutorBridgeChecks
             evidence["closeCount"] = closeCount;
         });
 
+        Check("E19 sealed profile bytes verify and dispatch proceeds before exchange", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var verified = LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfile.Bytes, sealedProfile.Ref, registry);
+            var fixture = Profile();
+            Require(verified.Id == fixture.Id && verified.Revision == fixture.Revision && verified.Kind == fixture.Kind
+                && verified.Identity == fixture.Identity && verified.AgentProtocolVersion == fixture.AgentProtocolVersion
+                && verified.AgentBinaryDigest == fixture.AgentBinaryDigest && verified.CredentialRef == fixture.CredentialRef
+                && verified.RemoteRoot == fixture.RemoteRoot && verified.Filesystem == fixture.Filesystem
+                && verified.EnvironmentRef == fixture.EnvironmentRef && verified.NetworkPolicyRef == fixture.NetworkPolicyRef
+                && verified.SupportedFamilies.SequenceEqual(fixture.SupportedFamilies), "verified profile differs from fixture");
+
+            var exchangeCount = 0;
+            Task<JsonElement> Exchange(object request)
+            {
+                exchangeCount++;
+                var element = JsonSerializer.SerializeToElement(request, AuthorityJson.Options);
+                var name = element.GetProperty("name").GetString();
+                if (name == "executor.session.open") return Task.FromResult(Parse("{\"sessionId\":\"session-sealed\"}"));
+                if (name == "executor.session.close") return Task.FromResult(Parse("{}"));
+                return Task.FromResult(element.GetProperty("method").GetString() switch
+                {
+                    "inspect" => InspectFacts(),
+                    "prepare" => Parse("{\"status\":\"prepared\"}"),
+                    "run" => Parse("{\"status\":\"running\"}"),
+                    "status" => Parse("{\"status\":\"succeeded\",\"exitCode\":0}"),
+                    _ => Parse("{}"),
+                });
+            }
+            var result = LinuxExecutorDispatch.DispatchAsync(
+                Exchange, registry, descriptor, 7, sealedProfile.Bytes, sealedProfile.Ref, LiveBindingWithProfileRef(sealedProfile.Ref),
+                Installation(), new FakeCredentialResolver(), "/usr/bin/true", Array.Empty<string>(), TimeSpan.FromSeconds(5))
+                .GetAwaiter().GetResult();
+            Require(!result.TimedOut && result.Final.GetProperty("status").GetString() == "succeeded",
+                "sealed-byte dispatch did not succeed");
+            Require(exchangeCount == 6, $"expected 6 exchanges, got {exchangeCount}");
+            evidence["exchangeCount"] = exchangeCount;
+        });
+
+        Check("E19 tampered sealed profile bytes reject with zero exchange", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var tamperedRemoteRoot = TamperSealedString(sealedProfile.Bytes, "\"remoteRoot\":\"/srv/chipdeck/runs\"", "\"remoteRoot\":\"/srv/evil/runs\"");
+            var tamperedCredential = TamperSealedString(sealedProfile.Bytes, "\"credentialRef\":\"cred-1\"", "\"credentialRef\":\"cred-evil\"");
+
+            ExpectZeroExchangeDispatch("AttachmentInvalid", tamperedRemoteRoot, sealedProfile.Ref, registry, descriptor);
+            ExpectZeroExchangeDispatch("AttachmentInvalid", tamperedCredential, sealedProfile.Ref, registry, descriptor);
+            evidence["tamperCases"] = 2;
+        });
+
+        Check("E19 sealed profile version mismatch and malformed digest reject with zero exchange", evidence =>
+        {
+            var sealedProfile = SealedProfile(Profile());
+            var versionMismatch = sealedProfile.Ref with { Version = "2" };
+            ExpectContract("AttachmentInvalid", () => LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfile.Bytes, versionMismatch, registry));
+            ExpectZeroExchangeDispatch("AttachmentInvalid", sealedProfile.Bytes, versionMismatch, registry, descriptor);
+
+            var malformedDigest = sealedProfile.Ref with { Digest = "NOT-HEX-" + new string('a', 56) };
+            ExpectContract("InvalidContract", () => LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfile.Bytes, malformedDigest, registry));
+            ExpectZeroExchangeDispatch("InvalidContract", sealedProfile.Bytes, malformedDigest, registry, descriptor);
+            evidence["checked"] = 4;
+        });
+
         return results;
 
         void Check(string name, Action<Dictionary<string, object?>> action)
@@ -355,6 +418,54 @@ internal static class LinuxExecutorBridgeChecks
         "1", new string('b', 64), "cred-1", "/srv/chipdeck/runs",
         new LinuxFilesystemFacts("statfs:4208:4096", true, true, true, 1073741824L),
         Ref, Ref, ["yocto", "buildroot"]);
+
+    private static ExecutorRunBinding LiveBindingWithProfileRef(ImmutableReference profileRef) => new(
+        profileRef, "op-1", "run-1", "boot-1", "claim-1",
+        new ExecutorAuthorityBinding("root-1", "gen-1", "authority-1", "epoch-1", "7"), Ref);
+
+    private static (byte[] Bytes, ImmutableReference Ref) SealedProfile(LinuxBuildExecutorProfile profile)
+    {
+        var bytes = WireJson.Canonicalize(AuthorityJson.Bytes(profile));
+        var digest = WireJson.Digest(bytes);
+        var reference = new ImmutableReference(
+            "22222222-2222-4222-8222-222222222222",
+            profile.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            digest);
+        return (bytes, reference);
+    }
+
+    private static byte[] TamperSealedString(byte[] bytes, string original, string replacement)
+    {
+        var json = Encoding.UTF8.GetString(bytes);
+        var index = json.IndexOf(original, StringComparison.Ordinal);
+        if (index < 0) throw new InvalidOperationException($"Missing sealed fragment: {original}");
+        return Encoding.UTF8.GetBytes(json.Replace(original, replacement, StringComparison.Ordinal));
+    }
+
+    private static void ExpectZeroExchangeDispatch(
+        string code,
+        byte[] sealedBytes,
+        ImmutableReference profileRef,
+        ContractRegistry registry,
+        HostAuthorityDescriptor descriptor)
+    {
+        var exchangeCount = 0;
+        Task<JsonElement> Exchange(object _)
+        {
+            exchangeCount++;
+            return Task.FromResult(Parse("{}"));
+        }
+        try
+        {
+            LinuxExecutorDispatch.DispatchAsync(
+                Exchange, registry, descriptor, 7, sealedBytes, profileRef, LiveBindingWithProfileRef(profileRef),
+                Installation(), new FakeCredentialResolver(), "/usr/bin/true", Array.Empty<string>(), TimeSpan.FromSeconds(5))
+                .GetAwaiter().GetResult();
+            throw new InvalidOperationException($"Expected ContractError {code}.");
+        }
+        catch (ContractError error) when (error.Code == code) { }
+        Require(exchangeCount == 0, $"expected zero exchanges, got {exchangeCount}");
+    }
 
     private static void ExpectContract(string code, Action action)
     {

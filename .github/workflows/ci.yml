@@ -143,6 +143,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.14.0"
+      - name: Install workspace dependencies
+        shell: pwsh
+        run: npm ci --no-audit --no-fund --ignore-scripts
       - name: Platform desktop suite
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite desktop --scope development --artifacts artifacts/desktop-gate
