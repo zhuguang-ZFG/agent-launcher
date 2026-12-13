@@ -79,48 +79,63 @@ function readFirmwareBytes(projectRoot: unknown, requestedPath: unknown): { byte
     return { bytes, displayPath: confined.displayPath };
 }
 
-/** 探查项目根内固件文件，返回解析事实与字节 provenance；错误以结构化对象返回（不抛出）。 */
-export function inspectFirmwareTool(
-    projectRoot: unknown,
-    input: FirmwareInspectToolInput,
-): FirmwareInspectToolResult | FirmwareInspectToolError {
-    let displayPath: string | undefined;
-    let readProvenance: FirmwareInspectProvenance | undefined;
-    try {
-        if (input === null || typeof input !== "object") invalid("firmware_inspect input is required");
-        const loaded = readFirmwareBytes(projectRoot, input.path);
-        displayPath = loaded.displayPath;
-        readProvenance = {
-            sha256: sha256Hex(loaded.bytes),
-            sizeBytes: loaded.bytes.byteLength,
-            path: loaded.displayPath,
-        };
-        const inspection = inspectFirmware(loaded.bytes);
-        return {
-            ...inspection,
-            provenance: readProvenance,
-        };
-    } catch (error) {
-        if (error instanceof FirmwareInspectionError) {
-            return {
-                error: {
-                    code: error.code,
-                    message: error.message,
-                    ...(error.offset === undefined ? {} : { offset: error.offset }),
-                },
-                ...(readProvenance ? { provenance: readProvenance } : (displayPath ? { provenance: { sha256: "", sizeBytes: 0, path: displayPath } } : {})),
-            };
-        }
-        if (error instanceof ContractError) {
-            return {
-                error: { code: error.code, message: error.message },
-                ...(readProvenance ? { provenance: readProvenance } : {}),
-            };
-        }
-        const message = error instanceof Error ? error.message : "the tool failed";
-        return {
-            error: { code: "ToolFailed", message: message.slice(0, 512) },
-            ...(readProvenance ? { provenance: readProvenance } : {}),
-        };
-    }
-}
+ function cancelled(signal: AbortSignal | undefined): void {
+     // Precedent: main.ts aborted() + toolError() map ContractError to structured tool errors;
+     // project_read/project_inspect use OperationConflict "tool execution was cancelled".
+     if (signal?.aborted === true) {
+         throw new ContractError("OperationConflict", "tool execution was cancelled");
+     }
+ }
+
+ /**
+  * 探查项目根内固件文件，返回解析事实与字节 provenance；错误以结构化对象返回（不抛出）。
+  * Cancel is honored at boundaries (entry and after byte read, before parse), not mid-parse:
+  * inspectFirmware() is synchronous CPU work on <=16MiB so mid-parse cancellation is not practical.
+  */
+ export function inspectFirmwareTool(
+     projectRoot: unknown,
+     input: FirmwareInspectToolInput,
+     signal?: AbortSignal,
+ ): FirmwareInspectToolResult | FirmwareInspectToolError {
+     let displayPath: string | undefined;
+     let readProvenance: FirmwareInspectProvenance | undefined;
+     try {
+         cancelled(signal);
+         if (input === null || typeof input !== "object") invalid("firmware_inspect input is required");
+         const loaded = readFirmwareBytes(projectRoot, input.path);
+         displayPath = loaded.displayPath;
+         readProvenance = {
+             sha256: sha256Hex(loaded.bytes),
+             sizeBytes: loaded.bytes.byteLength,
+             path: loaded.displayPath,
+         };
+         cancelled(signal);
+         const inspection = inspectFirmware(loaded.bytes);
+         return {
+             ...inspection,
+             provenance: readProvenance,
+         };
+     } catch (error) {
+         if (error instanceof FirmwareInspectionError) {
+             return {
+                 error: {
+                     code: error.code,
+                     message: error.message,
+                     ...(error.offset === undefined ? {} : { offset: error.offset }),
+                 },
+                 ...(readProvenance ? { provenance: readProvenance } : (displayPath ? { provenance: { sha256: "", sizeBytes: 0, path: displayPath } } : {})),
+             };
+         }
+         if (error instanceof ContractError) {
+             return {
+                 error: { code: error.code, message: error.message },
+                 ...(readProvenance ? { provenance: readProvenance } : {}),
+             };
+         }
+         const message = error instanceof Error ? error.message : "the tool failed";
+         return {
+             error: { code: "ToolFailed", message: message.slice(0, 512) },
+             ...(readProvenance ? { provenance: readProvenance } : {}),
+         };
+     }
+ }

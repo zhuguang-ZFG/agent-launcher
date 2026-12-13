@@ -169,3 +169,53 @@ test("firmware_inspect malformed input returns structured error instead of throw
     assert.ok("error" in result);
     assert.equal(result.error.code, "InvalidInput");
 });
+
+test("firmware_inspect pre-aborted signal returns structured OperationConflict (entry boundary, no read)", (t) => {
+    const { project } = tempDir(t);
+    // Valid firmware exists, but pre-aborted signal must short-circuit before read/parse.
+    write(project, "fw/app.elf", minimalElf32());
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "OperationConflict");
+    assert.equal(result.error.message, "tool execution was cancelled");
+    // Entry-abort happens before readFirmwareBytes, so no provenance is produced.
+    assert.equal(result.provenance, undefined);
+});
+
+test("firmware_inspect non-aborted signal behaves normally", (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+    const controller = new AbortController();
+
+    const raw = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
+    if ("error" in raw) {
+        assert.fail(`unexpected error: ${raw.error.code}: ${raw.error.message}`);
+    }
+    assert.equal(raw.format, "elf");
+    assert.equal(raw.provenance.sha256, sha256Hex(bytes));
+});
+
+test("firmware_inspect wrapper maps pre-aborted signal to structured tool error", async (t) => {
+    const { project } = tempDir(t);
+    write(project, "app.elf", minimalElf32());
+    const tools = createProjectTools(project);
+    const tool = tools.find(entry => entry.name === "firmware_inspect");
+    assert.ok(tool, "firmware_inspect tool registered");
+    const controller = new AbortController();
+    controller.abort();
+
+    const out = await tool.execute("call-fw-abort", { path: "app.elf" }, controller.signal, undefined, {}) as {
+        isError?: boolean;
+        details: { toolCallId: string; code?: string; message?: string; error?: { code: string; message: string } };
+        structuredContent: { toolCallId: string; error: { code: string; message: string } };
+    };
+    assert.equal(out.isError, true);
+    assert.equal(out.details.toolCallId, "call-fw-abort");
+    // Precedent: main.ts aborted() throws ContractError(OperationConflict) and toolError() maps it.
+    assert.equal(out.structuredContent.error.code, "OperationConflict");
+    assert.equal(out.structuredContent.error.message, "tool execution was cancelled");
+});

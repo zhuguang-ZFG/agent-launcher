@@ -1,7 +1,7 @@
 // F09 真实 Pi SDK 回合：本地 OpenAI 兼容接收器，文本→工具→工具结果→最终文本与取消。
 
 import assert from "node:assert/strict";
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import {
     existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync,
 } from "node:fs";
@@ -205,6 +205,43 @@ function textResponse(res: ServerResponse, text: string, usage: ReportedUsage = 
     reportUsage(res, usage);
     res.write("data: [DONE]\n\n");
     res.end();
+}
+
+/** Minimal ELF32 LE, ARM, ET_EXEC, one PT_LOAD segment covering the whole file. */
+function minimalElf32(): Buffer {
+    const buf = Buffer.alloc(84, 0);
+    // ident
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x01, 0x01, 0x01, 0x00]).copy(buf, 0);
+    // type ET_EXEC=2, machine ARM=40
+    buf.writeUInt16LE(2, 16);
+    buf.writeUInt16LE(40, 18);
+    // version
+    buf.writeUInt32LE(1, 20);
+    // entry
+    buf.writeUInt32LE(0x1000, 24);
+    // phoff
+    buf.writeUInt32LE(52, 28);
+    // shoff
+    buf.writeUInt32LE(0, 32);
+    // flags
+    buf.writeUInt32LE(0, 36);
+    // ehsize, phentsize, phnum, shentsize, shnum, shstrndx
+    buf.writeUInt16LE(52, 40);
+    buf.writeUInt16LE(32, 42);
+    buf.writeUInt16LE(1, 44);
+    buf.writeUInt16LE(40, 46);
+    buf.writeUInt16LE(0, 48);
+    buf.writeUInt16LE(0, 50);
+    // program header (PT_LOAD)
+    buf.writeUInt32LE(1, 52);      // type
+    buf.writeUInt32LE(0, 56);      // offset
+    buf.writeUInt32LE(0, 60);      // vaddr
+    buf.writeUInt32LE(0, 64);      // paddr
+    buf.writeUInt32LE(84, 68);     // filesz
+    buf.writeUInt32LE(84, 72);     // memsz
+    buf.writeUInt32LE(5, 76);      // flags PF_R|PF_X
+    buf.writeUInt32LE(0x1000, 80); // align
+    return buf;
 }
 
 async function createRuntime(agentDir: string, port: number): Promise<{ sdk: PiSdk; modelRuntime: ModelRuntimeLike; model: unknown }> {
@@ -2387,4 +2424,73 @@ test("F10 AP13.05 backup refuses foreign writers, a replaced source and new work
     assert.throws(() => workspace.createBackup(command), { code: "ResourceBusy" });
     assert.equal(existsSync(target), false, "the fenced create must leave the target absent");
     assert.equal((await stop).complete, true, "the test Host receipts and the shared F05 ledger allow the drain to complete");
+});
+
+test("scripted Pi receiver round-trips firmware_inspect result and provenance", { timeout: 120_000 }, async (t) => {
+    const fixtureBytes = minimalElf32();
+    const fixtureSha256 = createHash("sha256").update(fixtureBytes).digest("hex");
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            const body = JSON.parse(raw) as Record<string, any>;
+            requests.push({ url: request.url ?? "", raw, body });
+            if (requests.length === 1) {
+                toolCallResponse(response, "firmware_inspect", "call_fw_1", JSON.stringify({ path: "fw/app.elf" }));
+            } else {
+                const toolMessages = (body.messages as Array<Record<string, any>>).filter(message => message.role === "tool");
+                const toolText = String(toolMessages[0]?.content ?? "");
+                const parsed = JSON.parse(toolText) as {
+                    provenance?: { sha256?: string; sizeBytes?: number; path?: string };
+                    machine?: number;
+                    entryPoint?: string;
+                    format?: string;
+                };
+                textResponse(response, `firmware inspected machine=${String(parsed.machine)} entryPoint=${String(parsed.entryPoint)} sha256=${String(parsed.provenance?.sha256)}`);
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startRun(port, "ap02-01-firmware-roundtrip");
+    t.after(() => run.session.dispose());
+    mkdirSync(join(run.projectRoot, "fw"), { recursive: true });
+    writeFileSync(join(run.projectRoot, "fw", "app.elf"), fixtureBytes);
+
+    const finalText = await run.session.prompt("inspect fw/app.elf", {
+        attemptId: randomUUID(),
+        operationId: randomUUID(),
+    });
+
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests.map(request => request.url), ["/v1/chat/completions", "/v1/chat/completions"]);
+    const declaredTools = (requests[0].body.tools as Array<{ function?: { name?: string }; name?: string }>)
+        .map(tool => tool.function?.name ?? tool.name);
+    assert.equal(declaredTools.includes("firmware_inspect"), true, "firmware_inspect must be declared to model");
+
+    const secondToolMessages = (requests[1].body.messages as Array<Record<string, any>>).filter(message => message.role === "tool");
+    assert.equal(secondToolMessages.length, 1);
+    assert.equal(secondToolMessages[0].tool_call_id, "call_fw_1");
+    const toolResult = JSON.parse(String(secondToolMessages[0].content)) as {
+        toolCallId: string;
+        format: string;
+        machine: number;
+        entryPoint: string;
+        provenance: { sha256: string; sizeBytes: number; path: string };
+    };
+    assert.equal(toolResult.toolCallId, "call_fw_1");
+    assert.equal(toolResult.format, "elf");
+    assert.equal(toolResult.machine, 40);
+    assert.equal(toolResult.entryPoint, "0x1000");
+    assert.deepEqual(toolResult.provenance, {
+        sha256: fixtureSha256,
+        sizeBytes: fixtureBytes.byteLength,
+        path: "fw/app.elf",
+    });
+
+    assert.equal(finalText, `firmware inspected machine=40 entryPoint=0x1000 sha256=${fixtureSha256}`);
+    assert.equal(run.session.getLastAssistantText(), finalText);
+
+    const messages = run.session.getMessages();
+    assert.ok(messages.some(message => message.role === "toolResult" && message.toolCallId === "call_fw_1"));
+    assert.ok(messages.some(message => message.role === "assistant"));
 });
