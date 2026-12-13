@@ -326,8 +326,11 @@ internal static class ScenarioChecks
         // 2026-12-12: SessionStateRequest/SessionState/SessionSnapshotRequest joined the
         // session schema, so the transitive manifest moved. Recompute from the same files
         // rather than loosening the assertion.
-        Require(registry.SchemaDigest("SessionSnapshot") == "a9124c386cf4b66eca9988bc5ccf3a7562a3935ceb209cb65724e93191cc21ee",
-            "Session snapshot manifest digest differs");
+        // 2026-12-13: SessionList and SessionPrompt contracts joined the session schema
+        // with the F11 prompt/session-list slices; recomputed from the same files.
+        var sessionSnapshotDigest = registry.SchemaDigest("SessionSnapshot");
+        Require(sessionSnapshotDigest == "48d7a9a36eff4a7c8d410d869ed4d9baf1cf902e7cbd17cc7cc28b308d0419b9",
+            $"Session snapshot manifest digest differs: {sessionSnapshotDigest}");
         Require(registry.SchemaDigest("CommandAvailabilityRequest") == "21d13bae24db52f789f479cad78fb3779cd51a68b900fa972ebfda4bcc921b47",
             "Command availability request manifest digest differs");
     }

@@ -1,15 +1,15 @@
-// 注册表约定：32 条业务命令（30 条手册表格 + 2 条 E10 资源命令）+ 便捷入口，中文释义唯一。
+// 注册表约定：33 条业务命令（31 条手册表格 + 2 条 E10 资源命令）+ 便捷入口，中文释义唯一。
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { COMMANDS, CONVENIENCES, findCommand, validateRegistry, InvalidCommandDefinition } from "../src/registry.mjs";
 
 test("registry contains the documented business commands", () => {
-    assert.equal(COMMANDS.length, 32);
+    assert.equal(COMMANDS.length, 33);
     const ids = COMMANDS.map((command) => command.id);
     for (const required of [
         "project.open", "project.select-target", "session.select-model", "session.mode", "session.resume",
-        "environment.inspect", "embedded.configure", "embedded.build", "embedded.clean", "embedded.test",
+        "environment.inspect", "hardware.inspect", "embedded.configure", "embedded.build", "embedded.clean", "embedded.test",
         "embedded.flash", "embedded.monitor", "debug.start", "simulation.start", "measurement.capture",
         "performance.plan", "task.status", "task.cancel", "extension.mcp", "extension.skill",
         "extension.plugin", "memory.manage", "system.manage", "knowledge.manage", "engineering.choose",
