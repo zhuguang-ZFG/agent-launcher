@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readSync, writeSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { ContractError, canonicalize, validateContract } from "../../contracts/src/index.ts";
 import type { JsonValue } from "../../contracts/src/index.ts";
 import { parseFrame } from "../../contracts/src/json.ts";
@@ -163,6 +163,10 @@ try {
             WorkbenchWorkspace: typeof AgentRuntimeMain.WorkbenchWorkspace;
         };
         deployment: DeploymentConfig;
+        /** Resolved deployment project root: Pi runs here, transcripts do not. */
+        projectRoot: string;
+        /** Fixed <dataRoot>/sessions transcript directory shared with backup. */
+        sessionsDirectory: string;
         modelRuntime: unknown;
         model: unknown;
         egress: ModelEgressGate;
@@ -182,7 +186,9 @@ try {
         // already assembled: never serve prompts from a stale ambient runtime.
         if ((model?.credentialRef === undefined) !== (model?.credentialBindingRevision === undefined)) return undefined;
         if (productParts !== undefined) return productParts;
-        if (!deployment || !model) return undefined;
+        // The agent needs a real project root; transcripts stay in the fixed
+        // <dataRoot>/sessions directory, so the two must never overlap.
+        if (!deployment || !model || !isAbsolute(deployment.projectRoot)) return undefined;
         const scopes = store.read().policies.filter(scope => scope.principals.includes(binding.userSid));
         if (scopes.length !== 1) return undefined;
         const scope = scopes[0]!;
@@ -195,6 +201,8 @@ try {
         if (!destination) return undefined;
         const boundRoot = root;
         if (!boundRoot) return undefined;
+        const sessionsDirectory = join(rootPath, "sessions");
+        try { mkdirSync(sessionsDirectory, { recursive: true }); } catch { return undefined; }
         let derived: ReturnType<typeof deriveStopBackup> = undefined;
         try {
             const agent = await import("../../agent-runtime/src/main.ts");
@@ -237,12 +245,14 @@ try {
             productParts = {
                 agent,
                 deployment,
+                projectRoot: deployment.projectRoot,
+                sessionsDirectory,
                 modelRuntime,
                 model: resolvedModel,
                 egress,
                 budget,
                 loader: resources.createWorkbenchResourceLoader({ systemPromptSections: [] }),
-                backupDirectory: derived !== undefined ? join(rootPath, "sessions") : undefined,
+                backupDirectory: derived !== undefined ? sessionsDirectory : undefined,
             };
             return productParts;
         } catch {
@@ -287,7 +297,8 @@ try {
                             throw new ContractError("InvalidInput", "session does not exist");
                         if (!workspace.sessionIds.includes(attachRequest.sessionId)) {
                             const piSession = await product.agent.createWorkbenchSession({
-                                projectRoot: rootPath,
+                                projectRoot: product.projectRoot,
+                                sessionDirectory: product.sessionsDirectory,
                                 agentDir: product.deployment.agentDir,
                                 modelRuntime: product.modelRuntime,
                                 model: product.model,
@@ -326,6 +337,16 @@ try {
                         (request as Record<string, unknown>).request) as DeploymentConfig;
                     if (!isAbsolute(deployment.agentDir))
                         throw new ContractError("InvalidInput", "deployment agentDir must be an absolute path");
+                    if (!isAbsolute(deployment.projectRoot))
+                        throw new ContractError("InvalidInput", "deployment projectRoot must be an absolute path");
+                    // Pi transcripts live in <dataRoot>/sessions; the project
+                    // root may neither contain nor sit inside that directory.
+                    const sessionsDirectory = join(rootPath, "sessions");
+                    const insideSessions = relative(sessionsDirectory, deployment.projectRoot);
+                    const containsSessions = relative(deployment.projectRoot, sessionsDirectory);
+                    const encloses = (rel: string) => rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+                    if (encloses(insideSessions) || encloses(containsSessions))
+                        throw new ContractError("InvalidInput", "deployment projectRoot must be disjoint from the Pi session directory");
                     store.transaction(draft => { draft.deployment = deployment; });
                     result = { result: validateContract("DeploymentConfig", deployment) };
                 } else if (name === "session.list") {

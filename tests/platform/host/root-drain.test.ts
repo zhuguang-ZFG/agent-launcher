@@ -129,6 +129,9 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
     };
     const seedDeployment = (directory: string, seededModel: DeploymentConfig["model"]) => {
         mkdirSync(join(directory, "sessions"), { recursive: true });
+        // The deployment project root is a real directory kept disjoint from the
+        // fixed <dataRoot>/sessions transcript directory.
+        mkdirSync(join(directory, "project"), { recursive: true });
         const seeded = WorkspaceStore.create(join(directory, "workspace.sqlite"),
             { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, userSid: binding.userSid });
         try {
@@ -142,7 +145,8 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
                     egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
                     budgetLimitTokens: 100_000, pricingVersion: "test",
                     // Pi session storage rejects an agentDir inside the project root.
-                    agentDir: join(directory, "..", `agent-f08-${randomUUID()}`), model: seededModel,
+                    agentDir: join(directory, "..", `agent-f08-${randomUUID()}`),
+                    projectRoot: join(directory, "project"), model: seededModel,
                 };
             });
         } finally { seeded.close(); }
@@ -175,6 +179,30 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         assert.deepEqual(await runtime.exchange(promptOf(sessionId)), { error: "HostAuthorityUnavailable" });
     }
 
+    // Configure validation: the project root is a required absolute path that
+    // may neither contain nor sit inside the fixed <dataRoot>/sessions store.
+    {
+        const runtime = await workspace(t);
+        assert.deepEqual(await attachRoot(runtime), { result: null });
+        mkdirSync(join(runtime.directory, "project"), { recursive: true });
+        const configure = (overrides: Record<string, unknown>) => runtime.exchange({
+            name: "deployment.configure",
+            request: {
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                budgetLimitTokens: 100_000, pricingVersion: "test", agentDir: join(runtime.directory, "agent"),
+                projectRoot: join(runtime.directory, "project"), model, ...overrides,
+            },
+        });
+        assert.deepEqual(await configure({ projectRoot: "relative/project" }), { error: "InvalidInput" });
+        assert.deepEqual(await configure({ projectRoot: join(runtime.directory, "sessions") }), { error: "InvalidInput" });
+        assert.deepEqual(await configure({ projectRoot: join(runtime.directory, "sessions", "nested") }),
+            { error: "InvalidInput" });
+        assert.deepEqual(await configure({ projectRoot: runtime.directory }), { error: "InvalidInput" });
+        assert.deepEqual(await configure({ projectRoot: undefined }), { error: "InvalidContract" });
+        const accepted = await configure({});
+        assert.equal(accepted.result.projectRoot, join(runtime.directory, "project"));
+    }
+
     // Assembled ambient runtime: later deployment changes are rejected, and the
     // assembled runtime keeps serving under the frozen configuration.
     {
@@ -182,22 +210,27 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         assert.deepEqual(await attachRoot(runtime), { result: null });
         const sessionId = randomUUID();
         const attached = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
-        // Product assembly succeeded (productParts cached) but Pi session creation
-        // currently fails: pi-session requires storage outside the project root
-        // while the backup design places transcripts under it (recorded blocker).
-        assert.deepEqual(attached, { error: "InvalidInput" });
+        // Product assembly creates the real Pi session: the project root is the
+        // deployment binding while transcripts stay in <dataRoot>/sessions.
+        assert.equal(attached.result.created, true, "product assembly creates the real Pi session");
+        assert.equal(attached.result.snapshot.sessionId, sessionId);
         const reconfigured = await runtime.exchange({
             name: "deployment.configure",
             request: {
                 egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
                 budgetLimitTokens: 100_000, pricingVersion: "test",
-                agentDir: join(runtime.directory, "agent"),
+                agentDir: join(runtime.directory, "agent"), projectRoot: join(runtime.directory, "project"),
                 model: { ...model, credentialRef: randomUUID(), credentialBindingRevision: 1 },
             },
         });
         assert.deepEqual(reconfigured, { error: "OperationConflict" });
-        // The stale assembled runtime must not become promptable under a new config.
-        assert.deepEqual(await runtime.exchange(promptOf(sessionId)), { error: "OperationConflict" });
+        // The frozen runtime serves the prompt and fails the turn at the unreachable
+        // endpoint without an error frame.
+        const prompt = promptOf(sessionId);
+        const outcome = await runtime.exchange(prompt);
+        assert.equal(outcome.result.receipt.operationId, prompt.request.operationId);
+        assert.equal(outcome.result.receipt.state, "failed");
+        assert.equal(outcome.result.receipt.error.code, "ProviderInterrupted");
     }
 });
 

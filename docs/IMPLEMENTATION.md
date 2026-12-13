@@ -1,5 +1,11 @@
 # 实现与验证记录 v0.6
 
+## 2026-12-13 Pi 会话存储接缝（F08/F10 端到端）
+
+`DeploymentConfig` 新增必填 `projectRoot`（TS 契约 + JSON schema）：Pi 在这些目录之外运行，会话转录仍固定为 `<dataRoot>/sessions`（data-lifecycle §87），不为备份开设调用方可选目录。`bootstrap` 的 `deployment.configure` 拒绝相对 `projectRoot`，也拒绝它与 `<dataRoot>/sessions` 任一向包含（等于、位于其内、包含它）；产品组装把真实 `projectRoot` 交给 Pi、把 `sessionDirectory=<dataRoot>/sessions` 传给 `createWorkbenchSession`，并在组装时确保该目录存在。未传部署或没有 `model`/绝对 `projectRoot` 时保持失败关闭的 stub attach，不发明会话存储。
+
+验证：`npm run platform:typecheck` 退出 0；`node --test tests/platform/host/root-drain.test.ts` 47/47 通过，其中 F08 冻结回归改为断言厂商 Pi 装配成功、`session.attach` 创建真实会话、不可达端点提示以 `receipt.state=failed`（`ProviderInterrupted`）结束且不产生错误帧，并新增 `projectRoot` 校验用例（相对路径、等于/位于/包含 sessions 目录 → `InvalidInput`；缺字段 → `InvalidContract`；合法值回显）。限制：真实模型端点与真实工程内容的提示未验证；F11③ 只读历史映射仍因权威源/分歧/迁移准则未定而阻塞（§16.7 是未来历史/分支合约，不构成迁移设计），本轮未实现映射。测试新增/修改待独立审阅。
+
 ## 2026-12-12 本机轻量与 VPS 按需卸载约束
 
 用户明确要求尽量降低程序对用户电脑的资源占用，并允许利用 `lima`、`us`、`jd` 三台 VPS。已把产品级约束写入工作台设计 spec §1.20，并在系统集成 spec §6.2 细化：本机保留交互、授权与权威状态；重任务须比较本机/远端资源预算，经用户选择认证节点后按冻结输入运行；远端不可用时不自动回退到本机重负载。三台 VPS 仍是独立候选，不能称为集群或已验证 connector；按现有盘点 `jdcloud`（2 vCPU/3.8 GiB/59 GiB）可作首个小型任务候选，`us`/`lima`（1.9/1.8 GiB、40 GiB）先作兼容性与轻量 smoke。三机互通、helper 分发、产品远端执行及公众号内容生成/发布均未因此实现；公众号工作流若纳入产品须另行定义授权、数据传输与验收。未执行 VPS 连接或部署。

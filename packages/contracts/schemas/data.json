@@ -558,6 +558,11 @@
           "minLength": 1,
           "maxLength": 1024
         },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
         "model": {
           "type": "object",
           "properties": {
@@ -606,7 +611,8 @@
         "egressDestinations",
         "budgetLimitTokens",
         "pricingVersion",
-        "agentDir"
+        "agentDir",
+        "projectRoot"
       ],
       "additionalProperties": false
     },

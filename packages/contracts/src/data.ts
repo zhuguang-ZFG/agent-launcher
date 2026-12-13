@@ -112,8 +112,9 @@ export interface DeploymentDestination {
 
 /**
  * Host-provisioned deployment configuration persisted in the workspace store:
- * egress destinations, budget bound, pricing version, and the isolated agent
- * directory. Machine-local: restore does not carry it to a new root.
+ * egress destinations, budget bound, pricing version, the isolated agent
+ * directory, and the project root. Machine-local: restore does not carry it
+ * to a new root.
  */
 export type DeploymentModelApi = "openai-responses" | "openai-completions" | "anthropic-messages" | "google-generative-ai";
 
@@ -135,6 +136,10 @@ export interface DeploymentConfig {
     budgetLimitTokens: number;
     pricingVersion: string;
     agentDir: string;
+    /** The actual project root the Pi agent runs in. Pi transcripts stay in
+     *  the fixed <dataRoot>/sessions directory (data-lifecycle §87), so the
+     *  project root must be disjoint from it. */
+    projectRoot: string;
     /** When present, the bootstrap prompt path may assemble a product workspace.
      *  The model destination's endpointIdentity must equal model.baseUrl exactly. */
     model?: DeploymentModelConfig;
