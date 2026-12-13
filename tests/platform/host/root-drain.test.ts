@@ -127,11 +127,12 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         providerId: "provider-chat", modelId: "test-model",
         baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions",
     };
-    const seedDeployment = (directory: string, seededModel: DeploymentConfig["model"]) => {
+    const seedDeployment = (directory: string, seededModel: DeploymentConfig["model"],
+        projectRoot = join(directory, "project"), createProject = true) => {
         mkdirSync(join(directory, "sessions"), { recursive: true });
         // The deployment project root is a real directory kept disjoint from the
         // fixed <dataRoot>/sessions transcript directory.
-        mkdirSync(join(directory, "project"), { recursive: true });
+        if (createProject) mkdirSync(projectRoot, { recursive: true });
         const seeded = WorkspaceStore.create(join(directory, "workspace.sqlite"),
             { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration, userSid: binding.userSid });
         try {
@@ -144,9 +145,10 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
                 draft.deployment = {
                     egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
                     budgetLimitTokens: 100_000, pricingVersion: "test",
-                    // Pi session storage rejects an agentDir inside the project root.
-                    agentDir: join(directory, "..", `agent-f08-${randomUUID()}`),
-                    projectRoot: join(directory, "project"), model: seededModel,
+                    // Pi session storage requires an agentDir outside the project
+                    // root; the fixture directory owns it so cleanup is complete.
+                    agentDir: join(directory, "agent"),
+                    projectRoot, model: seededModel,
                 };
             });
         } finally { seeded.close(); }
@@ -201,6 +203,35 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         assert.deepEqual(await configure({ projectRoot: undefined }), { error: "InvalidContract" });
         const accepted = await configure({});
         assert.equal(accepted.result.projectRoot, join(runtime.directory, "project"));
+    }
+
+    // An unusable absolute projectRoot must not freeze the deployment: assembly
+    // fails closed to the stub, and a corrected configure is still accepted.
+    {
+        const runtime = await workspace(t,
+            directory => seedDeployment(directory, model, join(directory, "missing-project"), false));
+        assert.deepEqual(await attachRoot(runtime), { result: null });
+        const stubSession = randomUUID();
+        const stub = await runtime.exchange({ name: "session.attach", request: { sessionId: stubSession, create: true } });
+        assert.equal(stub.result.created, true, "an unusable projectRoot leaves the stub attach path");
+        assert.deepEqual(await runtime.exchange(promptOf(stubSession)), { error: "HostAuthorityUnavailable" });
+        mkdirSync(join(runtime.directory, "project"), { recursive: true });
+        const corrected = await runtime.exchange({
+            name: "deployment.configure",
+            request: {
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                budgetLimitTokens: 100_000, pricingVersion: "test",
+                agentDir: join(runtime.directory, "agent"), projectRoot: join(runtime.directory, "project"),
+                model,
+            },
+        });
+        assert.equal(corrected.result.projectRoot, join(runtime.directory, "project"),
+            "a failed assembly must not freeze the deployment");
+        const liveSession = randomUUID();
+        const attached = await runtime.exchange({ name: "session.attach", request: { sessionId: liveSession, create: true } });
+        assert.equal(attached.result.created, true, "the corrected deployment assembles the real Pi runtime");
+        const outcome = await runtime.exchange(promptOf(liveSession));
+        assert.equal(outcome.result.receipt.state, "failed", "the corrected deployment reaches the model boundary");
     }
 
     // Assembled ambient runtime: later deployment changes are rejected, and the

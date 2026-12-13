@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readSync, realpathSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readSync, realpathSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { ContractError, canonicalize, validateContract } from "../../contracts/src/index.ts";
 import type { JsonValue } from "../../contracts/src/index.ts";
@@ -57,6 +57,32 @@ function sessionsDirectoryInsideRoot(rootPath: string, sessionsDirectory: string
     }
     const rel = relative(root.canonicalPath, physical);
     return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+}
+
+/** A deployment project root is usable only when it resolves to a real directory. */
+function isPhysicalDirectory(path: string): boolean {
+    try {
+        return statSync(realpathSync.native(path)).isDirectory();
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Compare canonical paths: a junctioned project root could otherwise alias into
+ * the fixed transcript store after passing the lexical configure check.
+ */
+function physicallyDisjoint(left: string, right: string): boolean {
+    let leftPhysical: string;
+    let rightPhysical: string;
+    try {
+        leftPhysical = realpathSync.native(left);
+        rightPhysical = realpathSync.native(right);
+    } catch {
+        return false;
+    }
+    const encloses = (rel: string) => rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+    return !encloses(relative(leftPhysical, rightPhysical)) && !encloses(relative(rightPhysical, leftPhysical));
 }
 
 /** Deterministic UUID-shaped identity for a text key (SHA-256 layout, version nibble 5). */
@@ -205,8 +231,11 @@ try {
         if ((model?.credentialRef === undefined) !== (model?.credentialBindingRevision === undefined)) return undefined;
         if (productParts !== undefined) return productParts;
         // The agent needs a real project root; transcripts stay in the fixed
-        // <dataRoot>/sessions directory, so the two must never overlap.
-        if (!deployment || !model || !isAbsolute(deployment.projectRoot)) return undefined;
+        // <dataRoot>/sessions directory, so the two must never overlap. An
+        // unusable root must fail before productParts is cached, or the frozen
+        // deployment could never be corrected.
+        if (!deployment || !model || !isAbsolute(deployment.projectRoot) ||
+            !isPhysicalDirectory(deployment.projectRoot)) return undefined;
         const scopes = store.read().policies.filter(scope => scope.principals.includes(binding.userSid));
         if (scopes.length !== 1) return undefined;
         const scope = scopes[0]!;
@@ -221,7 +250,8 @@ try {
         if (!boundRoot) return undefined;
         const sessionsDirectory = join(rootPath, "sessions");
         try { mkdirSync(sessionsDirectory, { recursive: true }); } catch { return undefined; }
-        if (!sessionsDirectoryInsideRoot(rootPath, sessionsDirectory)) return undefined;
+        if (!sessionsDirectoryInsideRoot(rootPath, sessionsDirectory) ||
+            !physicallyDisjoint(deployment.projectRoot, sessionsDirectory)) return undefined;
         let derived: ReturnType<typeof deriveStopBackup> = undefined;
         try {
             const agent = await import("../../agent-runtime/src/main.ts");
@@ -317,9 +347,10 @@ try {
                         if (!workspace.sessionIds.includes(attachRequest.sessionId)) {
                             // Recheck before every attach: the directory frozen at
                             // assembly could have been swapped for a junction since.
-                            if (!sessionsDirectoryInsideRoot(rootPath, product.sessionsDirectory))
+                            if (!sessionsDirectoryInsideRoot(rootPath, product.sessionsDirectory) ||
+                                !physicallyDisjoint(product.projectRoot, product.sessionsDirectory))
                                 throw new ContractError("OwnerIdentityMismatch",
-                                    "the Pi session directory is not physically inside the data root");
+                                    "the Pi session storage is not physically disjoint inside the data root");
                             const piSession = await product.agent.createWorkbenchSession({
                                 projectRoot: product.projectRoot,
                                 sessionDirectory: product.sessionsDirectory,
