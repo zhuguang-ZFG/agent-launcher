@@ -123,9 +123,18 @@ test("F11 session.attach creates only on request and returns the durable snapsho
 });
 
 test("F08 deployment freezes after assembly and half-specified bindings fail closed", { timeout: 120_000 }, async t => {
+    // A test-owned listener that drops every connection: the prompt path fails at
+    // the model boundary deterministically, without assuming a free fixed port.
+    const refusing = createServer(socket => socket.destroy());
+    await new Promise<void>((resolve, reject) => {
+        refusing.once("error", reject);
+        refusing.listen(0, "127.0.0.1", () => resolve());
+    });
+    t.after(async () => { await new Promise<void>(resolve => refusing.close(() => resolve())); });
+    const endpoint = `http://127.0.0.1:${(refusing.address() as { port: number }).port}/v1`;
     const model: DeploymentConfig["model"] = {
         providerId: "provider-chat", modelId: "test-model",
-        baseUrl: "http://127.0.0.1:9/v1", api: "openai-completions",
+        baseUrl: endpoint, api: "openai-completions",
     };
     const seedDeployment = (directory: string, seededModel: DeploymentConfig["model"],
         projectRoot = join(directory, "project"), createProject = true) => {
@@ -143,7 +152,7 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
                     canRead: true, canDispatch: true,
                 }];
                 draft.deployment = {
-                    egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                    egressDestinations: [{ providerId: "provider-chat", endpointIdentity: endpoint }],
                     budgetLimitTokens: 100_000, pricingVersion: "test",
                     // Pi session storage requires an agentDir outside the project
                     // root; the fixture directory owns it so cleanup is complete.
@@ -190,7 +199,7 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         const configure = (overrides: Record<string, unknown>) => runtime.exchange({
             name: "deployment.configure",
             request: {
-                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: endpoint }],
                 budgetLimitTokens: 100_000, pricingVersion: "test", agentDir: join(runtime.directory, "agent"),
                 projectRoot: join(runtime.directory, "project"), model, ...overrides,
             },
@@ -219,7 +228,7 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         const corrected = await runtime.exchange({
             name: "deployment.configure",
             request: {
-                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: endpoint }],
                 budgetLimitTokens: 100_000, pricingVersion: "test",
                 agentDir: join(runtime.directory, "agent"), projectRoot: join(runtime.directory, "project"),
                 model,
@@ -248,7 +257,7 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         const reconfigured = await runtime.exchange({
             name: "deployment.configure",
             request: {
-                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: "http://127.0.0.1:9/v1" }],
+                egressDestinations: [{ providerId: "provider-chat", endpointIdentity: endpoint }],
                 budgetLimitTokens: 100_000, pricingVersion: "test",
                 agentDir: join(runtime.directory, "agent"), projectRoot: join(runtime.directory, "project"),
                 model: { ...model, credentialRef: randomUUID(), credentialBindingRevision: 1 },
