@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -231,6 +231,24 @@ test("F08 deployment freezes after assembly and half-specified bindings fail clo
         assert.equal(outcome.result.receipt.operationId, prompt.request.operationId);
         assert.equal(outcome.result.receipt.state, "failed");
         assert.equal(outcome.result.receipt.error.code, "ProviderInterrupted");
+    }
+
+    // A junction at the fixed transcript directory must never redirect Pi writes
+    // outside the data root, even when backup binding is absent.
+    {
+        const external = mkdtempSync(join(realpathSync(tmpdir()), "AgentLauncher-tests-pi-escape-"));
+        t.after(() => rmSync(external, { recursive: true, force: true }));
+        const runtime = await workspace(t, directory => {
+            seedDeployment(directory, model);
+            rmSync(join(directory, "sessions"), { recursive: true, force: true });
+            symlinkSync(external, join(directory, "sessions"), "junction");
+        });
+        assert.deepEqual(await attachRoot(runtime), { result: null });
+        const sessionId = randomUUID();
+        const attached = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
+        assert.equal(attached.result.created, true, "a junctioned transcript store falls back to the stub attach");
+        assert.deepEqual(await runtime.exchange(promptOf(sessionId)), { error: "HostAuthorityUnavailable" });
+        assert.deepEqual(readdirSync(external), [], "no Pi transcript may be written outside the data root");
     }
 });
 

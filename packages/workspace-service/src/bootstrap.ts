@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readSync, realpathSync, writeSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { ContractError, canonicalize, validateContract } from "../../contracts/src/index.ts";
 import type { JsonValue } from "../../contracts/src/index.ts";
@@ -39,6 +39,24 @@ function readExactly(bytes: Buffer, allowEof = false): boolean {
         offset += count;
     }
     return true;
+}
+
+/**
+ * The fixed Pi transcript directory must resolve physically inside the data
+ * root; a junction at <dataRoot>/sessions would otherwise redirect Pi writes
+ * outside the root whenever backup binding is absent.
+ */
+function sessionsDirectoryInsideRoot(rootPath: string, sessionsDirectory: string): boolean {
+    const root = capturePathIdentity(rootPath);
+    if (root === undefined) return false;
+    let physical: string;
+    try {
+        physical = realpathSync.native(sessionsDirectory);
+    } catch {
+        return false;
+    }
+    const rel = relative(root.canonicalPath, physical);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 /** Deterministic UUID-shaped identity for a text key (SHA-256 layout, version nibble 5). */
@@ -203,6 +221,7 @@ try {
         if (!boundRoot) return undefined;
         const sessionsDirectory = join(rootPath, "sessions");
         try { mkdirSync(sessionsDirectory, { recursive: true }); } catch { return undefined; }
+        if (!sessionsDirectoryInsideRoot(rootPath, sessionsDirectory)) return undefined;
         let derived: ReturnType<typeof deriveStopBackup> = undefined;
         try {
             const agent = await import("../../agent-runtime/src/main.ts");
@@ -296,6 +315,11 @@ try {
                         if (created && attachRequest.create !== true)
                             throw new ContractError("InvalidInput", "session does not exist");
                         if (!workspace.sessionIds.includes(attachRequest.sessionId)) {
+                            // Recheck before every attach: the directory frozen at
+                            // assembly could have been swapped for a junction since.
+                            if (!sessionsDirectoryInsideRoot(rootPath, product.sessionsDirectory))
+                                throw new ContractError("OwnerIdentityMismatch",
+                                    "the Pi session directory is not physically inside the data root");
                             const piSession = await product.agent.createWorkbenchSession({
                                 projectRoot: product.projectRoot,
                                 sessionDirectory: product.sessionsDirectory,
