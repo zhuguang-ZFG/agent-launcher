@@ -145,7 +145,7 @@
 | AP09 | 12 | 2 | 1 | 映射子集 |
 | AP10 | 6 | 0 | 0 | 未执行 |
 | AP11 | 3 | 0 | 0 | user-removed（不计通过/不阻发行） |
-| AP12 | 9 | 9 | 1 | 9/9 已映射 foundation，通过证据见 CI desktop/host/sessions 作业 |
+| AP12 | 9 | 9 | 1 | 9/9 已映射 foundation（映射≠通过）；CI 无 desktop 作业（ci.yml 的 test 跑旧 WPF scripts/test.ps1），PR #64 run 未执行 platform desktop suite；本地 desktop suite 2026-12-14 通过 12 档/85 项（platform-check-20261214-024657-715），sessions/host 映射项另有 CI 作业覆盖 |
 | AP13 | 10 | 6 | 0 | foundation 映射子集 |
 | AP14 | 3 | 0 | 0 | 未执行 |
 | AP15 | 7 | 1 | 0 | 仅映射 |
