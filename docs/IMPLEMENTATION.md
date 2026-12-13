@@ -18,9 +18,9 @@ Host 侧新增 `src/AgentLauncher.Host/Hardware/HardwareParseWorker.cs` 与 `har
 
 `review.ts` 抽出共享校验（`prepareReviewDecision`/`prepareReviewWithdrawal`/`assertReviewSource`），内存与持久存储共用同一 CAS、authority、撤回理由规则；新增 `review-store.ts` 的 `FileEdgeReviewStore`：`reviews.sqlite` 单库、`BEGIN IMMEDIATE` 跨进程 CAS、`STRICT` 表与固定列校验、损坏或未知 schema fail closed，读取同样按来源可见性过滤。来源库新增 `withSourceLock(sourceId, action)` 与 `refresh`：审核写入在每来源 SQLite 锁内重读记录，再开启审核库事务并提交（锁序：来源锁→审核库），撤权不能插在验证与写入之间；读取侧同样按最新持久记录过滤。回归用第二实例真实撤权验证。
 
-`review-command.ts` 提供库层与未来 UI/Host 共用的结构化命令（`decide`/`withdraw`/`history`/`current`；未知字段、相对库路径与非法操作结构化拒绝）。CLI 新增 `command hardware.review --request <abs>`，当前仅开放只读 `history`/`current`：请求文件不能自证 reviewer 与 authorityEpoch，`decide`/`withdraw` 在无 Host authority 证明时以 `PermissionDenied`（exit 3）失败关闭；请求文件 256 KiB 上限、JSON 解析失败 exit 2。
+`review-command.ts` 提供库层与未来 UI/Host 共用的结构化命令（`decide`/`withdraw`/`history`/`current`；未知字段、相对库路径与非法操作结构化拒绝）。CLI 新增 `command hardware.review --request <abs>`，当前仅开放只读 `history`/`current`：请求文件不能自证 reviewer 与 authorityEpoch，`decide`/`withdraw` 在无 Host authority 证明时以 `PermissionDenied`（exit 3）失败关闭；请求文件经单一 fd 的 fstat 与 256 KiB+1 有界读取（不先 stat 再整读，文件增长不能绕过上限），JSON 解析失败 exit 2。只读命令在根、`sources/` 或 `reviews.sqlite` 缺失时直接返回空历史/`null`，不创建目录或审核库。
 
-验证：`review-store.test.ts` 7/7（重开持久化、双实例 CAS、撤回理由、authority/scope、跨实例撤权、损坏库 fail closed、命令层）；相邻 review/gate/source-store 21/21、CLI registry/main 20/20、help/output 11/11、`platform:typecheck` 退出 0。真实 CLI：`command hardware.review` 的 decide 被拒绝 exit 3（`PermissionDenied`，未创建审核库），只读 history 对已存在库返回 assertionRevision；库层 decide/withdraw 由 `review-store.test.ts` 直接覆盖。CLI 新增回归 17/17。runner 输入与测试新增待独立审阅，未作为已审阅基线。限制：UI 未接；审核写入需 Host authority 上下文证明 reviewer/authorityEpoch，尚未接通，CLI 保持只读。
+验证：`review-store.test.ts` 7/7（重开持久化、双实例 CAS、撤回理由、authority/scope、跨实例撤权、损坏库 fail closed、命令层）；相邻 review/gate/source-store 21/21、CLI registry/main 20/20、help/output 11/11、`platform:typecheck` 退出 0。真实 CLI：`command hardware.review` 的 decide 被拒绝 exit 3（`PermissionDenied`，未创建审核库），只读 history 对已存在库返回 assertionRevision；库层 decide/withdraw 由 `review-store.test.ts` 直接覆盖。CLI 回归 18/18（含超限请求与只读零创建）。runner 输入与测试新增待独立审阅，未作为已审阅基线。限制：UI 未接；审核写入需 Host authority 上下文证明 reviewer/authorityEpoch，尚未接通，CLI 保持只读。
 
 ## 2026-12-13 真实模型端点端到端（F08/F10）
 

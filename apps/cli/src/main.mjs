@@ -1,7 +1,7 @@
 // embit CLI 入口：命令注册、参数/动作校验、可用性门、预览/提交冻结与执行分派。
 // 未识别的子命令或旗标沿用 Pi 底座进入代理运行（interactive/print）。
 
-import { existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { ChipdeckError, EXIT } from "./errors.mjs";
 import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
@@ -508,6 +508,36 @@ function runProjectList(root, args, ctx) {
     return EXIT.OK;
 }
 
+function readBoundedJson(path) {
+    // One descriptor, fstat and a hard buffer bound: a file that grows after a
+    // separate stat call cannot make this path allocate without limit.
+    const limit = 256 * 1024;
+    let fd;
+    try {
+        fd = openSync(path, "r");
+    } catch (error) {
+        throw new ChipdeckError("InvalidInput", `审核请求文件不可访问（${error.code ?? "unknown"}）：${path}`);
+    }
+    try {
+        if (!fstatSync(fd).isFile()) throw new ChipdeckError("InvalidInput", `--request 必须是文件：${path}`);
+        const buffer = Buffer.alloc(limit + 1);
+        let filled = 0;
+        for (;;) {
+            const read = readSync(fd, buffer, filled, buffer.length - filled, null);
+            if (read === 0) break;
+            filled += read;
+            if (filled > limit) throw new ChipdeckError("InvalidInput", "审核请求文件超过 256 KiB 上限");
+        }
+        try {
+            return JSON.parse(buffer.subarray(0, filled).toString("utf8"));
+        } catch {
+            throw new ChipdeckError("InvalidInput", "审核请求文件不是有效 JSON");
+        }
+    } finally {
+        closeSync(fd);
+    }
+}
+
 async function runHardwareReview(values, ctx, json) {
     const requested = values.get("request");
     if (!requested) throw new ChipdeckError("InvalidInput", "hardware.review 需要 --request <审核请求 JSON 绝对路径>");
@@ -517,15 +547,7 @@ async function runHardwareReview(values, ctx, json) {
     } catch (error) {
         throw new ChipdeckError("InvalidInput", `审核请求文件不存在或不可访问（${error.code ?? "unknown"}）：${requested}`);
     }
-    const stat = statSync(canonical);
-    if (!stat.isFile()) throw new ChipdeckError("InvalidInput", `--request 必须是文件：${requested}`);
-    if (stat.size > 256 * 1024) throw new ChipdeckError("InvalidInput", "审核请求文件超过 256 KiB 上限");
-    let request;
-    try {
-        request = JSON.parse(readFileSync(canonical, "utf8"));
-    } catch {
-        throw new ChipdeckError("InvalidInput", "审核请求文件不是有效 JSON");
-    }
+    const request = readBoundedJson(canonical);
     const data = await reviewHardwareRequest(request);
     const lines = data.operation === "history"
         ? [`审核历史 ${data.assertions.length} 条`]

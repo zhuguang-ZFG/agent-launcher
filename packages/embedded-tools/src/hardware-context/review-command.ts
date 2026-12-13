@@ -3,7 +3,8 @@
 // database. The CLI and any future UI consume this same function; it never
 // throws for a request value and never writes outside `storeDirectory`.
 
-import { isAbsolute } from "node:path";
+import { existsSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import {
     ReviewError,
     type EdgeReviewAssertion,
@@ -88,6 +89,26 @@ export function runHardwareReviewCommand(request: unknown): ReviewCommandResult 
         const operation = input.operation;
         if (operation !== "decide" && operation !== "withdraw" && operation !== "history" && operation !== "current") {
             invalid("operation must be decide, withdraw, history or current");
+        }
+        if (operation === "history" || operation === "current") {
+            // Reads must not create the root, the source directory or a review
+            // database. A missing library simply has no assertions to show.
+            const sourceId = requireText(input.sourceId, "sourceId");
+            const edgeObjectId = requireText(input.edgeObjectId, "edgeObjectId");
+            if (!existsSync(join(storeDirectory, "sources")) || !existsSync(join(storeDirectory, "reviews.sqlite"))) {
+                return operation === "history"
+                    ? { ok: true, operation, assertions: [] }
+                    : { ok: true, operation, assertion: null };
+            }
+            const sources = new FileHardwareSourceStore(storeDirectory);
+            const store = new FileEdgeReviewStore(storeDirectory, sources, authorityEpoch);
+            try {
+                return operation === "history"
+                    ? { ok: true, operation, assertions: store.history(sourceId, edgeObjectId, reviewer) }
+                    : { ok: true, operation, assertion: store.current(sourceId, edgeObjectId, reviewer) ?? null };
+            } finally {
+                store.close();
+            }
         }
         const sources = new FileHardwareSourceStore(storeDirectory);
         const store = new FileEdgeReviewStore(storeDirectory, sources, authorityEpoch);

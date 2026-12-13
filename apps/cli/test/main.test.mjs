@@ -58,6 +58,30 @@ test("CLI26 help catalog and per-command help are Chinese and offline", async (t
     assert.match(missing.stderr, /UnknownCommand/);
 });
 
+test("hardware.review bounds request reads and never creates state for reads", async (t) => {
+    const { root, run } = fixture(t);
+    const oversized = join(root, "oversized.json");
+    writeFileSync(oversized, Buffer.alloc(256 * 1024 + 1, 0x20));
+    const tooLarge = await run(["command", "hardware.review", "--request", oversized, "--json"]);
+    assert.equal(tooLarge.exitCode, 2);
+    assert.match(tooLarge.stderr, /256 KiB/);
+
+    const absent = join(root, "absent-store");
+    const request = join(root, "review-history.json");
+    writeFileSync(request, JSON.stringify({
+        storeDirectory: absent,
+        authorityEpoch: 7,
+        reviewer: { rootId: "root-1", principalIdentity: "dev" },
+        operation: "history",
+        sourceId: "source-1",
+        edgeObjectId: "edge:VCC:U1:1",
+    }));
+    const history = await run(["command", "hardware.review", "--request", request, "--json"]);
+    assert.equal(history.exitCode, 0);
+    assert.deepEqual(json(history.stdout).data.assertions, []);
+    assert.equal(existsSync(absent), false);
+});
+
 test("hardware.review refuses self-asserted decisions without a Host authority context", async (t) => {
     const { root, run } = fixture(t);
     const request = join(root, "review-decide.json");

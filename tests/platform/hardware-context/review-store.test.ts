@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -209,5 +209,22 @@ test("the shared command decides, reads and rejects malformed requests", () => {
 
         const missing = runHardwareReviewCommand({ ...base, operation: "decide", sourceId: "source-2" });
         assert.equal(missing.ok === false ? missing.code : undefined, "ReviewSourceUnavailable");
+
+        const absent = join(root, "absent-store");
+        const emptyHistory = runHardwareReviewCommand({
+            ...base, storeDirectory: absent, operation: "history",
+        });
+        assert.equal(emptyHistory.ok && emptyHistory.operation === "history" ? emptyHistory.assertions.length : -1, 0);
+        const emptyCurrent = runHardwareReviewCommand({
+            ...base, storeDirectory: absent, operation: "current",
+        });
+        assert.equal(emptyCurrent.ok && emptyCurrent.operation === "current" ? emptyCurrent.assertion : "unexpected", null);
+        assert.equal(existsSync(absent), false, "read-only commands must not create the store");
+
+        const sourcesOnly = join(root, "sources-only");
+        new FileHardwareSourceStore(sourcesOnly);
+        const noDatabase = runHardwareReviewCommand({ ...base, storeDirectory: sourcesOnly, operation: "history" });
+        assert.equal(noDatabase.ok && noDatabase.operation === "history" ? noDatabase.assertions.length : -1, 0);
+        assert.equal(existsSync(join(sourcesOnly, "reviews.sqlite")), false);
     });
 });
