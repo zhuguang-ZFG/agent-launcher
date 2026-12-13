@@ -122,6 +122,32 @@ test("F11 session.attach creates only on request and returns the durable snapsho
     assert.equal(runtime.child.exitCode, null);
 });
 
+test("F11 session.snapshot is read-only and rejects unknown or malformed requests", { timeout: 10_000 }, async t => {
+    const runtime = await workspace(t);
+    assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
+        launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    const sessionId = randomUUID();
+    const created = await runtime.exchange({ name: "session.attach", request: { sessionId, create: true } });
+
+    const status = await runtime.exchange({ name: "session.snapshot", request: { sessionId, pageSize: 64 } });
+    assert.deepEqual(status.result, created.result.snapshot);
+    const state = await runtime.exchange({ name: "session.state", request: { sessionId } });
+    assert.deepEqual(state.result, { sessionId, revision: status.result.revision, phase: status.result.phase });
+    assert.deepEqual(await runtime.exchange({ name: "session.state", request: { sessionId: randomUUID() } }),
+        { error: "InvalidInput" });
+    assert.deepEqual(await runtime.exchange({ name: "session.state", request: { sessionId, pageSize: 1 } }),
+        { error: "InvalidContract" });
+    assert.deepEqual(await runtime.exchange({ name: "session.snapshot", request: { sessionId: randomUUID() } }),
+        { error: "InvalidInput" });
+    assert.deepEqual(await runtime.exchange({ name: "session.snapshot", request: { sessionId, pageSize: 0 } }),
+        { error: "InvalidContract" });
+    assert.deepEqual(await runtime.exchange({ name: "session.snapshot", request: { sessionId, create: true } }),
+        { error: "InvalidContract" });
+    const again = await runtime.exchange({ name: "session.attach", request: { sessionId } });
+    assert.deepEqual(again.result.snapshot, status.result, "a status query must not change the session");
+    assert.equal(runtime.child.exitCode, null);
+});
+
 test("AP12.04 bootstrap root.stop drives the workspace stop orchestration without faking a terminal tail", { timeout: 10_000 }, async t => {
     const runtime = await workspace(t);
     const host = await authority(t, runtime.claimId);

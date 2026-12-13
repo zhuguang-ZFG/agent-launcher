@@ -14,6 +14,17 @@ const uuidPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 const digestPattern = /^[0-9a-f]{64}$/u;
 const protocols = new Set(["openai-chat", "openai-responses", "anthropic-messages", "gemini-generate"]);
 const secretKey = /(?:api[-_]?key|access[-_]?token|refresh[-_]?token|bearer|secret|password|authorization)/iu;
+const secretQueryComponents = new Set([
+    "key", "token", "secret", "password", "authorization", "auth", "sig", "signature", "credential",
+    "apikey", "accesstoken", "refreshtoken", "clientsecret", "authtoken", "bearer",
+]);
+
+function secretQueryName(name: string): boolean {
+    // Split separators and camelCase so client_secret/authToken match,
+    // while tokenizer/monkey stay whole and are not rejected.
+    return name.split(/[-_.]|(?=[A-Z])/u)
+        .some(part => secretQueryComponents.has(part.toLowerCase()));
+}
 
 const providerKeys = new Set([
     "displayName", "protocol", "endpointBase", "apiVersion", "adapterRef", "credentialRef",
@@ -77,6 +88,12 @@ function checkEndpoint(value: unknown, path: string, issues: ModelConfigurationI
     if (url.protocol !== "https:" && url.protocol !== "http:") issue(issues, path, "只接受 http/https 端点");
     if (url.username !== "" || url.password !== "") issue(issues, path, "端点不得内嵌凭据");
     if (url.hash !== "") issue(issues, path, "端点不得带片段");
+    for (const name of url.searchParams.keys()) {
+        if (secretQueryName(name)) {
+            issue(issues, path, "端点 query 不得内嵌凭据");
+            break;
+        }
+    }
 }
 
 function checkFinite(value: unknown, path: string, issues: ModelConfigurationIssue[], min: number, max: number, integer = false): void {

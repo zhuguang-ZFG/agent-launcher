@@ -104,6 +104,37 @@ export interface ProcessIdentity {
     executableDigest: Sha256;
 }
 
+/** One egress destination the deployment is configured to reach. */
+export interface DeploymentDestination {
+    providerId: string;
+    endpointIdentity: string;
+}
+
+/**
+ * Host-provisioned deployment configuration persisted in the workspace store:
+ * egress destinations, budget bound, pricing version, and the isolated agent
+ * directory. Machine-local: restore does not carry it to a new root.
+ */
+export type DeploymentModelApi = "openai-responses" | "openai-completions" | "anthropic-messages" | "google-generative-ai";
+
+/** Model endpoint descriptor for product prompt-path assembly (no secret material). */
+export interface DeploymentModelConfig {
+    providerId: string;
+    modelId: string;
+    baseUrl: string;
+    api: DeploymentModelApi;
+}
+
+export interface DeploymentConfig {
+    egressDestinations: DeploymentDestination[];
+    budgetLimitTokens: number;
+    pricingVersion: string;
+    agentDir: string;
+    /** When present, the bootstrap prompt path may assemble a product workspace.
+     *  The model destination's endpointIdentity must equal model.baseUrl exactly. */
+    model?: DeploymentModelConfig;
+}
+
 export interface RootOwnerBinding {
     rootId: Uuid;
     restoreGeneration: Uuid;
@@ -115,6 +146,8 @@ export interface RootOwnerBinding {
     rootClaimId: Uuid;
     /** Windows AuthenticationId of the authenticated process that claimed this root. */
     ownerLogonSessionId?: string;
+    /** Host product informational version; absent on legacy bindings. */
+    productVersion?: string;
 }
 
 export interface SharedResourceClaim {

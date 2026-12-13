@@ -9,6 +9,7 @@ import type * as project_lifecycle from "./project-lifecycle.ts";
 import type * as commands from "./commands.ts";
 import type * as workbench from "./workbench.ts";
 import type * as hardware from "./hardware.ts";
+import type * as hardware_context from "./hardware-context.ts";
 import type * as modes from "./modes.ts";
 import type * as prompts from "./prompts.ts";
 
@@ -41,6 +42,9 @@ export interface ContractTypes {
     SessionSnapshot: session_types.SessionSnapshot;
     SessionAttachRequest: session_types.SessionAttachRequest;
     SessionAttachResult: session_types.SessionAttachResult;
+    SessionSnapshotRequest: session_types.SessionSnapshotRequest;
+    SessionStateRequest: session_types.SessionStateRequest;
+    SessionState: session_types.SessionState;
     SessionEvent: session_types.SessionEvent;
     ContentRef: context.ContentRef;
     PromptRequest: context.PromptRequest;
@@ -111,6 +115,16 @@ export interface ContractTypes {
     HardwareTargetIdentity: hardware.HardwareTargetIdentity;
     HardwareBoardIdentity: hardware.HardwareBoardIdentity;
     HardwareCatalogEntry: hardware.HardwareCatalogEntry;
+    HardwareSourceScope: hardware_context.HardwareSourceScope;
+    HardwareProvenanceRef: hardware_context.HardwareProvenanceRef;
+    HardwareContextSource: hardware_context.HardwareContextSource;
+    HardwareComponentFact: hardware_context.HardwareComponentFact;
+    HardwareNetFact: hardware_context.HardwareNetFact;
+    HardwarePinEdgeFact: hardware_context.HardwarePinEdgeFact;
+    HardwareDiagnostic: hardware_context.HardwareDiagnostic;
+    HardwareContext: hardware_context.HardwareContext;
+    HardwareCoverageObject: hardware_context.HardwareCoverageObject;
+    HardwareCoverageManifest: hardware_context.HardwareCoverageManifest;
     WorkMode: modes.WorkMode;
     ExecutionPolicy: modes.ExecutionPolicy;
     EvidenceTarget: modes.EvidenceTarget;

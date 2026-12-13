@@ -4,7 +4,7 @@ import type { OperationReceipt, Sha256, TerminalWriteRequest, TerminalWriteResul
 import type { AdmissionFence } from "../sessions.ts";
 import type { WorkspaceStore } from "../store.ts";
 import { authorizeDispatch, matchesRevocation, requireOperationControl, requireOperationRead } from "./authorization.ts";
-import type { CheckCurrent, OperationContext, RevocationRequest } from "./authorization.ts";
+import type { CheckCurrent, CurrentCredentialSource, OperationContext, RevocationRequest } from "./authorization.ts";
 import { assertNoSecretFields, freezeJson, freezeOperationRequest, isOperationId, projectOperationRequest } from "./digests.ts";
 import { OperationJournal } from "./journal.ts";
 import type { AuthorizationBinding, DispatchDecision, FrozenOperationRequest, OperationRecord, OperationRequest, StoreState } from "./types.ts";
@@ -14,6 +14,8 @@ import type { CommittedTerminalWrite, DefinitiveTerminalWrite, TerminalWriteAdap
 export interface DispatcherOptions {
     effect: (request: FrozenOperationRequest, decision: DispatchDecision) => OperationReceipt | Promise<OperationReceipt>;
     checkCurrent: CheckCurrent;
+    /** Live credential service view; when omitted, the persisted snapshot in StoreState is used. */
+    credentialSource?: CurrentCredentialSource;
     terminal?: TerminalWriteAdapter;
     now?: () => UtcTimestamp;
     /** Fixture barrier before the serialized admission transaction. */
@@ -132,7 +134,7 @@ export class OperationDispatcher {
                     return undefined;
                 }
                 OperationJournal.authorize(record, at);
-                const evaluated = authorizeDispatch(state, record, at, this.#options.checkCurrent);
+                const evaluated = authorizeDispatch(state, record, at, this.#options.checkCurrent, this.#options.credentialSource);
                 if (evaluated.allow)
                     checkTerminalAdmission(state, terminal.getState(write.target), clientId, write);
                 if (!OperationJournal.admit(state, record, evaluated)) return undefined;
@@ -167,7 +169,7 @@ export class OperationDispatcher {
                 OperationJournal.cancelBeforeDispatch(state, record, this.#now());
                 return undefined;
             }
-            const evaluated = authorizeDispatch(state, record, this.#now(), this.#options.checkCurrent);
+            const evaluated = authorizeDispatch(state, record, this.#now(), this.#options.checkCurrent, this.#options.credentialSource);
             return OperationJournal.admit(state, record, evaluated) ? evaluated : undefined;
         });
         if (decision) await this.#execute(request, freezeJson(decision));

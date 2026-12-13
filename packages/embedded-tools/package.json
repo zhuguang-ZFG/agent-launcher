@@ -1,11 +1,11 @@
 {
   "name": "@embit/embedded-tools",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-1",
   "private": true,
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {
-    "test": "node --test ../../tests/platform/embedded-tools/elf.test.ts ../../tests/platform/embedded-tools/intel-hex.test.ts ../../tests/platform/embedded-tools/inspect.test.ts",
+    "test": "node --test ../../tests/platform/embedded-tools/elf.test.ts ../../tests/platform/embedded-tools/intel-hex.test.ts ../../tests/platform/embedded-tools/inspect.test.ts ../../tests/platform/embedded-tools/yocto.test.ts ../../tests/platform/embedded-tools/buildroot.test.ts",
     "typecheck": "tsc -p tsconfig.json"
   }
 }

@@ -44,6 +44,7 @@ export interface WorkspaceOwnerBinding {
     nonce: string;
     store: WorkspaceStore;
     sessions: SessionEventStore;
+    rootPath: string;
 }
 
 /** The caller decodes this exclusively from the private inherited Host channel. */
@@ -82,7 +83,7 @@ export function bindWorkspaceOwner(input: unknown): WorkspaceOwnerBinding {
         // Recovery is the product owner's startup step: it freezes unowned activity before any
         // admission path exists and never replays a prior operation.
         recoverSessions(sessions);
-        return { binding, claimId: id, nonce, store, sessions };
+        return { binding, claimId: id, nonce, store, sessions, rootPath };
     } catch (error) {
         sessions?.close();
         store.close();

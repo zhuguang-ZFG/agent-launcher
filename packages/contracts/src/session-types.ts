@@ -32,6 +32,53 @@ export interface SessionAttachResult {
     snapshot: SessionSnapshot;
 }
 
+/** Minimal read-only existence/phase projection; safe for repeated probes. */
+export interface SessionStateRequest {
+    sessionId: Uuid;
+}
+
+export interface SessionState {
+    sessionId: Uuid;
+    revision: number;
+    phase: Phase;
+}
+
+/** Read-only session enumeration request; it never creates a session. */
+export interface SessionListRequest {
+}
+
+/** One stored session identity and its current phase. */
+export interface SessionListItem {
+    sessionId: Uuid;
+    phase: Phase;
+}
+
+export interface SessionListResult {
+    sessions: SessionListItem[];
+}
+
+/** Authenticated prompt submission bound to a frozen submission association. */
+export interface SessionPromptRequest {
+    sessionId: Uuid;
+    operationId: Uuid;
+    prompt: string;
+    submission: SubmissionAssociation;
+    modeBindingRef?: ImmutableReference;
+    modeRevision?: number;
+}
+
+export interface SessionPromptResult {
+    receipt: OperationReceipt;
+    resumed: boolean;
+}
+
+/** Read-only snapshot query; it never creates a session or starts a turn. */
+export interface SessionSnapshotRequest {
+    sessionId: Uuid;
+    /** Page size for every paged projection; the store accepts 1..64. */
+    pageSize?: number;
+}
+
 export interface SessionSnapshot {
     sessionId: Uuid;
     attemptId?: Uuid;

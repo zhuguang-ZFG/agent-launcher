@@ -1,0 +1,11 @@
+{
+  "name": "@embit/linux-executor",
+  "version": "0.1.0-1",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test ../../tests/platform/linux-executor/inspect.test.ts",
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

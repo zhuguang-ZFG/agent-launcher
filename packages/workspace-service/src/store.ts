@@ -179,7 +179,8 @@ function validateOperation(value: unknown): asserts value is OperationRecord {
 }
 
 function validateState(value: unknown, binding: StoreBinding): asserts value is StoreState {
-    const state = object(value, ["schemaVersion", "binding", "operations", "approvals", "policies", "credentials", "holds"]);
+    const state = object(value, ["schemaVersion", "binding", "operations", "approvals", "policies", "credentials", "holds"], ["deployment"]);
+    if (Object.hasOwn(state, "deployment")) validateContract("DeploymentConfig", state.deployment);
     if (typeof state.schemaVersion === "number" && state.schemaVersion > schemaVersion) throw new ContractError("RestoreSchemaUnsupported");
     requireStore(state.schemaVersion === schemaVersion);
     validateBinding(state.binding);

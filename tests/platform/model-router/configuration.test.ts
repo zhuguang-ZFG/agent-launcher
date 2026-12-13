@@ -137,6 +137,27 @@ test("S01 configuration draft rejects unknown fields, secrets and invalid settin
     assert.equal(endpoint.ok, false);
     assert.ok(endpoint.issues.some(entry => entry.path === "provider.endpointBase"));
 
+    for (const endpointBase of [
+        "https://example.test/v1?api_key=sk-test",
+        "https://example.test/v1?key=sk-test",
+        "https://example.test/v1?access_token=sk-test",
+        "https://example.test/v1?client_secret=sk-test",
+        "https://example.test/v1?authToken=sk-test",
+    ]) {
+        const keyQuery = validateDraftRequest(draft({ provider: { ...provider, endpointBase } }));
+        assert.equal(keyQuery.ok, false);
+        assert.ok(keyQuery.issues.some(entry => entry.path === "provider.endpointBase"));
+    }
+
+    for (const endpointBase of [
+        "https://example.test/v1?alt=sse",
+        "https://example.test/v1?tokenizer=fixture",
+        "https://example.test/v1?monkey=fixture",
+    ]) {
+        const benignQuery = validateDraftRequest(draft({ provider: { ...provider, endpointBase } }));
+        assert.equal(benignQuery.ok, true);
+    }
+
     const mode = validateDraftRequest(draft({
         parameters: { ...parameters(0.2), stream: { mode: "auto" } as never },
     }));

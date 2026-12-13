@@ -516,6 +516,92 @@
       ],
       "additionalProperties": false
     },
+    "DeploymentConfig": {
+      "type": "object",
+      "properties": {
+        "egressDestinations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "providerId": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "endpointIdentity": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              }
+            },
+            "required": [
+              "providerId",
+              "endpointIdentity"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "budgetLimitTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pricingVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "agentDir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "model": {
+          "type": "object",
+          "properties": {
+            "providerId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1024
+            },
+            "modelId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            "baseUrl": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            },
+            "api": {
+              "enum": [
+                "openai-responses",
+                "openai-completions",
+                "anthropic-messages",
+                "google-generative-ai"
+              ]
+            }
+          },
+          "required": [
+            "providerId",
+            "modelId",
+            "baseUrl",
+            "api"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "egressDestinations",
+        "budgetLimitTokens",
+        "pricingVersion",
+        "agentDir"
+      ],
+      "additionalProperties": false
+    },
     "RootOwnerBinding": {
       "type": "object",
       "properties": {
@@ -548,6 +634,11 @@
         "ownerLogonSessionId": {
           "type": "string",
           "pattern": "^[0-9]{1,20}$"
+        },
+        "productVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
         }
       },
       "required": [

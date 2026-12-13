@@ -6,6 +6,7 @@ import {
     existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -968,6 +969,45 @@ test("real Pi cancel stops the next model request and settles cancelled", { time
     const modelRequests = storedModelRequests(join(run.agentDir, "sessions"));
     assert.deepEqual(modelRequests.map(record => record.settlement?.state), ["settled", "cancelled"]);
     run.session.dispose();
+});
+
+test("F11 session.state never persists paging artifacts for an oversized projection", (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "AgentLauncher-tests-state-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const path = join(directory, "sessions.sqlite");
+    const store = SessionEventStore.create(path, { rootId: randomUUID(), restoreGeneration: randomUUID() });
+    const service = new SessionService(store, {
+        async start() { throw new Error("state must not start a runtime"); },
+        async cancel() { throw new Error("state must not cancel a runtime"); },
+    });
+    const sessionId = randomUUID();
+    const attemptId = randomUUID();
+    service.open(sessionId);
+    store.append(sessionId, [{ kind: "state", attemptId, payload: { revision: 2, phase: "idle" } }]);
+    store.append(sessionId, Array.from({ length: 65 }, () => {
+        const operationId = randomUUID();
+        return {
+            kind: "accepted" as const,
+            attemptId,
+            operationId,
+            payload: { receipt: { operationId, state: "accepted" as const } },
+        };
+    }));
+
+    const paged = service.snapshot(sessionId, 64);
+    assert.ok(paged.currentOperations.nextPage, "the fixture must exceed one snapshot page");
+    const first = service.state(sessionId);
+    assert.deepEqual(service.state(sessionId), first, "repeated probes must agree");
+    assert.deepEqual(first, { sessionId, revision: paged.revision, phase: paged.phase });
+    store.close();
+
+    const database = new DatabaseSync(path);
+    try {
+        const row = database.prepare("SELECT COUNT(*) AS count FROM artifacts").get() as { count: number };
+        assert.equal(Number(row.count), 1, "only the explicit paged snapshot may persist a page artifact");
+    } finally {
+        database.close();
+    }
 });
 
 test("F09 SessionService supplies Pi identities and owns the parent settled receipt", { timeout: 120_000 }, async (t) => {

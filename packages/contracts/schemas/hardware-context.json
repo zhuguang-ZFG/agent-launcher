@@ -1,0 +1,438 @@
+{
+  "$defs": {
+    "HardwareSourceScope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "public"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "root-local"
+            },
+            "rootId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "principalIdentity": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          "required": [
+            "kind",
+            "rootId",
+            "principalIdentity"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HardwareProvenanceRef": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "objectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "file",
+        "line",
+        "objectId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareContextSource": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "format": {
+          "const": "kicad-netlist"
+        },
+        "parserVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "boardRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "scope": {
+          "$ref": "#/$defs/HardwareSourceScope"
+        }
+      },
+      "required": [
+        "sourceId",
+        "contentDigest",
+        "format",
+        "parserVersion",
+        "project",
+        "target",
+        "boardRevision",
+        "scope"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareComponentFact": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "footprint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "partial",
+            "unknown"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/HardwareProvenanceRef"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "ref",
+        "status",
+        "source",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareNetFact": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "partial",
+            "unknown"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/HardwareProvenanceRef"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "code",
+        "status",
+        "source",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwarePinEdgeFact": {
+      "type": "object",
+      "properties": {
+        "netCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "netName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "partial",
+            "unknown"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/HardwareProvenanceRef"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "netCode",
+        "ref",
+        "pin",
+        "status",
+        "source",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "severity": {
+          "enum": [
+            "error",
+            "warning"
+          ]
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "code",
+        "message",
+        "severity",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareContext": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "boardRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "status": {
+          "enum": [
+            "parsed",
+            "failed"
+          ]
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "source": {
+          "$ref": "#/$defs/HardwareContextSource"
+        },
+        "components": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwareComponentFact"
+          }
+        },
+        "nets": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwareNetFact"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwarePinEdgeFact"
+          }
+        },
+        "diagnostics": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwareDiagnostic"
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "target",
+        "boardRevision",
+        "revision",
+        "status",
+        "digest",
+        "source",
+        "components",
+        "nets",
+        "edges",
+        "diagnostics"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareCoverageObject": {
+      "type": "object",
+      "properties": {
+        "objectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "kind": {
+          "enum": [
+            "component",
+            "net",
+            "edge"
+          ]
+        },
+        "state": {
+          "enum": [
+            "included",
+            "excluded",
+            "unresolved"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "objectId",
+        "kind",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareCoverageManifest": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentDigest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "parserVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "objects": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwareCoverageObject"
+          }
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "sourceId",
+        "contentDigest",
+        "parserVersion",
+        "objects",
+        "digest"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

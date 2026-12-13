@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ContractError, validateContract } from "../../contracts/src/index.ts";
 import type {
-    ImmutableReference, OperationReceipt, SessionSnapshot, SubmissionAssociation, Uuid,
+    ImmutableReference, OperationReceipt, SessionListResult, SessionSnapshot, SessionState, SubmissionAssociation, Uuid,
 } from "../../contracts/src/index.ts";
 import { SessionEventStore } from "./events.ts";
 import type {
@@ -157,7 +157,23 @@ export class SessionService {
     }
 
     snapshot(sessionId: Uuid, pageSize?: number): SessionSnapshot {
+        // 只读查询不得凭空建会话；未知 ID 是无效输入，不是存储损坏。
+        if (!this.#store.hasSession(sessionId))
+            throw new ContractError("InvalidInput", "session does not exist");
         return this.#store.serve(sessionId, pageSize);
+    }
+
+    /** Read-only enumeration of stored sessions; never creates one. */
+    list(): SessionListResult {
+        return { sessions: this.#store.sessions() };
+    }
+
+    /** 存在性/阶段探测：不走分页快照，避免每次查询写入分页 artifact。 */
+    state(sessionId: Uuid): SessionState {
+        if (!this.#store.hasSession(sessionId))
+            throw new ContractError("InvalidInput", "session does not exist");
+        const snapshot = this.#store.inspect(sessionId);
+        return { sessionId: snapshot.sessionId, revision: snapshot.revision, phase: snapshot.phase };
     }
 
     page(ref: Uuid, digest: string) {

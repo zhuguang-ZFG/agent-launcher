@@ -1,7 +1,7 @@
 import { ContractError, canonicalize } from "../../../contracts/src/index.ts";
 import type { UtcTimestamp } from "../../../contracts/src/index.ts";
 import { freezeJson } from "./digests.ts";
-import type { CredentialBinding, DispatchDecision, OperationIntent, OperationRecord, PermissionScope, StoreBinding, StoreState } from "./types.ts";
+import type { CredentialBinding, CurrentCredential, DispatchDecision, OperationIntent, OperationRecord, PermissionScope, StoreBinding, StoreState } from "./types.ts";
 
 /** The transport supplies this identity after authenticating the connection. */
 export interface OperationContext {
@@ -15,6 +15,14 @@ export interface OperationContext {
 /** Resolve the current definition's effective bindings independently of the caller's assertions. */
 export type CheckCurrent = (intent: OperationIntent) =>
     Pick<OperationIntent, "definitionDigest" | "configurationDigest" | "preconditions" | "contentDigest" | "resourceKeys" | "credential"> | undefined;
+
+/**
+ * Live credential service view supplied by the Host transport. When present it is
+ * authoritative: a missing id means the credential no longer exists.
+ */
+export interface CurrentCredentialSource {
+    current(id: string): CurrentCredential | undefined;
+}
 
 export interface RevocationRequest {
     scopeId: string;
@@ -92,7 +100,8 @@ function previewDenial(intent: OperationIntent, checkCurrent: CheckCurrent): "Pr
 }
 
 /** Called inside the same synchronous transaction that commits admission. */
-export function authorizeDispatch(state: StoreState, record: OperationRecord, at: UtcTimestamp, checkCurrent: CheckCurrent): DispatchDecision {
+export function authorizeDispatch(state: StoreState, record: OperationRecord, at: UtcTimestamp, checkCurrent: CheckCurrent,
+    credentialSource?: CurrentCredentialSource): DispatchDecision {
     const { intent, operationId, requestDigest } = record.request;
     const policy = state.policies.find(scope => scope.scopeId === record.scopeId);
     const decision: DispatchDecision = {
@@ -109,7 +118,7 @@ export function authorizeDispatch(state: StoreState, record: OperationRecord, at
 
     const binding = intent.credential;
     if (binding) {
-        const current = state.credentials.find(item => item.id === binding.id);
+        const current = credentialSource ? credentialSource.current(binding.id) : state.credentials.find(item => item.id === binding.id);
         if (!current) return { ...decision, reason: "CredentialExpired" };
         decision.principalIdentity = current.principalIdentity;
         decision.bindingRevision = current.bindingRevision;

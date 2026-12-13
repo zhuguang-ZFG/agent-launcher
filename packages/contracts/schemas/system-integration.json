@@ -1,0 +1,854 @@
+{
+  "$defs": {
+    "SystemFamily": {
+      "type": "string",
+      "enum": ["baremetal", "freertos", "esp-idf", "rt-thread", "zephyr", "yocto", "buildroot"]
+    },
+    "LocalBuildEnvironmentBinding": {
+      "type": "object",
+      "properties": {
+        "buildId": { "type": "string" },
+        "environmentRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": ["buildId", "environmentRef"],
+      "additionalProperties": false
+    },
+    "LocalHostBuildExecutorProfile": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "revision": { "type": "integer" },
+        "kind": { "const": "local-host" },
+        "identity": {
+          "type": "object",
+          "properties": {
+            "machineIdentity": { "type": "string" },
+            "bootIdentity": { "type": "string" },
+            "authorityId": { "type": "string" },
+            "authorityEpoch": { "type": "string" },
+            "userSid": { "type": "string" }
+          },
+          "required": ["machineIdentity", "bootIdentity", "authorityId", "authorityEpoch", "userSid"],
+          "additionalProperties": false
+        },
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+        "configurationAppliedReceiptRef": { "$ref": "#/$defs/ImmutableReference" },
+        "environmentBindings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LocalBuildEnvironmentBinding" }
+        },
+        "supportedFamilies": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["baremetal", "freertos", "esp-idf", "rt-thread", "zephyr"] }
+        },
+        "networkPolicyRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "id", "revision", "kind", "identity", "graphRef", "configurationAppliedReceiptRef",
+        "environmentBindings", "supportedFamilies", "networkPolicyRef"
+      ],
+      "additionalProperties": false
+    },
+    "LinuxBuildExecutorProfile": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "revision": { "type": "integer" },
+        "kind": { "type": "string", "enum": ["wsl2", "linux-connector"] },
+        "identity": {
+          "type": "object",
+          "properties": {
+            "hostId": { "type": "string" },
+            "bootId": { "type": "string" },
+            "distributionId": { "type": "string" },
+            "wslVersion": { "type": "integer", "const": 2 },
+            "sshHostKeyDigest": { "type": "string" },
+            "userId": { "type": "string" }
+          },
+          "required": ["hostId", "bootId", "userId"],
+          "additionalProperties": false
+        },
+        "agentProtocolVersion": { "type": "string" },
+        "agentBinaryDigest": { "type": "string" },
+        "credentialRef": { "type": "string" },
+        "remoteRoot": { "type": "string" },
+        "filesystem": {
+          "type": "object",
+          "properties": {
+            "identity": { "type": "string" },
+            "caseSensitive": { "type": "boolean" },
+            "symlinks": { "type": "boolean" },
+            "unixModes": { "type": "boolean" },
+            "freeBytes": { "type": "integer" }
+          },
+          "required": ["identity", "caseSensitive", "symlinks", "unixModes", "freeBytes"],
+          "additionalProperties": false
+        },
+        "environmentRef": { "$ref": "#/$defs/ImmutableReference" },
+        "supportedFamilies": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SystemFamily" }
+        },
+        "networkPolicyRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "id", "revision", "kind", "identity", "agentProtocolVersion", "agentBinaryDigest",
+        "remoteRoot", "filesystem", "environmentRef", "supportedFamilies", "networkPolicyRef"
+      ],
+      "additionalProperties": false
+    },
+    "BuildExecutorProfile": {
+      "oneOf": [
+        { "$ref": "#/$defs/LocalHostBuildExecutorProfile" },
+        { "$ref": "#/$defs/LinuxBuildExecutorProfile" }
+      ]
+    },
+    "ExecutorRunBinding": {
+      "type": "object",
+      "properties": {
+        "executorProfileRef": { "$ref": "#/$defs/ImmutableReference" },
+        "parentOperationId": { "type": "string" },
+        "remoteRunId": { "type": "string" },
+        "executorBootId": { "type": "string" },
+        "processClaimId": { "type": "string" },
+        "authorityBinding": {
+          "type": "object",
+          "properties": {
+            "rootId": { "type": "string" },
+            "restoreGeneration": { "type": "string" },
+            "authorityId": { "type": "string" },
+            "authorityEpoch": { "type": "string" },
+            "fencingToken": { "type": "string" }
+          },
+          "required": ["rootId", "restoreGeneration", "authorityId", "authorityEpoch", "fencingToken"],
+          "additionalProperties": false
+        },
+        "inputManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "outputManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "executorReceiptRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "executorProfileRef", "parentOperationId", "remoteRunId", "executorBootId",
+        "processClaimId", "authorityBinding", "inputManifestRef"
+      ],
+      "additionalProperties": false
+    },
+    "TargetConnectorProfile": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "revision": { "type": "integer" },
+        "dutId": { "type": "string" },
+        "endpointIdentity": { "type": "string" },
+        "kind": { "type": "string", "enum": ["ssh", "serial", "probe", "simulation"] },
+        "hostKeyDigest": { "type": "string" },
+        "credentialRef": { "type": "string" },
+        "allowedOperations": { "type": "array", "items": { "type": "string" } },
+        "targetRootRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "helperProtocol": { "type": "string" },
+        "helperDigest": { "type": "string" }
+      },
+      "required": [
+        "id", "revision", "dutId", "endpointIdentity", "kind", "allowedOperations", "targetRootRefs"
+      ],
+      "additionalProperties": false
+    },
+    "DeploymentProvenance": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "source-built-system" },
+            "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+            "buildSetRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["kind", "graphRef", "buildSetRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "application-artifact" },
+            "sourceEvidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+            "compatibilityEvidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+            "artifactManifestRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["kind", "sourceEvidenceRef", "compatibilityEvidenceRef", "artifactManifestRef"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DeploymentRequest": {
+      "type": "object",
+      "properties": {
+        "provenance": { "$ref": "#/$defs/DeploymentProvenance" },
+        "artifactRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "connectorRef": { "$ref": "#/$defs/ImmutableReference" },
+        "targetIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+        "methodId": { "type": "string" }
+      },
+      "required": ["provenance", "artifactRefs", "connectorRef", "targetIdentityRef", "methodId"],
+      "additionalProperties": false
+    },
+    "SystemDeploymentPlan": {
+      "type": "object",
+      "properties": {
+        "provenance": { "$ref": "#/$defs/DeploymentProvenance" },
+        "artifactRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "connectorRef": { "$ref": "#/$defs/ImmutableReference" },
+        "targetIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+        "methodId": { "type": "string" },
+        "id": { "type": "string" },
+        "digest": { "type": "string" },
+        "expectedDutGeneration": { "type": "integer" },
+        "leasePurpose": { "type": "string" },
+        "stagingRootRef": { "$ref": "#/$defs/ImmutableReference" },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "dependsOn": { "type": "array", "items": { "type": "string" } },
+              "operationKind": { "type": "string" },
+              "payloadDigest": { "type": "string" },
+              "targetResourceIds": { "type": "array", "items": { "type": "string" } },
+              "verificationRef": { "$ref": "#/$defs/ImmutableReference" },
+              "recoveryRef": { "$ref": "#/$defs/ImmutableReference" }
+            },
+            "required": ["id", "dependsOn", "operationKind", "payloadDigest", "targetResourceIds", "verificationRef"],
+            "additionalProperties": false
+          }
+        },
+        "backupArtifactRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "recoveryCapability": { "type": "string", "enum": ["verified-rollback", "rescue-required", "not-recoverable"] },
+        "expectedRuntimeIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+        "downtimePolicyRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "provenance", "artifactRefs", "connectorRef", "targetIdentityRef", "methodId",
+        "id", "digest", "expectedDutGeneration", "leasePurpose", "steps", "backupArtifactRefs",
+        "recoveryCapability", "expectedRuntimeIdentityRef", "downtimePolicyRef"
+      ],
+      "additionalProperties": false
+    },
+    "SystemNodeKind": {
+      "type": "string",
+      "enum": ["board", "bsp", "bootloader", "kernel", "rtos", "driver", "middleware", "application", "package", "service", "devicetree", "rootfs", "toolchain", "config"]
+    },
+    "SystemComponent": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "$ref": "#/$defs/SystemNodeKind" },
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "sourceRef": { "$ref": "#/$defs/ImmutableReference" },
+        "licenseRefs": { "type": "array", "items": { "$ref": "#/$defs/ContentRef" } },
+        "targetIds": { "type": "array", "items": { "type": "string" } },
+        "configRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "compatibility": {
+          "type": "object",
+          "properties": {
+            "arch": { "type": "string" },
+            "abi": { "type": "string" },
+            "endian": { "type": "string" },
+            "floatAbi": { "type": "string" },
+            "osApi": { "type": "string" },
+            "toolchainRange": { "type": "string" }
+          },
+          "required": ["arch"],
+          "additionalProperties": false
+        },
+        "origin": { "type": "string", "enum": ["user", "vendor", "generated", "external-package"] },
+        "generatedBy": {
+          "type": "object",
+          "properties": {
+            "generatorRef": { "$ref": "#/$defs/ImmutableReference" },
+            "inputManifestDigest": { "type": "string" }
+          },
+          "required": ["generatorRef", "inputManifestDigest"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["id", "kind", "name", "version", "sourceRef", "licenseRefs", "targetIds", "configRefs", "compatibility", "origin"],
+      "additionalProperties": false
+    },
+    "SystemInspectRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "worktreeId": { "type": "string" },
+        "rootRevision": { "type": "integer" },
+        "sourceRevision": { "type": "integer" },
+        "sourceManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "targetIds": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["projectId", "worktreeId", "rootRevision", "sourceRevision", "sourceManifestRef", "targetIds"],
+      "additionalProperties": false
+    },
+    "SystemGraph": {
+      "type": "object",
+      "properties": {
+        "projectId": { "type": "string" },
+        "worktreeId": { "type": "string" },
+        "rootRevision": { "type": "integer" },
+        "sourceRevision": { "type": "integer" },
+        "sourceManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "targetIds": { "type": "array", "items": { "type": "string" } },
+        "schemaVersion": { "type": "integer", "const": 2 },
+        "id": { "type": "string" },
+        "revision": { "type": "integer" },
+        "digest": { "type": "string" },
+        "family": { "$ref": "#/$defs/SystemFamily" },
+        "boardRevisionRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "targetBindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "targetId": { "type": "string" },
+              "targetRevision": { "type": "integer" },
+              "targetIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+              "boardIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+              "catalogSnapshotRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } }
+            },
+            "required": ["targetId", "targetRevision", "targetIdentityRef", "catalogSnapshotRefs"],
+            "additionalProperties": false
+          }
+        },
+        "nodes": { "type": "array", "items": { "$ref": "#/$defs/SystemComponent" } },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": { "type": "string" },
+              "to": { "type": "string" },
+              "kind": { "type": "string", "enum": ["build-requires", "runs-on", "uses-driver", "boot-after", "service-requires", "provides-interface", "shares-resource"] },
+              "constraintRef": { "$ref": "#/$defs/ImmutableReference" }
+            },
+            "required": ["from", "to", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "diagnosticsRef": { "type": "string" },
+        "completeness": { "type": "string", "enum": ["complete", "partial"] }
+      },
+      "required": [
+        "projectId", "worktreeId", "rootRevision", "sourceRevision", "sourceManifestRef", "targetIds",
+        "schemaVersion", "id", "revision", "digest", "family", "boardRevisionRefs", "targetBindings",
+        "nodes", "edges", "diagnosticsRef", "completeness"
+      ],
+      "additionalProperties": false
+    },
+    "SystemConfigurationPlan": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "digest": { "type": "string" },
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+        "phase": { "type": "string", "enum": ["generator-preview", "change-preview"] },
+        "sourceManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "environmentRef": { "$ref": "#/$defs/ImmutableReference" },
+        "generatorRef": { "$ref": "#/$defs/ImmutableReference" },
+        "requestedConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "changeSetPreviewId": { "type": "string" },
+        "dependencyPlanRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "effectiveConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "resourceReportRef": { "$ref": "#/$defs/ImmutableReference" },
+        "outputOwnership": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": { "type": "string" },
+              "kind": { "type": "string", "enum": ["generated", "user", "mixed"] },
+              "previousDigest": { "type": "string" },
+              "generatorRegionRef": { "$ref": "#/$defs/ImmutableReference" }
+            },
+            "required": ["path", "kind"],
+            "additionalProperties": false
+          }
+        },
+        "networkMode": { "type": "string", "enum": ["verified-offline", "approved-fetch"] }
+      },
+      "required": [
+        "id", "digest", "graphRef", "phase", "sourceManifestRef", "environmentRef", "generatorRef",
+        "requestedConfigRef", "dependencyPlanRefs", "outputOwnership", "networkMode"
+      ],
+      "additionalProperties": false
+    },
+    "SystemBuildTarget": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "componentIds": { "type": "array", "items": { "type": "string" } },
+        "targetId": { "type": "string" },
+        "configuration": { "type": "string" }
+      },
+      "required": ["id", "componentIds", "targetId", "configuration"],
+      "additionalProperties": false
+    },
+    "SystemBuildSet": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "digest": { "type": "string" },
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+        "configurationPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+        "executorRef": { "$ref": "#/$defs/ImmutableReference" },
+        "configurationAppliedReceiptRef": { "$ref": "#/$defs/ImmutableReference" },
+        "builds": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "componentIds": { "type": "array", "items": { "type": "string" } },
+              "buildPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+              "dependsOnBuildIds": { "type": "array", "items": { "type": "string" } },
+              "expectedArtifactKinds": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": ["id", "componentIds", "buildPlanRef", "dependsOnBuildIds", "expectedArtifactKinds"],
+            "additionalProperties": false
+          }
+        },
+        "deployOrderRef": { "$ref": "#/$defs/ImmutableReference" },
+        "sbomRequirementRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "id", "digest", "graphRef", "configurationPlanRef", "executorRef",
+        "configurationAppliedReceiptRef", "builds", "deployOrderRef", "sbomRequirementRef"
+      ],
+      "additionalProperties": false
+    },
+    "SystemGraphValidationRequest": {
+      "type": "object",
+      "properties": {
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": ["graphRef"],
+      "additionalProperties": false
+    },
+    "SystemConfigurationRequest": {
+      "type": "object",
+      "properties": {
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+        "desiredConfigRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": ["graphRef", "desiredConfigRef"],
+      "additionalProperties": false
+    },
+    "FrozenSystemBuildRequest": {
+      "type": "object",
+      "properties": {
+        "buildSetRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": ["buildSetRef"],
+      "additionalProperties": false
+    },
+    "LocalBuildEnvironmentSelection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "localEnvironmentRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["localEnvironmentRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "localEnvironmentBindings": { "type": "array", "items": { "$ref": "#/$defs/LocalBuildEnvironmentBinding" } }
+          },
+          "required": ["localEnvironmentBindings"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SystemBuildRequest": {
+      "oneOf": [
+        { "$ref": "#/$defs/FrozenSystemBuildRequest" },
+        {
+          "type": "object",
+          "properties": {
+            "configurationPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+            "configurationAppliedReceiptRef": { "$ref": "#/$defs/ImmutableReference" },
+            "executorRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["configurationPlanRef", "configurationAppliedReceiptRef", "executorRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "configurationPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+            "configurationAppliedReceiptRef": { "$ref": "#/$defs/ImmutableReference" },
+            "localEnvironmentRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["configurationPlanRef", "configurationAppliedReceiptRef", "localEnvironmentRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "configurationPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+            "configurationAppliedReceiptRef": { "$ref": "#/$defs/ImmutableReference" },
+            "localEnvironmentBindings": { "type": "array", "items": { "$ref": "#/$defs/LocalBuildEnvironmentBinding" } }
+          },
+          "required": ["configurationPlanRef", "configurationAppliedReceiptRef", "localEnvironmentBindings"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SystemDiagnosisRequest": {
+      "type": "object",
+      "properties": {
+        "targetRef": { "$ref": "#/$defs/ImmutableReference" },
+        "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } }
+      },
+      "required": ["targetRef", "evidenceRefs"],
+      "additionalProperties": false
+    },
+    "SystemValidationProvenance": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "source-built-system" },
+            "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+            "buildSetRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": ["kind", "graphRef", "buildSetRef"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "application-artifact" },
+            "deploymentPlanRef": { "$ref": "#/$defs/ImmutableReference" },
+            "sourceEvidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+            "compatibilityEvidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+            "artifactManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+            "targetRuntimeSnapshotRef": { "$ref": "#/$defs/ImmutableReference" }
+          },
+          "required": [
+            "kind", "deploymentPlanRef", "sourceEvidenceRef", "compatibilityEvidenceRef",
+            "artifactManifestRef", "targetRuntimeSnapshotRef"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SystemValidationRequest": {
+      "type": "object",
+      "properties": {
+        "provenance": { "$ref": "#/$defs/SystemValidationProvenance" },
+        "targetBindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "connectorRef": { "$ref": "#/$defs/ImmutableReference" },
+              "targetIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+              "deploymentRef": { "$ref": "#/$defs/ImmutableReference" }
+            },
+            "required": ["connectorRef", "targetIdentityRef"],
+            "additionalProperties": false
+          }
+        },
+        "ruleRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "stimulusRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "evidenceKind": { "type": "string", "enum": ["fixture", "host", "simulation", "real-device"] },
+        "timeoutMs": { "type": "integer" },
+        "cleanupPolicyRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "provenance", "targetBindings", "ruleRefs", "stimulusRefs",
+        "evidenceKind", "timeoutMs", "cleanupPolicyRef"
+      ],
+      "additionalProperties": false
+    },
+    "SystemValidationPlan": {
+      "type": "object",
+      "properties": {
+        "provenance": { "$ref": "#/$defs/SystemValidationProvenance" },
+        "targetBindings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "connectorRef": { "$ref": "#/$defs/ImmutableReference" },
+              "targetIdentityRef": { "$ref": "#/$defs/ImmutableReference" },
+              "deploymentRef": { "$ref": "#/$defs/ImmutableReference" }
+            },
+            "required": ["connectorRef", "targetIdentityRef"],
+            "additionalProperties": false
+          }
+        },
+        "ruleRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "stimulusRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "evidenceKind": { "type": "string", "enum": ["fixture", "host", "simulation", "real-device"] },
+        "timeoutMs": { "type": "integer" },
+        "cleanupPolicyRef": { "$ref": "#/$defs/ImmutableReference" },
+        "id": { "type": "string" },
+        "digest": { "type": "string" },
+        "expectedGenerationRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": { "type": "string" },
+              "dependsOn": { "type": "array", "items": { "type": "string" } },
+              "targetBindingIndex": { "type": "integer" },
+              "operationKind": { "type": "string" },
+              "inputDigest": { "type": "string" },
+              "verificationRef": { "$ref": "#/$defs/ImmutableReference" },
+              "requiredCapabilityIds": { "type": "array", "items": { "type": "string" } }
+            },
+            "required": [
+              "id", "dependsOn", "targetBindingIndex", "operationKind",
+              "inputDigest", "verificationRef", "requiredCapabilityIds"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "leaseSetPreviewRef": { "$ref": "#/$defs/ImmutableReference" },
+        "expectedRuntimeIdentityRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } }
+      },
+      "required": [
+        "provenance", "targetBindings", "ruleRefs", "stimulusRefs", "evidenceKind", "timeoutMs",
+        "cleanupPolicyRef", "id", "digest", "expectedGenerationRefs", "steps",
+        "leaseSetPreviewRef", "expectedRuntimeIdentityRefs"
+      ],
+      "additionalProperties": false
+    },
+    "SystemEvidenceExportRequest": {
+      "type": "object",
+      "properties": {
+        "evidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+        "destination": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "const": "managed-artifact" }
+              },
+              "required": ["kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "const": "workspace-path" },
+                "relativePath": { "type": "string" },
+                "projectId": { "$ref": "#/$defs/Uuid" },
+                "worktreeId": { "$ref": "#/$defs/Uuid" },
+                "rootRevision": { "type": "integer" }
+              },
+              "required": ["kind", "relativePath", "projectId", "worktreeId", "rootRevision"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "includeRawArtifacts": { "type": "boolean" },
+        "format": { "type": "string", "enum": ["json", "zip"] }
+      },
+      "required": ["evidenceRef", "destination", "includeRawArtifacts", "format"],
+      "additionalProperties": false
+    },
+    "SystemEvidenceExportPlan": {
+      "type": "object",
+      "properties": {
+        "evidenceRef": { "$ref": "#/$defs/ImmutableReference" },
+        "destination": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "const": "managed-artifact" }
+              },
+              "required": ["kind"],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "const": "workspace-path" },
+                "relativePath": { "type": "string" },
+                "projectId": { "$ref": "#/$defs/Uuid" },
+                "worktreeId": { "$ref": "#/$defs/Uuid" },
+                "rootRevision": { "type": "integer" }
+              },
+              "required": ["kind", "relativePath", "projectId", "worktreeId", "rootRevision"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "includeRawArtifacts": { "type": "boolean" },
+        "format": { "type": "string", "enum": ["json", "zip"] },
+        "id": { "type": "string" },
+        "digest": { "type": "string" },
+        "artifactRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "sourceScopeRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "resolvedDestinationRef": { "$ref": "#/$defs/ImmutableReference" },
+        "expectedDestinationDigest": { "type": "string" },
+        "estimatedBytes": { "type": "integer" }
+      },
+      "required": [
+        "evidenceRef", "destination", "includeRawArtifacts", "format", "id", "digest",
+        "artifactRefs", "sourceScopeRefs", "resolvedDestinationRef", "estimatedBytes"
+      ],
+      "additionalProperties": false
+    },
+    "YoctoLayerInput": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "ref": { "type": "string" },
+        "commit": { "type": "string" }
+      },
+      "required": ["name", "ref", "commit"],
+      "additionalProperties": false
+    },
+    "YoctoBuildConfig": {
+      "type": "object",
+      "properties": {
+        "pokyCommit": { "type": "string" },
+        "bitbakeCommit": { "type": "string" },
+        "layers": { "type": "array", "items": { "$ref": "#/$defs/YoctoLayerInput" } },
+        "bblayersRef": { "$ref": "#/$defs/ImmutableReference" },
+        "machine": { "type": "string" },
+        "distro": { "type": "string" },
+        "imageRecipe": { "type": "string" },
+        "localConfRef": { "$ref": "#/$defs/ImmutableReference" },
+        "bbappendRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "sourceRevisionPins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "recipe": { "type": "string" },
+              "srcrev": { "type": "string" },
+              "sourceDigest": { "type": "string" }
+            },
+            "required": ["recipe", "srcrev", "sourceDigest"],
+            "additionalProperties": false
+          }
+        },
+        "kernelConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "devicetreeRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "bootloaderRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "packageConfigRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "expectedArtifacts": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["bootloader", "kernel", "devicetree", "rootfs", "disk-image", "sdk", "package-manifest"] }
+        },
+        "licenseManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+        "sbomRef": { "$ref": "#/$defs/ImmutableReference" }
+      },
+      "required": [
+        "pokyCommit", "bitbakeCommit", "layers", "bblayersRef", "machine", "distro",
+        "imageRecipe", "localConfRef", "bbappendRefs", "sourceRevisionPins",
+        "devicetreeRefs", "bootloaderRefs", "packageConfigRefs", "expectedArtifacts"
+      ],
+      "additionalProperties": false
+    },
+    "BuildrootBuildConfig": {
+      "type": "object",
+      "properties": {
+        "buildrootCommit": { "type": "string" },
+        "defconfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "effectiveConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "externalTrees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "ref": { "$ref": "#/$defs/ImmutableReference" },
+              "digest": { "type": "string" }
+            },
+            "required": ["name", "ref", "digest"],
+            "additionalProperties": false
+          }
+        },
+        "toolchainRef": { "$ref": "#/$defs/ImmutableReference" },
+        "kernelConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "ubootConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "busyboxConfigRef": { "$ref": "#/$defs/ImmutableReference" },
+        "rootfsOverlayRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "patchRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "postScriptRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "expectedArtifacts": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["bootloader", "kernel", "rootfs", "disk-image", "target-package-manifest", "host-tools-manifest", "legal-info"] }
+        }
+      },
+      "required": [
+        "buildrootCommit", "defconfigRef", "effectiveConfigRef", "externalTrees", "toolchainRef",
+        "kernelConfigRef", "busyboxConfigRef", "rootfsOverlayRefs", "patchRefs", "postScriptRefs",
+        "expectedArtifacts"
+      ],
+      "additionalProperties": false
+    },
+    "SystemValidationOutcome": {
+      "type": "string",
+      "enum": ["pass", "fail", "unknown", "not-applicable"]
+    },
+    "SystemValidationFinding": {
+      "type": "object",
+      "properties": {
+        "ruleRef": { "$ref": "#/$defs/ImmutableReference" },
+        "outcome": { "$ref": "#/$defs/SystemValidationOutcome" },
+        "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+        "message": { "type": "string" },
+        "observedValue": { "type": "string" },
+        "observedUnit": { "type": "string" },
+        "sourceRefs": { "type": "array", "items": { "$ref": "#/$defs/ImmutableReference" } },
+        "blockingOperationIds": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["ruleRef", "outcome", "severity", "message", "sourceRefs", "blockingOperationIds"],
+      "additionalProperties": false
+    },
+    "SystemValidationReport": {
+      "type": "object",
+      "properties": {
+        "graphRef": { "$ref": "#/$defs/ImmutableReference" },
+        "configurationRef": { "$ref": "#/$defs/ImmutableReference" },
+        "ruleVersions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "ruleRef": { "$ref": "#/$defs/ImmutableReference" },
+              "version": { "type": "string" }
+            },
+            "required": ["ruleRef", "version"],
+            "additionalProperties": false
+          }
+        },
+        "findings": { "type": "array", "items": { "$ref": "#/$defs/SystemValidationFinding" } }
+      },
+      "required": ["graphRef", "configurationRef", "ruleVersions", "findings"],
+      "additionalProperties": false
+    },
+    "SystemDiagnosisReport": {
+      "type": "object",
+      "properties": {
+        "targetRef": { "$ref": "#/$defs/ImmutableReference" },
+        "bootId": { "type": "string" },
+        "runId": { "type": "string" },
+        "observedFacts": { "type": "array", "items": { "type": "string" } },
+        "candidateCauses": { "type": "array", "items": { "type": "string" } },
+        "missingEvidence": { "type": "array", "items": { "type": "string" } },
+        "suggestedOperationIds": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["targetRef", "bootId", "observedFacts", "candidateCauses", "missingEvidence", "suggestedOperationIds"],
+      "additionalProperties": false
+    }
+  }
+}

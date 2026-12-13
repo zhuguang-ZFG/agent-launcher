@@ -1,14 +1,17 @@
 // F09 工作台会话装配入口：显式校验隔离路径/模型/资源，只注册 project.inspect 与 project.read。
 // 读工具保持纯函数，SDK custom tool 包装仅负责错误映射、toolCallId 透传和模型可见结果。
 
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ContractError } from "../../contracts/src/index.ts";
-import type { ModeSelection, SessionSnapshot } from "../../contracts/src/index.ts";
+import type { DeploymentModelConfig, ModeSelection, SessionSnapshot } from "../../contracts/src/index.ts";
 import type { SessionEventStore, SessionAttributes } from "../../workspace-service/src/events.ts";
 import type { RootOperationLedger, RootAdmissionGate } from "../../workspace-service/src/lifecycle/shutdown.ts";
 import type { BoundRootControl } from "../../workspace-service/src/lifecycle/root-drain.ts";
 import type { TerminalService } from "../../workspace-service/src/terminals/service.ts";
 import type { SessionModeResolver } from "../../workspace-service/src/sessions.ts";
 import { createWorkbenchAgentSession } from "./pi-session.ts";
+import { loadPiSdk } from "./sdk.ts";
 import type { WorkbenchAgentSession, WorkbenchAgentSessionOptions } from "./pi-session.ts";
 import { evaluateToolCeiling, modeDefinition, validateSelectionForDefinition } from "./modes.ts";
 import type { ModelEgressGate } from "./model-egress.ts";
@@ -169,6 +172,57 @@ function applyToolPolicy(tools: PiToolDefinition[], policy: WorkbenchToolPolicy)
 
 /** F09 PromptRuntime 适配；父 settled 回执由 SessionService 持久化。 */
 export { createWorkbenchPromptRuntime };
+
+/**
+ * Product model assembly: materialize the deployment provider descriptor into
+ * agentDir/models.json (preserving other providers) and resolve its model via
+ * the Pi ModelRuntime. No secret material is written here; provider auth stays
+ * in Pi auth storage (agentDir/auth.json), provisioned by the operator.
+ */
+export async function createProductModelRuntime(
+    agentDir: string,
+    model: DeploymentModelConfig,
+): Promise<{ modelRuntime: unknown; model: unknown }> {
+    if (typeof agentDir !== "string" || agentDir.length === 0) invalid("agentDir is required");
+    if (model === null || typeof model !== "object" || Array.isArray(model)) invalid("model descriptor is required");
+    mkdirSync(agentDir, { recursive: true });
+    const modelsPath = join(agentDir, "models.json");
+    let providers: Record<string, unknown> = {};
+    if (existsSync(modelsPath)) {
+        let parsed: unknown;
+        try {
+            parsed = JSON.parse(readFileSync(modelsPath, "utf8")) as unknown;
+        } catch {
+            invalid("agentDir models.json is not valid JSON");
+        }
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+            invalid("agentDir models.json must be an object");
+        }
+        const existing = (parsed as { providers?: unknown }).providers;
+        if (existing !== undefined && (existing === null || typeof existing !== "object" || Array.isArray(existing))) {
+            invalid("agentDir models.json providers must be an object");
+        }
+        providers = { ...(existing as Record<string, unknown> | undefined) };
+    }
+    providers[model.providerId] = {
+        baseUrl: model.baseUrl,
+        api: model.api,
+        models: [{ id: model.modelId, name: model.modelId, reasoning: false, contextWindow: 128000, maxTokens: 16384 }],
+    };
+    writeFileSync(modelsPath, JSON.stringify({ providers }, null, 2) + "\n", "utf8");
+    const sdk = await loadPiSdk();
+    const modelRuntime = await sdk.ModelRuntime.create({
+        authPath: join(agentDir, "auth.json"),
+        modelsPath,
+        refreshOnCreate: false,
+    });
+    const resolved = (modelRuntime as { getModel?: (providerId: string, modelId: string) => unknown })
+        .getModel?.(model.providerId, model.modelId);
+    if (resolved === undefined || resolved === null) {
+        invalid("deployment model could not be resolved from agentDir models.json");
+    }
+    return { modelRuntime, model: resolved };
+}
 
 /** 创建固定 vendor SDK 的只读工作台会话；路径/模型/资源验证由适配器统一执行。 */
 export async function createWorkbenchSession(options: CreateWorkbenchSessionOptions, backupDirectory?: string): Promise<WorkbenchAgentSession> {
