@@ -15,6 +15,7 @@
 | 品牌与命令 | [Embit 品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)、[命令手册](CHIPDECK-COMMANDS.md)、[图标预览](assets/chipdeck/preview.html) | F11/F12命令帮助/图标/打包；静态样张不是应用实现 |
 | 长期记忆 | [跨项目与长期记忆](superpowers/specs/2026-12-05-agent-platform-memory.md) | S17，来源、共享、召回、纠错、遗忘与质量评测 |
 | 系统集成 | [MCU与Linux系统集成](superpowers/specs/2026-12-05-embedded-system-integration.md) | E18–E20，含RT-Thread/Zephyr/Yocto/Buildroot |
+| 电路深度理解 | [拓扑/功能Claim、元件公开API、手册核验与SPICE](superpowers/specs/2026-12-14-circuit-understanding-design.md) | E17 → S07 → SPICE；拓扑留本机，外部来源只作可追溯证据 |
 | FPGA与PLC工程 | [FPGA/PLC领域适配与证据](superpowers/specs/2026-12-05-fpga-plc-engineering.md) | E23/E24、AP32/AP33，离线画像/编辑/仿真先行，真实工具/许可/设备分层验证，复用工程任务与证据链 |
 | Agent资源访问 | [串口/网口流与Wi-Fi](superpowers/specs/2026-12-05-agent-resource-access.md) | E10分轮交付，读写/配置/外发权限、背压/触发、取消恢复与资源候选目录 |
 | 资料维护与选型 | [定期更新、库与语言选择](superpowers/specs/2026-12-05-knowledge-maintenance-selection.md) | S18，版本pin、更新影响、约束与证据 |

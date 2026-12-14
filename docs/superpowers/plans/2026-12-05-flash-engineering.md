@@ -610,7 +610,7 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 
 **依赖说明:** 可检索资料衔接S07；本地工程解析/查看/导出不等待联网、embedding或S07整体完成。
 
-**必读:** 总规§6完整范围中的硬件设计、§7.2/§7.2.1–7.2.3；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.04；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其ExtractionManifest字段映射，不另起知识索引。
+**必读:** [电路深度理解专项设计](../specs/2026-12-14-circuit-understanding-design.md)；总规§6完整范围中的硬件设计、§7.2/§7.2.1–7.2.3；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.04；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其ExtractionManifest字段映射，不另起知识索引。
 
 **拟改文件:** `packages/contracts/src/hardware-context.ts`；`packages/embedded-tools/src/hardware-context/{sources,parse-worker,normalize,context,schematic-topology,review}.ts`、`parsers/{kicad,easyeda,eagle,bom,pdf-summary}.ts`；`apps/desktop/src/features/hardware-context/`；扩展`tests/platform/hardware-context/{formats,provenance,malformed}.test.ts`并新增`tests/platform/hardware-context/{schematic-routing,topology-ir,symbol-mapping,topology-provenance,review-state}.test.ts`及`fixtures/schematic/{licensed,synthetic}/`。视觉OCR引擎/坐标/Citation不在E17文件内复制，统一消费S07合同。
 

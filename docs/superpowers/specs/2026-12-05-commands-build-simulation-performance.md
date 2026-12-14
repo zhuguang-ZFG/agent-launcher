@@ -630,7 +630,7 @@ Monaco只是编辑界面，不提供完整编译器；统一LanguageService adap
 
 ### 4.1.1 BetterSPICE参考与验证边界
 
-固定来源与许可见[BetterSPICE参考记录](2026-12-05-agent-platform-references.md#betterspice-reference)。采用其逐信号对照与明确容差的方法，保持现有SimulationService/验证计划/Artifact权威，不新增引擎或改变本节Profile接口。其MCU为脚本驱动的引脚/外设行为模型，不能作为STM32/ESP32原始固件执行、RTOS或寄存器兼容证据；电路仿真接入仍是待单独核验的候选。
+固定来源与许可见[BetterSPICE参考记录](2026-12-05-agent-platform-references.md#betterspice-reference)。采用其逐信号对照与明确容差的方法，保持现有SimulationService/验证计划/Artifact权威，不新增引擎或改变本节Profile接口。其MCU为脚本驱动的引脚/外设行为模型，不能作为STM32/ESP32原始固件执行、RTOS或寄存器兼容证据；电路语义和SPICE按[E17→S07→SPICE专项设计](2026-12-14-circuit-understanding-design.md)另行核验，不表示电路引擎或模型已选定/接入。
 
 E08/E09及E13/E16在已有能力涉及数值对照时，测试与报告须冻结实际参考工具/模型版本、输入/初态、信号映射、单位、时间域、重采样方法、比较区间及绝对/相对容差；无独立参考时明确标未验证，不能用模型自评补齐。误差和原始结果均留在原Evidence/Artifact链，已知差异附依据与适用范围，不能混成无条件通过；更换参考或放宽容差需新计划并保留原失败。
 
