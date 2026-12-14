@@ -546,6 +546,7 @@ internal static class LinuxExecutorBridgeChecks
                 WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
                 {
                     var names = new List<string>();
+                    var events = new List<string>();
                     Task<JsonElement> Exchange(object request)
                     {
                         var element = JsonSerializer.SerializeToElement(request, AuthorityJson.Options);
@@ -553,6 +554,7 @@ internal static class LinuxExecutorBridgeChecks
                         var inner = element.GetProperty("request");
                         var methodName = inner.GetProperty("name").GetString() ?? "";
                         names.Add(methodName);
+                        events.Add("exchange:" + methodName);
                         return Task.FromResult(methodName switch
                         {
                             "executor.session.open" => Parse("{\"sessionId\":\"session-comp\"}"),
@@ -569,7 +571,9 @@ internal static class LinuxExecutorBridgeChecks
                         });
                     }
                     var service = new ExecutorDispatchService(registry, contentRoot, Installation(), credentials,
-                        Exchange, () => descriptor, _ => 7);
+                        Exchange,
+                        () => { events.Add("descriptor"); return descriptor; },
+                        _ => { events.Add("claim"); return 7; });
                     var result = service.DispatchAsync(new ExecutorDispatchRequest(
                         LiveBindingWithProfileRef(sealedProfile.Ref), "/usr/bin/true", [], null)).GetAwaiter().GetResult();
                     Require(result.Status == "succeeded" && result.ExitCode == 0 && !result.TimedOut,
@@ -579,6 +583,11 @@ internal static class LinuxExecutorBridgeChecks
                         "executor.session.open", "executor.session.invoke", "executor.session.invoke",
                         "executor.session.invoke", "executor.session.invoke", "executor.session.close",
                     }), "composition exchange sequence differs");
+                    Require(events.Count(entry => entry == "descriptor") == 1
+                        && events.Count(entry => entry == "claim") == 1
+                        && events.IndexOf("descriptor") < events.IndexOf("claim")
+                        && events.IndexOf("claim") < events.FindIndex(entry => entry.StartsWith("exchange:", StringComparison.Ordinal)),
+                        "descriptor/claim providers must run exactly once before first exchange");
                     evidence["exchanges"] = names.Count;
                 });
             }
@@ -597,13 +606,17 @@ internal static class LinuxExecutorBridgeChecks
                 var tampered = TamperSealedString(sealedProfile.Bytes,
                     "\"remoteRoot\":\"/srv/chipdeck/runs\"", "\"remoteRoot\":\"/srv/evil/runs\"");
                 var exchangeCount = 0;
+                var descriptorCalls = 0;
+                var claimCalls = 0;
                 Task<JsonElement> CountingExchange(object _)
                 {
                     exchangeCount++;
                     return Task.FromResult(Parse("{}"));
                 }
                 ExecutorDispatchService Service(string contentRoot, HostCredentialService serviceCredentials, long fencing) =>
-                    new(registry, contentRoot, Installation(), serviceCredentials, CountingExchange, () => descriptor, _ => fencing);
+                    new(registry, contentRoot, Installation(), serviceCredentials, CountingExchange,
+                        () => { descriptorCalls++; return descriptor; },
+                        _ => { claimCalls++; return fencing; });
                 ExecutorDispatchRequest Request() => new(
                     LiveBindingWithProfileRef(sealedProfile.Ref), "/usr/bin/true", [], null);
 
@@ -613,12 +626,25 @@ internal static class LinuxExecutorBridgeChecks
                         () => Service(contentRoot, credentials, 7).DispatchAsync(Request()).GetAwaiter().GetResult());
                 });
                 Require(exchangeCount == 0, "tampered sealed profile reached exchange");
+                Require(descriptorCalls == 0 && claimCalls == 0,
+                    "sealed verification must precede descriptor/claim providers");
                 WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
                 {
                     ExpectContract("OperationConflict",
                         () => Service(contentRoot, credentials, 999).DispatchAsync(Request()).GetAwaiter().GetResult());
                 });
                 Require(exchangeCount == 0, "stale fencing reached exchange");
+                Require(descriptorCalls == 1 && claimCalls == 1, "providers must run once for stale fencing case");
+                descriptorCalls = 0;
+                claimCalls = 0;
+                WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
+                {
+                    var failing = new ExecutorDispatchService(registry, contentRoot, Installation(), credentials,
+                        CountingExchange, () => throw new ContractError("OwnerEpochStale"), _ => 7);
+                    ExpectContract("OwnerEpochStale",
+                        () => failing.DispatchAsync(Request()).GetAwaiter().GetResult());
+                });
+                Require(exchangeCount == 0, "descriptor provider failure reached exchange");
                 var emptyCredentials = new HostCredentialService(credDir + "-empty");
                 try
                 {
@@ -630,7 +656,7 @@ internal static class LinuxExecutorBridgeChecks
                 }
                 finally { Directory.Delete(credDir + "-empty", recursive: true); }
                 Require(exchangeCount == 0, "missing credential reached exchange");
-                evidence["rejectedBeforeExchange"] = 3;
+                evidence["rejectedBeforeExchange"] = 4;
             }
             finally { Directory.Delete(credDir, recursive: true); }
         });

@@ -214,7 +214,11 @@ export function verifySshInstallPins(stdout: string, options: SshExecutorOptions
     const rows = new Map<string, string>();
     for (const line of stdout.split(/\r?\n/u)) {
         const match = /^([0-9a-f]{64})  (.+)$/u.exec(line);
-        if (match) rows.set(match[2]!, match[1]!);
+        if (!match) continue;
+        if (rows.has(match[2]!)) {
+            throw new ExecutorClientError("ExecutorIdentityMismatch", "SSH installation digest mismatch");
+        }
+        rows.set(match[2]!, match[1]!);
     }
     if (rows.get(options.nodeCommand) !== options.nodeSha256
         || rows.get(options.helperMainPath) !== options.helperSha256

@@ -8,14 +8,15 @@ import { fileURLToPath } from "node:url";
 import { ContractError } from "../../contracts/src/index.ts";
 import { buildCliPromptProfile } from "../../prompt-system/src/profile.ts";
 import type { CliPromptProfile, CliSkillSelection } from "../../prompt-system/src/profile.ts";
+import { inspectFirmwareTool } from "../../agent-runtime/src/tools/firmware-inspect.ts";
 import { inspectTool } from "../../agent-runtime/src/tools/inspect.ts";
 import { readTool, realProjectRoot } from "../../agent-runtime/src/tools/read.ts";
 
 const profileEnv = "EMBIT_CLI_PROFILE";
 const runtimeRootEnv = "EMBIT_CLI_RUNTIME_ROOT";
 // 模型 API 只接受 [A-Za-z0-9_-] 的函数名，点号会被真实 provider 以 400 拒绝；
-// 线上名用下划线，产品契约里的逻辑 ID 仍是 project.inspect / project.read。
-const toolNames = ["project_inspect", "project_read"] as const;
+// 线上名用下划线，产品契约里的逻辑 ID 仍是 project.inspect / project.read / firmware.inspect。
+const toolNames = ["project_inspect", "project_read", "firmware_inspect"] as const;
 const skillTextLimit = 256 * 1024;
 const maxEnvLength = 16 * 1024;
 
@@ -243,10 +244,40 @@ function createTools(projectRoot: string): PiToolDefinition[] {
             }
         },
     };
-    return [inspect, read];
+    const firmwareInspect: PiToolDefinition = {
+        name: "firmware_inspect",
+        label: "Inspect firmware",
+        description: "Inspect a firmware file inside the project root and return parsed facts with byte-level provenance (sha256, sizeBytes, project-relative path).",
+        promptSnippet: "firmware_inspect {path} - inspect firmware bytes inside the project root",
+        parameters: {
+            type: "object",
+            properties: {
+                path: { type: "string", minLength: 1, maxLength: 4096, description: "Firmware file path relative to the project root." },
+            },
+            required: ["path"],
+            additionalProperties: false,
+        },
+        async execute(toolCallId, params, signal) {
+            try {
+                aborted(signal);
+                const result = await inspectFirmwareTool(projectRoot, { path: params.path as string }, signal);
+                const structuredContent = { toolCallId, ...result };
+                const isError = "error" in result;
+                return {
+                    content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+                    details: structuredContent,
+                    structuredContent,
+                    ...(isError ? { isError: true } : {}),
+                };
+            } catch (error) {
+                return toolError(toolCallId, error);
+            }
+        },
+    };
+    return [inspect, read, firmwareInspect];
 }
 
-/** 工具集是权限边界：显式收窄到两个只读工具，再核对运行时确认生效。 */
+/** 工具集是权限边界：显式收窄到三个只读工具，再核对运行时确认生效。 */
 function enforceToolBoundary(pi: PiExtensionApi): void {
     const expected = [...toolNames];
     pi.setActiveTools(expected);

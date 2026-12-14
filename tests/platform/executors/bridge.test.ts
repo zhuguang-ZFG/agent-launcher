@@ -411,6 +411,11 @@ test("ssh preflight args replace the helper command with sha256sum over pinned p
         () => verifySshInstallPins(`${base.nodeSha256}  ${base.nodeCommand}\n`, base),
         (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
     );
+    // Duplicate rows for one path fail closed even if the last row would match.
+    assert.throws(
+        () => verifySshInstallPins(`${"f".repeat(64)}  ${base.nodeCommand}\n` + good, base),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
 });
 
 test("ssh transport preflight mismatch rejects before any helper spawn", async () => {

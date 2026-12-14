@@ -1,4 +1,4 @@
-// 产品形态端到端：agent run 以 Embit 系统提示（组合模板 + 显式技能）、仅两个只读工具运行，
+// 产品形态端到端：agent run 以 Embit 系统提示（组合模板 + 显式技能）、仅三个只读工具运行，
 // 扩展真实执行 project.read 并把结果送回模型；无效模式/领域/技能与缺失运行时在冻结前失败。
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
@@ -101,7 +101,7 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
     assert.match(system, /构建失败定位/u, "the explicitly selected skill must be composed into the prompt");
     assert.ok(!system.includes("You are an expert coding assistant"), "the upstream Pi prompt must not appear");
     const tools = (first.tools as Array<{ function?: { name: string }; name?: string }>).map(tool => tool.function?.name ?? tool.name);
-    assert.deepEqual([...tools].sort(), ["project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
+    assert.deepEqual([...tools].sort(), ["firmware_inspect", "project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
 
     const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
     const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
@@ -170,7 +170,7 @@ test("the extension narrows the tool surface even when Pi builtin tools are enab
     assert.equal(model.requests.length, 1);
     const tools = (model.requests[0].tools as Array<{ function?: { name: string }; name?: string }>)
         .map(tool => tool.function?.name ?? tool.name);
-    assert.deepEqual([...tools].sort(), ["project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
+    assert.deepEqual([...tools].sort(), ["firmware_inspect", "project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
 });
 
 test("interactive entries inherit or select the product runtime profile", async (t) => {
