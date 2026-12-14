@@ -154,7 +154,7 @@ test("setup crash recovery: leftover journal rolls mixed binding back to backups
     writeFileSync(join(agentDir, ".models.json.11111111-2222-4333-8444-555555555555.bak"), oldModels);
     writeFileSync(join(agentDir, ".settings.json.11111111-2222-4333-8444-555555555555.bak"), oldSettings);
     writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify({
-        schemaVersion: 1, id: "11111111-2222-4333-8444-555555555555",
+        schemaVersion: 1, phase: "commit", id: "11111111-2222-4333-8444-555555555555",
         entries: [
             { name: "models.json", hadTarget: true, backup: ".models.json.11111111-2222-4333-8444-555555555555.bak" },
             { name: "settings.json", hadTarget: true, backup: ".settings.json.11111111-2222-4333-8444-555555555555.bak" },
@@ -181,7 +181,7 @@ test("setup recovery rollback failure keeps backup and journal and reports their
     mkdirSync(join(agentDir, "models.json"));
     writeFileSync(join(agentDir, ".models.json.22222222-3333-4444-8555-666666666666.bak"), "old-models-bytes\n");
     writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify({
-        schemaVersion: 1, id: "22222222-3333-4444-8555-666666666666",
+        schemaVersion: 1, phase: "commit", id: "22222222-3333-4444-8555-666666666666",
         entries: [
             { name: "models.json", hadTarget: true, backup: ".models.json.22222222-3333-4444-8555-666666666666.bak" },
             { name: "settings.json", hadTarget: false, backup: null },
@@ -206,13 +206,14 @@ test("setup rejects tampered journals (traversal / unknown version / backup mism
     writeFileSync(outside, "DO-NOT-TOUCH\n");
     const uuid = "33333333-4444-4555-8666-777777777777";
     const cases: Array<[string, unknown]> = [
-        ["traversal-name", { schemaVersion: 1, id: uuid, entries: [{ name: "../outside-target.json", hadTarget: true, backup: `../outside-target.json.${uuid}.bak` }] }],
-        ["unknown-version", { schemaVersion: 99, id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }] }],
-        ["backup-mismatch", { schemaVersion: 1, id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: "../../outside-target.json" }] }],
-        ["duplicate", { schemaVersion: 1, id: uuid, entries: [{ name: "models.json", hadTarget: false, backup: null }, { name: "models.json", hadTarget: false, backup: null }] }],
-        ["bad-uuid", { schemaVersion: 1, id: "../escape", entries: [{ name: "models.json", hadTarget: false, backup: null }] }],
-        ["missing-settings-entry", { schemaVersion: 1, id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }, { name: "setup-draft.json", hadTarget: false, backup: null }] }],
-        ["reordered", { schemaVersion: 1, id: uuid, entries: [{ name: "settings.json", hadTarget: true, backup: `.settings.json.${uuid}.bak` }, { name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }, { name: "setup-draft.json", hadTarget: false, backup: null }] }],
+        ["traversal-name", { schemaVersion: 1, phase: "commit", id: uuid, entries: [{ name: "../outside-target.json", hadTarget: true, backup: `../outside-target.json.${uuid}.bak` }] }],
+        ["unknown-version", { schemaVersion: 99, phase: "commit", id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }] }],
+        ["unknown-phase", { schemaVersion: 1, phase: "done", id: uuid, entries: [{ name: "setup-draft.json", hadTarget: false, backup: null }] }],
+        ["backup-mismatch", { schemaVersion: 1, phase: "commit", id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: "../../outside-target.json" }] }],
+        ["duplicate", { schemaVersion: 1, phase: "commit", id: uuid, entries: [{ name: "models.json", hadTarget: false, backup: null }, { name: "models.json", hadTarget: false, backup: null }] }],
+        ["bad-uuid", { schemaVersion: 1, phase: "commit", id: "../escape", entries: [{ name: "models.json", hadTarget: false, backup: null }] }],
+        ["missing-settings-entry", { schemaVersion: 1, phase: "commit", id: uuid, entries: [{ name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }, { name: "setup-draft.json", hadTarget: false, backup: null }] }],
+        ["reordered", { schemaVersion: 1, phase: "commit", id: uuid, entries: [{ name: "settings.json", hadTarget: true, backup: `.settings.json.${uuid}.bak` }, { name: "models.json", hadTarget: true, backup: `.models.json.${uuid}.bak` }, { name: "setup-draft.json", hadTarget: false, backup: null }] }],
     ];
     for (const [name, journal] of cases) {
         writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify(journal));
@@ -225,6 +226,47 @@ test("setup rejects tampered journals (traversal / unknown version / backup mism
         assert.equal(existsSync(join(agentDir, "setup-draft.json")), false, `${name}: zero writes before validation passes`);
         assert.equal(existsSync(join(agentDir, "models.json")), false);
     }
+});
+
+test("setup recovery: staging-phase journal without backups clears safely; commit-phase missing backup is retained unrecovered", (t) => {
+    const { root, run, env } = fixture(t);
+    const agentDir = env.EMBIT_CODING_AGENT_DIR!;
+    mkdirSync(agentDir, { recursive: true });
+    const stagingId = "44444444-5555-4666-8777-888888888888";
+    const oldModels = "OLD-MODELS\n";
+    writeFileSync(join(agentDir, "models.json"), oldModels);
+    writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify({
+        schemaVersion: 1, phase: "staging", id: stagingId,
+        entries: [
+            { name: "models.json", hadTarget: true, backup: `.models.json.${stagingId}.bak` },
+            { name: "settings.json", hadTarget: false, backup: null },
+            { name: "setup-draft.json", hadTarget: false, backup: null },
+        ],
+    }));
+    const file = writeSetupInput(root, "setup-input.json", inputJson("http://127.0.0.1:9/v1"));
+    const stagingRun = run(["setup", "--input-file", file, "--json"]);
+    assert.equal(stagingRun.status, 0, `${stagingRun.stdout}\n${stagingRun.stderr}`);
+    assert.equal(readFileSync(join(agentDir, "models.json"), "utf8"), oldModels, "staging crash: targets untouched");
+    assert.equal(existsSync(join(agentDir, "setup-transaction.json")), false);
+
+    const commitId = "55555555-6666-4777-8888-999999999999";
+    const newModels = "NEW-MODELS\n";
+    writeFileSync(join(agentDir, "models.json"), newModels);
+    writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify({
+        schemaVersion: 1, phase: "commit", id: commitId,
+        entries: [
+            { name: "models.json", hadTarget: true, backup: `.models.json.${commitId}.bak` },
+            { name: "settings.json", hadTarget: false, backup: null },
+            { name: "setup-draft.json", hadTarget: false, backup: null },
+        ],
+    }));
+    const commitRun = run(["setup", "--input-file", file, "--json"]);
+    assert.notEqual(commitRun.status, 0, `${commitRun.stdout}\n${commitRun.stderr}`);
+    const all = `${commitRun.stdout}\n${commitRun.stderr}`;
+    assert.match(all, /備份 .* 不存在/);
+    assert.match(all, /未恢復/);
+    assert.equal(readFileSync(join(agentDir, "models.json"), "utf8"), newModels, "commit-phase missing backup: target left as-is and reported unrecovered");
+    assert.equal(existsSync(join(agentDir, "setup-transaction.json")), true, "journal retained");
 });
 
 test("setup reachable endpoint without the selected model in /models does not bind or claim healthy", async (t) => {
