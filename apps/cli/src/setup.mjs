@@ -110,16 +110,60 @@ export function readSetupInputFile(path) {
     return parseSetupInput(parsed);
 }
 
-/** 顯式聯網探測：GET {endpoint}/models，無憑據標頭；2xx 才算可達。 */
-export async function probeEndpoint(endpoint, { timeoutMs = SETUP_PROBE_TIMEOUT_MS, fetchImpl = fetch } = {}) {
+/** 顯式聯網探測：GET {endpoint}/models，無憑據標頭；2xx 僅證明 endpointReachable，
+ * 另須解析響應列表並核對目標 model 才算 modelVerified（憑據與真實調用從不由此證明）。 */
+export async function probeEndpoint(endpoint, { model, timeoutMs = SETUP_PROBE_TIMEOUT_MS, fetchImpl = fetch } = {}) {
     const base = endpoint.replace(/\/+$/, "");
     const target = base.endsWith("/models") ? base : `${base}/models`;
     try {
         const response = await fetchImpl(target, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
         const ok = response.status >= 200 && response.status < 300;
-        return { attempted: true, ok, status: response.status, detail: ok ? `endpoint 探測回應 ${response.status}` : `endpoint 探測回應 ${response.status}（非 2xx）` };
+        let modelVerified = false;
+        let detail = ok ? `endpoint 探測回應 ${response.status}` : `endpoint 探測回應 ${response.status}（非 2xx）`;
+        if (ok) {
+            try {
+                const body = await response.json();
+                const ids = Array.isArray(body?.data) ? body.data.map((item) => item?.id) : [];
+                modelVerified = model !== undefined && ids.includes(model);
+                detail = modelVerified
+                    ? `endpoint 探測回應 ${response.status} 且目標模型 ${model} 在列表中`
+                    : `endpoint 探測回應 ${response.status}，但目標模型 ${model ?? "(未指定)"} 不在 /models 列表中`;
+            } catch {
+                detail = `endpoint 探測回應 ${response.status}，但響應不是可解析的模型列表 JSON`;
+            }
+        }
+        return { attempted: true, ok, endpointReachable: ok, modelVerified, status: response.status, detail };
     } catch (error) {
-        return { attempted: true, ok: false, status: null, detail: `endpoint 探測失敗：${error?.name ?? "Error"}` };
+        return { attempted: true, ok: false, endpointReachable: false, modelVerified: false, status: null, detail: `endpoint 探測失敗：${error?.name ?? "Error"}` };
+    }
+}
+
+export const SETUP_LOCK = ".setup.lock";
+const SETUP_LOCK_STALE_MS = 30_000;
+
+/**
+ * 串行化整個 recover→probe→commit：同目錄獨占鎖（wx 建立），拒絕並發事務。
+ * 鎖逾期（>30s，事務本身為秒級）視為崩潰殘留，移除後重試一次；釋放時核對 token 防刪他人鎖。
+ */
+export async function withSetupLock(dir, fn) {
+    mkdirSync(dir, { recursive: true });
+    const lockPath = join(dir, SETUP_LOCK);
+    const token = randomUUID();
+    const lockError = () => new ChipdeckError("OperationFailed", `另一個 setup 事務正在進行（鎖：${lockPath}），拒絕並發恢復/提交`);
+    const tryAcquire = () => {
+        try { writeFileSync(lockPath, `${process.pid}\n${token}\n`, { encoding: "utf8", flag: "wx" }); return true; }
+        catch (error) { if (error?.code === "EEXIST") return false; throw error; }
+    };
+    if (!tryAcquire()) {
+        const stat = statSync(lockPath, { throwIfNoEntry: false });
+        if (!stat || Date.now() - stat.mtimeMs <= SETUP_LOCK_STALE_MS) throw lockError();
+        unlinkQuiet(lockPath);
+        if (!tryAcquire()) throw lockError();
+    }
+    try {
+        return await fn();
+    } finally {
+        try { if (readFileSync(lockPath, "utf8").includes(token)) unlinkSync(lockPath); } catch { /* 鎖已被恢復流程清理 */ }
     }
 }
 
@@ -230,7 +274,7 @@ export function recoverSetupTransaction(dir) {
  * 程序中途崩潰時 journal 尚在，下次 applySetup 經 recoverSetupTransaction 整批回滾，杜絕半綁定；
  * 進程內失敗走同一回滾路徑，還原不全時保留備份與 journal 並如實回報路徑。
  */
-function commitFiles(dir, entries) {
+function commitFiles(dir, entries, { failRenameFor = null } = {}) {
     const txn = randomUUID();
     const staged = [];
     const journalPath = join(dir, SETUP_JOURNAL);
@@ -254,6 +298,7 @@ function commitFiles(dir, entries) {
             }
         }
         for (const item of staged) {
+            if (item.name === failRenameFor) throw Object.assign(new Error("injected rename failure"), { code: "INJECTED_RENAME" });
             renameSync(item.temp, item.target);
             item.committed = true;
         }
@@ -280,14 +325,14 @@ function commitFiles(dir, entries) {
  * 寫草稿並（探測通過時）綁定。binding 內容與現有不同且未 --overwrite 時拋 InvalidInput 保留原檔。
  * 回傳 { mode: "draft"|"bound"|"already-bound", healthy, probe, files }。
  */
-export function applySetup({ dir, config, probe, overwrite }) {
+export function applySetup({ dir, config, probe, overwrite, failRenameFor }) {
     mkdirSync(dir, { recursive: true });
     recoverSetupTransaction(dir);
     const p = config.provider;
     let mode = "draft";
     let healthy = false;
     let bindingEntries = [];
-    if (probe?.attempted && probe.ok) {
+    if (probe?.attempted && probe.ok && probe.modelVerified) {
         const models = { providers: { [p.id]: { baseUrl: p.endpoint, api: p.protocol, models: [{ id: p.model, name: p.model, contextWindow: 8192, maxTokens: 256 }] } } };
         const settings = { defaultProvider: p.id, defaultModel: p.model };
         const modelsPath = join(dir, "models.json");
@@ -317,6 +362,7 @@ export function applySetup({ dir, config, probe, overwrite }) {
         provider: { id: p.id, protocol: p.protocol, endpoint: p.endpoint, model: p.model, credentialRef: p.credentialRef, budget: p.budget },
         state: mode === "draft" ? (probe?.attempted ? "probe-failed" : "draft") : "bound",
         healthy,
+        probe: probe ? { endpointReachable: probe.endpointReachable ?? probe.ok, modelVerified: probe.modelVerified ?? false, detail: probe.detail } : { endpointReachable: false, modelVerified: false, detail: "未執行聯網探測（未加 --probe）" },
     };
     // 單次 staged commit：綁定與草稿一起提交或一起回滾，杜絕半綁定。
     const draftContent = deterministicJson(draft);
@@ -324,7 +370,7 @@ export function applySetup({ dir, config, probe, overwrite }) {
     const draftUnchanged = readTextOrNull(draftPath) === draftContent;
     const commitEntries = [...bindingEntries, { name: "setup-draft.json", content: draftContent }];
     if (commitEntries.length > 1 || !draftUnchanged) {
-        commitFiles(dir, commitEntries);
+        commitFiles(dir, commitEntries, { failRenameFor });
     }
-    return { mode, healthy, probe: probe ?? { attempted: false, ok: false, status: null, detail: "未執行聯網探測（未加 --probe）" }, files: [...bindingEntries.map((entry) => entry.name), "setup-draft.json"] };
+    return { mode, healthy, endpointReachable: probe?.attempted ? (probe.endpointReachable ?? probe.ok) : false, modelVerified: probe?.modelVerified ?? false, probe: probe ?? { attempted: false, ok: false, endpointReachable: false, modelVerified: false, status: null, detail: "未執行聯網探測（未加 --probe）" }, files: [...bindingEntries.map((entry) => entry.name), "setup-draft.json"] };
 }

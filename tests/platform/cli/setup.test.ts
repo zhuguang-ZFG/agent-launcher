@@ -5,8 +5,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createServer } from "node:http";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applySetup, parseSetupInput } from "../../../apps/cli/src/setup.mjs";
 import { spawn } from "node:child_process";
 import { cliEntry, fixture } from "./harness.ts";
 
@@ -31,15 +33,20 @@ function runSetupAsync(root: string, env: Record<string, string | undefined>, ar
     });
 }
 
-async function probeServer(t: TestContext): Promise<string> {
+async function probeServer(t: TestContext, { delayMs = 0 } = {}): Promise<string> {
     const server = createServer((req, res) => {
-        if (req.url === "/v1/models") {
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ data: [] }));
-        } else {
-            res.writeHead(404, { "content-type": "application/json" });
-            res.end("{}");
-        }
+        // INTEGRATION exception (timers): genuine concurrency/latency probes need a real delayed response;
+        // fake timers cannot drive the child process clock. Delay is bounded (≤600ms) and only in lock tests.
+        const respond = () => {
+            if (req.url === "/v1/models") {
+                res.writeHead(200, { "content-type": "application/json" });
+                res.end(JSON.stringify({ data: [{ id: "mock-model" }, { id: "other-model" }] }));
+            } else {
+                res.writeHead(404, { "content-type": "application/json" });
+                res.end("{}");
+            }
+        };
+        if (delayMs > 0) setTimeout(respond, delayMs); else respond();
     });
     await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -93,6 +100,8 @@ test("setup --probe binds on reachable endpoint, rerun idempotent, different bin
     assert.match(firstReceipt.data.action.credentialResolution, /仅记录 CredentialRef，未解析/);
     assert.doesNotMatch(firstReceipt.data.action.credentialResolution, /由 Host 解析/);
     assert.equal(firstReceipt.data.action.probe.status, 200);
+    assert.equal(firstReceipt.data.action.endpointReachable, true);
+    assert.equal(firstReceipt.data.action.modelVerified, true);
     const modelsBytes = readFileSync(join(agentDir, "models.json"), "utf8");
     const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));
     assert.equal(settings.defaultProvider, "probe-provider");
@@ -218,6 +227,63 @@ test("setup rejects tampered journals (traversal / unknown version / backup mism
     }
 });
 
+test("setup reachable endpoint without the selected model in /models does not bind or claim healthy", async (t) => {
+    const { root, run, env } = fixture(t);
+    const agentDir = env.EMBIT_CODING_AGENT_DIR!;
+    const endpoint = await probeServer(t);
+    const file = writeSetupInput(root, "setup-input.json", inputJson(endpoint, { model: "absent-model" }));
+    const result = await runSetupAsync(root, env, ["setup", "--input-file", file, "--probe", "--json"]);
+    assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.state, "unavailable");
+    assert.equal(receipt.data.action.healthy, false);
+    assert.equal(receipt.data.action.endpointReachable, true);
+    assert.equal(receipt.data.action.modelVerified, false);
+    assert.equal(receipt.data.action.mode, "draft");
+    assert.equal(existsSync(join(agentDir, "models.json")), false);
+    const draft = JSON.parse(readFileSync(join(agentDir, "setup-draft.json"), "utf8"));
+    assert.equal(draft.state, "probe-failed");
+    assert.equal(draft.probe.endpointReachable, true);
+    assert.equal(draft.probe.modelVerified, false);
+});
+
+test("setup lock rejects a concurrent second transaction while the first probe is in flight", async (t) => {
+    const { root, run, env } = fixture(t);
+    const agentDir = env.EMBIT_CODING_AGENT_DIR!;
+    const endpoint = await probeServer(t, { delayMs: 1200 });
+    const file = writeSetupInput(root, "setup-input.json", inputJson(endpoint));
+    const first = runSetupAsync(root, env, ["setup", "--input-file", file, "--probe", "--json"]);
+    // INTEGRATION exception (timers): real overlapping child processes need a real overlap window.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    const second = await runSetupAsync(root, env, ["setup", "--input-file", file, "--probe", "--json"]);
+    assert.notEqual(second.status, 0);
+    assert.match(`${second.stdout}\n${second.stderr}`, /OperationFailed/);
+    assert.match(`${second.stdout}\n${second.stderr}`, /另一個 setup 事務正在進行/);
+    const firstResult = await first;
+    assert.equal(firstResult.status, 0, `${firstResult.stdout}\n${firstResult.stderr}`);
+    assert.equal(JSON.parse(firstResult.stdout).data.action.mode, "bound");
+    assert.equal(existsSync(join(agentDir, ".setup.lock")), false, "lock released after transaction");
+});
+
+test("applySetup rollback restores both old files byte-for-byte when the second rename fails", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "embit-setup-rollback-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const oldModels = "OLD-MODELS\n";
+    const oldSettings = "OLD-SETTINGS\n";
+    writeFileSync(join(dir, "models.json"), oldModels);
+    writeFileSync(join(dir, "settings.json"), oldSettings);
+    const config = parseSetupInput(inputJson("http://127.0.0.1:9/v1"));
+    const probe = { attempted: true, ok: true, endpointReachable: true, modelVerified: true, status: 200, detail: "ok" };
+    assert.throws(
+        () => applySetup({ dir, config, probe, overwrite: true, failRenameFor: "settings.json" }),
+        /OperationFailed|整批回滾/,
+    );
+    assert.equal(readFileSync(join(dir, "models.json"), "utf8"), oldModels, "first committed file must be restored byte-for-byte");
+    assert.equal(readFileSync(join(dir, "settings.json"), "utf8"), oldSettings);
+    assert.equal(existsSync(join(dir, "setup-transaction.json")), false);
+    const litter = readdirSync(dir).filter((name) => name.includes(".tmp") || name.includes(".bak"));
+    assert.deepEqual(litter, []);
+});
 test("setup --probe failure keeps draft, creates no binding, exits unavailable", (t) => {
     const { root, run, env } = fixture(t);
     const agentDir = env.EMBIT_CODING_AGENT_DIR!;

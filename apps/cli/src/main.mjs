@@ -11,7 +11,7 @@ import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
 import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { renderHome, setupSteps } from "./home.mjs";
-import { applySetup, probeEndpoint, readSetupInputFile } from "./setup.mjs";
+import { applySetup, probeEndpoint, readSetupInputFile, withSetupLock } from "./setup.mjs";
 import {
     stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
     loadCompletion, saveCompletion, submissionPath, legacyHostSessionPath, loadLegacyHostSession,
@@ -1153,14 +1153,19 @@ async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
     }
     if (inputFile !== undefined) {
         const config = readSetupInputFile(inputFile);
-        const probeResult = probe ? await probeEndpoint(config.provider.endpoint) : null;
         const dir = agentDir(ctx.env);
-        const applied = applySetup({ dir, config, probe: probeResult, overwrite });
+        const { probeResult, applied } = await withSetupLock(dir, async () => {
+            const probeResult = probe ? await probeEndpoint(config.provider.endpoint, { model: config.provider.model }) : null;
+            const applied = applySetup({ dir, config, probe: probeResult, overwrite });
+            return { probeResult, applied };
+        });
         const steps = setupSteps(ctx, root);
-        const probeFailed = probeResult?.attempted === true && !probeResult.ok;
+        const probeFailed = probeResult?.attempted === true && !applied.healthy;
         const action = {
             mode: applied.mode,
             healthy: applied.healthy,
+            endpointReachable: applied.endpointReachable,
+            modelVerified: applied.modelVerified,
             probe: applied.probe,
             credentialRef: config.provider.credentialRef,
             credentialResolution: "仅记录 CredentialRef，未解析（CLI 无 Host resolver 调用）；绑定文件不含凭据，真实请求不可用直至 Host 凭据接线（S02/S04 未交付）",
@@ -1171,7 +1176,7 @@ async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
         } else {
             const lines = [
                 `Embit setup（embit ${VERSION}）：`,
-                `  动作：${applied.mode}；模型健康：${applied.healthy ? "已显式探测可达" : "未证明可用（草稿/探测失败不标健康）"}`,
+                `  动作：${applied.mode}；端点可达：${applied.endpointReachable ? "是" : "否"}；目标模型已验证：${applied.modelVerified ? "是" : "否"}；模型健康(需端点+模型验证)：${applied.healthy ? "是" : "否（不标健康）"}；凭据与真实调用未由此证明`,
                 `  探測：${applied.probe.detail}`,
                 `  写入（代理目录 ${dir}）：${applied.files.join(", ")}`,
                 `  凭据：${config.provider.credentialRef ? `仅记录既有 CredentialRef（${config.provider.credentialRef}），当前未解析/不可用（CLI 无 Host resolver 调用）` : "未绑定凭据引用；新秘密只能走 --credential-stdin，handler（S02/S04）未交付"}`,

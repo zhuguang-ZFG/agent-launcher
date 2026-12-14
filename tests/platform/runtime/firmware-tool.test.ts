@@ -231,6 +231,7 @@ test("AP18.03 firmware_inspect mid-parse abort returns structured OperationConfl
         timeoutMs: 5_000,
         workerDelayMs: 1_500,
     });
+    // INTEGRATION exception (timers): the busy-wait runs in a real worker_thread; fake timers cannot drive worker delay/termination events.
     setTimeout(() => controller.abort(), 50);
     const result = await pending;
     const elapsed = Date.now() - started;
@@ -278,6 +279,7 @@ test("AP18.03 firmware_inspect after confirmed abort a fresh call succeeds with 
         timeoutMs: 5_000,
         workerDelayMs: 1_500,
     });
+    // INTEGRATION exception (timers): real worker_thread busy-delay; see mid-parse abort test above.
     setTimeout(() => controller.abort(), 50);
     const aborted = await pending;
     assert.ok("error" in aborted);
