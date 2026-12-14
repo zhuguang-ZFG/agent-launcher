@@ -195,15 +195,17 @@ function validateJournal(journal, journalPath) {
     const fail = (why) => { throw new ChipdeckError("OperationFailed", `setup 事務 journal 不合法（${why}），保留於 ${journalPath}；未刪除、未覆寫任何配置`); };
     if (journal === null || typeof journal !== "object" || Array.isArray(journal)) fail("頂層不是物件");
     const topKeys = Object.keys(journal).sort().join(",");
-    if (topKeys !== "entries,id,schemaVersion") fail(`頂層鍵集不符：${topKeys}`);
+    if (topKeys !== "entries,id,phase,schemaVersion") fail(`頂層鍵集不符：${topKeys}`);
     if (journal.schemaVersion !== 1) fail(`未知 schemaVersion：${JSON.stringify(journal.schemaVersion)}`);
+    if (journal.phase !== "staging" && journal.phase !== "commit") fail(`未知 phase：${JSON.stringify(journal.phase)}`);
     if (typeof journal.id !== "string" || !UUID_PATTERN.test(journal.id)) fail("id 不是 UUID");
     if (!Array.isArray(journal.entries) || journal.entries.length === 0 || journal.entries.length > JOURNAL_TARGETS.size) fail("entries 必須是非空且不多於 3 項的陣列");
     const seen = new Set();
     for (const entry of journal.entries) {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) fail("條目不是物件");
         const keys = Object.keys(entry).sort().join(",");
-        if (keys !== "backup,hadTarget,name") fail(`條目鍵集不符：${keys}`);
+        if (keys !== "backup,hadTarget,name,state") fail(`條目鍵集不符：${keys}`);
+        if (entry.state !== "pending" && entry.state !== "restoring") fail(`條目 state 不合法：${JSON.stringify(entry.state)}`);
         if (!JOURNAL_TARGETS.has(entry.name)) fail(`目標不在白名單：${JSON.stringify(entry.name)}`);
         if (seen.has(entry.name)) fail(`目標重複：${entry.name}`);
         seen.add(entry.name);
@@ -212,32 +214,68 @@ function validateJournal(journal, journalPath) {
         if (entry.backup !== expectedBackup) fail(`備份名與目標/id 關係不符：${entry.name}`);
     }
     // 生成器只產出兩種事務：僅草稿，或完整三檔（models→settings→draft 順序提交）。
-    // 缺項/子集/重排的 journal 一律拒絕，避免跳過某檔恢復後刪 journal 留下混合綁定。
+    // 恢復過程中已完成的條目會被逐個移除，故合法 journal 亦可為完整形狀的後綴（含 phase）。
+    // 缺項/子集/重排一律拒絕，避免跳過某檔恢復後刪 journal 留下混合綁定。
     const names = journal.entries.map((entry) => entry.name);
     const exactShapes = [["setup-draft.json"], ["models.json", "settings.json", "setup-draft.json"]];
-    if (!exactShapes.some((shape) => shape.length === names.length && shape.every((name, index) => name === names[index]))) {
+    const isExactOrSuffix = exactShapes.some((shape) => names.length > 0 && names.length <= shape.length
+        && shape.slice(shape.length - names.length).every((name, index) => name === names[index]));
+    if (!isExactOrSuffix) {
         fail(`目標集合/順序與生成器不一致：${names.join(",")}`);
     }
     return journal;
 }
 
-/** 回滾一筆 journal：備份還原覆蓋目標、無備份則刪除本次新建目標；還原失敗保留備份並列出路徑，不假稱已恢復。 */
-function rollbackFromJournal(dir, journal) {
-    const failures = [];
-    for (const entry of journal.entries) {
+function writeJournal(dir, journal) {
+    const journalPath = join(dir, SETUP_JOURNAL);
+    const temp = join(dir, `.${SETUP_JOURNAL}.${journal.id}.tmp`);
+    unlinkQuiet(temp);
+    writeFileSync(temp, deterministicJson(journal), { encoding: "utf8", flag: "wx" });
+    renameSync(temp, journalPath);
+}
+
+/**
+ * 逐條目恢復並同步縮減 journal（完成一條即原子重寫 journal，崩潰後重跑冪等）：
+ * - backup 存在 → rename 還原；還原失敗立即停，保留該備份與 journal（含剩餘條目）並報路徑；
+ * - phase=staging 且 backup 不存在 → rename 尚未開始、目標未被動過，跳過該條（合法）；
+ * - phase=commit 且 backup 不存在 → 已提交階段備份缺失屬未恢復，保留 journal 並如實報未恢復，絕不刪 journal 假裝完成；
+ * - 無備份條目 → 刪除本次新建目標（ENOENT 視為已刪）。
+ * 全部條目完成才刪 journal。
+ */
+function recoverEntries(dir, journal, journalPath) {
+    while (journal.entries.length > 0) {
+        const entry = journal.entries[0];
         const target = join(dir, entry.name);
         if (entry.backup) {
             const backupPath = join(dir, entry.backup);
             if (existsSync(backupPath)) {
+                // 先持久化 restoring 意圖，再做消耗備份的 rename：兩步之間崩潰時，
+                // journal 為 restoring+備份缺失即可判定已還原（冪等），不再誤報永久未恢復。
+                if (entry.state === "pending") {
+                    entry.state = "restoring";
+                    try { writeJournal(dir, journal); }
+                    catch { throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：無法持久化條目 ${entry.name} 的 restoring 狀態，備份保留於 ${backupPath}，journal 保留於 ${journalPath}；未執行還原，下次 setup 將重試恢復`); }
+                }
                 try { renameSync(backupPath, target); }
-                catch { failures.push({ name: entry.name, backup: backupPath }); }
+                catch { throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：備份保留於 ${backupPath}，journal 保留於 ${journalPath}；條目 ${entry.name} 未恢復，下次 setup 將重試恢復`); }
+            } else if (entry.state === "restoring") {
+                // 已還原須同時驗證目標存在且為檔案；備份與目標俱失是損壞態，保留 journal 報未恢復。
+                const targetStat = statSync(target, { throwIfNoEntry: false });
+                if (!targetStat?.isFile()) {
+                    throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：條目 ${entry.name} 處於 restoring 但備份 ${backupPath} 與目標檔案俱不存在，屬未恢復損壞態，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
+                }
+            } else if (journal.phase === "commit") {
+                throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：備份 ${backupPath} 不存在，條目 ${entry.name} 未恢復，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
             }
-            // 備份不存在 = 已還原或原目標不存在於備份階段，目標維持現狀（冪等重跑安全）。
+            // staging 且備份不存在：備份複製尚未完成、rename 尚未開始，目標維持原狀即正確。
         } else {
-            try { unlinkSync(target); } catch (error) { if (error?.code !== "ENOENT") failures.push({ name: entry.name, backup: null }); }
+            try { unlinkSync(target); }
+            catch (error) { if (error?.code !== "ENOENT") throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：條目 ${entry.name} 的新建目標無法刪除，journal 保留於 ${journalPath}；下次 setup 將重試恢復`); }
         }
+        journal.entries.shift();
+        if (journal.entries.length > 0) writeJournal(dir, journal);
+        else unlinkQuiet(journalPath);
     }
-    return failures;
 }
 
 /**
@@ -254,12 +292,7 @@ export function recoverSetupTransaction(dir) {
         try { journal = JSON.parse(readFileSync(journalPath, "utf8")); }
         catch { throw new ChipdeckError("OperationFailed", `setup 事務 journal 損壞，保留於 ${journalPath}；未刪除、未覆寫任何配置，請人工核對後移除 journal 再重跑`); }
         validateJournal(journal, journalPath);
-        const failures = rollbackFromJournal(dir, journal);
-        if (failures.length > 0) {
-            const kept = failures.map((f) => f.backup ?? `${join(dir, f.name)}（刪除失敗）`).join("、");
-            throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：備份保留於 ${kept}，journal 保留於 ${journalPath}；原配置未保證恢復，下次 setup 將重試恢復`);
-        }
-        unlinkQuiet(journalPath);
+        recoverEntries(dir, journal, journalPath);
         recovered = true;
     }
     for (const name of readdirSync(dir)) {
@@ -286,10 +319,8 @@ function commitFiles(dir, entries, { failRenameFor = null } = {}) {
             writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
             staged.push({ name, temp, target, backupName: `.${name}.${txn}.bak`, hadTarget: existsSync(target), committed: false });
         }
-        journal = { schemaVersion: 1, id: txn, entries: staged.map((s) => ({ name: s.name, hadTarget: s.hadTarget, backup: s.hadTarget ? s.backupName : null })) };
-        const journalTemp = join(dir, `.${SETUP_JOURNAL}.${txn}.tmp`);
-        writeFileSync(journalTemp, deterministicJson(journal), { encoding: "utf8", flag: "wx" });
-        renameSync(journalTemp, journalPath);
+        journal = { schemaVersion: 1, phase: "staging", id: txn, entries: staged.map((s) => ({ name: s.name, hadTarget: s.hadTarget, backup: s.hadTarget ? s.backupName : null, state: "pending" })) };
+        writeJournal(dir, journal);
         for (const item of staged) {
             if (item.hadTarget) {
                 const copyTemp = `${join(dir, item.backupName)}.${txn}.copy`;
@@ -297,6 +328,8 @@ function commitFiles(dir, entries, { failRenameFor = null } = {}) {
                 renameSync(copyTemp, join(dir, item.backupName));
             }
         }
+        journal.phase = "commit";
+        writeJournal(dir, journal);
         for (const item of staged) {
             if (item.name === failRenameFor) throw Object.assign(new Error("injected rename failure"), { code: "INJECTED_RENAME" });
             renameSync(item.temp, item.target);
@@ -306,16 +339,11 @@ function commitFiles(dir, entries, { failRenameFor = null } = {}) {
         journal = null;
         for (const item of staged) if (item.hadTarget) unlinkQuiet(join(dir, item.backupName));
     } catch (error) {
-        const failures = journal ? rollbackFromJournal(dir, journal) : [];
         for (const item of staged) unlinkQuiet(item.temp);
-        if (journal && failures.length === 0) {
-            unlinkQuiet(journalPath);
+        if (journal) {
+            recoverEntries(dir, journal, journalPath);
             for (const item of staged) if (item.hadTarget) unlinkQuiet(join(dir, item.backupName));
             throw new ChipdeckError("OperationFailed", `setup 原子提交失敗已整批回滾（${error?.code ?? "unknown"}）：原配置保持不變，臨時檔已清理`);
-        }
-        if (journal) {
-            const kept = failures.map((f) => f.backup ?? `${join(dir, f.name)}（刪除失敗）`).join("、");
-            throw new ChipdeckError("OperationFailed", `setup 原子提交失敗且回滾不全：備份保留於 ${kept}，journal 保留於 ${journalPath}；下次 setup 將重試恢復，未聲稱原配置不變`);
         }
         throw new ChipdeckError("OperationFailed", `setup 原子提交失敗（${error?.code ?? "unknown"}）：尚未寫入 journal，未提交任何目標`);
     }
