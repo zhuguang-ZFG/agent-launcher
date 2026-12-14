@@ -435,3 +435,9 @@ GitHub发行脚手架和干净机安装验证可提前做准备，已具备能�
 ```
 
 没有完成所有范围内AP01–AP33及LEG缺口前，不写“全部完成”“完整替代”。完成能力和实际支持范围逐项记录；用户已移出项保留决定与历史证据，不算验收通过，也不重新放回开发队列。
+
+## 2026-12-14 S16 映射进展（索引≠通过回执）
+
+- 全量索引：208 项均有 candidate packet；带 AP 令牌测试文件 32/208。requiredScenarioAps=17，其中令牌映射 9 项（AP02.07、AP12.07、AP16.03、AP19.03、AP19.06、AP20.04、AP21.05、AP22.01、AP22.02），剩余 8 项：AP02.01、AP04.01、AP04.04、AP09.09、AP16.05、AP18.03、AP19.02、AP25.04。
+- 本批新增承载回归（非 canonical 通过）：AP02.01——product-runtime 以本地 mock SSE 模型经 CLI extension 实际执行 `firmware_inspect` 并断言 ELF 事实与 sha256 provenance，标题已挂 AP02.01 令牌；canonical 仍要求已授权真实模型经 Pi/Broker/E12，本地夹具不替代。AP18.03——firmware cancel/timeout 改确认停止才终态（worker terminate 落定后才拒绝）并新增中止后新调用成功回归；canonical 的产物 provenance（错 worktree/替换/撤权）与 operation 级重连语义仍未完成，不勾销。
+- `fullProduct.requirements` 保持 `null`：未逐项建立映射证据前不注册全量 inventory，不把 requiredScenarios（15 行/26 场景）复制冒充。8 个缺失 suite 的逐项承载测试（AP04.01/AP04.04 双工程双工具链、AP09.09 执行回执丢失、AP16.05 预算/授权模式、AP19.02 技能生命周期、AP25.04 会话历史/插件/MCP）仍待逐项实现后再登记 exact-package 执行。

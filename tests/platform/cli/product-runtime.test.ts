@@ -129,7 +129,7 @@ function minimalElf32(): Buffer {
     return buf;
 }
 
-test("CLI extension executes firmware_inspect and returns ELF facts with provenance", async (t) => {
+test("AP02.01 CLI extension executes firmware_inspect and returns ELF facts with provenance", async (t) => {
     const { runAsync, write } = fixture(t);
     const bytes = minimalElf32();
     const expectedSha256 = createHash("sha256").update(bytes).digest("hex");

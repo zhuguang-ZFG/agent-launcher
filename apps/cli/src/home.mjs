@@ -1,10 +1,11 @@
 // 裸 TTY 首页与 setup 编排：只消费现有服务事实；未交接的 handler 显示缺项，
 // 不伪造首配可用，也不在非交互输入下等待。
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { COMMANDS, CONVENIENCES } from "./registry.mjs";
 import { VERSION } from "./help.mjs";
 import { piBundlePath } from "./backends/pi.mjs";
+import { agentDir } from "./backends/skills.mjs";
 import { sessionsRoot } from "./backends/sessions.mjs";
 import { queryResult, printJson, printHuman } from "./receipts.mjs";
 
@@ -12,10 +13,25 @@ function commandAvailability(id) {
     return COMMANDS.find((command) => command.id === id)?.availability;
 }
 
+function boundModelProviders(env) {
+    // 未完成事務（journal 尚在）期間綁定可能為混合新舊態：只讀步驟不宣稱已綁定、不寫盤，待下次 setup 恢復。
+    if (existsSync(`${agentDir(env)}/setup-transaction.json`)) return null;
+    try {
+        const parsed = JSON.parse(readFileSync(`${agentDir(env)}/models.json`, "utf8"));
+        const providers = parsed?.providers;
+        if (providers === null || typeof providers !== "object" || Array.isArray(providers)) return [];
+        return Object.keys(providers);
+    } catch {
+        return [];
+    }
+}
+
 export function setupSteps(ctx, root) {
     const bundle = piBundlePath(ctx.env);
     const bundleReady = existsSync(bundle);
-    const model = commandAvailability("model.manage");
+    const boundProviders = boundModelProviders(ctx.env);
+    const txnPending = boundProviders === null;
+    const modelBound = !txnPending && boundProviders.length > 0;
     const sessionStore = sessionsRoot(ctx.env);
     return [
         {
@@ -35,10 +51,12 @@ export function setupSteps(ctx, root) {
             detail: existsSync(sessionStore) ? `会话存储：${sessionStore}` : `没有会话存储：${sessionStore}；不选择最近会话`,
         },
         {
-            id: "model-config", state: model?.state === "available" ? "ready" : "missing",
-            detail: model?.state === "available"
-                ? "模型配置本地只读（list/inspect/validate）可用；写入、探测、发布与绑定待 S04 接通"
-                : `模型配置缺项：${model?.reason ?? "未登记"}`,
+            id: "model-config", state: modelBound ? "ready" : "missing",
+            detail: txnPending
+                ? "存在未完成 setup 事務（journal 待恢復）：綁定狀態不確定，下次 embit setup 啟動時整批回滾恢復"
+                : modelBound
+                    ? `模型配置已绑定：${boundProviders.join(", ")}（本地文件，凭据不入文件）`
+                    : "模型配置未绑定；用 embit setup --input-file <非秘密JSON> 保存草稿，--probe 探测可达后发布绑定；新秘密凭据 handler（S02/S04）未交接",
         },
         {
             id: "credentials", state: "missing",

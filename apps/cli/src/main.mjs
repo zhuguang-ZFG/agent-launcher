@@ -11,6 +11,7 @@ import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
 import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { renderHome, setupSteps } from "./home.mjs";
+import { applySetup, probeEndpoint, readSetupInputFile, withSetupLock } from "./setup.mjs";
 import {
     stateRoot, ensureStateWritable, saveSubmission, loadSubmission, loadPreview, loadProjects,
     loadCompletion, saveCompletion, submissionPath, legacyHostSessionPath, loadLegacyHostSession,
@@ -1127,10 +1128,63 @@ function runRuntimeInherit(ctx, args, profile) {
         runtimeEnvironment(profile, piEnv(ctx.env), ctx.cwd));
 }
 
-function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
-    const json = rest.includes("--json");
-    for (const token of rest) {
-        if (token !== "--json") throw new ChipdeckError("InvalidInput", `setup 不接受参数「${token}」；用法 embit setup [--json]`);
+async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
+    let json = false;
+    let probe = false;
+    let overwrite = false;
+    let inputFile;
+    for (let index = 0; index < rest.length; index++) {
+        const token = rest[index];
+        if (token === "--json") { if (json) throw new ChipdeckError("InvalidInput", "setup 参数 --json 重复"); json = true; }
+        else if (token === "--probe") { if (probe) throw new ChipdeckError("InvalidInput", "setup 参数 --probe 重复"); probe = true; }
+        else if (token === "--overwrite") { if (overwrite) throw new ChipdeckError("InvalidInput", "setup 参数 --overwrite 重复"); overwrite = true; }
+        else if (token === "--input-file") {
+            if (inputFile !== undefined) throw new ChipdeckError("InvalidInput", "setup 参数 --input-file 重复");
+            inputFile = requireValue(rest[++index], "--input-file");
+        } else if (token.startsWith("--input-file=")) {
+            if (inputFile !== undefined) throw new ChipdeckError("InvalidInput", "setup 参数 --input-file 重复");
+            inputFile = requireValue(token.slice("--input-file=".length), "--input-file");
+        } else {
+            throw new ChipdeckError("InvalidInput", `setup 不接受参数「${token}」；用法 embit setup [--input-file <非秘密JSON> [--probe] [--overwrite]] [--json]`);
+        }
+    }
+    if (inputFile === undefined && (probe || overwrite)) {
+        throw new ChipdeckError("InvalidInput", "setup --probe/--overwrite 需要 --input-file；无输入时 setup 只读报告步骤");
+    }
+    if (inputFile !== undefined) {
+        const config = readSetupInputFile(inputFile);
+        const dir = agentDir(ctx.env);
+        const { probeResult, applied } = await withSetupLock(dir, async () => {
+            const probeResult = probe ? await probeEndpoint(config.provider.endpoint, { model: config.provider.model }) : null;
+            const applied = applySetup({ dir, config, probe: probeResult, overwrite });
+            return { probeResult, applied };
+        });
+        const steps = setupSteps(ctx, root);
+        const probeFailed = probeResult?.attempted === true && !applied.healthy;
+        const action = {
+            mode: applied.mode,
+            healthy: applied.healthy,
+            endpointReachable: applied.endpointReachable,
+            modelVerified: applied.modelVerified,
+            probe: applied.probe,
+            credentialRef: config.provider.credentialRef,
+            credentialResolution: "仅记录 CredentialRef，未解析（CLI 无 Host resolver 调用）；绑定文件不含凭据，真实请求不可用直至 Host 凭据接线（S02/S04 未交付）",
+            files: applied.files,
+        };
+        if (json) {
+            printJson(ctx.stdout, queryResult({ commandId: "setup", state: probeFailed ? "unavailable" : "completed", data: { setup: steps, action } }));
+        } else {
+            const lines = [
+                `Embit setup（embit ${VERSION}）：`,
+                `  动作：${applied.mode}；端点可达：${applied.endpointReachable ? "是" : "否"}；目标模型已验证：${applied.modelVerified ? "是" : "否"}；模型健康(需端点+模型验证)：${applied.healthy ? "是" : "否（不标健康）"}；凭据与真实调用未由此证明`,
+                `  探測：${applied.probe.detail}`,
+                `  写入（代理目录 ${dir}）：${applied.files.join(", ")}`,
+                `  凭据：${config.provider.credentialRef ? `仅记录既有 CredentialRef（${config.provider.credentialRef}），当前未解析/不可用（CLI 无 Host resolver 调用）` : "未绑定凭据引用；新秘密只能走 --credential-stdin，handler（S02/S04）未交付"}`,
+            ];
+            if (probeFailed) lines.push("探測失敗：保留草稿，未建立模型綁定；修正 endpoint 後以新輸入重跑。");
+            printHuman(ctx.stdout, lines);
+        }
+        return probeFailed ? EXIT.UNAVAILABLE : EXIT.OK;
     }
     const steps = setupSteps(ctx, root);
     const ok = steps.every((step) => step.state === "ready");
