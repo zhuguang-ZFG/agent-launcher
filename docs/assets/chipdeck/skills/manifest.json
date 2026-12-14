@@ -12,6 +12,16 @@
     "repositoryPath": "docs/assets/chipdeck/skills",
     "licenseDisposition": "repository-license-and-notice; final-package-license-review-required"
   },
+  "licenseReview": {
+    "state": "approved",
+    "basis": "repository-license-and-notice",
+    "decisionPath": "LICENSE-REVIEW.json",
+    "decisionRef": {
+      "id": "original-skill-apache-2.0-approval-20261214",
+      "version": "1",
+      "digest": "c515ac0f870df3d1d5670ef5503633db8a4bc210555ea039f7fa3dfcb8417eb8"
+    }
+  },
   "selectionPolicy": {
     "discovery": "name-description-and-applicability-only",
     "activation": "explicit-user-selection-or-published-mode-binding",
@@ -48,6 +58,12 @@
       "bytes": 1641,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "首次打开或接入工程",
         "比较已选择工程的目标与构建入口"
@@ -87,6 +103,12 @@
       "bytes": 1701,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "编译/链接/生成/打包失败分析"
       ],
@@ -127,6 +149,12 @@
       "bytes": 1670,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定源码或冻结变更的缺陷审查"
       ],
@@ -167,6 +195,12 @@
       "bytes": 1733,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定器件资料/参数/寄存器/引脚命题核对"
       ],
@@ -208,6 +242,12 @@
       "bytes": 1743,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定设备/连接的运行、链路或外设故障定位"
       ],

@@ -156,6 +156,10 @@ foreach($entry in $runtimeAssets){
     $sourcePath=Join-Path $root $entry.Source
     if(-not (Test-Path -LiteralPath $sourcePath)){throw "Runtime payload source missing: $($entry.Source)"}
 }
+# AP19.02/AP25.04: byte-, license-, and NOTICE-pinned skills only. The gate fails
+# closed on an empty directory, unreviewed license, or any body/license drift.
+& node (Join-Path $root 'scripts/verify-skill-bundle.mjs')
+if($LASTEXITCODE -ne 0){throw 'Bundled skill provenance verification failed'}
 if(-not (Test-Path -LiteralPath $runtime)){New-Item -ItemType Directory -Path $runtime -Force | Out-Null}
 foreach($name in @('packages','prompts','skills')){$target=Join-Path $runtime $name;if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}}
 & node (Join-Path $root 'scripts/build-cli-runtime.mjs') --target $runtime
@@ -169,6 +173,15 @@ foreach($entry in $runtimeAssets){
     if(-not (Test-Path -LiteralPath $destinationParent)){New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null}
     Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Recurse
 }
+# AP25.04: the installed package must carry the exact LICENSE/NOTICE bytes its
+# skill manifest references, and the copied skill bundle must still verify there.
+foreach($legalName in @('LICENSE','NOTICE')){
+    $legalSource=Join-Path $root $legalName
+    if(-not (Test-Path -LiteralPath $legalSource)){throw "Repository legal file missing: $legalName"}
+    Copy-Item -LiteralPath $legalSource -Destination (Join-Path $product $legalName) -Force
+}
+& node (Join-Path $root 'scripts/verify-skill-bundle.mjs') --bundle (Join-Path $runtime 'skills') --repository $product
+if($LASTEXITCODE -ne 0){throw 'Packaged skill license and NOTICE verification failed'}
 # F11① supply: the Host lease verifies a fixed TS source tree plus a per-file manifest,
 # so the package carries that tree (not the compiled JS graph) next to the Node runtime.
 $workspaceRuntime=Join-Path $runtime 'workspace-runtime'
@@ -186,6 +199,17 @@ Copy-Item -LiteralPath $jitiSource -Destination (Join-Path $nodeModules 'jiti') 
 
 foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packages/package.json','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+# AP25.04: pin the installed skill payload (bodies, manifest, decision file) and
+# the repository legal texts the manifest references, so package bytes cannot drift.
+foreach($legalName in @('LICENSE','NOTICE')){
+    $productFiles.files[$legalName]=(Get-FileHash -LiteralPath (Join-Path $product $legalName) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$skillsRoot=Join-Path $runtime 'skills'
+$skillsPrefixLength=$skillsRoot.Length+1
+foreach($file in Get-ChildItem -LiteralPath $skillsRoot -Recurse -File){
+    $rel='runtime/skills/'+$file.FullName.Substring($skillsPrefixLength).Replace('\','/')
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 foreach($rel in $hostPackageFiles){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -251,9 +275,12 @@ try{
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
     if($mcpExit -ne 0 -or $mcp.state -ne 'completed'){throw 'Smoke failed: extension.mcp list did not run through the Pi runtime'}
-    foreach($runtimeRel in @('packages/cli-runtime/src/extension.js','packages/package.json','packages/contracts/schemas','prompts/modes-v2/manifest.json','skills/manifest.json')){
+    foreach($runtimeRel in @('packages/cli-runtime/src/extension.js','packages/package.json','packages/contracts/schemas','prompts/modes-v2/manifest.json','skills/manifest.json','skills/LICENSE-REVIEW.json')){
         $runtimePath=Join-Path $runtime $runtimeRel
         if(-not (Test-Path -LiteralPath $runtimePath)){throw "Smoke failed: runtime payload missing $runtimePath"}
+    }
+    foreach($legalName in @('LICENSE','NOTICE')){
+        if(-not (Test-Path -LiteralPath (Join-Path $product $legalName))){throw "Smoke failed: packaged legal file missing $legalName"}
     }
     # 预编译产物必须能被原生 Node ESM 装载（不经过 jiti），否则编译/相对导入已损坏。
     $extensionUrl=[Uri]::new((Join-Path $runtime 'packages/cli-runtime/src/extension.js')).AbsoluteUri

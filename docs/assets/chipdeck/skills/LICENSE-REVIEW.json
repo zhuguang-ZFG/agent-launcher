@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "decision": "approved",
+  "decidedAt": "2026-12-14",
+  "scope": [
+    "chipdeck.project-inspect",
+    "chipdeck.build-diagnose",
+    "chipdeck.code-review",
+    "chipdeck.datasheet-check",
+    "chipdeck.device-diagnose"
+  ],
+  "basis": "original-repository-text; repository-license-and-notice",
+  "authority": "repository-owner-2026-12-14",
+  "license": {
+    "path": "LICENSE",
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "notice": {
+    "path": "NOTICE",
+    "sha256": "fe7449dc6b6b4401c2f3e920c7522d6f07d6939b2cea4c176bf4c96efe3c5c32"
+  }
+}
