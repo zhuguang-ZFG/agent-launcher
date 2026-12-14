@@ -419,19 +419,20 @@ async function runMcp(values, flags, ctx, json, action) {
 
 function runSkill(values, ctx, json, action) {
     if (action === "list") {
-        const { root, bundledRoot, skills } = listSkills(ctx.env);
+        const { root, bundledRoot, bundle, skills } = listSkills(ctx.env);
         emit(ctx, json,
-            queryResult({ commandId: "extension.skill", action, data: { root, bundledRoot, skills } }),
+            queryResult({ commandId: "extension.skill", action, data: { root, bundledRoot, bundle, skills } }),
             skills.length === 0
                 ? [`没有可用技能（代理目录 ${root}；随包目录 ${bundledRoot}）`]
-                : [`技能 ${skills.length} 个（代理目录 ${root}；随包目录 ${bundledRoot}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}${skill.error ? `  [${skill.error}]` : ""}`)]);
+                : [`技能 ${skills.length} 个（代理目录 ${root}；随包目录 ${bundledRoot}；bundle ${bundle.version}；许可审核 ${bundle.licenseReview.state}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}${skill.license ? `  [${skill.license.spdx}]` : ""}${skill.error ? `  [${skill.error}]` : ""}`)]);
         return EXIT.OK;
     }
     const skill = loadSkill(ctx.env, values.get("id"), values.get("version"));
     if (action === "inspect") {
+        const size = skill.bytes ?? Buffer.byteLength(skill.text, "utf8");
         emit(ctx, json,
-            queryResult({ commandId: "extension.skill", action, data: { id: skill.id, version: skill.version, description: skill.description, path: skill.file, size: skill.text.length } }),
-            [`技能 ${skill.id}@${skill.version}`, `路径：${skill.file}`, `说明：${skill.description || "（无）"}`]);
+            queryResult({ commandId: "extension.skill", action, data: { id: skill.id, version: skill.version, description: skill.description, path: skill.file, size, source: skill.source, sha256: skill.sha256, bytes: skill.bytes, authorship: skill.authorship, license: skill.license } }),
+            [`技能 ${skill.id}@${skill.version}`, `路径：${skill.file}`, `说明：${skill.description || "（无）"}`, `来源：${skill.source === "bundled" ? "随包" : "代理目录"}${skill.sha256 ? `；SHA-256：${skill.sha256}` : ""}；大小：${size} 字节`, skill.license ? `许可：${skill.license.spdx}（${skill.license.licensePath}/${skill.license.noticePath}；${skill.license.copyright}）` : "许可：未登记"]);
         return EXIT.OK;
     }
     emit(ctx, json,

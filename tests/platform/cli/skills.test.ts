@@ -1,11 +1,13 @@
 // AP19.02 子场景（S06 既有能力面）：extension.skill list/inspect/load 固定版本、
-// 同名已安装技能覆蓋随包、版本不匹配拒絕、随包摘要不一致拒絕載入。
+// 同名已安装技能覆蓋随包、版本不匹配拒絕、随包摘要不一致拒絕載入，
+// list/inspect 暴露随包许可、字节与摘要回执。
 // 未覆蓋（保持開放）：導入/編輯/綁定寫入、disable/unload、升級回退、GUI 生命週期——
 // 本文件不將這些計為通過，fullProduct.requirements 保持 null。
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { appendFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fixture } from "./harness.ts";
 import { materializeRuntime } from "./runtime-assets.ts";
@@ -31,13 +33,38 @@ test("AP19.02 skill list shows the five bundled skills at fixed versions", (t) =
     const result = skillCommand(run, ["--action", "list"]);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     const receipt = JSON.parse(result.stdout);
-    const skills = receipt.data.skills as Array<{ id: string; version: string; source: string; error?: string }>;
+    const bundle = receipt.data.bundle as {
+        version: string;
+        authorship: string;
+        upstreamTextCopied: boolean;
+        licenseReview: { state: string; decisionPath?: string };
+    };
+    assert.equal(bundle.version, BUNDLED_VERSION);
+    assert.equal(bundle.authorship, "original-chipdeck-design");
+    assert.equal(bundle.upstreamTextCopied, false);
+    assert.equal(bundle.licenseReview.state, "approved");
+    assert.equal(bundle.licenseReview.decisionPath, "LICENSE-REVIEW.json");
+    const skills = receipt.data.skills as Array<{
+        id: string;
+        version: string;
+        source: string;
+        error?: string;
+        sha256?: string;
+        bytes?: number;
+        license?: { spdx: string; copyright: string; licensePath: string; noticePath: string };
+    }>;
     const bundled = skills.filter((s) => EXPECTED_BUNDLED.includes(s.id));
     assert.deepEqual(bundled.map((s) => s.id).sort(), [...EXPECTED_BUNDLED].sort());
     for (const skill of bundled) {
         assert.equal(skill.version, BUNDLED_VERSION);
         assert.equal(skill.source, "bundled");
         assert.equal(skill.error, undefined, `${skill.id} must match the bundled manifest`);
+        assert.match(skill.sha256 ?? "", /^[a-f0-9]{64}$/u);
+        assert.ok(Number.isInteger(skill.bytes) && skill.bytes! > 0, `${skill.id} must carry its byte count`);
+        assert.equal(skill.license?.spdx, "Apache-2.0");
+        assert.equal(skill.license?.copyright, "Copyright 2026 Agent Launcher contributors");
+        assert.equal(skill.license?.licensePath, "LICENSE");
+        assert.equal(skill.license?.noticePath, "NOTICE");
     }
 });
 
@@ -48,6 +75,11 @@ test("AP19.02 skill inspect and load require the fixed version and return bundle
     const inspectData = JSON.parse(inspect.stdout).data;
     assert.equal(inspectData.id, BUNDLED_ID);
     assert.ok(inspectData.size > 0);
+    assert.equal(inspectData.source, "bundled");
+    assert.match(inspectData.sha256, /^[a-f0-9]{64}$/u);
+    assert.equal(inspectData.size, inspectData.bytes);
+    assert.equal(inspectData.license.spdx, "Apache-2.0");
+    assert.equal(inspectData.license.copyright, "Copyright 2026 Agent Launcher contributors");
 
     const loaded = skillCommand(run, ["--action", "load", "--id", BUNDLED_ID, "--version", BUNDLED_VERSION]);
     assert.equal(loaded.status, 0, `${loaded.stdout}\n${loaded.stderr}`);
@@ -77,6 +109,61 @@ test("AP19.02 installed skill with the same id shadows the bundled one", (t) => 
     assert.equal(loaded.status, 0, `${loaded.stdout}\n${loaded.stderr}`);
     assert.match(JSON.parse(loaded.stdout).data.content, /INSTALLED-SHADOW-MARKER/);
     void root;
+});
+
+test("AP19.02 malformed or incomplete bundle manifest is reported without inferring provenance", (t) => {
+    const { run } = fixture(t);
+    const runtime = mkdtempSync(join(realpathSync.native(tmpdir()), "Embit-tests-skills-"));
+    materializeRuntime(runtime);
+    const manifestPath = join(runtime, "skills", "manifest.json");
+    const original = readFileSync(manifestPath, "utf-8");
+
+    writeFileSync(manifestPath, "null");
+    const malformed = skillCommand(run, ["--action", "list"], { EMBIT_CLI_RUNTIME_ROOT: runtime });
+    assert.equal(malformed.status, 0, `${malformed.stdout}\n${malformed.stderr}`);
+    const malformedData = JSON.parse(malformed.stdout).data;
+    assert.equal(malformedData.skills.length, 1);
+    assert.equal(malformedData.skills[0].id, "bundled-manifest");
+    assert.equal(malformedData.skills[0].error, "manifest-unreadable");
+    assert.equal("upstreamTextCopied" in malformedData.bundle, false);
+
+    const manifest = JSON.parse(original);
+    delete manifest.upstreamTextCopied;
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const incomplete = skillCommand(run, ["--action", "list"], { EMBIT_CLI_RUNTIME_ROOT: runtime });
+    assert.equal(incomplete.status, 0, `${incomplete.stdout}\n${incomplete.stderr}`);
+    const incompleteData = JSON.parse(incomplete.stdout).data;
+    assert.equal(incompleteData.skills.length, EXPECTED_BUNDLED.length);
+    assert.equal("upstreamTextCopied" in incompleteData.bundle, false);
+});
+
+test("AP19.02 manifest path escaping the bundle through a link is refused", (t) => {
+    const { run } = fixture(t);
+    const runtime = mkdtempSync(join(realpathSync.native(tmpdir()), "Embit-tests-skills-"));
+    materializeRuntime(runtime);
+    const outside = mkdtempSync(join(realpathSync.native(tmpdir()), "Embit-tests-outside-"));
+    const outsideSkill = join(outside, "SKILL.md");
+    writeFileSync(outsideSkill, "---\nname: outside-skill\nversion: 1.0.0\n---\nOUTSIDE\n");
+    symlinkSync(outside, join(runtime, "skills", "linked-outside"), "junction");
+    const bytes = readFileSync(outsideSkill);
+    const manifestPath = join(runtime, "skills", "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
+    manifest.skills = [{
+        id: "outside-skill",
+        name: "linked-outside",
+        version: "1.0.0",
+        path: "linked-outside/SKILL.md",
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.byteLength,
+    }];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+
+    const result = skillCommand(run, ["--action", "list"], { EMBIT_CLI_RUNTIME_ROOT: runtime });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const skills = JSON.parse(result.stdout).data.skills as Array<{ id: string; error?: string }>;
+    assert.equal(skills.length, 1);
+    assert.equal(skills[0].id, "outside-skill");
+    assert.equal(skills[0].error, "escapes-bundle");
 });
 
 test("AP19.02 bundled skill whose bytes no longer match the manifest is refused", (t) => {
