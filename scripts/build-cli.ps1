@@ -232,7 +232,7 @@ $productFiles.files['runtime/workspace-runtime.sha256']=(Get-FileHash -LiteralPa
 
 # Smoke: package-local Node only, isolated state/agent dirs; never touches the user's production configuration.
 $smokeRoot=Join-Path $env:TEMP ('AgentLauncher-tests-cli-smoke-'+[guid]::NewGuid().ToString('N'))
-$previousState=$env:EMBIT_CLI_STATE_DIR;$previousAgent=$env:EMBIT_CODING_AGENT_DIR;$previousSession=$env:EMBIT_SESSION_DIR;$previousBundle=$env:EMBIT_PI_BUNDLE;$previousLegacyBundle=$env:CHIPDECK_PI_BUNDLE;$previousPackage=$env:PI_PACKAGE_DIR
+$previousState=$env:EMBIT_CLI_STATE_DIR;$previousAgent=$env:EMBIT_CODING_AGENT_DIR;$previousSession=$env:EMBIT_SESSION_DIR;$previousBundle=$env:EMBIT_PI_BUNDLE;$previousLegacyBundle=$env:CHIPDECK_PI_BUNDLE;$previousPackage=$env:PI_PACKAGE_DIR;$previousRuntimeRoot=$env:EMBIT_CLI_RUNTIME_ROOT
 $previousConsoleEncoding=[Console]::OutputEncoding
 $escapedVersion=[regex]::Escape($productVersion)
 try{
@@ -242,6 +242,7 @@ try{
     $env:EMBIT_CLI_STATE_DIR=Join-Path $smokeRoot 'state'
     $env:EMBIT_CODING_AGENT_DIR=Join-Path $smokeRoot 'agent'
     $env:EMBIT_SESSION_DIR=Join-Path $smokeRoot 'sessions'
+    $env:EMBIT_CLI_RUNTIME_ROOT=$null
     $env:EMBIT_PI_BUNDLE=$null
     $env:CHIPDECK_PI_BUNDLE=$null
     $env:PI_PACKAGE_DIR=$null
@@ -281,6 +282,9 @@ try{
     $skillListExit=$LASTEXITCODE
     $skillList=($skillListRaw -join "`n") | ConvertFrom-Json
     if($skillListExit -ne 0 -or $skillList.state -ne 'completed'){throw "Smoke failed: extension.skill list exit $skillListExit"}
+    $expectedBundledRoot=[IO.Path]::GetFullPath((Join-Path $product 'runtime/skills'))
+    $actualBundledRoot=[IO.Path]::GetFullPath([string]$skillList.data.bundledRoot)
+    if(-not [string]::Equals($actualBundledRoot,$expectedBundledRoot,[StringComparison]::OrdinalIgnoreCase)){throw "Smoke failed: skill list read $actualBundledRoot instead of $expectedBundledRoot"}
     if($skillList.data.bundle.version -ne '1.0.0-design' -or $skillList.data.bundle.authorship -ne 'original-chipdeck-design' -or $skillList.data.bundle.upstreamTextCopied -ne $false -or $skillList.data.bundle.licenseReview.state -ne 'approved'){throw 'Smoke failed: bundled skill review metadata is incomplete'}
     $packagedSkills=@($skillList.data.skills)
     if($packagedSkills.Count -ne 5){throw "Smoke failed: packaged skill count $($packagedSkills.Count) != 5"}
@@ -324,6 +328,7 @@ try{
     $env:EMBIT_PI_BUNDLE=$previousBundle
     $env:CHIPDECK_PI_BUNDLE=$previousLegacyBundle
     $env:PI_PACKAGE_DIR=$previousPackage
+    $env:EMBIT_CLI_RUNTIME_ROOT=$previousRuntimeRoot
 }
 }finally{
     if(Test-Path -LiteralPath $vendor){Remove-Item -LiteralPath $vendor -Recurse -Force}
