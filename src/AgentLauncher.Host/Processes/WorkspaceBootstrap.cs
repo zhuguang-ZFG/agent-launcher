@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AgentLauncher.Core;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Executors;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Terminals;
 using AgentLauncher.Host.Transport;
@@ -263,7 +264,8 @@ internal sealed class WorkspaceBootstrap : IDisposable
     }
 
     internal async Task AttachRootControlAsync(HostAuthority authority, Func<string, CancellationToken, Task>? dropReply = null,
-        Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve = null)
+        Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve = null,
+        Func<ExecutorDispatchRequest, Task<ExecutorDispatchResult>>? executorDispatch = null)
     {
         if (rootPipe is not null) throw new ContractError("OperationConflict");
         authority.ConfirmRootControlAttachment(Claim);
@@ -271,7 +273,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
         try
         {
             rootPipe = new AuthorityPipeServer(authority, [Claim.Process], root: new(Claim, key), dropRootReply: dropReply,
-                credentialResolve: credentialResolve);
+                credentialResolve: credentialResolve, executorDispatch: executorDispatch);
             rootLaunchKey = key;
             var result = await ExchangeControlAsync(new { name = "root.attach", endpoint = rootPipe.Endpoint,
                 launchKey = Convert.ToHexStringLower(key), workspaceClaimId = Claim.ClaimId }).ConfigureAwait(false);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,10 +23,14 @@ import {
 } from "../../../packages/linux-executor/src/index.ts";
 import {
     buildSshArgs,
+    buildSshPreflightArgs,
     ExecutorClient,
     ExecutorClientError,
     LocalExecutorTransport,
+    SshExecutorTransport,
+    verifySshInstallPins,
     type ExecutorTransport,
+    type SshExecutorOptions,
 } from "../../../packages/workspace-service/src/executors/client.ts";
 import {
     assembleLinuxProfile,
@@ -343,11 +348,14 @@ test("client rejects mismatched response ids", async () => {
 });
 
 test("ssh args carry the absolute manifest and reject unsafe tokens", () => {
-    const base = {
+    const base: SshExecutorOptions = {
         destination: "jdcloud",
         nodeCommand: "/opt/node/bin/node",
         helperMainPath: "/srv/helper/main.ts",
         manifestPath: "/opt/embit/executor-manifest.json",
+        nodeSha256: "1".repeat(64),
+        helperSha256: "2".repeat(64),
+        manifestSha256: "3".repeat(64),
     };
     assert.deepEqual(
         buildSshArgs(base),
@@ -377,6 +385,94 @@ test("ssh args carry the absolute manifest and reject unsafe tokens", () => {
             (error: unknown) => error instanceof ExecutorClientError && error.code === "InvalidContract",
         );
     }
+});
+
+test("ssh preflight args replace the helper command with sha256sum over pinned paths", () => {
+    const base: SshExecutorOptions = {
+        destination: "jdcloud",
+        nodeCommand: "/opt/node/bin/node",
+        helperMainPath: "/srv/helper/main.ts",
+        manifestPath: "/opt/embit/executor-manifest.json",
+        nodeSha256: "1".repeat(64),
+        helperSha256: "2".repeat(64),
+        manifestSha256: "3".repeat(64),
+    };
+    assert.deepEqual(buildSshPreflightArgs(base), [
+        "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        "jdcloud", "sha256sum", "--", "/opt/node/bin/node", "/srv/helper/main.ts", "/opt/embit/executor-manifest.json",
+    ]);
+    const good = `${base.nodeSha256}  ${base.nodeCommand}\n${base.helperSha256}  ${base.helperMainPath}\n${base.manifestSha256}  ${base.manifestPath}\n`;
+    verifySshInstallPins(good, base);
+    assert.throws(
+        () => verifySshInstallPins(good.replace(base.helperSha256, "f".repeat(64)), base),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.throws(
+        () => verifySshInstallPins(`${base.nodeSha256}  ${base.nodeCommand}\n`, base),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+});
+
+test("ssh transport preflight mismatch rejects before any helper spawn", async () => {
+    const base: SshExecutorOptions = {
+        destination: "jdcloud",
+        nodeCommand: "/opt/node/bin/node",
+        helperMainPath: "/srv/helper/main.ts",
+        manifestPath: "/opt/embit/executor-manifest.json",
+        nodeSha256: "1".repeat(64),
+        helperSha256: "2".repeat(64),
+        manifestSha256: "3".repeat(64),
+    };
+    const echoScript = "const rl=require('readline').createInterface({input:process.stdin});"
+        + "rl.on('line',l=>{const r=JSON.parse(l);process.stdout.write(JSON.stringify({id:r.id,ok:true,result:"
+        + JSON.stringify(facts) + "})+'\\n')})";
+    class FakeSshTransport extends SshExecutorTransport {
+        spawnCount = 0;
+        preflightCalls = 0;
+        private readonly outcome: { code: number; stdout: string };
+        constructor(options: SshExecutorOptions, outcome: { code: number; stdout: string }) {
+            super(options);
+            this.outcome = outcome;
+        }
+        protected override runPreflightCommand(_args: string[]): Promise<{ code: number; stdout: string }> {
+            this.preflightCalls++;
+            return Promise.resolve(this.outcome);
+        }
+        protected override spawnChild(): ChildProcess {
+            this.spawnCount++;
+            return spawn(process.execPath, ["-e", echoScript], { shell: false, stdio: ["pipe", "pipe", "inherit"] });
+        }
+    }
+    const goodStdout = `${base.nodeSha256}  ${base.nodeCommand}\n${base.helperSha256}  ${base.helperMainPath}\n${base.manifestSha256}  ${base.manifestPath}\n`;
+
+    const mismatched = new FakeSshTransport(base, { code: 0, stdout: goodStdout.replace(base.nodeSha256, "f".repeat(64)) });
+    await assert.rejects(
+        new ExecutorClient(mismatched).inspect("/work"),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.equal(mismatched.spawnCount, 0, "helper must not spawn after preflight mismatch");
+    await assert.rejects(
+        new ExecutorClient(mismatched).inspect("/work"),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.equal(mismatched.preflightCalls, 1, "failed preflight is sticky per transport");
+    assert.equal(mismatched.spawnCount, 0);
+
+    const refused = new FakeSshTransport(base, { code: 1, stdout: "" });
+    await assert.rejects(
+        new ExecutorClient(refused).inspect("/work"),
+        (error: unknown) => error instanceof ExecutorClientError && error.code === "ExecutorIdentityMismatch",
+    );
+    assert.equal(refused.spawnCount, 0, "helper must not spawn after preflight failure");
+
+    const ok = new FakeSshTransport(base, { code: 0, stdout: goodStdout });
+    const client = new ExecutorClient(ok);
+    const inspected = await client.inspect("/work");
+    assert.deepEqual(inspected, facts);
+    await client.inspect("/work");
+    assert.equal(ok.preflightCalls, 1, "preflight runs exactly once per transport");
+    assert.equal(ok.spawnCount, 1, "helper spawns once after successful preflight");
+    await ok.close();
 });
 
 test("local transport drives the installed helper through prepare", async (t) => {
@@ -439,6 +535,9 @@ test("executor control validates connections and runs inspect", async () => {
         nodeCommand: "/opt/node/bin/node",
         helperMainPath: "/srv/helper/main.ts",
         manifestPath: "/opt/embit/executor-manifest.json",
+        nodeSha256: "1".repeat(64),
+        helperSha256: "2".repeat(64),
+        manifestSha256: "3".repeat(64),
     };
     const result = await handleExecutorControl({
         name: "executor.inspect",

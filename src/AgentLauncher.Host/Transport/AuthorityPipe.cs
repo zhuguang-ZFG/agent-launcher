@@ -6,6 +6,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Executors;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Processes;
 using AgentLauncher.Host.Terminals;
@@ -33,6 +34,9 @@ internal sealed record RootCredentialResolveRequest(int ProtocolVersion, string 
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId, string CredentialId, string ProviderId, int BindingRevision);
 internal sealed record RootCredentialResolveResult(string CredentialId, string ProviderId, int BindingRevision, int SecretVersion, string Secret);
 internal sealed record RootCredentialResolveResponse(int ProtocolVersion, string Nonce, string OperationId, RootCredentialResolveResult? Result, string? Error);
+internal sealed record RootExecutorDispatchRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
+    RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId, ExecutorDispatchRequest Request);
+internal sealed record RootExecutorDispatchResponse(int ProtocolVersion, string Nonce, string OperationId, ExecutorDispatchResult? Result, string? Error);
 internal sealed record RootCredentialResolution(int SecretVersion, byte[] Secret);
 internal sealed record RootStatusQuery(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
     RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId);
@@ -76,6 +80,7 @@ internal sealed class AuthorityPipeServer : IDisposable
     private readonly UserSessionBinding? userSession;
     private readonly Func<string, CancellationToken, Task>? dropRootReply;
     private readonly Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve;
+    private readonly Func<ExecutorDispatchRequest, Task<ExecutorDispatchResult>>? executorDispatch;
     private readonly NamedPipeServerStream pipe;
     private readonly CancellationTokenSource stop = new();
     private readonly Func<PendingTerminalWrite, CancellationToken, Task>? dropWriteReply;
@@ -94,7 +99,8 @@ internal sealed class AuthorityPipeServer : IDisposable
         Func<ProcessEvidence, RootProcessRegistrationRequest, RootProcessClaim>? rootProcessRegister = null,
         Func<ProcessEvidence, RootProcessCommandRequest, RootProcessCommandOutcome>? rootProcessCommand = null,
         UserSessionBinding? userSession = null,
-        Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve = null)
+        Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve = null,
+        Func<ExecutorDispatchRequest, Task<ExecutorDispatchResult>>? executorDispatch = null)
     {
         this.authority = authority;
         if ((provisioningQuery is null) != (provisioningUserSid is null) ||
@@ -105,7 +111,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                 rootProcessCommand is not null || allowedClients.Count != 0) ||
             (rootProcessRegister is null) != (rootProcessCommand is null) ||
             rootProcessRegister is not null && (rootAdmit is null || provisioningQuery is null && !allowSameUserReadOnly) ||
-            credentialResolve is not null && root is null)
+            (credentialResolve is not null || executorDispatch is not null) && root is null)
             throw new ContractError("OwnerIdentityMismatch");
         this.provisioningQuery = provisioningQuery;
         this.provisioningUserSid = provisioningUserSid;
@@ -113,6 +119,7 @@ internal sealed class AuthorityPipeServer : IDisposable
         this.rootProcessRegister = rootProcessRegister;
         this.rootProcessCommand = rootProcessCommand;
         this.credentialResolve = credentialResolve;
+        this.executorDispatch = executorDispatch;
         this.userSession = userSession;
         this.allowedClients = provisioningQuery is null ? allowedClients.ToArray() : [];
         if (allowSameUserReadOnly && (terminal is not null || root is not null || userSession is not null))
@@ -434,6 +441,25 @@ internal sealed class AuthorityPipeServer : IDisposable
                     catch (ContractError error)
                     {
                         response = AuthorityJson.Bytes(new RootCredentialResolveResponse(1, request.Nonce, request.OperationId, null, error.Code));
+                    }
+                }
+                else if (name.GetString() == "executor.dispatch" && root is { } dispatchRoot &&
+                    dispatchRoot.Workspace.Process == peer && frame.Length <= WireJson.MaxFrameBytes)
+                {
+                    var request = AuthorityJson.Read<RootExecutorDispatchRequest>(payload);
+                    ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
+                    try
+                    {
+                        if (request.Name != "executor.dispatch" || request.Owner != dispatchRoot.Workspace.Owner ||
+                            request.WorkspaceClaimId != dispatchRoot.Workspace.ClaimId)
+                            throw new ContractError("OperationConflict");
+                        if (executorDispatch is null) throw new ContractError("HostAuthorityUnavailable");
+                        var result = await executorDispatch(request.Request).ConfigureAwait(false);
+                        response = AuthorityJson.Bytes(new RootExecutorDispatchResponse(1, request.Nonce, request.OperationId, result, null));
+                    }
+                    catch (ContractError error)
+                    {
+                        response = AuthorityJson.Bytes(new RootExecutorDispatchResponse(1, request.Nonce, request.OperationId, null, error.Code));
                     }
                 }
                 else if (name.GetString() is "root.beginDrain" or "root.queryDrain" or "root.stopChildren" or "root.queryChildren"

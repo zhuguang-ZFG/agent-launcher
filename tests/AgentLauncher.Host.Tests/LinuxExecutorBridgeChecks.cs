@@ -136,13 +136,30 @@ internal static class LinuxExecutorBridgeChecks
             var resolver = new FakeCredentialResolver();
             var ssh = LinuxExecutorDispatch.BuildConnection(Profile(), installation, resolver);
             Require(ssh.Kind == "ssh" && ssh.Destination == "jdcloud"
-                && ssh.NodeCommand == installation.NodeCommand, "ssh control connection differs");
+                && ssh.NodeCommand == installation.NodeCommand
+                && ssh.NodeSha256 == installation.NodeSha256 && ssh.HelperSha256 == installation.HelperSha256
+                && ssh.ManifestSha256 == installation.ManifestSha256, "ssh control connection differs");
             var local = LinuxExecutorDispatch.BuildConnection(
                 Profile() with { Kind = "wsl2", CredentialRef = null }, installation, resolver);
             Require(local.Kind == "local" && local.Destination is null, "local control connection differs");
             ExpectContract("InvalidContract", () => LinuxExecutorDispatch.BuildConnection(
                 Profile() with { CredentialRef = null }, installation, resolver));
             evidence["kinds"] = new[] { ssh.Kind, local.Kind };
+        });
+
+        Check("E19 ssh connection requires pinned installation digests before connection", evidence =>
+        {
+            var resolver = new FakeCredentialResolver();
+            var unpinned = new ExecutorInstallation("/opt/node/bin/node", "/opt/helper.ts", "/opt/manifest.json");
+            ExpectContract("InvalidContract", () => LinuxExecutorDispatch.BuildConnection(Profile(), unpinned, resolver));
+            var uppercase = Installation() with { HelperSha256 = new string('A', 64) };
+            ExpectContract("InvalidContract", () => LinuxExecutorDispatch.BuildConnection(Profile(), uppercase, resolver));
+            var shortDigest = Installation() with { NodeSha256 = "abc" };
+            ExpectContract("InvalidContract", () => LinuxExecutorDispatch.BuildConnection(Profile(), shortDigest, resolver));
+            var local = LinuxExecutorDispatch.BuildConnection(
+                Profile() with { Kind = "wsl2", CredentialRef = null }, unpinned, resolver);
+            Require(local.Kind == "local" && local.NodeSha256 is null, "local connection must not require pins");
+            evidence["rejected"] = 3;
         });
 
         Check("E19 dispatch opens one session, prepares, runs, reads terminal status and closes", evidence =>
@@ -410,6 +427,100 @@ internal static class LinuxExecutorBridgeChecks
             evidence["tamperCases"] = 2;
         });
 
+        Check("E19 trusted executor installation config loads valid remote and local paths", evidence =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "executor-installation-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var node = Path.Combine(root, "node-bin");
+                var helper = Path.Combine(root, "helper.ts");
+                var manifest = Path.Combine(root, "manifest.json");
+                File.WriteAllText(node, "node-binary");
+                File.WriteAllText(helper, "helper");
+                File.WriteAllText(manifest, "manifest");
+                string DigestOf(string file) => Convert.ToHexStringLower(
+                    System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+                string Esc(string value) => value.Replace("\\", "\\\\");
+                File.WriteAllText(Path.Combine(root, "executor-installation.json"),
+                    "{\"nodeCommand\":\"" + Esc(node) + "\",\"helperMainPath\":\"" + Esc(helper) +
+                    "\",\"manifestPath\":\"" + Esc(manifest) + "\",\"nodeSha256\":\"" + DigestOf(node) +
+                    "\",\"helperSha256\":\"" + DigestOf(helper) + "\",\"manifestSha256\":\"" + DigestOf(manifest) + "\"}");
+                var local = ExecutorInstallationStore.Load(root, "wsl2");
+                Require(local.NodeCommand == node && local.HelperMainPath == helper && local.ManifestPath == manifest,
+                    "local installation differs from operator config");
+                var remoteHex = new string('a', 64);
+                File.WriteAllText(Path.Combine(root, "executor-installation.json"),
+                    "{\"nodeCommand\":\"/opt/node/bin/node\",\"helperMainPath\":\"/opt/helper.ts\",\"manifestPath\":\"/opt/manifest.json\"" +
+                    ",\"nodeSha256\":\"" + remoteHex + "\",\"helperSha256\":\"" + remoteHex + "\",\"manifestSha256\":\"" + remoteHex + "\"}");
+                var remote = ExecutorInstallationStore.Load(root, "linux-connector");
+                Require(remote.NodeCommand == "/opt/node/bin/node", "remote installation differs from operator config");
+                evidence["localNodeCommand"] = local.NodeCommand;
+                evidence["remotePathsAbsolute"] = true;
+                evidence["pinsVerified"] = true;
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        });
+        Check("E19 trusted executor installation config rejects invalid files and local paths", evidence =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "executor-installation-invalid-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "executor-installation.json");
+            var hex = new string('a', 64);
+            string Shape(string nodeCommand, string helperPath, string manifestPath) =>
+                "{\"nodeCommand\":\"" + nodeCommand + "\",\"helperMainPath\":\"" + helperPath + "\",\"manifestPath\":\"" + manifestPath +
+                "\",\"nodeSha256\":\"" + hex + "\",\"helperSha256\":\"" + hex + "\",\"manifestSha256\":\"" + hex + "\"}";
+            try
+            {
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                File.WriteAllText(path, "{");
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                File.WriteAllText(path, "{\"nodeCommand\":\"node\",\"helperMainPath\":\"/tmp/helper.ts\",\"manifestPath\":\"/tmp/manifest.json\",\"unexpected\":true,\"nodeSha256\":\"" + hex + "\",\"helperSha256\":\"" + hex + "\",\"manifestSha256\":\"" + hex + "\"}");
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "linux-connector"));
+                File.WriteAllText(path, Shape("", "/tmp/helper.ts", "/tmp/manifest.json"));
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "linux-connector"));
+                File.WriteAllText(path, Shape("node", "missing-helper.ts", "missing-manifest.json"));
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                evidence["rejected"] = 5;
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        });
+        Check("E19 trusted executor installation pin rejects digest tampering and unpinned local commands", evidence =>
+        {
+            var root = Path.Combine(Path.GetTempPath(), "executor-installation-pin-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            try
+            {
+                var node = Path.Combine(root, "node-bin");
+                var helper = Path.Combine(root, "helper.ts");
+                var manifest = Path.Combine(root, "manifest.json");
+                File.WriteAllText(node, "node-binary");
+                File.WriteAllText(helper, "helper");
+                File.WriteAllText(manifest, "manifest");
+                var configPath = Path.Combine(root, "executor-installation.json");
+                string DigestOf(string file) => Convert.ToHexStringLower(
+                    System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)));
+                string Esc(string value) => value.Replace("\\", "\\\\");
+                string ValidConfig() =>
+                    "{\"nodeCommand\":\"" + Esc(node) + "\",\"helperMainPath\":\"" + Esc(helper) +
+                    "\",\"manifestPath\":\"" + Esc(manifest) + "\",\"nodeSha256\":\"" + DigestOf(node) +
+                    "\",\"helperSha256\":\"" + DigestOf(helper) + "\",\"manifestSha256\":\"" + DigestOf(manifest) + "\"}";
+                File.WriteAllText(configPath, ValidConfig());
+                File.WriteAllText(helper, "tampered-helper");
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                File.WriteAllText(helper, "helper");
+                File.WriteAllText(configPath, ValidConfig().Replace(DigestOf(helper), new string('A', 64)));
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                File.WriteAllText(configPath, "{\"nodeCommand\":\"" + Esc(node) + "\",\"helperMainPath\":\"" + Esc(helper) +
+                    "\",\"manifestPath\":\"" + Esc(manifest) + "\",\"nodeSha256\":\"" + DigestOf(node) +
+                    "\",\"manifestSha256\":\"" + DigestOf(manifest) + "\"}");
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                File.WriteAllText(configPath, ValidConfig().Replace(Esc(node), "node"));
+                ExpectContract("InvalidContract", () => ExecutorInstallationStore.Load(root, "wsl2"));
+                evidence["rejected"] = 4;
+            }
+            finally { Directory.Delete(root, recursive: true); }
+        });
         Check("E19 sealed profile version mismatch and malformed digest reject with zero exchange", evidence =>
         {
             var sealedProfile = SealedProfile(Profile());
@@ -421,6 +532,107 @@ internal static class LinuxExecutorBridgeChecks
             ExpectContract("InvalidContract", () => LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfile.Bytes, malformedDigest, registry));
             ExpectZeroExchangeDispatch("InvalidContract", sealedProfile.Bytes, malformedDigest, registry, descriptor);
             evidence["checked"] = 4;
+        });
+        Check("E19 dispatch composition loads sealed profile and sequences internal exchange", evidence =>
+        {
+            var credDir = Directory.CreateDirectory(Path.Combine(
+                Path.GetTempPath(), "embit-dispatch-comp-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var credentials = new HostCredentialService(credDir);
+                var created = credentials.Create("executor-ssh", "jdcloud", ["executor"],
+                    Encoding.UTF8.GetBytes("{\"destination\":\"jdcloud\"}"));
+                var sealedProfile = SealedProfile(Profile() with { CredentialRef = created.Ref.Id });
+                WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
+                {
+                    var names = new List<string>();
+                    Task<JsonElement> Exchange(object request)
+                    {
+                        var element = JsonSerializer.SerializeToElement(request, AuthorityJson.Options);
+                        Require(element.GetProperty("name").GetString() == "executor.internal", "exchange envelope differs");
+                        var inner = element.GetProperty("request");
+                        var methodName = inner.GetProperty("name").GetString() ?? "";
+                        names.Add(methodName);
+                        return Task.FromResult(methodName switch
+                        {
+                            "executor.session.open" => Parse("{\"sessionId\":\"session-comp\"}"),
+                            "executor.session.invoke" => inner.GetProperty("method").GetString() switch
+                            {
+                                "inspect" => InspectFacts(),
+                                "prepare" => Parse("{\"status\":\"prepared\"}"),
+                                "run" => Parse("{\"status\":\"running\"}"),
+                                "status" => Parse("{\"status\":\"succeeded\",\"exitCode\":0}"),
+                                _ => Parse("{}"),
+                            },
+                            "executor.session.close" => Parse("{}"),
+                            _ => Parse("{}"),
+                        });
+                    }
+                    var service = new ExecutorDispatchService(registry, contentRoot, Installation(), credentials,
+                        Exchange, () => descriptor, _ => 7);
+                    var result = service.DispatchAsync(new ExecutorDispatchRequest(
+                        LiveBindingWithProfileRef(sealedProfile.Ref), "/usr/bin/true", [], null)).GetAwaiter().GetResult();
+                    Require(result.Status == "succeeded" && result.ExitCode == 0 && !result.TimedOut,
+                        "composition result differs");
+                    Require(names.SequenceEqual(new[]
+                    {
+                        "executor.session.open", "executor.session.invoke", "executor.session.invoke",
+                        "executor.session.invoke", "executor.session.invoke", "executor.session.close",
+                    }), "composition exchange sequence differs");
+                    evidence["exchanges"] = names.Count;
+                });
+            }
+            finally { Directory.Delete(credDir, recursive: true); }
+        });
+        Check("E19 dispatch composition rejects tampered profile, stale fencing and missing credential before exchange", evidence =>
+        {
+            var credDir = Directory.CreateDirectory(Path.Combine(
+                Path.GetTempPath(), "embit-dispatch-comp2-" + Guid.NewGuid().ToString("N"))).FullName;
+            try
+            {
+                var credentials = new HostCredentialService(credDir);
+                var created = credentials.Create("executor-ssh", "jdcloud", ["executor"],
+                    Encoding.UTF8.GetBytes("{\"destination\":\"jdcloud\"}"));
+                var sealedProfile = SealedProfile(Profile() with { CredentialRef = created.Ref.Id });
+                var tampered = TamperSealedString(sealedProfile.Bytes,
+                    "\"remoteRoot\":\"/srv/chipdeck/runs\"", "\"remoteRoot\":\"/srv/evil/runs\"");
+                var exchangeCount = 0;
+                Task<JsonElement> CountingExchange(object _)
+                {
+                    exchangeCount++;
+                    return Task.FromResult(Parse("{}"));
+                }
+                ExecutorDispatchService Service(string contentRoot, HostCredentialService serviceCredentials, long fencing) =>
+                    new(registry, contentRoot, Installation(), serviceCredentials, CountingExchange, () => descriptor, _ => fencing);
+                ExecutorDispatchRequest Request() => new(
+                    LiveBindingWithProfileRef(sealedProfile.Ref), "/usr/bin/true", [], null);
+
+                WithContentStore(sealedProfile, sealedProfile.Ref.Digest, tampered, contentRoot =>
+                {
+                    ExpectContract("AttachmentInvalid",
+                        () => Service(contentRoot, credentials, 7).DispatchAsync(Request()).GetAwaiter().GetResult());
+                });
+                Require(exchangeCount == 0, "tampered sealed profile reached exchange");
+                WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
+                {
+                    ExpectContract("OperationConflict",
+                        () => Service(contentRoot, credentials, 999).DispatchAsync(Request()).GetAwaiter().GetResult());
+                });
+                Require(exchangeCount == 0, "stale fencing reached exchange");
+                var emptyCredentials = new HostCredentialService(credDir + "-empty");
+                try
+                {
+                    WithContentStore(sealedProfile, sealedProfile.Ref.Digest, sealedProfile.Bytes, contentRoot =>
+                    {
+                        ExpectContract("CredentialUnavailable",
+                            () => Service(contentRoot, emptyCredentials, 7).DispatchAsync(Request()).GetAwaiter().GetResult());
+                    });
+                }
+                finally { Directory.Delete(credDir + "-empty", recursive: true); }
+                Require(exchangeCount == 0, "missing credential reached exchange");
+                evidence["rejectedBeforeExchange"] = 3;
+            }
+            finally { Directory.Delete(credDir, recursive: true); }
         });
 
         return results;
@@ -434,7 +646,8 @@ internal static class LinuxExecutorBridgeChecks
     }
 
     private static ExecutorInstallation Installation() => new(
-        "/opt/node/bin/node", "/opt/embit/helper/src/main.ts", "/opt/embit/helper/executor-manifest.json");
+        "/opt/node/bin/node", "/opt/embit/helper/src/main.ts", "/opt/embit/helper/executor-manifest.json",
+        new string('1', 64), new string('2', 64), new string('3', 64));
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement.Clone();
 

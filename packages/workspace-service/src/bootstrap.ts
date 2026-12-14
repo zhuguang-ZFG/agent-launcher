@@ -436,9 +436,14 @@ try {
                     // Read-only: a missing session fails in the store and never becomes a new one.
                     result = { result: validateContract("SessionSnapshot",
                         sessionService.snapshot(query.sessionId, query.pageSize)) };
-                } else if (typeof name === "string" && name.startsWith("executor.")) {
+                } else if (name === "executor.internal") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
-                    result = { result: await executorControl.handle(request as Record<string, unknown>) };
+                    const internalRequest = (request as Record<string, unknown>).request;
+                    if (!internalRequest || typeof internalRequest !== "object" || Array.isArray(internalRequest) ||
+                        !["executor.session.open", "executor.session.invoke", "executor.session.close"].includes(
+                            (internalRequest as Record<string, unknown>).name as string))
+                        throw new ContractError("InvalidContract");
+                    result = { result: await executorControl.handle(internalRequest as Record<string, unknown>) };
                 } else if (name === "root.beginDrain" || name === "root.queryDrain") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
                     // The Host cannot see the workspace journal; refuse a reused operation id before

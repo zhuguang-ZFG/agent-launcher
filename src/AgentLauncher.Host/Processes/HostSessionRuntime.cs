@@ -1,8 +1,10 @@
 using System.Security.Cryptography;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Credentials;
+using AgentLauncher.Host.Executors;
 using AgentLauncher.Host.Protocol;
 using AgentLauncher.Host.Transport;
+using AgentLauncher.Windows;
 
 namespace AgentLauncher.Host.Processes;
 
@@ -102,11 +104,25 @@ internal sealed class HostSessionRuntime : IDisposable
             var workspace = await WorkspaceBootstrap.BindAsync(authority, owner.Binding, operationId, node, nodeDigest,
                 runtimePath, manifestDigest, [], initialize).ConfigureAwait(false);
             stage = "attach-root-control";
-            var credentials = credentialBinding is null ? null :
-                new HostCredentialService(credentialDirectory ?? HostCredentialService.DefaultDirectory);
+            var credentials = new HostCredentialService(credentialDirectory ?? HostCredentialService.DefaultDirectory);
             Func<string, string, int, RootOwnerBinding, RootCredentialResolution>? credentialResolve =
-                credentials is null ? null : CreateCredentialResolveDelegate(credentials, credentialBinding!);
-            await workspace.AttachRootControlAsync(authority, credentialResolve: credentialResolve).ConfigureAwait(false);
+                credentialBinding is null ? null : CreateCredentialResolveDelegate(credentials, credentialBinding);
+            var dataRoot = ApplicationDataDirectory.Resolve(
+                Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
+            var contentDirectory = Path.Combine(owner.RootPath, "content");
+            async Task<ExecutorDispatchResult> DispatchExecutor(ExecutorDispatchRequest request)
+            {
+                ArgumentNullException.ThrowIfNull(request);
+                var profile = SealedProfileStore.LoadVerifiedProfile(contentDirectory, request.Binding.ExecutorProfileRef, registry);
+                var installation = ExecutorInstallationStore.Load(dataRoot, profile.Kind);
+                var dispatch = new ExecutorDispatchService(registry, contentDirectory, installation, credentials,
+                    command => workspace.ExchangeControlAsync(new { name = "executor.internal", request = command }),
+                    () => authority.CurrentDescriptor(),
+                    claimId => authority.ExecutorClaimFencingToken(claimId));
+                return await dispatch.DispatchAsync(request).ConfigureAwait(false);
+            }
+            await workspace.AttachRootControlAsync(authority, credentialResolve: credentialResolve,
+                executorDispatch: DispatchExecutor).ConfigureAwait(false);
             stage = "attach-session";
             try
             {

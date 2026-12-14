@@ -75,19 +75,28 @@ function parseConnection(value: unknown): ExecutorConnectionSpec {
     const connection = record(value, "connection");
     const kind = text(connection, "kind", "connection");
     if (kind === "ssh") {
-        onlyKeys(connection, ["kind", "destination", "nodeCommand", "helperMainPath", "manifestPath", "port", "identityFile"], "connection");
+        onlyKeys(connection, ["kind", "destination", "nodeCommand", "helperMainPath", "manifestPath", "port", "identityFile", "nodeSha256", "helperSha256", "manifestSha256"], "connection");
         const port = connection.port;
         if (port !== undefined && port !== null
             && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)) {
             invalid("connection.port must be an integer in 1..65535");
         }
         const identityFile = optionalText(connection, "identityFile", "connection");
+        const nodeSha256 = text(connection, "nodeSha256", "connection");
+        const helperSha256 = text(connection, "helperSha256", "connection");
+        const manifestSha256 = text(connection, "manifestSha256", "connection");
+        for (const digest of [nodeSha256, helperSha256, manifestSha256]) {
+            if (!/^[0-9a-f]{64}$/u.test(digest)) invalid("connection digests must be 64 lowercase hex characters");
+        }
         const spec: { kind: "ssh" } & SshExecutorOptions = {
             kind: "ssh",
             destination: text(connection, "destination", "connection"),
             nodeCommand: text(connection, "nodeCommand", "connection"),
             helperMainPath: text(connection, "helperMainPath", "connection"),
             manifestPath: text(connection, "manifestPath", "connection"),
+            nodeSha256,
+            helperSha256,
+            manifestSha256,
             ...(typeof port === "number" ? { port } : {}),
             ...(identityFile !== undefined ? { identityFile } : {}),
         };
@@ -101,9 +110,12 @@ function parseConnection(value: unknown): ExecutorConnectionSpec {
     }
     if (kind === "local") {
         onlyKeys(connection, ["kind", "nodeCommand", "helperMainPath", "manifestPath"], "connection");
+        const nodeCommand = text(connection, "nodeCommand", "connection");
         return {
             kind: "local",
-            nodeCommand: absoluteLocalPath(text(connection, "nodeCommand", "connection"), "connection.nodeCommand"),
+            nodeCommand: nodeCommand.includes("/") || nodeCommand.includes("\\")
+                ? absoluteLocalPath(nodeCommand, "connection.nodeCommand")
+                : nodeCommand,
             helperMainPath: absoluteLocalPath(text(connection, "helperMainPath", "connection"), "connection.helperMainPath"),
             manifestPath: absoluteLocalPath(text(connection, "manifestPath", "connection"), "connection.manifestPath"),
         };
