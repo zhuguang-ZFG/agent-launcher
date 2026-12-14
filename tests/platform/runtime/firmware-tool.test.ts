@@ -220,7 +220,7 @@ test("firmware_inspect wrapper maps pre-aborted signal to structured tool error"
     assert.equal(out.structuredContent.error.message, "tool execution was cancelled");
 });
 
-test("firmware_inspect mid-parse abort returns structured OperationConflict quickly (worker terminated)", async (t) => {
+test("AP18.03 firmware_inspect mid-parse abort returns structured OperationConflict quickly (worker terminated)", async (t) => {
     const { project } = tempDir(t);
     const bytes = minimalElf32();
     write(project, "fw/app.elf", bytes);
@@ -246,7 +246,7 @@ test("firmware_inspect mid-parse abort returns structured OperationConflict quic
     assert.ok(elapsed < 1000, `abort should terminate mid-parse quickly, took ${elapsed}ms`);
 });
 
-test("firmware_inspect timeout returns structured OperationTimeout and terminates worker", async (t) => {
+test("AP18.03 firmware_inspect timeout returns structured OperationTimeout and terminates worker", async (t) => {
     const { project } = tempDir(t);
     const bytes = minimalElf32();
     write(project, "fw/app.elf", bytes);
@@ -267,6 +267,32 @@ test("firmware_inspect timeout returns structured OperationTimeout and terminate
         path: "fw/app.elf",
     });
     assert.ok(elapsed < 1000, `timeout should terminate mid-parse quickly, took ${elapsed}ms`);
+});
+
+test("AP18.03 firmware_inspect after confirmed abort a fresh call succeeds with correct provenance", async (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+    const controller = new AbortController();
+    const pending = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal, {
+        timeoutMs: 5_000,
+        workerDelayMs: 1_500,
+    });
+    setTimeout(() => controller.abort(), 50);
+    const aborted = await pending;
+    assert.ok("error" in aborted);
+    assert.equal(aborted.error.code, "OperationConflict");
+    // Confirmed stop is terminal: the aborted worker's late result must not poison a fresh call.
+    const raw = await inspectFirmwareTool(project, { path: "fw/app.elf" });
+    if ("error" in raw) {
+        assert.fail(`unexpected error after abort: ${raw.error.code}: ${raw.error.message}`);
+    }
+    assert.equal(raw.format, "elf");
+    assert.deepEqual(raw.provenance, {
+        sha256: sha256Hex(bytes),
+        sizeBytes: bytes.byteLength,
+        path: "fw/app.elf",
+    });
 });
 
 test("firmware_inspect default timeout constant is 30s and normal path keeps provenance", async (t) => {

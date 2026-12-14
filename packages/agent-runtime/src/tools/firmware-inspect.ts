@@ -128,11 +128,9 @@ async function inspectInWorker(
             // Do not keep process alive just for this worker; tool result is the only owner.
         });
         let timeoutHandle: NodeJS.Timeout | undefined;
-        let hardKillHandle: NodeJS.Timeout | undefined;
 
         const cleanup = (): void => {
-            if (timeoutHandle !== undefined) clearTimeout(timeoutHandle);
-            if (hardKillHandle !== undefined) clearTimeout(hardKillHandle);
+            clearTimeout(timeoutHandle);
             signal?.removeEventListener("abort", onAbort);
         };
         const finishReject = (error: unknown): void => {
@@ -151,13 +149,11 @@ async function inspectInWorker(
             if (settled) return;
             settled = true;
             cleanup();
+            // AP18.03 确认停止才终态：仅在 worker.terminate() 落定后拒绝；
+            // 不允许超时兜底先行终态（晚到结果由 settled 守卫丢弃，原 ID 重连不重算）。
             void worker.terminate().finally(() => {
                 reject(error);
             });
-            // Safety: if terminate hangs, reject anyway.
-            hardKillHandle = setTimeout(() => {
-                reject(error);
-            }, 1000);
         };
 
         const onAbort = (): void => {
