@@ -275,7 +275,7 @@ try{
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
     if($mcpExit -ne 0 -or $mcp.state -ne 'completed'){throw 'Smoke failed: extension.mcp list did not run through the Pi runtime'}
-    # AP25.04: the packaged CLI must expose the offline skill directory and fixed provenance
+    # AP25.04: the packaged CLI must expose the packaged skill directory and fixed provenance
     # without an installed agent directory shadowing it.
     $skillListRaw=& $nodeExe $cli command extension.skill --action list --json
     $skillListExit=$LASTEXITCODE
