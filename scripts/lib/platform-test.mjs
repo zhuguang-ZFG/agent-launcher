@@ -65,6 +65,7 @@ const suites = new Map([
         'tests/platform/cli/terminal.test.ts',
         'tests/platform/cli/output.test.ts',
         'tests/platform/cli/product-runtime.test.ts',
+        'tests/platform/cli/setup.test.ts',
         'tests/platform/cli/host-launcher.test.ts',
     ]],
     ['sessions', [
@@ -375,6 +376,7 @@ try {
             ['tests/platform/cli/terminal.test.ts', 'commands-cli-terminal.tap'],
             ['tests/platform/cli/output.test.ts', 'commands-cli-output.tap'],
             ['tests/platform/cli/product-runtime.test.ts', 'commands-cli-product-runtime.tap'],
+            ['tests/platform/cli/setup.test.ts', 'commands-cli-setup.tap'],
             ['tests/platform/cli/host-launcher.test.ts', 'commands-cli-host-launcher.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Shared command registry, parser, preview and CLI probes', timeout: 120_000 });
