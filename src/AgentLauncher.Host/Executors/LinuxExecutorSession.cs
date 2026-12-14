@@ -11,7 +11,9 @@ namespace AgentLauncher.Host.Executors;
 /// credential; this record only carries the fixed runtime/helper/manifest
 /// locations chosen at install time.
 /// </summary>
-internal sealed record ExecutorInstallation(string NodeCommand, string HelperMainPath, string ManifestPath);
+internal sealed record ExecutorInstallation(
+    string NodeCommand, string HelperMainPath, string ManifestPath,
+    string? NodeSha256 = null, string? HelperSha256 = null, string? ManifestSha256 = null);
 
 /// <summary>
 /// JSON shape for executor.session.open. Null optional fields are omitted so
@@ -24,7 +26,10 @@ internal sealed record ExecutorControlConnection(
     string ManifestPath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Destination = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Port = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityFile = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityFile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NodeSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HelperSha256 = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ManifestSha256 = null);
 
 internal sealed record LinuxExecutorDispatchResult(JsonElement Final, bool TimedOut);
 
@@ -130,9 +135,12 @@ internal static class LinuxExecutorDispatch
                 || !installation.HelperMainPath.StartsWith('/')
                 || !installation.ManifestPath.StartsWith('/'))
                 throw new ContractError("InvalidContract", "ssh installation paths must be absolute remote paths");
+            var nodeSha256 = RequireDigest(installation.NodeSha256);
+            var helperSha256 = RequireDigest(installation.HelperSha256);
+            var manifestSha256 = RequireDigest(installation.ManifestSha256);
             return new ExecutorControlConnection(
                 "ssh", installation.NodeCommand, installation.HelperMainPath, installation.ManifestPath,
-                ssh.Destination, ssh.Port, ssh.IdentityFile);
+                ssh.Destination, ssh.Port, ssh.IdentityFile, nodeSha256, helperSha256, manifestSha256);
         }
         if (profile.Kind == "wsl2")
         {
@@ -140,6 +148,14 @@ internal static class LinuxExecutorDispatch
                 "local", installation.NodeCommand, installation.HelperMainPath, installation.ManifestPath);
         }
         throw new ContractError("InvalidContract", $"unsupported executor kind {profile.Kind}");
+    }
+
+    private static string RequireDigest(string? digest)
+    {
+        if (digest is null || digest.Length != 64 || digest.Any(character =>
+                !((character >= '0' && character <= '9') || (character >= 'a' && character <= 'f'))))
+            throw new ContractError("InvalidContract", "ssh installation digests must be 64 lowercase hex characters");
+        return digest;
     }
 
     /// <summary>

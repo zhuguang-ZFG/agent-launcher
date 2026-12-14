@@ -159,7 +159,7 @@ export function createProjectTools(projectRoot: string): PiToolDefinition[] {
          async execute(toolCallId, params, signal) {
              try {
                  aborted(signal);
-                const result = inspectFirmwareTool(projectRoot, { path: params.path as string }, signal);
+                const result = await inspectFirmwareTool(projectRoot, { path: params.path as string }, signal);
                  const structuredContent = { toolCallId, ...result };
                  const isError = "error" in result;
                  return {

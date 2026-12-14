@@ -116,6 +116,9 @@ export interface SshExecutorOptions {
     helperMainPath: string;
     /** Absolute path of the installed executor-manifest.json on the remote host. */
     manifestPath: string;
+    nodeSha256: string;
+    helperSha256: string;
+    manifestSha256: string;
     port?: number;
     identityFile?: string;
 }
@@ -196,6 +199,34 @@ export function buildSshArgs(options: SshExecutorOptions): string[] {
     ];
 }
 
+/** SSH argv for the one-shot installation digest preflight (same validated
+ * destination/options as the helper session, remote sha256sum command). */
+export function buildSshPreflightArgs(options: SshExecutorOptions): string[] {
+    const args = buildSshArgs(options);
+    args.splice(args.length - 4, 4,
+        "sha256sum", "--", options.nodeCommand, options.helperMainPath, options.manifestPath);
+    return args;
+}
+
+/** Verifies sha256sum stdout rows against the pinned digests; any missing or
+ * mismatched row fails closed as ExecutorIdentityMismatch. */
+export function verifySshInstallPins(stdout: string, options: SshExecutorOptions): void {
+    const rows = new Map<string, string>();
+    for (const line of stdout.split(/\r?\n/u)) {
+        const match = /^([0-9a-f]{64})  (.+)$/u.exec(line);
+        if (!match) continue;
+        if (rows.has(match[2]!)) {
+            throw new ExecutorClientError("ExecutorIdentityMismatch", "SSH installation digest mismatch");
+        }
+        rows.set(match[2]!, match[1]!);
+    }
+    if (rows.get(options.nodeCommand) !== options.nodeSha256
+        || rows.get(options.helperMainPath) !== options.helperSha256
+        || rows.get(options.manifestPath) !== options.manifestSha256) {
+        throw new ExecutorClientError("ExecutorIdentityMismatch", "SSH installation digest mismatch");
+    }
+}
+
 /**
  * Shared line protocol over a duplex child process. The helper serves one
  * request at a time; a child failure rejects every pending and future call
@@ -223,6 +254,8 @@ abstract class ProcessExecutorTransport implements ExecutorTransport {
 
     protected abstract spawnChild(): ChildProcess;
 
+    protected async prepareRequest(): Promise<void> {}
+
     private ensureChild(): ChildProcess {
         if (this.child) return this.child;
         const child = this.spawnChild();
@@ -249,6 +282,8 @@ abstract class ProcessExecutorTransport implements ExecutorTransport {
     }
 
     async request(line: string): Promise<string> {
+        if (this.failure) throw this.failure;
+        await this.prepareRequest();
         if (this.failure) throw this.failure;
         const child = this.ensureChild();
         const buffered = this.bufferedLines.shift();
@@ -285,10 +320,54 @@ abstract class ProcessExecutorTransport implements ExecutorTransport {
  */
 export class SshExecutorTransport extends ProcessExecutorTransport {
     private readonly options: SshExecutorOptions;
+    private preflightPromise: Promise<void> | undefined;
 
     constructor(options: SshExecutorOptions, closeTimeoutMs?: number) {
         super("ssh", closeTimeoutMs);
         this.options = options;
+    }
+
+    protected async prepareRequest(): Promise<void> {
+        this.preflightPromise ??= this.preflight();
+        return this.preflightPromise;
+    }
+
+    private async preflight(): Promise<void> {
+        let outcome: { code: number; stdout: string };
+        try {
+            outcome = await this.runPreflightCommand(buildSshPreflightArgs(this.options));
+        } catch {
+            throw new ExecutorClientError("ExecutorIdentityMismatch", "SSH installation preflight failed");
+        }
+        if (outcome.code !== 0) {
+            throw new ExecutorClientError("ExecutorIdentityMismatch", "SSH installation preflight failed");
+        }
+        verifySshInstallPins(outcome.stdout, this.options);
+    }
+
+    /** One-shot bounded remote command used by the preflight (test seam). */
+    protected runPreflightCommand(args: string[]): Promise<{ code: number; stdout: string }> {
+        // Executor form: Promise.withResolvers is outside this repo's configured lib target.
+        return new Promise((resolve, reject) => {
+            const child = spawn("ssh", args, { shell: false, stdio: ["ignore", "pipe", "inherit"] });
+            const output: Buffer[] = [];
+            let size = 0;
+            const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+            child.stdout!.on("data", (chunk: Buffer) => {
+                size += chunk.length;
+                if (size > 64 * 1024) { child.kill("SIGKILL"); return; }
+                output.push(chunk);
+            });
+            child.once("error", (error) => {
+                clearTimeout(timer);
+                reject(error);
+            });
+            child.once("close", (exitCode) => {
+                clearTimeout(timer);
+                if (size > 64 * 1024) resolve({ code: -1, stdout: "" });
+                else resolve({ code: exitCode ?? -1, stdout: Buffer.concat(output).toString("utf8") });
+            });
+        });
     }
 
     protected spawnChild(): ChildProcess {

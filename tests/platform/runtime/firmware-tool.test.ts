@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { createProjectTools } from "../../../packages/agent-runtime/src/main.ts";
-import { inspectFirmwareTool } from "../../../packages/agent-runtime/src/tools/firmware-inspect.ts";
+import { FIRMWARE_INSPECT_TIMEOUT_MS, inspectFirmwareTool } from "../../../packages/agent-runtime/src/tools/firmware-inspect.ts";
 import { MAX_FIRMWARE_BYTES } from "../../../packages/embedded-tools/src/index.ts";
 
 function tempDir(t: TestContext): { root: string; project: string; outside: string } {
@@ -68,12 +68,12 @@ function minimalElf32(): Buffer {
     return buf;
 }
 
-test("firmware_inspect returns ELF facts and byte provenance", (t) => {
+test("firmware_inspect returns ELF facts and byte provenance", async (t) => {
     const { project } = tempDir(t);
     const bytes = minimalElf32();
     write(project, "fw/app.elf", bytes);
 
-    const raw = inspectFirmwareTool(project, { path: "fw/app.elf" });
+    const raw = await inspectFirmwareTool(project, { path: "fw/app.elf" });
     if ("error" in raw) {
         assert.fail(`unexpected error: ${raw.error.code}: ${raw.error.message}`);
     }
@@ -121,7 +121,7 @@ test("firmware_inspect tool wrapper returns structured facts with toolCallId", a
     assert.equal(out.structuredContent.toolCallId, "call-fw-1");
 });
 
-test("firmware_inspect rejects oversize with FirmwareTooLarge", (t) => {
+test("firmware_inspect rejects oversize with FirmwareTooLarge", async (t) => {
     const { project } = tempDir(t);
     // Create a sparse-ish large buffer marker by writing a file just over limit is expensive;
     // instead test the boundary via direct call with a crafted oversized buffer written to disk.
@@ -131,23 +131,23 @@ test("firmware_inspect rejects oversize with FirmwareTooLarge", (t) => {
     big[0] = 0x7f; big[1] = 0x45; big[2] = 0x4c; big[3] = 0x46;
     write(project, "big.elf", big);
 
-    const result = inspectFirmwareTool(project, { path: "big.elf" });
+    const result = await inspectFirmwareTool(project, { path: "big.elf" });
     assert.ok("error" in result);
     assert.equal(result.error.code, "FirmwareTooLarge");
 });
 
-test("firmware_inspect rejects path escape", (t) => {
+test("firmware_inspect rejects path escape", async (t) => {
     const { project, outside } = tempDir(t);
     write(outside, "secret.bin", minimalElf32());
-    const result = inspectFirmwareTool(project, { path: "../outside/secret.bin" });
+    const result = await inspectFirmwareTool(project, { path: "../outside/secret.bin" });
     assert.ok("error" in result);
     assert.equal(result.error.code, "PermissionDenied");
 });
 
-test("firmware_inspect returns structured error for unknown format", (t) => {
+test("firmware_inspect returns structured error for unknown format", async (t) => {
     const { project } = tempDir(t);
     write(project, "random.bin", Buffer.from([0x00, 0x01, 0x02, 0x03, 0x04]));
-    const result = inspectFirmwareTool(project, { path: "random.bin" });
+    const result = await inspectFirmwareTool(project, { path: "random.bin" });
     assert.ok("error" in result);
     assert.equal(result.error.code, "UnsupportedFirmware");
     // provenance present when bytes were read
@@ -156,28 +156,28 @@ test("firmware_inspect returns structured error for unknown format", (t) => {
     assert.equal(result.provenance?.sizeBytes, 5);
 });
 
-test("firmware_inspect missing file returns structured error", (t) => {
+test("firmware_inspect missing file returns structured error", async (t) => {
     const { project } = tempDir(t);
-    const result = inspectFirmwareTool(project, { path: "nope.elf" });
+    const result = await inspectFirmwareTool(project, { path: "nope.elf" });
     assert.ok("error" in result);
     assert.equal(result.error.code, "InvalidInput");
 });
 
-test("firmware_inspect malformed input returns structured error instead of throwing", (t) => {
+test("firmware_inspect malformed input returns structured error instead of throwing", async (t) => {
     const { project } = tempDir(t);
-    const result = inspectFirmwareTool(project, null as never);
+    const result = await inspectFirmwareTool(project, null as never);
     assert.ok("error" in result);
     assert.equal(result.error.code, "InvalidInput");
 });
 
-test("firmware_inspect pre-aborted signal returns structured OperationConflict (entry boundary, no read)", (t) => {
+test("firmware_inspect pre-aborted signal returns structured OperationConflict (entry boundary, no read)", async (t) => {
     const { project } = tempDir(t);
     // Valid firmware exists, but pre-aborted signal must short-circuit before read/parse.
     write(project, "fw/app.elf", minimalElf32());
     const controller = new AbortController();
     controller.abort();
 
-    const result = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
+    const result = await inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
     assert.ok("error" in result);
     assert.equal(result.error.code, "OperationConflict");
     assert.equal(result.error.message, "tool execution was cancelled");
@@ -185,13 +185,13 @@ test("firmware_inspect pre-aborted signal returns structured OperationConflict (
     assert.equal(result.provenance, undefined);
 });
 
-test("firmware_inspect non-aborted signal behaves normally", (t) => {
+test("firmware_inspect non-aborted signal behaves normally", async (t) => {
     const { project } = tempDir(t);
     const bytes = minimalElf32();
     write(project, "fw/app.elf", bytes);
     const controller = new AbortController();
 
-    const raw = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
+    const raw = await inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal);
     if ("error" in raw) {
         assert.fail(`unexpected error: ${raw.error.code}: ${raw.error.message}`);
     }
@@ -218,4 +218,70 @@ test("firmware_inspect wrapper maps pre-aborted signal to structured tool error"
     // Precedent: main.ts aborted() throws ContractError(OperationConflict) and toolError() maps it.
     assert.equal(out.structuredContent.error.code, "OperationConflict");
     assert.equal(out.structuredContent.error.message, "tool execution was cancelled");
+});
+
+test("firmware_inspect mid-parse abort returns structured OperationConflict quickly (worker terminated)", async (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+    const controller = new AbortController();
+    const started = Date.now();
+    // workerDelayMs is a test seam honored only by firmware-inspect-worker.ts; it busy-waits before parse.
+    const pending = inspectFirmwareTool(project, { path: "fw/app.elf" }, controller.signal, {
+        timeoutMs: 5_000,
+        workerDelayMs: 1_500,
+    });
+    setTimeout(() => controller.abort(), 50);
+    const result = await pending;
+    const elapsed = Date.now() - started;
+    assert.ok("error" in result);
+    assert.equal(result.error.code, "OperationConflict");
+    assert.equal(result.error.message, "tool execution was cancelled");
+    // Provenance is present because bytes were read/hashed on main thread before worker parse.
+    assert.deepEqual(result.provenance, {
+        sha256: sha256Hex(bytes),
+        sizeBytes: bytes.byteLength,
+        path: "fw/app.elf",
+    });
+    assert.ok(elapsed < 1000, `abort should terminate mid-parse quickly, took ${elapsed}ms`);
+});
+
+test("firmware_inspect timeout returns structured OperationTimeout and terminates worker", async (t) => {
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+    const started = Date.now();
+    const result = await inspectFirmwareTool(project, { path: "fw/app.elf" }, undefined, {
+        timeoutMs: 10,
+        workerDelayMs: 1_500,
+    });
+    const elapsed = Date.now() - started;
+    assert.ok("error" in result);
+    // Precedent: no tool-level timeout code existed in repo (grep showed none in agent-runtime/tools|runtime|contracts);
+    // we use ContractError("OperationTimeout") so toolError/main wrapper preserves the code structurally.
+    assert.equal(result.error.code, "OperationTimeout");
+    assert.equal(result.error.message, "firmware inspection timed out");
+    assert.deepEqual(result.provenance, {
+        sha256: sha256Hex(bytes),
+        sizeBytes: bytes.byteLength,
+        path: "fw/app.elf",
+    });
+    assert.ok(elapsed < 1000, `timeout should terminate mid-parse quickly, took ${elapsed}ms`);
+});
+
+test("firmware_inspect default timeout constant is 30s and normal path keeps provenance", async (t) => {
+    assert.equal(FIRMWARE_INSPECT_TIMEOUT_MS, 30_000);
+    const { project } = tempDir(t);
+    const bytes = minimalElf32();
+    write(project, "fw/app.elf", bytes);
+    const raw = await inspectFirmwareTool(project, { path: "fw/app.elf" });
+    if ("error" in raw) {
+        assert.fail(`unexpected error: ${raw.error.code}: ${raw.error.message}`);
+    }
+    assert.equal(raw.format, "elf");
+    assert.deepEqual(raw.provenance, {
+        sha256: sha256Hex(bytes),
+        sizeBytes: bytes.byteLength,
+        path: "fw/app.elf",
+    });
 });
