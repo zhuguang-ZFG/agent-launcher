@@ -292,6 +292,29 @@ test("setup recovery: restoring-state entry with consumed backup is treated as a
     assert.equal(existsSync(join(agentDir, "setup-transaction.json")), false, "restoring+missing backup must clear journal, not block forever");
 });
 
+test("setup recovery: restoring entry with neither backup nor target is retained unrecovered", (t) => {
+    const { root, run, env } = fixture(t);
+    const agentDir = env.EMBIT_CODING_AGENT_DIR!;
+    mkdirSync(agentDir, { recursive: true });
+    const id = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+    writeFileSync(join(agentDir, "setup-transaction.json"), JSON.stringify({
+        schemaVersion: 1, phase: "commit", id,
+        entries: [
+            { name: "models.json", hadTarget: true, backup: `.models.json.${id}.bak`, state: "restoring" },
+            { name: "settings.json", hadTarget: false, backup: null, state: "pending" },
+            { name: "setup-draft.json", hadTarget: false, backup: null, state: "pending" },
+        ],
+    }));
+    const file = writeSetupInput(root, "setup-input.json", inputJson("http://127.0.0.1:9/v1"));
+    const result = run(["setup", "--input-file", file, "--json"]);
+    assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const all = `${result.stdout}\n${result.stderr}`;
+    assert.match(all, /未恢復/);
+    assert.equal(existsSync(join(agentDir, "setup-transaction.json")), true, "damaged restoring state must retain journal");
+    assert.equal(existsSync(join(agentDir, "models.json")), false);
+    assert.equal(existsSync(join(agentDir, "setup-draft.json")), false, "zero writes beyond retained journal");
+});
+
 test("setup reachable endpoint without the selected model in /models does not bind or claim healthy", async (t) => {
     const { root, run, env } = fixture(t);
     const agentDir = env.EMBIT_CODING_AGENT_DIR!;

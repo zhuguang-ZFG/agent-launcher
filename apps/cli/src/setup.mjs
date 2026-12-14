@@ -259,7 +259,11 @@ function recoverEntries(dir, journal, journalPath) {
                 try { renameSync(backupPath, target); }
                 catch { throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：備份保留於 ${backupPath}，journal 保留於 ${journalPath}；條目 ${entry.name} 未恢復，下次 setup 將重試恢復`); }
             } else if (entry.state === "restoring") {
-                // 已還原：rename 已消耗備份且目標即備份內容，視為完成並縮減 journal。
+                // 已還原須同時驗證目標存在且為檔案；備份與目標俱失是損壞態，保留 journal 報未恢復。
+                const targetStat = statSync(target, { throwIfNoEntry: false });
+                if (!targetStat?.isFile()) {
+                    throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：條目 ${entry.name} 處於 restoring 但備份 ${backupPath} 與目標檔案俱不存在，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
+                }
             } else if (journal.phase === "commit") {
                 throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：備份 ${backupPath} 不存在，條目 ${entry.name} 未恢復，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
             }
