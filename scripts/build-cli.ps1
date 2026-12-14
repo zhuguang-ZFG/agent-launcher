@@ -275,6 +275,26 @@ try{
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
     if($mcpExit -ne 0 -or $mcp.state -ne 'completed'){throw 'Smoke failed: extension.mcp list did not run through the Pi runtime'}
+    # AP25.04: the packaged CLI must expose the offline skill directory and fixed provenance
+    # without an installed agent directory shadowing it.
+    $skillListRaw=& $nodeExe $cli command extension.skill --action list --json
+    $skillListExit=$LASTEXITCODE
+    $skillList=($skillListRaw -join "`n") | ConvertFrom-Json
+    if($skillListExit -ne 0 -or $skillList.state -ne 'completed'){throw "Smoke failed: extension.skill list exit $skillListExit"}
+    if($skillList.data.bundle.version -ne '1.0.0-design' -or $skillList.data.bundle.authorship -ne 'original-chipdeck-design' -or $skillList.data.bundle.upstreamTextCopied -ne $false -or $skillList.data.bundle.licenseReview.state -ne 'approved'){throw 'Smoke failed: bundled skill review metadata is incomplete'}
+    $packagedSkills=@($skillList.data.skills)
+    if($packagedSkills.Count -ne 5){throw "Smoke failed: packaged skill count $($packagedSkills.Count) != 5"}
+    foreach($skillId in @('chipdeck.build-diagnose','chipdeck.code-review','chipdeck.datasheet-check','chipdeck.device-diagnose','chipdeck.project-inspect')){
+        $skill=@($packagedSkills | Where-Object {$_.id -eq $skillId})
+        if($skill.Count -ne 1){throw "Smoke failed: packaged skill $skillId count $($skill.Count) != 1"}
+        if($skill[0].version -ne '1.0.0-design' -or $skill[0].source -ne 'bundled' -or $skill[0].error -ne $null){throw "Smoke failed: packaged skill $skillId provenance mismatch"}
+        if($skill[0].sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skill[0].bytes -le 0){throw "Smoke failed: packaged skill $skillId bytes or digest missing"}
+        if($skill[0].license.spdx -ne 'Apache-2.0' -or $skill[0].license.licensePath -ne 'LICENSE' -or $skill[0].license.noticePath -ne 'NOTICE'){throw "Smoke failed: packaged skill $skillId license mismatch"}
+    }
+    $skillInspectRaw=& $nodeExe $cli command extension.skill --action inspect --id chipdeck.code-review --version 1.0.0-design --json
+    $skillInspectExit=$LASTEXITCODE
+    $skillInspect=($skillInspectRaw -join "`n") | ConvertFrom-Json
+    if($skillInspectExit -ne 0 -or $skillInspect.state -ne 'completed' -or $skillInspect.data.source -ne 'bundled' -or $skillInspect.data.sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skillInspect.data.size -le 0 -or $skillInspect.data.license.spdx -ne 'Apache-2.0'){throw 'Smoke failed: packaged skill inspect receipt mismatch'}
     foreach($runtimeRel in @('packages/cli-runtime/src/extension.js','packages/package.json','packages/contracts/schemas','prompts/modes-v2/manifest.json','skills/manifest.json','skills/LICENSE-REVIEW.json')){
         $runtimePath=Join-Path $runtime $runtimeRel
         if(-not (Test-Path -LiteralPath $runtimePath)){throw "Smoke failed: runtime payload missing $runtimePath"}
@@ -295,7 +315,7 @@ try{
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
     & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
-    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=34 mcp=ok product=$product smokeRoot=$smokeRoot")
+    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=34 mcp=ok skills=5 product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding
     $env:EMBIT_CLI_STATE_DIR=$previousState
