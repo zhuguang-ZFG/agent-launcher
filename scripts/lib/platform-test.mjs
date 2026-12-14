@@ -93,6 +93,7 @@ const suites = new Map([
         'tests/platform/model-router/credentials.test.ts',
         'tests/platform/model-router/configuration.test.ts',
         'tests/platform/model-router/egress.test.ts',
+        'tests/platform/model-router/routing.test.ts',
     ]],
     ['runtime', [
         'tests/platform/runtime/session.test.ts',
@@ -438,6 +439,7 @@ try {
             ['tests/platform/model-router/credentials.test.ts', 'context-egress-model-credentials.tap'],
             ['tests/platform/model-router/configuration.test.ts', 'context-egress-model-configuration.tap'],
             ['tests/platform/model-router/egress.test.ts', 'context-egress-model-egress.tap'],
+            ['tests/platform/model-router/routing.test.ts', 'context-egress-model-routing.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Sealed context, egress dispatch and budget ledger probes', timeout: 120_000 });
             report.checks.push(check);

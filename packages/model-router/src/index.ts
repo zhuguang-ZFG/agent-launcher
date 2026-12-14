@@ -4,6 +4,7 @@ export * from "./openai-responses-transport.ts";
 export * from "./provider.ts";
 export * from "./config/schema.ts";
 export * from "./config/store.ts";
+export * from "./policy/routing.ts";
 export { OpenAiChatProvider } from "./providers/openai-chat.ts";
 export { OpenAiResponsesProvider } from "./providers/openai-responses.ts";
 export { AnthropicProvider } from "./providers/anthropic.ts";
