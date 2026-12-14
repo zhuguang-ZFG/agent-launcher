@@ -112,8 +112,9 @@ function scanBundledSkills(env) {
             continue;
         }
         let bytes;
+        let realFile;
         try {
-            const realFile = realpathSync(file);
+            realFile = realpathSync(file);
             if (!isInside(realBase, realFile)) {
                 skills.push({ id, version, description: "", path: file, error: "escapes-bundle", source: "bundled" });
                 continue;
@@ -128,7 +129,7 @@ function scanBundledSkills(env) {
         const expectedBytes = Number(item.bytes);
         const entry = {
             id, version, description: String(item.title ?? ""),
-            path: file, directory: String(item.name ?? id), source: "bundled",
+            path: realFile, directory: String(item.name ?? id), source: "bundled",
             sha256: expectedSha256, bytes: expectedBytes,
             authorship: typeof item.authorship === "string" ? item.authorship : undefined,
             license: readLicense(item),
@@ -162,7 +163,12 @@ export function loadSkill(env, id, version) {
         throw new ChipdeckError("InvalidInput", `技能「${id}」固定版本不匹配（请求 ${version}；已安装 ${matches.map((skill) => skill.version).join(", ")}）`);
     }
     if (selected.source === "bundled") {
-        const bytes = readFileSync(selected.path);
+        const bundledRoot = join(runtimeRoot(env), "skills");
+        const realFile = realpathSync(selected.path);
+        if (!isInside(realpathSync(resolve(bundledRoot)), realFile)) {
+            throw new ChipdeckError("CapabilityUnsupported", `随包技能「${selected.id}」路径逃逸；拒绝加载`);
+        }
+        const bytes = readFileSync(realFile);
         const digest = createHash("sha256").update(bytes).digest("hex");
         if (bytes.byteLength !== selected.bytes || digest !== selected.sha256) {
             throw new ChipdeckError("CapabilityUnsupported", `随包技能「${selected.id}」与清单不一致；拒绝加载`);
