@@ -262,7 +262,7 @@ function recoverEntries(dir, journal, journalPath) {
                 // 已還原須同時驗證目標存在且為檔案；備份與目標俱失是損壞態，保留 journal 報未恢復。
                 const targetStat = statSync(target, { throwIfNoEntry: false });
                 if (!targetStat?.isFile()) {
-                    throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：條目 ${entry.name} 處於 restoring 但備份 ${backupPath} 與目標檔案俱不存在，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
+                    throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：條目 ${entry.name} 處於 restoring 但備份 ${backupPath} 與目標檔案俱不存在，屬未恢復損壞態，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
                 }
             } else if (journal.phase === "commit") {
                 throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：備份 ${backupPath} 不存在，條目 ${entry.name} 未恢復，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
