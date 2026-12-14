@@ -89,6 +89,7 @@ const suites = new Map([
         'tests/platform/runtime/context.test.ts',
         'tests/platform/egress/dispatch.test.ts',
         'tests/platform/budgets/reservation.test.ts',
+        'tests/platform/budgets/relay-policy.test.ts',
         'tests/platform/model-router/credentials.test.ts',
         'tests/platform/model-router/configuration.test.ts',
         'tests/platform/model-router/egress.test.ts',
