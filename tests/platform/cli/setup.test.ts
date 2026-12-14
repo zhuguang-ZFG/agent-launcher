@@ -89,6 +89,9 @@ test("setup --probe binds on reachable endpoint, rerun idempotent, different bin
     const firstReceipt = JSON.parse(first.stdout);
     assert.equal(firstReceipt.data.action.mode, "bound");
     assert.equal(firstReceipt.data.action.healthy, true);
+    assert.equal(firstReceipt.data.action.credentialRef, "cred-1");
+    assert.match(firstReceipt.data.action.credentialResolution, /仅记录 CredentialRef，未解析/);
+    assert.doesNotMatch(firstReceipt.data.action.credentialResolution, /由 Host 解析/);
     assert.equal(firstReceipt.data.action.probe.status, 200);
     const modelsBytes = readFileSync(join(agentDir, "models.json"), "utf8");
     const settings = JSON.parse(readFileSync(join(agentDir, "settings.json"), "utf8"));

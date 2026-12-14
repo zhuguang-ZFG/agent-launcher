@@ -1163,7 +1163,7 @@ async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
             healthy: applied.healthy,
             probe: applied.probe,
             credentialRef: config.provider.credentialRef,
-            credentialResolution: "CLI 文件不含凭据；既有 CredentialRef 由 Host 解析，新秘密 handler（S02/S04）未交付",
+            credentialResolution: "仅记录 CredentialRef，未解析（CLI 无 Host resolver 调用）；绑定文件不含凭据，真实请求不可用直至 Host 凭据接线（S02/S04 未交付）",
             files: applied.files,
         };
         if (json) {
@@ -1174,7 +1174,7 @@ async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
                 `  动作：${applied.mode}；模型健康：${applied.healthy ? "已显式探测可达" : "未证明可用（草稿/探测失败不标健康）"}`,
                 `  探測：${applied.probe.detail}`,
                 `  写入（代理目录 ${dir}）：${applied.files.join(", ")}`,
-                `  凭据：${config.provider.credentialRef ? `已记录既有 CredentialRef（${config.provider.credentialRef}），由 Host 解析` : "未绑定凭据引用；新秘密只能走 --credential-stdin，handler（S02/S04）未交付"}`,
+                `  凭据：${config.provider.credentialRef ? `仅记录既有 CredentialRef（${config.provider.credentialRef}），当前未解析/不可用（CLI 无 Host resolver 调用）` : "未绑定凭据引用；新秘密只能走 --credential-stdin，handler（S02/S04）未交付"}`,
             ];
             if (probeFailed) lines.push("探測失敗：保留草稿，未建立模型綁定；修正 endpoint 後以新輸入重跑。");
             printHuman(ctx.stdout, lines);
