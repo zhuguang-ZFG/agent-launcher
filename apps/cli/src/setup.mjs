@@ -204,7 +204,8 @@ function validateJournal(journal, journalPath) {
     for (const entry of journal.entries) {
         if (entry === null || typeof entry !== "object" || Array.isArray(entry)) fail("條目不是物件");
         const keys = Object.keys(entry).sort().join(",");
-        if (keys !== "backup,hadTarget,name") fail(`條目鍵集不符：${keys}`);
+        if (keys !== "backup,hadTarget,name,state") fail(`條目鍵集不符：${keys}`);
+        if (entry.state !== "pending" && entry.state !== "restoring") fail(`條目 state 不合法：${JSON.stringify(entry.state)}`);
         if (!JOURNAL_TARGETS.has(entry.name)) fail(`目標不在白名單：${JSON.stringify(entry.name)}`);
         if (seen.has(entry.name)) fail(`目標重複：${entry.name}`);
         seen.add(entry.name);
@@ -248,8 +249,17 @@ function recoverEntries(dir, journal, journalPath) {
         if (entry.backup) {
             const backupPath = join(dir, entry.backup);
             if (existsSync(backupPath)) {
+                // 先持久化 restoring 意圖，再做消耗備份的 rename：兩步之間崩潰時，
+                // journal 為 restoring+備份缺失即可判定已還原（冪等），不再誤報永久未恢復。
+                if (entry.state === "pending") {
+                    entry.state = "restoring";
+                    try { writeJournal(dir, journal); }
+                    catch { throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：無法持久化條目 ${entry.name} 的 restoring 狀態，備份保留於 ${backupPath}，journal 保留於 ${journalPath}；未執行還原，下次 setup 將重試恢復`); }
+                }
                 try { renameSync(backupPath, target); }
                 catch { throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：備份保留於 ${backupPath}，journal 保留於 ${journalPath}；條目 ${entry.name} 未恢復，下次 setup 將重試恢復`); }
+            } else if (entry.state === "restoring") {
+                // 已還原：rename 已消耗備份且目標即備份內容，視為完成並縮減 journal。
             } else if (journal.phase === "commit") {
                 throw new ChipdeckError("OperationFailed", `setup 事務恢復未完成：備份 ${backupPath} 不存在，條目 ${entry.name} 未恢復，journal 保留於 ${journalPath}；未刪除 journal、未聲稱已恢復`);
             }
@@ -305,7 +315,7 @@ function commitFiles(dir, entries, { failRenameFor = null } = {}) {
             writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
             staged.push({ name, temp, target, backupName: `.${name}.${txn}.bak`, hadTarget: existsSync(target), committed: false });
         }
-        journal = { schemaVersion: 1, phase: "staging", id: txn, entries: staged.map((s) => ({ name: s.name, hadTarget: s.hadTarget, backup: s.hadTarget ? s.backupName : null })) };
+        journal = { schemaVersion: 1, phase: "staging", id: txn, entries: staged.map((s) => ({ name: s.name, hadTarget: s.hadTarget, backup: s.hadTarget ? s.backupName : null, state: "pending" })) };
         writeJournal(dir, journal);
         for (const item of staged) {
             if (item.hadTarget) {
