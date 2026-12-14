@@ -2,7 +2,7 @@
 // 扩展真实执行 project.read 并把结果送回模型；无效模式/领域/技能与缺失运行时在冻结前失败。
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
@@ -108,6 +108,65 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
     assert.match(toolText, /hello embit/u, "project.read must return the file text to the model");
 });
 
+/** Minimal ELF32 LE, ARM (machine 40), ET_EXEC, one PT_LOAD segment; same shape as firmware-tool fixtures. */
+function minimalElf32(): Buffer {
+    const buf = Buffer.alloc(84, 0);
+    Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x01, 0x01, 0x01, 0x00]).copy(buf, 0);
+    buf.writeUInt16LE(2, 16);
+    buf.writeUInt16LE(40, 18);
+    buf.writeUInt32LE(1, 20);
+    buf.writeUInt32LE(0x1000, 24);
+    buf.writeUInt32LE(52, 28);
+    buf.writeUInt16LE(52, 40);
+    buf.writeUInt16LE(32, 42);
+    buf.writeUInt16LE(1, 44);
+    buf.writeUInt16LE(40, 46);
+    buf.writeUInt32LE(1, 52);
+    buf.writeUInt32LE(84, 68);
+    buf.writeUInt32LE(84, 72);
+    buf.writeUInt32LE(5, 76);
+    buf.writeUInt32LE(0x1000, 80);
+    return buf;
+}
+
+test("CLI extension executes firmware_inspect and returns ELF facts with provenance", async (t) => {
+    const { runAsync, write } = fixture(t);
+    const bytes = minimalElf32();
+    const expectedSha256 = createHash("sha256").update(bytes).digest("hex");
+    const model = await withModelServer(t, (response, index) => {
+        if (index === 0) {
+            chunk(response, { role: "assistant", content: null, tool_calls: [{ index: 0, id: "call_fw", type: "function",
+                function: { name: "firmware_inspect", arguments: JSON.stringify({ path: "fw/app.elf" }) } }] }, null);
+            chunk(response, {}, "tool_calls");
+        } else {
+            chunk(response, { role: "assistant", content: "firmware done" }, null);
+            chunk(response, {}, "stop");
+        }
+        response.end("data: [DONE]\n\n");
+    });
+    write("agent/models.json", JSON.stringify({ providers: { mock: {
+        baseUrl: model.baseUrl, api: "openai-completions", apiKey: "test-key",
+        models: [{ id: "mock-model", name: "Mock Model", contextWindow: 8192, maxTokens: 256 }],
+    } } }));
+    write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
+    write("fw/app.elf", bytes);
+
+    const result = await runAsync(["agent", "run", "--mode", "build", "--operation-id", randomUUID(), "--json"], {
+        input: "inspect fw/app.elf",
+        env: { EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", NO_PROXY: "127.0.0.1,localhost" },
+        timeoutMs: 60_000,
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(receiptOf(result.stdout).state, "completed");
+    assert.equal(model.requests.length, 2, "one firmware tool round then the final answer");
+    const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
+    const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
+    assert.match(toolText, /"machine":\s*40/u, "firmware_inspect must return the ELF machine field");
+    assert.match(toolText, /"entryPoint":\s*"0x1000"/u, "firmware_inspect must return the ELF entry point");
+    assert.ok(toolText.includes(expectedSha256), "firmware_inspect must return byte-level sha256 provenance");
+    assert.match(toolText, /"sizeBytes":\s*84/u, "firmware_inspect provenance must carry the byte size");
+});
+
 test("agent run rejects unknown modes, domains and skills before freezing any operation", async (t) => {
     const { runAsync } = fixture(t);
     const attempts = [
@@ -149,7 +208,7 @@ test("the extension narrows the tool surface even when Pi builtin tools are enab
     } } }));
     write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
     const cwd = join(env.EMBIT_CODING_AGENT_DIR!, "..");
-    // 故意不传 --no-builtin-tools：扩展必须在会话开始时把工具面收窄到两个只读工具。
+    // 故意不传 --no-builtin-tools：扩展必须在会话开始时把工具面收窄到三个只读工具。
     const childEnv = {
         ...piEnv({ ...env, EMBIT_CLI_RUNTIME_ROOT: sharedRuntime(), EMBIT_CLI_PROFILE: JSON.stringify({ workMode: "ask", projectRoot: cwd }) }),
         PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", NO_PROXY: "127.0.0.1,localhost",
