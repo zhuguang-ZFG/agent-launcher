@@ -1,0 +1,330 @@
+// embit setup 首配（非秘密切片）：--input-file 草稿 + --probe 探測後綁定。
+// 合同見 docs/INSTALL.md §3.5/§4：新秘密僅由 --credential-stdin 進入（本版 handler 未交付，
+// 全局守衛 CapabilityUnavailable）；本模組只處理非秘密 JSON 與既有 CredentialRef 記錄，
+// 不寫明文憑據、不讀取全局 Pi 憑據、不冒充模型健康（未 --probe 恆 healthy=false）。
+
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { ChipdeckError } from "./errors.mjs";
+
+export const SETUP_INPUT_MAX_BYTES = 64 * 1024;
+export const SETUP_PROBE_TIMEOUT_MS = 5_000;
+
+const SECRET_KEY = /api[-_]?key|secret|password|passwd|token|authorization|cookie/i;
+const TOP_KEYS = new Set(["dataRoot", "workspace", "provider"]);
+const PROVIDER_KEYS = new Set(["id", "protocol", "endpoint", "model", "credentialRef", "budget"]);
+const BUDGET_KEYS = new Set(["maxTokensPerRequest", "maxRequestsPerDay"]);
+const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+function invalid(message) {
+    throw new ChipdeckError("InvalidInput", `setup 输入不合法：${message}`);
+}
+
+function assertNoSecretKeys(value, path = "") {
+    if (Array.isArray(value)) {
+        value.forEach((item, index) => assertNoSecretKeys(item, `${path}[${index}]`));
+        return;
+    }
+    if (value === null || typeof value !== "object") return;
+    for (const [key, item] of Object.entries(value)) {
+        if (SECRET_KEY.test(key)) {
+            invalid(`字段「${path ? `${path}.` : ""}${key}」疑似秘密材料；新秘密只能走 --credential-stdin（handler 未交付時如實拒絕），非秘密 JSON 不得攜帶`);
+        }
+        assertNoSecretKeys(item, path ? `${path}.${key}` : key);
+    }
+}
+
+function boundedString(value, field, max) {
+    if (typeof value !== "string" || value.trim().length === 0 || value.length > max) {
+        invalid(`字段 ${field} 必須是非空且不超過 ${max} 字元的字串`);
+    }
+    return value;
+}
+
+function positiveInt(value, field) {
+    if (!Number.isInteger(value) || value < 1 || value > 2_147_483_647) invalid(`字段 ${field} 必須是正整數`);
+    return value;
+}
+
+/** 解析並驗證非秘密 setup 輸入；失敗拋 InvalidInput，不寫任何檔案。 */
+export function parseSetupInput(raw) {
+    assertNoSecretKeys(raw);
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) invalid("頂層必須是 JSON 物件");
+    for (const key of Object.keys(raw)) if (!TOP_KEYS.has(key)) invalid(`未知頂層欄位「${key}」`);
+    const provider = raw.provider;
+    if (provider === null || typeof provider !== "object" || Array.isArray(provider)) invalid("provider 必須是物件");
+    for (const key of Object.keys(provider)) if (!PROVIDER_KEYS.has(key)) invalid(`未知 provider 欄位「${key}」`);
+    const id = provider.id === undefined ? "setup" : boundedString(provider.id, "provider.id", 64);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) invalid("provider.id 只能含字母、數字、點、底線與連字號");
+    if (provider.protocol !== "openai-completions") invalid("provider.protocol 僅支援 openai-completions");
+    const endpoint = boundedString(provider.endpoint, "provider.endpoint", 2048);
+    let url;
+    try { url = new URL(endpoint); } catch { invalid("provider.endpoint 不是合法 URL"); }
+    if (url.protocol !== "http:" && url.protocol !== "https:") invalid("provider.endpoint 必須是 http 或 https 絕對 URL");
+    if (url.username.length > 0 || url.password.length > 0) {
+        invalid("provider.endpoint 不得嵌入 username/password（憑據不得落盤到草稿或綁定；新秘密走 --credential-stdin）");
+    }
+    if (url.hash.length > 0) invalid("provider.endpoint 不得帶 fragment（可能攜帶令牌）");
+    for (const name of url.searchParams.keys()) {
+        if (/api[-_]?key|access[-_]?token|token|secret|password|passwd|auth|signature|credential|session/i.test(name)) {
+            invalid(`provider.endpoint 查詢參數「${name}」疑似秘密材料，拒絕落盤`);
+        }
+    }
+    const model = boundedString(provider.model, "provider.model", 128);
+    let credentialRef = null;
+    if (provider.credentialRef !== undefined) {
+        credentialRef = boundedString(provider.credentialRef, "provider.credentialRef", 128);
+        if (!REF_PATTERN.test(credentialRef)) invalid("provider.credentialRef 格式不合法");
+    }
+    let budget = null;
+    if (provider.budget !== undefined) {
+        const b = provider.budget;
+        if (b === null || typeof b !== "object" || Array.isArray(b)) invalid("provider.budget 必須是物件");
+        for (const key of Object.keys(b)) if (!BUDGET_KEYS.has(key)) invalid(`未知 budget 欄位「${key}」`);
+        budget = {};
+        if (b.maxTokensPerRequest !== undefined) budget.maxTokensPerRequest = positiveInt(b.maxTokensPerRequest, "provider.budget.maxTokensPerRequest");
+        if (b.maxRequestsPerDay !== undefined) budget.maxRequestsPerDay = positiveInt(b.maxRequestsPerDay, "provider.budget.maxRequestsPerDay");
+    }
+    let workspace = null;
+    if (raw.workspace !== undefined) {
+        workspace = boundedString(raw.workspace, "workspace", 4096);
+        if (!isAbsolute(workspace)) invalid("workspace 必須是絕對路徑");
+        const stat = statSync(workspace, { throwIfNoEntry: false });
+        if (!stat?.isDirectory()) invalid(`workspace 不是現存目錄：${workspace}`);
+    }
+    let dataRoot = null;
+    if (raw.dataRoot !== undefined) {
+        dataRoot = boundedString(raw.dataRoot, "dataRoot", 4096);
+        if (!isAbsolute(dataRoot)) invalid("dataRoot 必須是絕對路徑");
+    }
+    return { dataRoot, workspace, provider: { id, protocol: provider.protocol, endpoint: endpoint.replace(/\/+$/, ""), model, credentialRef, budget } };
+}
+
+export function readSetupInputFile(path) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    if (!stat?.isFile()) invalid(`--input-file 不是現存檔案：${path}`);
+    if (stat.size > SETUP_INPUT_MAX_BYTES) invalid(`--input-file 超過 ${SETUP_INPUT_MAX_BYTES} 位元組上限`);
+    let parsed;
+    try { parsed = JSON.parse(readFileSync(path, "utf8")); } catch { invalid("--input-file 不是合法 JSON"); }
+    return parseSetupInput(parsed);
+}
+
+/** 顯式聯網探測：GET {endpoint}/models，無憑據標頭；2xx 才算可達。 */
+export async function probeEndpoint(endpoint, { timeoutMs = SETUP_PROBE_TIMEOUT_MS, fetchImpl = fetch } = {}) {
+    const base = endpoint.replace(/\/+$/, "");
+    const target = base.endsWith("/models") ? base : `${base}/models`;
+    try {
+        const response = await fetchImpl(target, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+        const ok = response.status >= 200 && response.status < 300;
+        return { attempted: true, ok, status: response.status, detail: ok ? `endpoint 探測回應 ${response.status}` : `endpoint 探測回應 ${response.status}（非 2xx）` };
+    } catch (error) {
+        return { attempted: true, ok: false, status: null, detail: `endpoint 探測失敗：${error?.name ?? "Error"}` };
+    }
+}
+
+function deterministicJson(value) {
+    return `${JSON.stringify(value, null, 2)}\n`;
+}
+
+/** 目標是目錄/不可讀時回傳 null（視為不相同），後續 staged commit 以原子失敗路徑處理。 */
+function readTextOrNull(path) {
+    try { return readFileSync(path, "utf8"); } catch { return null; }
+}
+
+function unlinkQuiet(path) {
+    try { unlinkSync(path); } catch { /* 清理失敗不掩蓋原錯誤 */ }
+}
+
+export const SETUP_JOURNAL = "setup-transaction.json";
+const LITTER_PATTERN = /^\.(models|settings|setup-draft)\..+\.(tmp|bak)$/;
+
+const JOURNAL_TARGETS = new Set(["models.json", "settings.json", "setup-draft.json"]);
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * 完整驗證 journal 後才允許任何副作用：精確 schemaVersion、UUID、頂層/條目鍵集、
+ * 目標白名單、去重、hadTarget 與備份名的精確關係（backup 必為 `.{name}.{id}.bak` 或 null）。
+ * 任何不符（篡改/未來版本/traversal）拋 OperationFailed 且零寫入、保留 journal。
+ */
+function validateJournal(journal, journalPath) {
+    const fail = (why) => { throw new ChipdeckError("OperationFailed", `setup 事務 journal 不合法（${why}），保留於 ${journalPath}；未刪除、未覆寫任何配置`); };
+    if (journal === null || typeof journal !== "object" || Array.isArray(journal)) fail("頂層不是物件");
+    const topKeys = Object.keys(journal).sort().join(",");
+    if (topKeys !== "entries,id,schemaVersion") fail(`頂層鍵集不符：${topKeys}`);
+    if (journal.schemaVersion !== 1) fail(`未知 schemaVersion：${JSON.stringify(journal.schemaVersion)}`);
+    if (typeof journal.id !== "string" || !UUID_PATTERN.test(journal.id)) fail("id 不是 UUID");
+    if (!Array.isArray(journal.entries) || journal.entries.length === 0 || journal.entries.length > JOURNAL_TARGETS.size) fail("entries 必須是非空且不多於 3 項的陣列");
+    const seen = new Set();
+    for (const entry of journal.entries) {
+        if (entry === null || typeof entry !== "object" || Array.isArray(entry)) fail("條目不是物件");
+        const keys = Object.keys(entry).sort().join(",");
+        if (keys !== "backup,hadTarget,name") fail(`條目鍵集不符：${keys}`);
+        if (!JOURNAL_TARGETS.has(entry.name)) fail(`目標不在白名單：${JSON.stringify(entry.name)}`);
+        if (seen.has(entry.name)) fail(`目標重複：${entry.name}`);
+        seen.add(entry.name);
+        if (typeof entry.hadTarget !== "boolean") fail(`hadTarget 必須是布林：${entry.name}`);
+        const expectedBackup = entry.hadTarget ? `.${entry.name}.${journal.id}.bak` : null;
+        if (entry.backup !== expectedBackup) fail(`備份名與目標/id 關係不符：${entry.name}`);
+    }
+    // 生成器只產出兩種事務：僅草稿，或完整三檔（models→settings→draft 順序提交）。
+    // 缺項/子集/重排的 journal 一律拒絕，避免跳過某檔恢復後刪 journal 留下混合綁定。
+    const names = journal.entries.map((entry) => entry.name);
+    const exactShapes = [["setup-draft.json"], ["models.json", "settings.json", "setup-draft.json"]];
+    if (!exactShapes.some((shape) => shape.length === names.length && shape.every((name, index) => name === names[index]))) {
+        fail(`目標集合/順序與生成器不一致：${names.join(",")}`);
+    }
+    return journal;
+}
+
+/** 回滾一筆 journal：備份還原覆蓋目標、無備份則刪除本次新建目標；還原失敗保留備份並列出路徑，不假稱已恢復。 */
+function rollbackFromJournal(dir, journal) {
+    const failures = [];
+    for (const entry of journal.entries) {
+        const target = join(dir, entry.name);
+        if (entry.backup) {
+            const backupPath = join(dir, entry.backup);
+            if (existsSync(backupPath)) {
+                try { renameSync(backupPath, target); }
+                catch { failures.push({ name: entry.name, backup: backupPath }); }
+            }
+            // 備份不存在 = 已還原或原目標不存在於備份階段，目標維持現狀（冪等重跑安全）。
+        } else {
+            try { unlinkSync(target); } catch (error) { if (error?.code !== "ENOENT") failures.push({ name: entry.name, backup: null }); }
+        }
+    }
+    return failures;
+}
+
+/**
+ * 下次 applySetup 啟動時的事務恢復：journal 存在表示上次提交未完成落定，整批回滾到備份；
+ * 全部還原成功才刪 journal 與殘留 temp/bak；還原失敗保留 journal 與備份並如實拋出路徑。
+ * 無 journal 時僅清理同命名模式的殘留臨時檔（staging 階段崩潰、尚未提交任何目標）。
+ */
+export function recoverSetupTransaction(dir) {
+    if (!existsSync(dir)) return { recovered: false };
+    const journalPath = join(dir, SETUP_JOURNAL);
+    let recovered = false;
+    if (existsSync(journalPath)) {
+        let journal;
+        try { journal = JSON.parse(readFileSync(journalPath, "utf8")); }
+        catch { throw new ChipdeckError("OperationFailed", `setup 事務 journal 損壞，保留於 ${journalPath}；未刪除、未覆寫任何配置，請人工核對後移除 journal 再重跑`); }
+        validateJournal(journal, journalPath);
+        const failures = rollbackFromJournal(dir, journal);
+        if (failures.length > 0) {
+            const kept = failures.map((f) => f.backup ?? `${join(dir, f.name)}（刪除失敗）`).join("、");
+            throw new ChipdeckError("OperationFailed", `setup 事務恢復失敗：備份保留於 ${kept}，journal 保留於 ${journalPath}；原配置未保證恢復，下次 setup 將重試恢復`);
+        }
+        unlinkQuiet(journalPath);
+        recovered = true;
+    }
+    for (const name of readdirSync(dir)) {
+        if (LITTER_PATTERN.test(name)) unlinkQuiet(join(dir, name));
+    }
+    return { recovered };
+}
+
+/**
+ * Staged commit（沿用 state.mjs 的 temp+rename 模式）+ journal：
+ * 寫臨時檔 → 原子備份現有目標 → 單檔原子寫 journal → 逐個 rename 提交 → 刪 journal（提交點）→ 清備份。
+ * 程序中途崩潰時 journal 尚在，下次 applySetup 經 recoverSetupTransaction 整批回滾，杜絕半綁定；
+ * 進程內失敗走同一回滾路徑，還原不全時保留備份與 journal 並如實回報路徑。
+ */
+function commitFiles(dir, entries) {
+    const txn = randomUUID();
+    const staged = [];
+    const journalPath = join(dir, SETUP_JOURNAL);
+    let journal = null;
+    try {
+        for (const { name, content } of entries) {
+            const target = join(dir, name);
+            const temp = join(dir, `.${name}.${txn}.tmp`);
+            writeFileSync(temp, content, { encoding: "utf8", flag: "wx" });
+            staged.push({ name, temp, target, backupName: `.${name}.${txn}.bak`, hadTarget: existsSync(target), committed: false });
+        }
+        journal = { schemaVersion: 1, id: txn, entries: staged.map((s) => ({ name: s.name, hadTarget: s.hadTarget, backup: s.hadTarget ? s.backupName : null })) };
+        const journalTemp = join(dir, `.${SETUP_JOURNAL}.${txn}.tmp`);
+        writeFileSync(journalTemp, deterministicJson(journal), { encoding: "utf8", flag: "wx" });
+        renameSync(journalTemp, journalPath);
+        for (const item of staged) {
+            if (item.hadTarget) {
+                const copyTemp = `${join(dir, item.backupName)}.${txn}.copy`;
+                copyFileSync(item.target, copyTemp);
+                renameSync(copyTemp, join(dir, item.backupName));
+            }
+        }
+        for (const item of staged) {
+            renameSync(item.temp, item.target);
+            item.committed = true;
+        }
+        unlinkQuiet(journalPath);
+        journal = null;
+        for (const item of staged) if (item.hadTarget) unlinkQuiet(join(dir, item.backupName));
+    } catch (error) {
+        const failures = journal ? rollbackFromJournal(dir, journal) : [];
+        for (const item of staged) unlinkQuiet(item.temp);
+        if (journal && failures.length === 0) {
+            unlinkQuiet(journalPath);
+            for (const item of staged) if (item.hadTarget) unlinkQuiet(join(dir, item.backupName));
+            throw new ChipdeckError("OperationFailed", `setup 原子提交失敗已整批回滾（${error?.code ?? "unknown"}）：原配置保持不變，臨時檔已清理`);
+        }
+        if (journal) {
+            const kept = failures.map((f) => f.backup ?? `${join(dir, f.name)}（刪除失敗）`).join("、");
+            throw new ChipdeckError("OperationFailed", `setup 原子提交失敗且回滾不全：備份保留於 ${kept}，journal 保留於 ${journalPath}；下次 setup 將重試恢復，未聲稱原配置不變`);
+        }
+        throw new ChipdeckError("OperationFailed", `setup 原子提交失敗（${error?.code ?? "unknown"}）：尚未寫入 journal，未提交任何目標`);
+    }
+}
+
+/**
+ * 寫草稿並（探測通過時）綁定。binding 內容與現有不同且未 --overwrite 時拋 InvalidInput 保留原檔。
+ * 回傳 { mode: "draft"|"bound"|"already-bound", healthy, probe, files }。
+ */
+export function applySetup({ dir, config, probe, overwrite }) {
+    mkdirSync(dir, { recursive: true });
+    recoverSetupTransaction(dir);
+    const p = config.provider;
+    let mode = "draft";
+    let healthy = false;
+    let bindingEntries = [];
+    if (probe?.attempted && probe.ok) {
+        const models = { providers: { [p.id]: { baseUrl: p.endpoint, api: p.protocol, models: [{ id: p.model, name: p.model, contextWindow: 8192, maxTokens: 256 }] } } };
+        const settings = { defaultProvider: p.id, defaultModel: p.model };
+        const modelsPath = join(dir, "models.json");
+        const settingsPath = join(dir, "settings.json");
+        const modelsContent = deterministicJson(models);
+        const settingsContent = deterministicJson(settings);
+        const identical = readTextOrNull(modelsPath) === modelsContent
+            && readTextOrNull(settingsPath) === settingsContent;
+        if (identical) {
+            mode = "already-bound";
+        } else {
+            if ((existsSync(modelsPath) || existsSync(settingsPath)) && !overwrite) {
+                throw new ChipdeckError("InvalidInput", "代理目錄已存在不同模型綁定；保留原綁定不覆寫，確認替換請加 --overwrite");
+            }
+            bindingEntries = [
+                { name: "models.json", content: modelsContent },
+                { name: "settings.json", content: settingsContent },
+            ];
+            mode = "bound";
+        }
+        healthy = true;
+    }
+    const draft = {
+        schemaVersion: 1,
+        dataRoot: config.dataRoot,
+        workspace: config.workspace,
+        provider: { id: p.id, protocol: p.protocol, endpoint: p.endpoint, model: p.model, credentialRef: p.credentialRef, budget: p.budget },
+        state: mode === "draft" ? (probe?.attempted ? "probe-failed" : "draft") : "bound",
+        healthy,
+    };
+    // 單次 staged commit：綁定與草稿一起提交或一起回滾，杜絕半綁定。
+    const draftContent = deterministicJson(draft);
+    const draftPath = join(dir, "setup-draft.json");
+    const draftUnchanged = readTextOrNull(draftPath) === draftContent;
+    const commitEntries = [...bindingEntries, { name: "setup-draft.json", content: draftContent }];
+    if (commitEntries.length > 1 || !draftUnchanged) {
+        commitFiles(dir, commitEntries);
+    }
+    return { mode, healthy, probe: probe ?? { attempted: false, ok: false, status: null, detail: "未執行聯網探測（未加 --probe）" }, files: [...bindingEntries.map((entry) => entry.name), "setup-draft.json"] };
+}

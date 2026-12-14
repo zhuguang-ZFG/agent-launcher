@@ -34,9 +34,10 @@ test("AP25.02 bare TTY home renders setup facts and never fakes first-run readin
     assert.equal(setupStep(receipt, "runtime").state, "missing");
     assert.equal(setupStep(receipt, "state").state, "missing");
     const modelConfig = setupStep(receipt, "model-config");
-    assert.equal(modelConfig.state, "ready");
-    assert.match(modelConfig.detail, /本地只读/);
-    assert.match(modelConfig.detail, /待 S04 接通/);
+    assert.equal(modelConfig.state, "missing");
+    assert.match(modelConfig.detail, /未绑定/);
+    assert.match(modelConfig.detail, /setup --input-file/);
+    assert.match(modelConfig.detail, /S02\/S04/);
     const credentials = setupStep(receipt, "credentials");
     assert.equal(credentials.state, "missing");
     assert.match(credentials.detail, /S02\/S04/);
@@ -182,7 +183,8 @@ test("AP25.02 setup verb reports missing first-run facts read-only and never pri
     assert.equal(runtime.state, "missing");
     assert.equal(state.state, "missing");
     assert.equal(credentials.state, "missing");
-    assert.equal(modelConfig.state, "ready");
+    assert.equal(modelConfig.state, "missing");
+    assert.match(modelConfig.detail, /未绑定/);
     assert.match(credentials.detail, /S02\/S04/);
     assert.match(credentials.detail, /不接收凭据|不冒充首配已可用/);
 
