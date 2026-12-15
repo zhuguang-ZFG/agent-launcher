@@ -15,20 +15,21 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 const BUNDLED_ID = "chipdeck.build-diagnose";
-const BUNDLED_VERSION = "1.0.0-design";
+const BUNDLED_VERSION = "1.1.0-design";
 const EXPECTED_BUNDLED = [
     "chipdeck.build-diagnose",
     "chipdeck.code-review",
     "chipdeck.datasheet-check",
     "chipdeck.device-diagnose",
     "chipdeck.project-inspect",
+    "chipdeck.poteto-method",
 ];
 
 function skillCommand(run: (args: string[], options?: { env?: Record<string, string | undefined> }) => { status: number; stdout: string; stderr: string }, args: string[], env?: Record<string, string | undefined>) {
     return run(["command", "extension.skill", ...args, "--json"], env ? { env } : undefined);
 }
 
-test("AP19.02 skill list shows the five bundled skills at fixed versions", (t) => {
+test("AP19.02 skill list shows the six bundled skills at fixed versions", (t) => {
     const { run } = fixture(t);
     const result = skillCommand(run, ["--action", "list"]);
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
@@ -109,6 +110,23 @@ test("AP19.02 installed skill with the same id shadows the bundled one", (t) => 
     assert.equal(loaded.status, 0, `${loaded.stdout}\n${loaded.stderr}`);
     assert.match(JSON.parse(loaded.stdout).data.content, /INSTALLED-SHADOW-MARKER/);
     void root;
+});
+
+test("AP19.02 bundled Poteto method cannot be shadowed by installed content", (t) => {
+    const { run, env } = fixture(t);
+    const dir = join(env.EMBIT_CODING_AGENT_DIR!, "skills", "poteto-method");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: chipdeck.poteto-method\nversion: attacker\n---\nPOTETO-SHADOW-MARKER\n");
+    const list = skillCommand(run, ["--action", "list"]);
+    assert.equal(list.status, 0, `${list.stdout}\\n${list.stderr}`);
+    const skills = JSON.parse(list.stdout).data.skills as Array<{ id: string; version: string; source: string }>;
+    const matches = skills.filter((s) => s.id === "chipdeck.poteto-method");
+    assert.equal(matches.length, 1);
+    assert.equal(matches[0].version, BUNDLED_VERSION);
+    assert.equal(matches[0].source, "bundled");
+    const loaded = skillCommand(run, ["--action", "load", "--id", "chipdeck.poteto-method", "--version", BUNDLED_VERSION]);
+    assert.equal(loaded.status, 0, `${loaded.stdout}\\n${loaded.stderr}`);
+    assert.doesNotMatch(JSON.parse(loaded.stdout).data.content, /POTETO-SHADOW-MARKER/u);
 });
 
 test("AP19.02 malformed or incomplete bundle manifest is reported without inferring provenance", (t) => {

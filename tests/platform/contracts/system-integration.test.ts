@@ -15,7 +15,8 @@ const linuxProfile = {
     identity: {
         hostId: "host-1",
         bootId: "boot-1",
-        sshHostKeyDigest: "b".repeat(64),
+        sshHostKeyDigest: "SHA256:bbXpuKG6zhzdmnxq256TlqzFBzRl2f6OOg722cYNbU8",
+        sshHostPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea",
         userId: "dev",
     },
     agentProtocolVersion: "1",

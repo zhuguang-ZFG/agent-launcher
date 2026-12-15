@@ -16,6 +16,8 @@ export function materializeRuntime(target: string): string {
         cpSync(join(repository, source), join(target, relative), { recursive: true });
     };
     copy(join("packages", "embedded-tools", "src"), join("packages", "embedded-tools", "src"));
+    const sourceManifest = join("packages", "workspace-service", "src", "content", "source-manifest.ts");
+    copy(sourceManifest, sourceManifest);
     copy(join("packages", "contracts", "src"), join("packages", "contracts", "src"));
     copy(join("packages", "contracts", "schemas"), join("packages", "contracts", "schemas"));
     copy(join("packages", "prompt-system", "src"), join("packages", "prompt-system", "src"));

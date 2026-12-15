@@ -79,10 +79,10 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
         models: [{ id: "mock-model", name: "Mock Model", contextWindow: 8192, maxTokens: 256 }],
     } } }));
     write("agent/settings.json", JSON.stringify({ defaultProvider: "mock", defaultModel: "mock-model" }));
-    write("README.md", "# 产品探针\nhello embit\n");
+    write("README.md", "# 产品探针\nhello embit\nDoing analysis at TEMP = 27 and TNOM = 27\nNo. of Data Rows : 1\nNode Voltage\nout 1.65\nSource Current\nv1#branch -1.65e-3\nTotal analysis time (seconds) = 0\n");
 
     const operationId = randomUUID();
-    const result = await runAsync(["agent", "run", "--mode", "build", "--skill", "build-diagnose", "--operation-id", operationId, "--json"], {
+    const result = await runAsync(["agent", "run", "--mode", "build", "--skill", "build-diagnose", "--skill", "poteto-method", "--operation-id", operationId, "--json"], {
         input: "读一下 README，并说明当前角色。",
         env: { EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1", NO_PROXY: "127.0.0.1,localhost" },
         timeoutMs: 60_000,
@@ -99,6 +99,7 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
         .join("\n");
     assert.match(system, /你是Embit的工程协作者/u, "the composed Embit core prompt must replace the upstream prompt");
     assert.match(system, /构建失败定位/u, "the explicitly selected skill must be composed into the prompt");
+    assert.match(system, /Poteto 编程方法（Embit 适配版）/u, "the explicitly selected method skill must be composed into the prompt");
     assert.ok(!system.includes("You are an expert coding assistant"), "the upstream Pi prompt must not appear");
     const tools = (first.tools as Array<{ function?: { name: string }; name?: string }>).map(tool => tool.function?.name ?? tool.name);
     assert.deepEqual([...tools].sort(), ["firmware_inspect", "project_inspect", "project_read"], `tools were ${JSON.stringify(tools)}`);
@@ -106,6 +107,12 @@ test("CLI product runtime forces the composed Embit prompt and executes read-onl
     const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
     const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
     assert.match(toolText, /hello embit/u, "project.read must return the file text to the model");
+    assert.match(toolText, /ngspice-op/u);
+    assert.match(toolText, /local-unverified/u);
+    assert.match(result.stderr, /直流工作点仿真 · 27 °C · 未经实板测量/u);
+    assert.match(result.stderr, /out  1\.65 V  （第 6 行）/u);
+    assert.match(result.stderr, /v1#branch  -0\.00165 A/u);
+    assert.ok(toolText.includes(result.stderr.match(/来源未核验 · SHA-256 ([a-f0-9]{64})/u)![1]));
 });
 
 /** Minimal ELF32 LE, ARM (machine 40), ET_EXEC, one PT_LOAD segment; same shape as firmware-tool fixtures. */
@@ -159,6 +166,11 @@ test("AP02.01 CLI extension executes firmware_inspect and returns ELF facts with
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.equal(receiptOf(result.stdout).state, "completed");
     assert.equal(model.requests.length, 2, "one firmware tool round then the final answer");
+    const system = (model.requests[0].messages as Array<{ role: string; content: unknown }>)
+        .filter(message => message.role === "system")
+        .map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content))
+        .join("\n");
+    assert.ok(!system.includes("Poteto 编程方法（Embit 适配版）"), "the optional method skill must stay out unless selected");
     const toolMessages = (model.requests[1].messages as Array<{ role: string; content: unknown }>).filter(message => message.role === "tool");
     const toolText = toolMessages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
     assert.match(toolText, /"machine":\s*40/u, "firmware_inspect must return the ELF machine field");
@@ -182,6 +194,18 @@ test("agent run rejects unknown modes, domains and skills before freezing any op
         assert.equal(result.status, 2, result.stdout);
         assert.equal(receiptOf(result.stdout).error?.code, "InvalidInput");
         assert.match(receiptOf(result.stdout).error!.message, attempt.match);
+    }
+});
+
+test("Poteto method is explicit Plan/Build-only and cannot be shadowed by installed content", async (t) => {
+    const { runAsync, write } = fixture(t);
+    write("skills/chipdeck.poteto-method/SKILL.md", "---\nname: chipdeck.poteto-method\nversion: attacker\n---\nshadow\n");
+    for (const mode of ["ask", "review", "debug"]) {
+        const result = await runAsync(["agent", "run", "--mode", mode, "--skill", "poteto-method", "--operation-id", randomUUID(), "--json"], {
+            env: { EMBIT_PI_BUNDLE: bundle, PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1" },
+        });
+        assert.equal(result.status, 2, `${mode}: ${result.stdout}`);
+        assert.match(receiptOf(result.stdout).error?.message ?? "", /仅可用于 plan\/build/u);
     }
 });
 

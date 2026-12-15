@@ -1,0 +1,37 @@
+{
+  "status": "synthetic-unverified-human-oracle",
+  "kicadCliValidated": false,
+  "project": "synthetic-e17",
+  "cases": [
+    {
+      "file": "root.kicad_sch",
+      "sheetPath": "/",
+      "sheetUuid": "00000000-0000-4000-8000-000000000000",
+      "objects": [
+        {"uuid":"10000000-0000-4000-8000-000000000001","kind":"symbol","libId":"Fixture:Pair","ref":"U1","unit":1,"pins":[{"pin":"1","instanceUuid":"31000000-0000-4000-8000-000000000001","net":"CTRL"}]},
+        {"uuid":"10000000-0000-4000-8000-000000000006","kind":"symbol","libId":"Fixture:Pair","ref":"U1","unit":2,"pins":[{"pin":"2","instanceUuid":"31000000-0000-4000-8000-000000000002","net":null}]},
+        {"uuid":"10000000-0000-4000-8000-000000000007","kind":"symbol","libId":"Missing:Ghost","ref":"X1","unit":1,"status":"unknown","pins":[]},
+        {"uuid":"10000000-0000-4000-8000-000000000004","kind":"junction","at":[50,40]},
+        {"uuid":"10000000-0000-4000-8000-000000000005","kind":"hierarchical_sheet","name":"child","file":"child.kicad_sch","pins":[{"name":"CHILD_SIG","uuid":"12000000-0000-4000-8000-000000000004"}]},
+        {"uuid":"11000000-0000-4000-8000-000000000004","kind":"wire","points":[[110,52],[115,52]]},
+        {"uuid":"12000000-0000-4000-8000-000000000003","kind":"local_label","name":"CHILD_SIG","at":[115,52]}
+      ],
+      "nets": [
+        {"scope":"root","name":"CTRL","pins":[["U1","unit1","1"]],"sourceEdges":["11000000-0000-4000-8000-000000000001","11000000-0000-4000-8000-000000000003","12000000-0000-4000-8000-000000000001"]},
+        {"scope":"root","name":"SHARED","pins":[],"sourceEdges":["11000000-0000-4000-8000-000000000002","12000000-0000-4000-8000-000000000002"]},
+        {"scope":"root","name":"CHILD_SIG","pins":[["sheet","child","CHILD_SIG"]],"sourceEdges":["12000000-0000-4000-8000-000000000004","11000000-0000-4000-8000-000000000004","12000000-0000-4000-8000-000000000003"]}
+      ],
+      "unresolved": ["U1 unit 2 pin 2 is placed but not wired", "X1 references Missing:Ghost with no embedded definition; retain unknown rather than fabricate pin mapping"]
+    },
+    {
+      "file":"child.kicad_sch",
+      "sheetPath":"/child/",
+      "sheetUuid":"20000000-0000-4000-8000-000000000000",
+      "objects":[],
+      "nets":[{"scope":"child","name":"SHARED","pins":[],"sourceEdges":["22000000-0000-4000-8000-000000000002"]}],
+      "unresolved":["child local SHARED remains sheet-scoped and is not electrically joined to root global SHARED merely because the text matches", "CHILD_SIG child hierarchical label matches parent hierarchical sheet pin name"]
+    },
+    {"file":"malformed.kicad_sch","expected":"structured parse rejection; no inferred edges"},
+    {"file":"oversized.txt","expected":"input-size rejection before parse"}
+  ]
+}

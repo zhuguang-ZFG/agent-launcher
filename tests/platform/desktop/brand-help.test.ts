@@ -75,7 +75,7 @@ test("F12.4a action-level availability stays separate from the command availabil
     assert.equal(mcpActions.get("list")?.available, true);
     assert.equal(mcpActions.get("list")?.reason, null);
     assert.equal(mcpActions.get("status")?.available, false);
-    assert.match(mcpActions.get("status")?.reason ?? "", /MCP 受管连接服务/);
+    assert.equal(mcpActions.get("status")?.reason, "MCP 受管连接、授权预览与目录发现服务未接入本 CLI");
 
     const plugin = catalog.entries.find((entry) => entry.commandId === "extension.plugin");
     const pluginActions = new Map((plugin?.actions ?? []).map((action) => [action.name, action]));

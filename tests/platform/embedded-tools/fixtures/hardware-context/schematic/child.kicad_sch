@@ -1,0 +1,13 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(uuid "20000000-0000-4000-8000-000000000000")
+	(paper "A4")
+	(lib_symbols)
+	(hierarchical_label "CHILD_SIG" (shape input) (at 10 10 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "22000000-0000-4000-8000-000000000001"))
+	(label "SHARED" (at 10 20 0)
+		(effects (font (size 1.27 1.27)) (justify left bottom))
+		(uuid "22000000-0000-4000-8000-000000000002"))
+)

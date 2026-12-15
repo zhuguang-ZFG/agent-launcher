@@ -95,6 +95,29 @@ test("stale instances cannot undo a durable revocation", () => {
         );
         assert.deepEqual(stale.revoke("source-1", "2026-12-12T00:07:00.000Z"), revoked);
         assert.deepEqual(new FileHardwareSourceStore(root).get("source-1"), revoked);
+        assert.deepEqual(stale.query(principal), [], "default query must not return the stale active snapshot");
+        assert.deepEqual(stale.query(principal, { status: "revoked" }), [revoked]);
+    });
+});
+
+test("query sees sources registered by another store instance after this instance loaded", () => {
+    withStore((root) => {
+        const stale = new FileHardwareSourceStore(root);
+        const current = new FileHardwareSourceStore(root);
+        current.register(input(), at);
+        assert.deepEqual(stale.query(principal).map(record => record.sourceId), ["source-1"]);
+    });
+});
+
+test("query fails closed when a loaded durable record becomes corrupt", () => {
+    withStore((root, store) => {
+        store.register(input(), at);
+        const path = join(root, "sources", fileOf("source-1"));
+        writeFileSync(path, "{", "utf8");
+        assert.throws(
+            () => store.query(principal),
+            (error: unknown) => error instanceof HardwareSourceError && error.code === "SourceInvalid",
+        );
     });
 });
 

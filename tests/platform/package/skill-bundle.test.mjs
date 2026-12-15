@@ -98,10 +98,10 @@ test('AP19.02 real bundled skills expose byte and license receipts after owner a
         sourceRoot: join(root, 'docs/assets/chipdeck/skills'),
         repositoryRoot: root,
     });
-    assert.equal(receipt.bundleVersion, '1.0.0-design');
+    assert.equal(receipt.bundleVersion, '1.1.0-design');
     assert.deepEqual(receipt.skills.map((skill) => skill.id), [
         'chipdeck.build-diagnose', 'chipdeck.code-review', 'chipdeck.datasheet-check',
-        'chipdeck.device-diagnose', 'chipdeck.project-inspect',
+        'chipdeck.device-diagnose', 'chipdeck.poteto-method', 'chipdeck.project-inspect',
     ]);
     assert.equal(receipt.manifestSha256,
         digest(readFileSync(join(root, 'docs/assets/chipdeck/skills/manifest.json'))));
@@ -126,7 +126,7 @@ test('AP25.04 the installed package layout carries and verifies the same license
     cpSync(join(root, 'LICENSE'), join(product, 'LICENSE'));
     cpSync(join(root, 'NOTICE'), join(product, 'NOTICE'));
     const receipt = verifySkillBundle({ sourceRoot: packagedBundle, repositoryRoot: product });
-    assert.equal(receipt.skills.length, 5);
+    assert.equal(receipt.skills.length, 6);
     for (const skill of receipt.skills) {
         assert.equal(skill.license.licenseSha256, digest(readFileSync(join(product, 'LICENSE'))));
         assert.equal(skill.license.noticeSha256, digest(readFileSync(join(product, 'NOTICE'))));
@@ -137,12 +137,24 @@ test('AP25.04 the installed package layout carries and verifies the same license
         encoding: 'utf8', timeout: 60_000, windowsHide: true,
     });
     assert.equal(cli.status, 0, `${cli.stdout}\n${cli.stderr}`);
-    assert.equal(JSON.parse(cli.stdout).skills.length, 5);
+    assert.deepEqual(JSON.parse(cli.stdout).skills, receipt.skills);
+});
+
+test('AP25.04 Windows path casing preserves the physical bundle receipt', t => {
+    if (process.platform !== 'win32') return;
+    const { directory, source } = bundle(t);
+    const receipt = verifySkillBundle({ sourceRoot: source, repositoryRoot: directory });
+    assert.deepEqual(verifySkillBundle({ sourceRoot: join(directory, 'SKILLS'), repositoryRoot: directory }), receipt);
 });
 
 test('AP25.04 the package gate refuses an empty body or empty official directory', (t) => {
     const empty = bundle(t, { body: '', skill: { bytes: 1 } });
     rejects(empty.source, empty.directory, 'SKILL_BUNDLE_BODY');
+
+    for (const content of [body('   '), '---\nname: fixture\n']) {
+        const headerOnly = bundle(t, { body: content });
+        rejects(headerOnly.source, headerOnly.directory, 'SKILL_BUNDLE_BODY');
+    }
 
     const noSkills = bundle(t, { mutate: (manifest) => { manifest.skills = []; } });
     rejects(noSkills.source, noSkills.directory, 'SKILL_BUNDLE_EMPTY');
@@ -227,6 +239,6 @@ test('AP25.04 the packaging CLI passes only after the recorded license decision'
     });
     assert.equal(cli.status, 0, `${cli.stdout}\n${cli.stderr}`);
     const receipt = JSON.parse(cli.stdout);
-    assert.equal(receipt.skills.length, 5);
+    assert.equal(receipt.skills.length, 6);
     assert.match(receipt.manifestSha256, /^[0-9a-f]{64}$/u);
 });
