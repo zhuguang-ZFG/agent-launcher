@@ -7,7 +7,9 @@
     "no approved exact package list or per-package digests for any registered node",
     "privileged execution is not integrated with the product approval flow",
     "sudo policy and non-interactive elevation scope are not frozen",
-    "tencent-hermes still needs independent host identity confirmation and an approved package transaction"
+    "tencent-hermes is reachable as SSH alias hermes, but helper hostId duplicates us while bootId differs; independent Tencent console identity and SSH host-key out-of-band verification remain pending",
+    "the 2026-12-14 Tencent capacity/tool probe emitted fresh observations but aggregate exit code was 1 due to a PowerShell BOM/line-ending wrapper syntax issue; repeat it cleanly before freezing a package transaction",
+    "no approved exact package list, transaction preview, or rollback evidence exists for tencent-hermes"
   ],
   "source": {
     "kind": "distribution-package-repositories",
@@ -59,14 +61,17 @@
   "evidence": {
     "basis": [
       "2026-12-12 VPS baseline receipts for lima, us and jdcloud",
-      "docs/e19/E19-A1-NODE-REGISTRY.json records current distro and tool versions on jdcloud/us/lima",
-      "docs/e19/E19-A1-BASELINE-RECEIPT.json records Node and helper observations on tencent-hermes via hermes",
+      "docs/e19/E19-A1-NODE-REGISTRY.json records the 2026-12-14 reconciliation: hermes SSH reachability and historical helper identity are evidenced, while Tencent node enrollment remains blocked by the duplicated hostId and missing independent identity confirmation",
+      "artifacts/e19-hermes-identity-20261214/readonly-inventory.json contains 2026-12-14 identity/fingerprint commands with exit 0 and partial capacity/tool observations from an aggregate probe that exited 1; these observations are not a clean acceptance receipt",
+      "docs/e19/E19-A1-BASELINE-RECEIPT.json records the 2026-12-12 Tencent helper observation and a historical free-space value; it is not a current capacity or package probe",
+      "docs/e19/E19-A2-SSH-EVIDENCE.json records a successful 2026-12-13 hermes prepare/run/status probe; it does not establish host-key out-of-band trust or package approval",
       "E19 plan requires separate review for system package/privilege plans"
     ],
     "notProven": [
       "no product-driven package installation",
       "no exact digest or license approval",
-      "no out-of-band node verification or approved system package set for tencent-hermes"
+      "no clean successful aggregate Tencent runtime capacity/tool probe, independent console identity check, or SSH host-key out-of-band verification",
+      "no approved system package set, exact transaction preview, privilege policy, or rollback evidence for tencent-hermes"
     ]
   }
 }

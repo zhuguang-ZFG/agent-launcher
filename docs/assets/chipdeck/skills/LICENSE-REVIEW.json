@@ -7,16 +7,17 @@
     "chipdeck.build-diagnose",
     "chipdeck.code-review",
     "chipdeck.datasheet-check",
-    "chipdeck.device-diagnose"
+    "chipdeck.device-diagnose",
+    "chipdeck.poteto-method"
   ],
-  "basis": "original-repository-text; repository-license-and-notice",
-  "authority": "repository-owner-2026-12-14",
+  "basis": "original-chipdeck-adaptation; no-upstream-expression-copied; MIT-source-license-and-attribution-in-notice; repository-license-and-notice",
+  "authority": "repository-owner-2026-12-14:original-five; source-review-2026-12-14:poteto-adaptation",
   "license": {
     "path": "LICENSE",
     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
   },
   "notice": {
     "path": "NOTICE",
-    "sha256": "fe7449dc6b6b4401c2f3e920c7522d6f07d6939b2cea4c176bf4c96efe3c5c32"
+    "sha256": "6635416fff4ed9cf57f80c8936bc8a2b7ac209e2a66686f2d92084a4aed79de1"
   }
 }

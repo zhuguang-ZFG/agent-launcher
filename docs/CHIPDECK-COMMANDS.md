@@ -1,5 +1,13 @@
 # Embit 命令手册
 
+当前预览版的 model.manage、task.status、task.cancel 只支持本机存储。显式指定 --workspace 时返回 CapabilityUnavailable，避免将本机配置或任务误当作指定工作区的数据。
+
+Convia 的芯舟候选检查只对用户选定的包执行 `--version`、`help --command model.manage` 和 `help --command task.status`。帮助可达性不证明工作区路由、配置读写或任务回执可用。两端不共享配置数据库。
+
+KiCad 单页检查使用文件内容生成临时版本 1。比较两次结果时，请核对 sourceDigest 和 contextDigest。使用 --ref U1 --json 可查看各引脚的电气类型、内嵌库摘要和定义行。缺库、隐藏引脚或映射冲突会保留为未知。Agent 的 project_read 默认提供同一份摘要，指定 startLine 和 endLine 可读原文。摘要和位号查询各限 24 KiB，超限时会标记 truncated，候选和对应来源一起省略。
+
+独立运行 `embit command hardware.inspect --path ngspice.log --format markdown` 可将中文报告输出到标准输出。KiCad 的 .erc.json 同样支持该格式。将输出保存为 UTF-8 的 .md 文件后可交给本地阅读器。此选项与 --json 互斥。Convia 预检不会执行该业务命令。
+
 2026-12-08 用户确认产品名为 **Embit**，业务CLI统一使用 `embit`，安装包、帮助与命令示例使用同名入口。旧名称仅供明确的兼容读取和历史追溯，不能成为新入口默认值；内部历史schema标识与文档源路径仍按原协议和来源核对。
 
 这是待实现产品的完整命令约定，当前仓库尚未提供可用的`embit`发行命令。安装后的实际清单以`embit --help`和应用帮助为准。参数/权限权威见[命令专项](superpowers/specs/2026-12-05-commands-build-simulation-performance.md)，品牌与帮助结构见[品牌规范](superpowers/specs/2026-12-05-chipdeck-brand-commands.md)。下列`<id>`等为需替换的占位值，例子未执行。
@@ -36,7 +44,9 @@ CLI通用`--workspace <id>`、`--project <id>`、`--worktree <id>`、`--session 
 | `session.mode` / `/mode` | `--action query\|apply`；显式`--session`上下文；apply的typed输入见下表 | 查询或预览/应用后续工作模式；不直接运行模型/工具，不改变在途操作 |
 | `session.resume` / `/resume` | `--session`会话ID；可选`--mode`、`--domain`、可重复`--skill`（与`agent run`同义，默认ask） | 兼容性/权限检查及恢复回执；非法选择在冻结前exit 2；不重放未知工具 |
 | `environment.inspect` / `/env` | `--profile`环境配置ID | 已有工具版本/缺项快照；不自动安装或执行探测 |
-| `hardware.inspect` / `/hardware` | `--path`网表文件路径（KiCad .net） | 只读解析 KiCad 网表并返回元件/网络/边与诊断计数；不写入工程记录 |
+| `hardware.inspect` / `/hardware` | `--path board.erc.json` | 读取 KiCad ERC v1 报告，显示错误、警告、忽略检查数以及前 100 条问题的图页和对象。Agent 读取完整报告时也展示这些信息。报告与当前工程是否匹配仍需核对。 |
+| `hardware.inspect` / `/hardware` | `--path ngspice.log` | 显示直流工作点温度、节点电压和支路电流。--json 保留单位、行号和摘要。Agent 读取项目内完整且未截断的日志可取得同一组模拟值。本地日志来源未核验，不能充当实测证据。 |
+| `hardware.inspect` / `/hardware` | `--path` 指定 KiCad 网表、单页原理图或立创专业版 1.x 单文件文本（.esch / .epcb），可选 `--ref U1` | KiCad 单页可给出功能候选。立创 SCH 读取符号、位号和导线标签，PCB 读取封装引用和显式焊盘网络，均标为 partial。压缩工程需先解包。--json 可查看来源摘要和行号 |
 | `hardware.review` / `/review` | `--request`只读审核请求 JSON 绝对路径（history/current） | 逐边审核历史/当前断言的结构化回执（assertionRevision/contextRevision/authorityEpoch）；写入（decide/withdraw）需 Host authority 证明 reviewer/epoch，当前 CLI 以 PermissionDenied 失败关闭 |
 | `embedded.configure` / `/configure` | `--profile`环境配置；`--config`已保存配置ID | BuildPlan与配置产物；可运行工程配置脚本，需process范围 |
 | `embedded.build` / `/build` | 单构建：`--profile --configuration --intent`（incremental或rebuild）；多组件：`--input-file <SystemBuildRequest输入> --preview`；两分支互斥 | BuildResult或SystemBuildSet逐组件回执、诊断与manifest；执行编译进程，不隐式烧录 |
@@ -258,6 +268,7 @@ Ctrl+C和`/cancel`提交取消请求；requested不等于cancelled。停止父�
 
 | 步骤 | 用户操作 | 必须看到的结果/下一步 |
 |---|---|---|
+| Windows 串口 | `embit doctor --usb`，可加 `--json` | 只读显示在线 USB 设备的硬件 ID、驱动状态与 COM 号。扫描完成时根据 usbSerialPresent 判断是否存在串口，多个端口需核对目标板 |
 | 核对包 | `.\embit.cmd --version`、`.\embit.cmd --help`、`.\embit.cmd doctor` | 同版产品/协议/包身份、中文入口说明、机器组件/模型/工具缺项与对应恢复步骤；help/version离线零根初始化 |
 | 首次配置 | `.\embit.cmd setup` | 终端向导展示默认/所选数据根，确认建立工作区并返回workspaceId；安全录入模型凭据，保存草稿，显式选择探测及预算，发布/绑定；断网可暂存草稿，继续本地操作 |
 | 选择工程 | `.\embit.cmd project list --workspace <上步返回ID>`或`project inspect --path "D:\工程\演示项目"` | 当前可见工程及ID，或工程画像/缺项；未登记时向导指向project.open的预览及确认，注册回执公开实际projectId |

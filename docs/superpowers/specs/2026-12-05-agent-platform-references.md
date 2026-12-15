@@ -11,7 +11,15 @@
 | `espressif/skills`；厂商官方 | `ab44d6e1e34260b16de228aea1aa24169cbae53b`；已读README与完整tree，API声明Apache-2.0，README给相同许可说明；91 stars | 此提交的skills目录只有`.gitkeep`，没有SKILL.md。列为官方待跟踪源，不能声称已内置乐鑫官方技能；未来出现正文后重新审阅文件、根LICENSE/NOTICE、许可覆盖和目标版本再准入，不执行README的全量安装命令 |
 | `LeoKemp223/embed-ai-tool`；嵌入式社区发现候选 | `9218f231324f3b21ec485911370d49f1da358c9c`；API/tree查看到build、RTOS、memory等SKILL路径；1,113 stars；API license=null，树中未发现名含LICENSE的文件 | 只作发现记录，未逐项阅读正文、未确认再分发许可。暂不纳入随包候选；不能以README描述的跨平台/硬件能力当验证。获得明确许可并完成逐项适配后重新评审 |
 
-以上两项可选编来源仍是设计候选，S06交新版本来源清单/适配Diff，S09以固定真实工程和反例作效果对照，S16交本机包验收。官方ESP-IDF/STM32/Zephyr等技术资料沿原S07/S08/S18版本化引用；自行据此编写的内容标原创且引用资料，不冒充官方发布技能。历史参考条目及旧固定提交保留，不因本轮星数刷新改写原研究证据。
+上表中已选择的两个社区技能来源仍需S06交新版本来源清单/适配Diff，S09以固定真实工程和反例作效果对照，S16交本机包验收。官方ESP-IDF/STM32/Zephyr等技术资料沿原S07/S08/S18版本化引用；自行据此编写的内容标原创且引用资料，不冒充官方发布技能。历史参考条目及旧固定提交保留，不因本轮星数刷新改写原研究证据。
+
+### 2026-12-14 Poteto 编程方法来源
+
+| 来源/分类 | 固定提交、实际文件与许可 | 本项目采用与排除 |
+|---|---|---|
+| [cursor/plugins 的 `pstack`](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)；Cursor公开插件仓库中的社区插件，方法作者Lauren Tan，不表示Cursor为该个人风格背书 | 固定提交`0a7e681e52d45436846fd182ca728e7d5b5f7435`；已读取`pstack/skills/poteto-mode/SKILL.md`，SHA-256 `7aa026dc1fad7db0ea1ff39171e6b768ee99d03a7f46d0b9cd38973511251d81`；`pstack/README.md`，SHA-256 `d748ce1975d7055beb10d8c50af9801cd7c5867c94b597b51cce6650ef7fe688`；`pstack/LICENSE`为MIT，版权`Copyright (c) 2026 Lauren Tan`。LICENSE原文已核读并保留第三方通知。 | 仅吸收最小完整改动、先辨识数据形状/不变量、针对反复失败验证根因、按可验证切片推进、按真实产物核验并如实报告。改写为ChipDeck原创中文方法资产`chipdeck.poteto-method`，固定版本、正文hash和适配diff进入技能manifest。**不复制或逐段翻译24条原则。**排除Cursor命令/插件、模型和工具绑定、强制subagent派发、自动执行/权限提升、PR/部署流程及上游超出本项目范围的规则。只显式选择，不默认或持久自动注入；授权与执行仍由本项目Host/ExecutionPolicy决定。模型效果、跨会话生命周期和发行验收只按实际运行证据记录。 |
+
+该方法资产是可选工程建议，不是厂商官方技能或平台安全策略。其引用仅用于来源归属、许可证与适配差异追踪；方法条目不能授予访问用户文件、VPS、设备、凭据、网络、构建器或子Agent的权限。
 
 ## 既有架构与功能参考
 

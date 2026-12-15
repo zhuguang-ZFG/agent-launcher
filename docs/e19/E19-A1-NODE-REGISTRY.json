@@ -1,8 +1,8 @@
 {
   "schemaVersion": "e19-a1.node-registry.v1",
   "owner": "E19-A",
-  "recordedAt": "2026-12-12T12:35:11.058Z",
-  "scope": "read-only environment probe over SSH; no install, no WSL creation, no helper deployment, no builds",
+  "recordedAt": "2026-12-14T14:50:03Z",
+  "scope": "Read-only registry reconciliation using the 2026-12-14 hermes inventory plus historical E19 receipts; no install, WSL creation, helper deployment, or build. Older per-node observations retain their original timestamps.",
   "nodes": [
     {
       "alias": "jdcloud",
@@ -233,12 +233,77 @@
     },
     {
       "alias": "tencent-hermes",
-      "status": "unverified-blocked",
-      "observedAt": null,
-      "identity": null,
-      "capacity": null,
-      "tools": null,
-      "cgroup": null,
+      "status": "identity-conflict-blocked",
+      "sshAlias": "hermes",
+      "statusBasis": "Read-only SSH inventory and helper execution are evidenced, but aggregate inventory exited 1 due to a PowerShell BOM/line-ending wrapper syntax issue. Per-fact identity and host fingerprint commands exited 0; emitted capacity/tool data is local observation, not a clean aggregate receipt. Enrollment remains blocked because machine-id/hostId matches the US node while bootId and observed SSH host fingerprint differ, and Tencent control-plane identity and SSH host-key trust are not verified out of band.",
+      "observedAt": "2026-12-14T14:42:41Z",
+      "identity": {
+        "hostname": "VM-0-15-ubuntu",
+        "distro": "Ubuntu 24.04.4 LTS",
+        "kernel": "Linux 6.8.0-138-generic",
+        "arch": "x86_64",
+        "libc": "glibc 2.39",
+        "machineIdSha256": "07b19a30e1505195fb84ef5c5669f2c7a885c332fefb6fe26cd0858d44dff50e",
+        "hostId": "e7713be4ab644239b44034e70fb04116",
+        "bootId": "636dda7f-f1b5-4e99-8a9e-ae5f54627df3",
+        "hostIdConflictWith": "us",
+        "sshEd25519HostKeyFingerprint": "SHA256:HpgLRxFBv8ZDQhDY1+/LljGSGPlQkVvL1+LMXM++bxA",
+        "sshHostFingerprintObservedAt": "2026-12-14T14:42:41Z",
+        "hostKeyOutOfBandVerified": false,
+        "tencentConsoleIdentityVerified": false,
+        "tencentInstanceIdFromMetadata": "ins-me3ffw8x",
+        "tencentRegionFromMetadata": "ap-shanghai",
+        "tencentZoneFromMetadata": "ap-shanghai-5",
+        "tencentMetadataIsOutOfBandProof": false,
+        "identityProbeExitCodes": {
+          "hostname": 0,
+          "machineIdDigest": 0,
+          "sshEd25519HostFingerprint": 0
+        }
+      },
+      "capacity": {
+        "memoryKiB": 2014872,
+        "cpuCount": 2,
+        "rootFilesystem": {
+          "sizeKiB": 51485392,
+          "usedKiB": 13337120,
+          "freeKiB": 35930244,
+          "usePercent": 28
+        },
+        "cgroupFilesystem": "cgroup2fs",
+        "cgroupV2": true,
+        "cgroupControllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids", "rdma", "misc"],
+        "observedAt": "2026-12-14T14:42:41Z",
+        "probeStatus": "partial-observed-aggregate-exit-1",
+        "smallBuildReady": null,
+        "fullYoctoReady": null
+      },
+      "tools": {
+        "present": {
+          "node": "22.23.5",
+          "npm": "10.9.9",
+          "git": "2.43.0",
+          "python3": "3.12.3",
+          "gcc": "13.3.0",
+          "g++": "13.3.0",
+          "make": "4.3",
+          "tar": "1.35",
+          "xz": "5.4.5",
+          "rsync": "3.2.7",
+          "jq": "1.7",
+          "zstd": "1.5.5",
+          "curl": "8.5.0",
+          "cloud-init": "20.1"
+        },
+        "missing": ["cmake", "ninja", "pkg-config", "kicad-cli", "ngspice", "openocd", "arm-none-eabi-gcc", "avr-gcc", "riscv64-unknown-elf-gcc", "yosys", "nextpnr", "iverilog", "verilator", "quartus_sh", "vivado", "plcnext-cli"],
+        "observedAt": "2026-12-14T14:42:41Z",
+        "probeStatus": "partial-observed-aggregate-exit-1"
+      },
+      "cgroup": {
+        "filesystem": "cgroup2fs",
+        "unifiedV2": true,
+        "controllers": ["cpuset", "cpu", "io", "memory", "hugetlb", "pids", "rdma", "misc"]
+      },
       "consoleMetadata": {
         "os": "Ubuntu Server 24.04 LTS 64-bit",
         "vcpu": 2,
@@ -248,20 +313,25 @@
         "transfer": "400 GB/month"
       },
       "unverified": [
-        "SSH alias and login",
-        "host identity and host key",
-        "CPU architecture and ABI",
-        "free disk and capacity",
-        "preinstalled services and Hermes Agent state",
-        "product install receipt"
+        "Tencent console instance identity and account/region association",
+        "SSH host-key out-of-band verification",
+        "fresh runtime capacity and tool inventory were emitted by a partial probe but lack a clean aggregate receipt",
+        "machine-id/hostId conflict with us remains unresolved",
+        "approved exact system package transaction and product install receipt"
       ],
       "blockedReasons": [
-        "only a console creation notification is available",
-        "no SSH alias or verified login; credentials must be reset and replaced with a key before onboarding",
+        "historical SSH execution receipts establish reachability but do not provide independent cloud-console identity or host-key verification",
+        "helper hostId duplicates the us node while bootId differs; stable node identity is unresolved",
+        "aggregate inventory wrapper exited 1 due to a BOM/line-ending syntax issue; observed capacity/tool output requires a clean repeat before acceptance",
+        "Tencent IMDS instance/region/zone values are not independent Tencent console/API identity evidence",
         "console metadata is not a runtime probe or executor capability proof"
       ],
       "evidence": {
-        "consoleNotification": "operator-provided console notification; not a probe"
+        "consoleNotification": "operator-provided console metadata retained as an unverified lead, not a runtime probe",
+        "freshReadOnlyInventory": "artifacts/e19-hermes-identity-20261214/readonly-inventory.json (collected 2026-12-14T14:42:41Z; identity and fingerprint commands exit 0; aggregate inventory exit 1; capacity/tools are partial emitted observations)",
+        "baselineReceipt": "docs/e19/E19-A1-BASELINE-RECEIPT.json#tencent-hermes (observed 2026-12-12T18:38:48Z)",
+        "sshExecutionReceipt": "docs/e19/E19-A2-SSH-EVIDENCE.json#tencent-hermes (observed 2026-12-13T01:39:07Z; prepare/run/status succeeded, exitCode 0)",
+        "identityConflict": "Fresh readonly inventory reports machine-id SHA-256 equal to us, while bootId and observed SSH ED25519 fingerprint differ. Tencent IMDS reports instance-id ins-me3ffw8x in ap-shanghai/ap-shanghai-5, but that endpoint is not out-of-band Tencent control-plane verification. No machine-id repair or identity rebinding is implied."
       }
     }
   ]

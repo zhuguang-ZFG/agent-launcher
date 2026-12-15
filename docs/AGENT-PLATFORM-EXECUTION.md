@@ -114,8 +114,7 @@ full-product公开发行按[发行专项](superpowers/specs/2026-12-05-github-di
 在 agent-launcher 仓库工作。先读 AGENTS.md 与 docs/AGENT-PLATFORM-HANDOFF.md，
 按当前批次核对 Flash 执行任务包的 dependsOn 和必读章节。
 遵守 docs/AGENT-PLATFORM-EXECUTION.md 与 docs/AGENT-PLATFORM-PARALLEL.md。
-必须使用 subagent 并行开发：主Agent派发当前可独立任务，每个子Agent一次一个包，
-明确文件所有权与输入契约；主Agent协调共享文件并集成核验，不只转述子Agent结论。
+当至少两个独立工作项的依赖已满足、输入/接口已冻结且逐文件写入范围互斥时，必须使用 subagent 同时真实派发；每个子Agent一次一个包，明确文件所有权、冻结输入和预期输出。当前没有第二个可独立推进的就绪项或执行环境不支持并行时，按并行规范记录具体原因，不虚构派单。主Agent协调共享文件并集成核验，不只转述子Agent结论。
 保持已有工作树，按当前Embit AP完成所选任务的实际行为和正常/失败/取消/恢复验证；LEG仅追溯历史与适用保护映射，旧启动器及其他用户移出项不从历史清单重新派发。
 不要重新设计架构，不自动扩展范围，不用占位实现或假通过。
 缺前置接口先报告具体缺项并处理依赖；缺真实设备/账号时继续独立工作。
@@ -140,11 +139,12 @@ F01以及尚未接入新平台的后续实现者使用当前开发环境的真�
 
 | 字段 | 类型与准入规则 |
 |---|---|
-| kind / schemaVersion / dispatchId | 固定`development-dispatch` / `1` / 本轮唯一字符串；不能送入产品TaskContract反序列化器 |
+| kind / schemaVersion / dispatchId | 新派单固定`development-dispatch` / `2` / 本轮唯一字符串；不能送入产品TaskContract反序列化器。已有v1派单保持原字节；补充核对以另一个引用原dispatch摘要的记录保存，不暗加字段或伪称升级 |
 | packetId / stepIds / acceptanceIds / legacyIds | 已存在包与本轮步骤、AP/LEG；不得用整阶段名称代替具体范围 |
 | repository | `{path,head,sourceManifestRef}`；path为核对后的真实仓库根，head为当前提交或明确非Git，sourceManifestRef为本轮读取/修改文件的内容摘要清单，包含相关dirty与新文件，不以HEAD代表当前工作区 |
 | predecessors | `{packetId,subscope,evidenceRefs,sourceManifestDigest}[]`；F01合法为空；其他项逐一有本轮所需行为的证据。子步骤独立交付时subscope必须与任务包已声明边界一致 |
 | readSet / writeAllowlist / forbiddenPaths | 逐文件及只读章节；待创建文件前态为null，已有文件为当前hash；不将尚未实现API声明为输入实现，不将artifactDirectory当任意源码写权限 |
+| inputs / expectedOutputs | 输入列出实际冻结的来源/摘要/接口字段/前置不变量；输出列出承诺交付的接口、文件、回执或证据及下游可调用条件。两者必须可与本轮步骤和AP/LEG逐项对应，不用泛称“完成实现” |
 | commands | `{id,executable,argv,cwd,evidenceKind,expectedAssertions}[]`；实际存在的可执行入口和结构化argv，旧门禁只证明旧模块；F03创建新入口前只能登记本轮创建后才核验的候选，不能提前派发候选命令 |
 | budget / resources | 本轮工具/耗时/修复/测试次数上限，独占GUI/构建/端口/设备及隔离目录；只读F01没有模型/硬件执行计划 |
 | executor / reviewer / runtimeBindingRef | draft时executor可为null，ready前绑定实际开发Agent ID；reviewer可暂为null，集成验收前必须分配独立审查者并完成审查。产品尚未接入时runtimeBindingRef明确null并注明当前环境无法取得或控制的模型信息，不伪造平台角色/预算强制证据 |
