@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     env, fs,
     io::Read,
     path::{Path, PathBuf},
@@ -20,7 +21,23 @@ pub enum Status {
     NoOwner,
     Offline,
     IdentityMismatch,
-    Authenticated { sessions: usize },
+    Authenticated {
+        sessions: usize,
+        phases: PhaseCounts,
+    },
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct PhaseCounts {
+    starting: usize,
+    idle: usize,
+    running: usize,
+    awaiting_approval: usize,
+    cancelling: usize,
+    interrupted: usize,
+    faulted: usize,
+    closed: usize,
 }
 
 pub fn trusted_page(url: &tauri::Url) -> bool {
@@ -53,26 +70,40 @@ struct Session {
 }
 
 impl Session {
-    fn valid(&self) -> bool {
+    fn valid_id(&self) -> bool {
         self.session_id.len() == 36
             && self.session_id.bytes().enumerate().all(|(i, b)| {
                 if matches!(i, 8 | 13 | 18 | 23) {
                     b == b'-'
                 } else {
-                    b.is_ascii_hexdigit()
+                    matches!(b, b'0'..=b'9' | b'a'..=b'f')
                 }
             })
-            && matches!(
-                self.phase.as_str(),
-                "starting"
-                    | "idle"
-                    | "running"
-                    | "awaiting-approval"
-                    | "cancelling"
-                    | "interrupted"
-                    | "faulted"
-                    | "closed"
-            )
+    }
+}
+
+impl SessionList {
+    fn status(self) -> Status {
+        let sessions = self.sessions.len();
+        let mut ids = HashSet::with_capacity(sessions);
+        let mut phases = PhaseCounts::default();
+        for session in self.sessions {
+            if !session.valid_id() || !ids.insert(session.session_id) {
+                return Status::Offline;
+            }
+            match session.phase.as_str() {
+                "starting" => phases.starting += 1,
+                "idle" => phases.idle += 1,
+                "running" => phases.running += 1,
+                "awaiting-approval" => phases.awaiting_approval += 1,
+                "cancelling" => phases.cancelling += 1,
+                "interrupted" => phases.interrupted += 1,
+                "faulted" => phases.faulted += 1,
+                "closed" => phases.closed += 1,
+                _ => return Status::Offline,
+            }
+        }
+        Status::Authenticated { sessions, phases }
     }
 }
 
@@ -82,11 +113,7 @@ fn receipt(exit: Option<i32>, bytes: &[u8]) -> Status {
     }
     if exit == Some(0) {
         if let Ok(success) = serde_json::from_slice::<Success>(bytes) {
-            if success.result.sessions.iter().all(Session::valid) {
-                return Status::Authenticated {
-                    sessions: success.result.sessions.len(),
-                };
-            }
+            return success.result.status();
         }
     } else if exit == Some(1)
         && serde_json::from_slice::<serde_json::Value>(bytes).ok()
@@ -203,11 +230,79 @@ mod tests {
     }
 
     #[test]
+    fn authenticated_exposes_only_totals_and_all_eight_phase_counts() {
+        let mut expected = serde_json::json!({
+            "state": "authenticated", "sessions": 0,
+            "phases": {
+                "starting": 0, "idle": 0, "running": 0, "awaiting-approval": 0,
+                "cancelling": 0, "interrupted": 0, "faulted": 0, "closed": 0
+            }
+        });
+        let mut sessions = Vec::new();
+        let mut check = |phase: Option<&str>| {
+            if let Some(name) = phase {
+                sessions.push(serde_json::json!({
+                    "sessionId": format!("602cd2d2-a05d-4672-8397-{:012x}", sessions.len()),
+                    "phase": name
+                }));
+                expected["sessions"] = sessions.len().into();
+                let count = &mut expected["phases"][name];
+                *count = (count.as_u64().unwrap() + 1).into();
+            }
+            let bytes =
+                serde_json::to_vec(&serde_json::json!({"result": {"sessions": sessions}})).unwrap();
+            assert_eq!(
+                serde_json::to_value(receipt(Some(0), &bytes)).unwrap(),
+                expected
+            );
+        };
+        check(None);
+        for name in [
+            "starting",
+            "idle",
+            "running",
+            "awaiting-approval",
+            "cancelling",
+            "interrupted",
+            "faulted",
+            "closed",
+            "running",
+        ] {
+            check(Some(name));
+        }
+    }
+
+    #[test]
+    fn duplicate_or_noncanonical_session_and_unknown_phase_reject_the_whole_list() {
+        let id = "602cd2d2-a05d-4672-8397-c9fb70a38d0d";
+        let first = serde_json::json!({"sessionId": id, "phase": "idle"});
+        for second in [
+            first.clone(),
+            serde_json::json!({"sessionId": id, "phase": "closed"}),
+            serde_json::json!({"sessionId": id.to_ascii_uppercase(), "phase": "running"}),
+            serde_json::json!({"sessionId": "602CD2D2-a05d-4672-8397-c9fb70a38d0e", "phase": "idle"}),
+            serde_json::json!({"sessionId": "602cd2d2-a05d-4672-8397-c9fb70a38d0e", "phase": "unknown"}),
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "result": {"sessions": [first, second]}
+            }))
+            .unwrap();
+            assert_eq!(receipt(Some(0), &bytes), Status::Offline);
+        }
+    }
+
+    #[test]
     fn authenticated_requires_success_and_complete_session_receipt() {
         let valid = br#"{"result":{"sessions":[{"phase":"idle","sessionId":"602cd2d2-a05d-4672-8397-c9fb70a38d0d"}]}}"#;
         assert_eq!(
             receipt(Some(0), valid),
-            Status::Authenticated { sessions: 1 }
+            Status::Authenticated {
+                sessions: 1,
+                phases: PhaseCounts {
+                    idle: 1,
+                    ..PhaseCounts::default()
+                },
+            }
         );
         assert_eq!(receipt(Some(1), valid), Status::Offline);
         assert_eq!(

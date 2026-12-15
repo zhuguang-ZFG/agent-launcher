@@ -8,7 +8,7 @@ import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
 import { parseFlags, contextIdentity, newOperationId, assertUuid, takeSessionFlags, assertSessionFlags, sha256Hex } from "./args.mjs";
 import { readTypedInput } from "./input-file.mjs";
 import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
-import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
+import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman, hostPromptTerminal } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
 import { readNotices } from "./notices.mjs";
 import { commandHelp, validateCommandInput } from "./command-help.mjs";
@@ -813,11 +813,30 @@ function settleTask(root, record, ctx, json, resumed) {
     return EXIT.OK;
 }
 
-function replayLegacyCompletion(completion, operationId, ctx, json) {
+function replayCompletion(completion, submission, ctx, json) {
+    const { operationId, hostSessionId, frozen } = submission;
+    const data = completion.data;
+    let terminal;
+    if (completion.schemaVersion === 1 && completion.operationId === operationId &&
+        frozen.commandId === "agent.run" && typeof frozen.promptDigest === "string" &&
+        data?.promptDigest === frozen.promptDigest) {
+        if (hostSessionId && data.sessionId === hostSessionId && data.hostSessionId === hostSessionId &&
+            typeof data.resumed === "boolean") {
+            terminal = hostPromptTerminal(data.hostPrompt, operationId, runtimeRoot(ctx.env));
+        } else if (!hostSessionId && Object.keys(data).length === 1) {
+            // 旧版 Pi 成功记录只有提示摘要。
+            terminal = { state: "completed", exit: EXIT.OK, label: "完成" };
+        }
+    }
+    if (!terminal) {
+        const error = new ChipdeckError("ResultUnknown", `操作 ${operationId} 的终态记录无法核实；保留原记录，不重放`);
+        error.operationId = operationId;
+        throw error;
+    }
     emit(ctx, json,
-        operationReceipt({ commandId: "agent.run", state: "completed", operationId, data: { ...completion.data, resumed: true } }),
-        [`操作 ${operationId} 已完成过；返回原回执，未再次运行`]);
-    return EXIT.OK;
+        operationReceipt({ commandId: "agent.run", state: terminal.state, operationId, data: { ...data, resumed: true } }),
+        [`操作 ${operationId} 上次运行${terminal.label}；返回原回执，未再次运行`]);
+    return terminal.exit;
 }
 
 // 新运行先尝试 Host 会话；只有原生客户端在写出请求前证明 Host 不可达时才回退
@@ -952,7 +971,7 @@ async function runAgentRun(flagArgs, ctx, session) {
                 return settleTask(session.root, record, ctx, json, true);
             }
             const done = loadCompletion(session.root, identity, operationId);
-            if (done) return replayLegacyCompletion(done, operationId, ctx, json);
+            if (done) return replayCompletion(done, submission, ctx, json);
             const storedSessionId = submission.frozen?.commandId === "agent.run"
                 ? submission.hostSessionId ?? loadLegacyHostSession(session.root, identity, operationId)?.sessionId
                 : undefined;
@@ -987,7 +1006,7 @@ async function runAgentRun(flagArgs, ctx, session) {
         const record = readTaskRecord(session.root, id);
         if (record) return settleTask(session.root, record, ctx, json, true);
         const done = loadCompletion(session.root, identity, id);
-        if (done) return replayLegacyCompletion(done, id, ctx, json);
+        if (done) return replayCompletion(done, claim.record, ctx, json);
         if (claim.record.hostSessionId) {
             throw hostResultUnknown({
                 operationId: id, sessionId: claim.record.hostSessionId, root: session.root, identity,
@@ -1042,16 +1061,12 @@ async function runAgentRun(flagArgs, ctx, session) {
                 hostPrompt: receipt,
                 resumed: outcome.resumed,
             };
-            if (receipt.state === "succeeded") {
+            const terminal = hostPromptTerminal(receipt, id, runtimeRoot(ctx.env));
+            if (terminal) {
                 saveCompletion(session.root, identity, id, data);
-                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data }),
-                    [`代理运行完成；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
-                return EXIT.OK;
-            }
-            if (receipt.state === "failed" || receipt.state === "cancelled") {
-                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: receipt.state, operationId: id, data }),
-                    [`代理运行${receipt.state === "failed" ? "失败" : "已取消"}；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
-                return receipt.state === "failed" ? EXIT.FAILED : EXIT.CANCELLED;
+                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: terminal.state, operationId: id, data }),
+                    [`代理运行${terminal.label}；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
+                return terminal.exit;
             }
             throw hostResultUnknown({
                 operationId: id, sessionId: claimedSessionId, root: session.root, identity,

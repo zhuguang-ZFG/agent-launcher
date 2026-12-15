@@ -1,3 +1,5 @@
+import type { Phase } from "@embit/contracts";
+
 export class BridgeValidationError extends Error {
     constructor(message: string) {
         super(message);
@@ -14,14 +16,22 @@ export interface PlatformIdentity {
 
 export const MAX_COMMAND_ARGUMENT_BYTES = 65_536;
 
+const HOST_PHASES = [
+    "starting", "idle", "running", "awaiting-approval",
+    "cancelling", "interrupted", "faulted", "closed",
+] as const satisfies readonly Phase[];
+
 export type NativeHostStatus =
-    | { state: "authenticated"; sessions: number }
+    | { state: "authenticated"; sessions: number; phases: Record<typeof HOST_PHASES[number], number> }
     | { state: "no-owner" | "no-runtime" | "identity-mismatch" | "offline" };
 
 type Validator<T> = (value: unknown) => value is T;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isCount = (value: unknown): value is number =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export const platformIdentitySchema: Validator<PlatformIdentity> = (value): value is PlatformIdentity => {
     if (!isPlainObject(value)) return false;
@@ -35,8 +45,17 @@ export const platformIdentitySchema: Validator<PlatformIdentity> = (value): valu
 export const hostStatusSchema: Validator<NativeHostStatus> = (value): value is NativeHostStatus => {
     if (!isPlainObject(value)) return false;
     if (value.state === "authenticated") {
-        return Object.keys(value).sort().join(",") === "sessions,state" &&
-            typeof value.sessions === "number" && Number.isSafeInteger(value.sessions) && value.sessions >= 0;
+        const keys = Object.keys(value);
+        if (keys.length !== 3 || !keys.includes("state") || !keys.includes("sessions") || !keys.includes("phases")) return false;
+        const { sessions, phases } = value;
+        if (!isCount(sessions) || !isPlainObject(phases) || Object.keys(phases).length !== HOST_PHASES.length) return false;
+        let total = 0;
+        for (const phase of HOST_PHASES) {
+            const count = phases[phase];
+            if (!Object.hasOwn(phases, phase) || !isCount(count)) return false;
+            total += count;
+        }
+        return total === sessions;
     }
     return Object.keys(value).join(",") === "state" && typeof value.state === "string" &&
         ["no-owner", "no-runtime", "identity-mismatch", "offline"].includes(value.state);

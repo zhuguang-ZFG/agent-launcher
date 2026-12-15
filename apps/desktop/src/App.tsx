@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import About from "./About";
 import { AGENT_NOTES, CHANGES, EVIDENCE, PLAN_ROWS, PROJECT, STEPS, TARGETS, VIEW_NAMES, VIEW_ORDER } from "./model";
 import type { PaneId, SectionId, ViewId } from "./model";
-import { platformIdentity, hostStatus, hostStatusLabel } from "./bridge";
+import { platformIdentity, hostStatus } from "./bridge";
+import HostSummary from "./HostSummary";
 import type { HostStatus, PlatformIdentity } from "./bridge";
 import { DraftSession, type PromptSubmission } from "./features/agent/draft-store";
 import iconLight from "./assets/icon-light.svg";
@@ -257,7 +258,7 @@ export default function App() {
             </main>
 
             <footer className="statusbar">
-                <span role="status">{hostStatusLabel(host)}</span>
+                <HostSummary host={host} />
                 <span id="status-context">{identity ? identity.product + " " + identity.version : "正在读取壳层标识…"}</span>
                 {host.state !== "preview" && <button disabled={host.state === "checking"} onClick={() => {
                     setHost({ state: "checking" });

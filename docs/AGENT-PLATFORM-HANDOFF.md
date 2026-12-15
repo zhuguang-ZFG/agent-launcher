@@ -2,6 +2,14 @@
 
 ## 2026-12-14 current batch
 
+- 2026-12-15 F12 /root/desktop_check 独占 artifacts/desktop-phase-p13，依赖 P12 已验证的隔离 UIA 驱动与新 host_status 协议，准备 P13 实包 Host 空闲会话与明细对照、刷新、截图、关闭和前后摘要；主 Agent 构建产品后发送清单再执行。禁止触及用户现用根或外发。
+
+- 2026-12-15 e97a157f CI 49538207108 10/10 success。F12 代码冻结，Rust 使用 P12 原生客户端 7/7、桌面定向 12/12；/root/phase_review 只读审查 Rust/TS/HostSummary 及状态映射，验原 F12 套件。/root/session_path 在 F11 回执修改冻结后独审 CLI 确定终态与不重发规则，验 product-runtime.test.ts。主 Agent 验构建和集成。
+
+- 2026-12-15 F11 /root/cli_outcome 以 e97a157f 原 Host session prompt 和 CLI saveCompletion 为冻结输入，独占 apps/cli/src/{main,receipts}.mjs、tests/platform/cli/product-runtime.test.ts，保存、只读回放确定失败/取消，未知不重发，验 node --test 该套件。主 Agent 细化 F12 展示独占 apps/desktop/src/{HostSummary.tsx,app.css}、tests/platform/desktop/host-summary.test.ts、scripts/lib/platform-test.mjs。
+
+- 2026-12-15 F12/F07 当前开始：以 e97a157f 的 Host session list、host_status 窄接口和八种既有 phase 为输入，冻结 authenticated 返回 {state:"authenticated",sessions:number,phases:{starting,idle,running,"awaiting-approval",cancelling,interrupted,faulted,closed}}（八个非负整数之和等于 sessions，空值用 0），错误态保持不变，不向 WebView 发送 ID。/root/phase_native 独占 apps/desktop/src-tauri/src/host.rs，验 cargo test --locked；/root/phase_bridge 独占 apps/desktop/src/bridge/schemas.ts、tests/platform/desktop/{host-connection,bridge-isolation}.test.ts，验 node --test；/root/session_path 只读核对 F07 实际输入服务与 CLI 交接依赖，给出基于既有实现的最短接线及测试。主 Agent 独占 App.tsx、bridge.ts、样式和状态展示/刷新测试与组装，验桌面构建和交互。下一检查点独审与开发回归；完整验收 ETA 未知，真实提交/终端、硬件、发行仍有缺口。
+
 - 2026-12-15 P12 后续 F07/F10/F11/F12 独审与修订已汇合，125/125 exit 0，见 IMPLEMENTATION 的 P12 记录。按需回放、容量保留、命令升级和草稿本地保护已有开发证据；桌面输入仍为本页模拟，未接真实 Host 提交。后续验收需真实终端恢复、容量压力、扩展执行和跨窗口持久化；P12 仍为最后实测包，47/334 通过，剩余基础 33、工程 124、服务与发行 130。下个检查点分支 CI，完整交付 ETA 未知，缺研发接线、实板、干净机、签名和公开下载证据。
 
 - 2026-12-15 P12 同包 live-p12-2 UIA exit 0、2193 文件前后一致。F07/F12 独审后按需分配及草稿条件保存已交回；F10 正补漏映射清理和重启阻写。F11 命令测试 38/38，/root/review_commands 只读独审 registry.ts 与 compatibility.test.ts 变更，核对 AP25.04 当前/历史别名和贡献撤回，验 node --test tests/platform/commands/*.test.ts；各原独审继续复核修订。下一检查点为集成测试和分支 CI。

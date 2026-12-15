@@ -2,6 +2,13 @@
 
 ## 2026-12-14 current batch
 
+### 2026-12-15 F12 Host 会话明细与 F11 回执恢复
+
+- 前一提交 e97a157f 的 CI 49538207108 已 10/10 success。本批 F12 在原 `host_status` 上增加八项计数，拒绝重复/非规范 ID、未知阶段、额外字段与总数不符，WebView 不接收会话 ID。状态栏可展开明细，重新检查或离线时撤去明细。桌面会话输入仍为预览。
+- 设置 `EMBIT_TEST_HOST_CLIENT` 指向 P12 的 runtime/AgentLauncher.Host.exe、`CARGO_TARGET_DIR` 指向 artifacts/f12-desktop-host-20261215，`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --offline --jobs 4 --lib -- --include-ignored` 7/7 exit 0，真实客户端验证缺失 owner 不创建；认证列表在此测试使用受控回执。桌面 `node --test tests/platform/desktop/host-connection.test.ts tests/platform/desktop/bridge-isolation.test.ts tests/platform/desktop/host-summary.test.ts tests/platform/desktop/about.test.ts` 12/12 exit 0；初次并发 Vite WebSocket 端口占用，禁用新测试的 ws 后两渲染套件 2/2 无报错。桌面 `npm.cmd run build --workspace @embit/desktop` exit 0。
+
+- F11：`node --test tests/platform/cli/product-runtime.test.ts` 23/23 exit 0。首次 F11 子集 2/6，独审后新增大写 UUID 反例修前 0/2。真实 CLI + 模拟 Host/Pi 验同 ID 重试回放成功、失败、取消及对应退出码 0/1/130；无效及未知结果不重复派发，错误信息校验依赖随包 envelopes.json，尚未覆盖实机模型。
+
 ### 2026-12-15 P12 同包验收与后续开发
 
 - P12 基于 fa4edf9a（CI 49529547143 10/10 success），`node scripts/lib/platform-build.mjs product artifacts/f13-p12 artifacts/f13-p10.evidence/source 3e95b8523ddfb3e1de343bc729700e7ef8bf80a6d8e28753a2e73c7fe14eff24` exit 0，清单 `9a12185228f84b43a19761862294544a9a60b44359cdd4cae1344fa368d5e5d5`，未签名。开发门禁 `node scripts/lib/platform-test.mjs --suite all --scope development --artifacts artifacts/gate-p12-dev-20261215` exit 0，165/165。单独 commands-cli-p12-20261215 的 terminal 曾 11/15；直接重跑 `node --test --test-reporter=tap tests/platform/cli/terminal.test.ts` 15/15，开发门禁和远端均通过，间歇原因未定。先前本机 Host 专项 access-denied 不以远端结果替代。

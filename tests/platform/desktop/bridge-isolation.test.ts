@@ -73,6 +73,20 @@ test('F12.2 bridge rejects unknown commands before any native invoke', async () 
     assert.equal(isCommandName('fs_read'), false);
 });
 
+test('F12.2 Host status rejects session identifiers at either level of the response', async () => {
+    const phases = {
+        starting: 0, idle: 0, running: 1, 'awaiting-approval': 0,
+        cancelling: 0, interrupted: 0, faulted: 0, closed: 0,
+    };
+    const status = { state: 'authenticated', sessions: 1, phases };
+    for (const result of [
+        { ...status, sessionId: 'private' },
+        { ...status, phases: { ...phases, sessionId: 'private' } },
+    ]) {
+        await assert.rejects(callCommand('host_status', undefined, async () => result), /Invalid result for host_status/);
+    }
+});
+
 test('F12.2 bridge validates arguments, result shape and the DTO size cap', async () => {
     const identity = { product: 'Embit', version: '0.1.0-1', shell: 'tauri', host: 'not-connected' };
     assert.equal(platformIdentitySchema(identity), true);

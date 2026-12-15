@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -361,7 +361,7 @@ test("agent run attaches a Host session and binds Pi to that same session", asyn
     assert.deepEqual(call.argv.slice(-2), ["--session-id", request.sessionId]);
 });
 
-test("agent run submits the prompt through the attached Host session", async (t) => {
+function hostPromptFixture(t: TestContext, response: Record<string, unknown>, operationId: string = randomUUID()) {
     const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
     const log = join(root, "fake-host.jsonl");
     const hook = write("fake-host.cjs", [
@@ -374,41 +374,113 @@ test("agent run submits the prompt through the attached Host session", async (t)
         '    const operationId = args[args.indexOf("--operation-id") + 1];',
         '    const promptFile = args[args.indexOf("--prompt-file") + 1];',
         '    appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: "prompt", sessionId, operationId, prompt: readFileSync(promptFile, "utf8") }) + "\\n");',
-        '    process.stdout.write(JSON.stringify({ result: { receipt: { operationId, state: "succeeded" }, resumed: false } }));',
+        '    const receipt = { operationId, ...JSON.parse(process.env.FAKE_HOST_RECEIPT) };',
+        '    process.stdout.write(JSON.stringify({ result: { receipt, resumed: false } }));',
         "    process.exit(0);",
         "}",
-        'if (process.argv[2] !== "attach") return;',
+        'if (process.argv[2] !== "attach") {',
+        '    appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: process.argv[2], sessionId }) + "\\n");',
+        '    process.stdout.write(JSON.stringify({ result: { sessionId, revision: 2, phase: "idle" } }));',
+        '    process.exit(0);',
+        '}',
         'appendFileSync(process.env.FAKE_HOST_LOG, JSON.stringify({ name: "attach", sessionId, create: args.includes("--create") }) + "\\n");',
         "process.stdout.write(JSON.stringify({ result: { sessionId, created: true,",
         '    snapshot: { sessionId, revision: 1, phase: "idle" } } }));',
         "process.exit(0);",
     ].join("\n"));
     write(".chipdeck-owner.json", "{}");
-    const operationId = randomUUID();
-    const result = await runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
-        input: "经 Host 提交提示",
+    const run = (input?: string) => runAsync(["agent", "run", "--operation-id", operationId, "--json"], {
+        input,
         env: {
             EMBIT_PI_BUNDLE: fakeBundle({ stdout: "must-not-run-locally" }),
             CHIPDECK_HOST_EXECUTABLE: process.execPath,
             NODE_OPTIONS: `--require "${hook.replaceAll("\\", "/")}"`,
             FAKE_HOST_LOG: log,
+            FAKE_HOST_RECEIPT: JSON.stringify(response),
             PI_OFFLINE: "1", PI_SKIP_VERSION_CHECK: "1",
         },
     });
+    const completion = join(root, "state", "ClientSubmissions", "rootless", `${operationId}.json.done.json`);
+    const calls = () => readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
+        name: string; sessionId: string; operationId?: string; prompt?: string;
+    });
+    return { run, calls, operationId, sideEffects, completion };
+}
+
+test("agent run submits the prompt through the attached Host session", async (t) => {
+    const host = hostPromptFixture(t, { state: "succeeded" });
+    const result = await host.run("经 Host 提交提示");
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     const receipt = receiptOf(result.stdout);
     assert.equal(receipt.state, "completed");
     assert.equal((receipt.data?.hostPrompt as { state?: string } | undefined)?.state, "succeeded");
-    assert.equal(sideEffects().length, 0, "a Host-submitted prompt must not also run locally");
-    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line) as {
-        name: string; sessionId: string; operationId?: string; prompt?: string;
-    });
+    assert.equal(host.sideEffects().length, 0, "a Host-submitted prompt must not also run locally");
+    const calls = host.calls();
     assert.deepEqual(calls.map((call) => call.name), ["attach", "prompt"]);
     assert.equal(receipt.data?.sessionId, calls[0].sessionId);
     assert.equal(calls[1].sessionId, calls[0].sessionId, "the prompt must target the attached session");
-    assert.equal(calls[1].operationId, operationId);
+    assert.equal(calls[1].operationId, host.operationId);
     assert.match(calls[1].prompt ?? "", /经 Host 提交提示/u);
 });
+
+for (const [state, status] of [["succeeded", 0], ["failed", 1], ["cancelled", 130]] as const) {
+    test(`F11 agent run restores the ${state} Host receipt without sending again`, async (t) => {
+        const response = state === "failed"
+            ? { state, error: { code: "InvalidInput", message: "输入无效", retryable: false, diagnosticId: randomUUID() } }
+            : { state };
+        const host = hostPromptFixture(t, response);
+        const first = await host.run("只提交一次");
+        assert.equal(first.status, status, first.stdout);
+        const receipt = receiptOf(first.stdout);
+        assert.equal(receipt.state, state === "succeeded" ? "completed" : state);
+        assert.deepEqual(receipt.data?.hostPrompt, { operationId: host.operationId, ...response });
+        const repeated = await host.run();
+        assert.equal(repeated.status, status, repeated.stdout);
+        const resumed = receiptOf(repeated.stdout);
+        assert.equal(resumed.operationId, host.operationId);
+        assert.equal(resumed.state, receipt.state);
+        assert.deepEqual(resumed.data, { ...receipt.data, resumed: true });
+        assert.deepEqual(host.calls().map(call => call.name), ["attach", "prompt"]);
+        assert.equal(host.sideEffects().length, 0);
+    });
+}
+
+test("F11 agent run refuses an unrelated stored Host receipt without overwriting it", async (t) => {
+    const host = hostPromptFixture(t, { state: "failed" });
+    assert.equal((await host.run("不可错认")).status, 1);
+    const stored = JSON.parse(readFileSync(host.completion, "utf8"));
+    stored.data.hostPrompt.operationId = randomUUID();
+    const changed = JSON.stringify(stored);
+    writeFileSync(host.completion, changed);
+    const result = await host.run();
+    assert.equal(result.status, 5, result.stdout);
+    assert.equal(receiptOf(result.stdout).error?.code, "ResultUnknown");
+    assert.equal(readFileSync(host.completion, "utf8"), changed);
+    assert.deepEqual(host.calls().map(call => call.name), ["attach", "prompt"]);
+    assert.equal(host.sideEffects().length, 0);
+});
+
+const uppercaseId = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE";
+for (const [reason, response, operationId] of [
+    ["running", { state: "running" }],
+    ["invalid error", { state: "failed", error: "bad" }],
+    ["unexpected field", { state: "cancelled", extra: true }],
+    ["uppercase diagnosticId", { state: "failed",
+        error: { code: "InvalidInput", message: "输入无效", retryable: false, diagnosticId: uppercaseId } }],
+    ["uppercase operationId", { state: "succeeded" }, uppercaseId],
+] as const) {
+    test(`F11 agent run leaves an unproven receipt unknown on retry (${reason})`, async (t) => {
+        const host = hostPromptFixture(t, response, operationId);
+        for (const input of ["不能重发", undefined]) {
+            const result = await host.run(input);
+            assert.equal(result.status, 5, result.stdout);
+            assert.equal(receiptOf(result.stdout).error?.code, "ResultUnknown");
+            assert.equal(existsSync(host.completion), false);
+        }
+        assert.deepEqual(host.calls().map(call => call.name), ["attach", "prompt", "state", "state"]);
+        assert.equal(host.sideEffects().length, 0);
+    });
+}
 
 test("agent run keeps the freeze and starts no Pi when the Host prompt reply is unproven", async (t) => {
     const { runAsync, write, fakeBundle, sideEffects, root } = fixture(t);
