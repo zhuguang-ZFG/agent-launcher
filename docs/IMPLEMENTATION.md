@@ -2,6 +2,19 @@
 
 ## 2026-12-14 current batch
 
+### 2026-12-15 F07/F09、E17 与 S16 复验
+
+- F04 d34d502b 修订后，沿用下列 F03 离线输入，`node scripts/lib/platform-test.mjs --suite all --scope development --artifacts artifacts/gate-p9-dev2-20261215` 163/163 checks、退出 0，含 C# 协议 158/158，pending 仍有 host、package。平台类型检查、`node scripts/check-agent-context.mjs`、`node scripts/check-product-identity.mjs` 均退出 0。独立 `node scripts/lib/platform-test.mjs --suite host --scope development --artifacts artifacts/host-p9-dev-20261215` 退出 1：`authority-status-readonly-absent` 期望 0 实为 4，serviceState=access-denied，固定机器协调存储无法完整核验，未进入后续原生矩阵。保留原验收断言，需满足机器权限和预置条件的标准账户环境复验。
+
+- P9：设置 `EMBIT_F03_TOOL_ARCHIVES` 为 `artifacts/flash-F03-20261205-202601-808/tool-archives`、`EMBIT_F03_NPM_CACHE` 为 `artifacts/f03-npm-cache-20261208` 的绝对路径。源码 21569946，`node scripts/lib/platform-build.mjs product artifacts/f13-p9` 退出 0，未签名，清单 SHA-256 `606a0a57b8c371ee6fad3280d27d460155161565c6f04a094b224898c30ca884`。包内停止复验 6/6（隔离 Host/helper 替身）。`node tests/AgentLauncher.Host.Tests/desktop-probe/run.mjs --candidate artifacts/f13-p9 --manifest-sha256 <上述摘要> --sdk artifacts/toolchains/dotnet-10.0.404 --evidence <全新目录>` 独立实跑退出 0，见 `artifacts/desktop-p9-compare-20261215-1/report.json`，2,188 文件前后相同，关窗保留 owner 和 CLI 会话。P8 此前隔离运行见过 WebView2 白屏；P9 两次通过该子范围。
+- f679811e 门禁对 P9 执行 `node scripts/lib/platform-test.mjs --suite all --scope full-product --package-directory artifacts/f13-p9 --package-digest <上述摘要> --artifacts artifacts/full-product-p9-20261215`，`gate-report.json` 退出 1。固定清单 `47f3f525…` 共 334 项，47 通过（新增 S16 AP20.02 搬迁、LEG-10 历史报告隔离），285 发布前和 2 发布后待验，缺 44 个开发套件。5 项 partial 包含在待验内：F07 同会话续发成功且恢复零重放；F10 模拟 Host、同卷五写者；F12 桌面正常关闭；E17 13 个自制样本（5 个部分解析、7 个损坏拒绝、1 个版本不支持）；S16 AP22.02 经 embit.cmd 检查版本、帮助、首配、缺输入、中文路径，退出码 0/0/4/2/0。仍缺系统睡眠、跨用户异卷、托盘和真实终端、厂商样本及安装器等实测。
+- P9 **之后**新增 F04 HookDefinition/HookInvocation 协议；不以 P9 计其产品验证。首次协议门禁 `artifacts/f04-hooks-gate-01` 19/19，Host 158/158。复核后补当前操作和事件修订号绑定、单一版本字段反例，`node --test tests/platform/contracts/hooks.test.ts` 3/3。开发全量首跑 `artifacts/gate-p9-dev-20261215` 因运行中修改协议输入退出 1，废弃其验收结论。
+
+- F07（a5408189）：`packages/workspace-service/src/{bootstrap.ts,lifecycle/shutdown.ts}` 和 `packages/agent-runtime/src/workbench-workspace.ts` 仅在本地屏障登记并由 Host 确认开始（含丢 ACK 后查询确认）之后关闭执行器。拒绝、冲突、重放和未确认的停止不会提前关闭会话。根排空、停机、工作区与备份回归合计 87/87；P8 包内 Node/Workspace 配合隔离 Host/helper 替身，停止场景 6/6。替代旧版仅本地预校验的处理。
+- F09（9526a91c、bb515f61）：`packages/agent-runtime/src/model-context.ts` 在冻结上下文时跳过 Pi 中断的回复，上一轮尚有未配对调用时禁止跨轮补结果。修改前迟到回执用例退出 1；修复后 `node --test tests/platform/runtime/model-context-sections.test.ts tests/platform/runtime/session.test.ts tests/platform/release/package-resume.test.mjs` 36/36 退出 0，`npm.cmd run platform:typecheck` 退出 0。Pi SDK 使用本地 SSE；P8 同一会话断流后新请求复现 RESUME_FRESH_POST。
+- E17（21569946）：`apps/cli/src/backends/hardware-formats.mjs` 等仅提取 Eagle XML、单行 BOM CSV、传统 xref 且未压缩的简单 ASCII PDF 中的显式字段，标明部分支持；未支持的 EasyEDA 版本退出 4。独立复核发现 KiCad 值含逗号误识别、PDF 表起点偏移、XML 非法字符数据，均有失败复现。修复后 `node --test tests/platform/release/package-project.test.mjs tests/platform/cli/hardware-inspect.test.ts tests/platform/cli/hardware-inspect-failures.test.ts apps/cli/test/hardware-formats.test.mjs` 27/27 退出 0；自制样本不能替代有许可、经核实的格式矩阵。
+- S16：`scripts/lib/{platform-test,package-executors}.mjs` 分列发布前、发布后与缺套件阻塞项。局部探针仅留证据，伪报通过、空证据、重复回执或包摘要不符均不能消除相应待验项。历史报告隔离和搬迁按独立场景运行。
+
 ### 2026-12-15 工程清单、派发和同包门禁
 
 - E17 在 workspace-service 的 content/source-manifest.ts、store.ts 与 operations/types.ts 持久发布受信引用。embedded-tools 的 project-schematic.ts、gate.ts、schematic-netlist-comparison.ts 按冻结页实例和独立网表复验，含重启、撤权、冲突和 4096 引脚。合成工程与 KiCad 导出网表联测通过。旧程序不能读取写入新字段后的数据库。生产调用仍需实时授权。

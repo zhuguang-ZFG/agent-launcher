@@ -2,6 +2,40 @@
 
 ## 2026-12-14 current batch
 
+- 2026-12-15 F04 后置协议 d34d502b（不含执行器或任务协调）修订后，artifacts/gate-p9-dev2-20261215/gate-report.json 全开发 163/163、协议 Host 158/158 exit 0，host、package 仍 pending。artifacts/host-p9-dev-20261215/gate-report.json 专项 exit 1，authority-status-readonly-absent 期望 0、实为 4（access-denied），需标准账户协调存储可核验的环境，分支 CI 分开确认。文档、身份、类型检查均 exit 0。
+
+- 2026-12-15 当前基线：21569946 构建的 P9（606a0a57…，未签名，2188 文件）与 f679811e 门禁，artifacts/full-product-p9-20261215/gate-report.json 退出 1。334 场景中 47 passed，比 P7 增 S16 AP20.02 与 LEG-10；285 发布前 + 2 发布后待验，含 5 partial（F07 断流后续发、F10 五写者备份恢复、F12 关窗、E17 自制样本、S16 CLI），无 failed 探针，缺 44 个开发套件。P9 产品代码不含后续 F04 Hook 协议。修复/复现详见 IMPLEMENTATION 的 2026-12-15 记录。下一检查点：冻结后全量开发门禁、Host 专项和分支 CI；S06 隔离 Host、S10 实际调度、安装器和完整桌面仍有开发缺口，实板、仪器、用户切换、干净机及同字节公开下载均缺实证，ETA 未知。
+
+- 2026-12-15 F04 /root/hooks_check 已交付 19/19、Host 158/158；主 Agent 接回其登记文件，按 /root/f07_review 复现补 eventRevision、operationId 与单变量版本反例，验双端协议与类型。
+
+- 2026-12-15 P9 独立桌面 run.mjs exit 0，2188 文件前后相同，artifacts/desktop-p9-compare-20261215-1/report.json，部分 UIA 行为。F04 /root/f07_review 续派只读对照 §18.5、§23 核对已交付双端协议与权限/事件状态约束，验 node --test 定向，无产品执行授权。
+
+- 2026-12-15 P9 (21569946) product 构建退出 0，未签名，manifest 606a0a57b8c371ee6fad3280d27d460155161565c6f04a094b224898c30ca884。已解冻 F04；主 Agent 以同包停止复验 6/6，门禁改动 f679811e 定向 40/40，整包运行中。/root/desktop_check 待续派独立只读桌面 run.mjs，独占 artifacts/desktop-p9-compare-20261215-1，验原参数及报告，隔离工作目录。
+
+- 2026-12-15 F04 后置依 §18.5、§23 和 21569946 冻结输入续派 /root/hooks_check，独占 packages/contracts/schemas/hooks.json、packages/contracts/src/{hooks,contract-types,index,semantics}.ts、tests/platform/contracts/{hooks.test.ts,fixtures/hooks.json,scenarios/compatibility.json}、tests/AgentLauncher.Host.Protocol.Tests/ScenarioChecks.cs、src/AgentLauncher.Host/Protocol/ContractSemantics.cs、scripts/lib/platform-contracts.mjs、docs/contracts/extension-api-v1.md，隔离 artifacts/f04-hooks-20261215 先行准备，P9 构建解冻前不改产品。验 node --test 与双端协议，旧 schema 摘要不变，未接入执行。
+
+- 2026-12-15 bb515f61、21569946 已提交，E17 复核三条红测修复后 27/27，门禁、CLI、格式、桌面等组件 80/80。P9 正在构建，产品及 HEAD 冻结；/root/hooks_check 续派只读 F04 后置协议双端接入约束与明确可落地边界，/root/spec_astra 续派独占 scripts/lib/package-offline.mjs、tests/platform/release/package-offline.test.mjs，冻结现有 S16 清单与 CLI，执行 S16 离线自助子轮可跑部分，验 node --test 与只读同包；不可登记不存在的安装器能力。
+
+- 2026-12-15 补充 /root/desktop_check 独占 tests/AgentLauncher.Host.Tests/desktop-probe/run.mjs，P7/P8 直跑 exit 0，执行器启动 WebView 白屏待定位，原有入参、独立实跑与证据绑定不变。
+
+- 2026-12-15 F09 迟到结果红测 0/1，修复后 36/36，平台类型检查 exit 0。/root/e17_review 复现 XML ]]>、PDF xref 偏一误收；续派 /root/engineering_e17 在原独占文件修复并补回归，验同组 node --test。AP08.02 先收局部证据，仍缺真实格式样例与许可。
+
+- 2026-12-15 主 Agent 接回 F09 model-context.ts、model-context-sections.test.ts，补迟到回执与中断边界。桌面探针补充 /root/desktop_check 独占 tests/AgentLauncher.Host.Tests/desktop-probe/Probe.cs.txt。E17 八文件已冻结，34/34 组件；待派 /root/e17_review 只读核对 CLI 解析边界、证据与 AP08.02。/root/gate_review 只读复核 9526a91c 基线上已交付的 S16 及 F07、F10 探针和 gate 判定，验 node --test；主 Agent 集成。
+
+- 2026-12-15 P8 候选包内 Node/Workspace 只读重放 F07 六条回归，模拟 Host/helper，6/6 exit 0。E17 补充独占 main.mjs 的 runHardwareInspect、registry.mjs 的 hardware.inspect 描述。F09 组件 33/33，冻结相应模型修复。续派 /root/resume_astra 在原有文件中验同会话重试；/root/f07_review 只读复核 F09。待派 /root/hooks_check 独占 scripts/lib/package-hooks.mjs、tests/platform/release/package-hooks.test.mjs 验 S10 钩子；/root/desktop_check 独占 scripts/lib/package-desktop.mjs 和 tests/platform/release/package-desktop.test.mjs 验 F12 可跑桌面行为；均依 P8 d01b5648… 与固定清单、已有探针契约，验 node --test、只读同包。
+
+- 2026-12-15 P8 d01b5648… (a5408189) 已构建 exit 0。/root/stream_repair 独占改为 model-context.ts、session.test.ts、model-context-sections.test.ts。已交付搬迁、LEG-10、F07/F10 局部证据；AP08.02 在 P7 失败 4 项。解除产品冻结，待续派 /root/engineering_e17 独占 apps/cli/src/backends/{hardware,easyeda-pro,hardware-formats}.mjs、scripts/lib/package-project.mjs、tests/platform/release/package-project.test.mjs 与 apps/cli/test/hardware-formats.test.mjs，修复早期格式错误与证据，验 node --test。主 Agent 登记各探针、缺项及独立 P8 停机复验。
+
+- 2026-12-15 F07 /root/f07_review 报 Host 已落盘但 ACK 丢失；修复前专项 5/6，a5408189 将清理放在 #begin 确认后，连同查询确认后清理验证和 F10 组件共 87/87。S16 门禁 33/33。P8 正在构建，产品文件冻结。/root/backup_astra 交付 P1 五写者与恢复组件，缺跨用户异卷等实测。/root/resume_astra 报同会话断流后新请求失败。待派 /root/stream_repair 负责 tests/platform/runtime/session.test.ts 和 packages/agent-runtime/src/pi-session.ts 的断流恢复（P8 冻结期间仅隔离副本准备产品差异），验 node --test。/root/engineering_e17 继续补边界失败用例。
+
+- 2026-12-15 S16 /root/spec_astra 只读核对完成，确认 post 缺项风险。冻结 P7 与 0438ed9d 清单，待派 /root/relocate_s16 独占 scripts/lib/package-relocation.mjs、tests/platform/release/package-relocation.test.mjs，S16 AP20.02；/root/legacy_s16 独占 scripts/lib/package-legacy.mjs 与 tests/platform/release/package-legacy.test.mjs，S16 LEG 历史证据隔离及已移出入口；/root/engineering_e17 独占 scripts/lib/package-project.mjs 与 tests/platform/release/package-project.test.mjs，E17 其他格式边界；均导出完整键和同步证据函数，验 node --test 及 P7。注册和整体验收由主 Agent 负责。
+
+- 2026-12-15 F07 三条新回归修改前失败（4 项 1 通过 3 失败，exit 1），协调器首次登记后执行清理，联合测试 83/83、npm.cmd run platform:typecheck 均 exit 0。/root/resume_astra、/root/backup_astra、/root/spec_astra 已启动。主 Agent 独占 scripts/lib/package-executors.mjs、platform-test.mjs、tests/platform/release/package-executors.test.mjs 与 tests/platform/runtime/gate-report.test.ts，修复 S16 post 缺项判定。冻结 F07 当前 4 文件差异，待派 /root/f07_review 只读独立审查；下一检查点验 node --test 和同包探针。
+
+- 2026-12-15 默认模型 /root/resume_check、/root/backup_check、/root/spec_check 均在开始前 404；按用户指定 gpt-6.3-astra，原任务文件、冻结输入和验证命令原样分别移交 /root/resume_astra、/root/backup_astra、/root/spec_astra，待启动。
+
+- 2026-12-15 续批，冻结 0438ed9d、gate-requirements.json (47f3f525…) 与 P7 (309de90d…)。主 Agent 进行 F07 停机准入/重放修复，独占 bootstrap.ts、lifecycle/shutdown.ts、workbench-workspace.ts、root-drain.test.ts、门禁注册与 HANDOFF/IMPLEMENTATION；验 node --test、类型检查、重建同包。待派发 /root/resume_check 独占 scripts/lib/package-resume.mjs 和 tests/platform/release/package-resume.test.mjs，验 F07 local-resume；/root/backup_check 独占同目录 package-backup.mjs、package-backup.test.mjs，验 F10 consistent-backup-and-restore；均按 package-prompt.mjs 执行器接口，验 node --test 与只读 P7。/root/spec_check 只读核实 S16 验收依赖与实际可跑范围，交付门禁/计划路径和缺口。下一检查点为 F07 三条失败路径回归，以及同包证据；总体 ETA 未知，取决于独立审查、实板、干净机器与发布前置。
+
 - 2026-12-15 P0 修复（主 Agent）：workspace `root.stop` 在确认 owner/请求与操作冲突前不得关闭执行器会话。新增 `ShutdownCoordinator.validateStopAndExit`（无副作用校验）与 `WorkbenchWorkspace.validateStopRootAndExit`，`bootstrap.ts` 在通过校验后才 `executorControl.closeAll()`；新增回归 `F07 rejected root.stop leaves existing executor sessions open`（本地假 helper 会话在 OwnerIdentityMismatch 与 OperationConflict 拒绝后仍存活）。`tests/platform/host/root-drain.test.ts` 48/48 通过。
 - 2026-12-15 P0 修复（主 Agent）：`scripts/lib/platform-host-foundation.mjs` 的 Host 测试 workspace runtime 暂存改为复用 `listWorkspaceRuntimeFiles`/`buildWorkspaceRuntime`（与正式打包相同的 6 个包，169 文件），输入冻结清单覆盖 `embedded-tools`/`prompt-system`/完整 `linux-executor`；此前仅 3 包导致 `root.stop` 动态导入缺 `kicad-erc.ts`，Host 319 项中 1 项失败。修复后定向 `F07 Host root.stop...` 检查通过（本机 pinned SDK + 完整 runtime 暂存）。
 - 2026-12-15 CI 修复（主 Agent）：`.gitattributes` 对 `LICENSE`/`NOTICE`/`docs/assets/chipdeck/skills/**` 设 `-text`；技能正文与 manifest 统一 LF，manifest 六项技能的 bytes/SHA-256 按仓库 LF 字节重算（此前 5 项绑定 CRLF 字节导致干净检出失败），`LICENSE-REVIEW.json` 与根法务文本摘要保持匹配。`data-lifecycle` CI 作业增加固定 SDK、`npm ci`、固定 Node 归档与 NuGet 运行时包预置，以支持 `build-maintenance-runtime.mjs` 的真实维护运行时测试。相关定向测试（skill-bundle/skills/product-runtime 30/30、model-context-sections/package-prompt 7/7、根停止 48/48）通过。
