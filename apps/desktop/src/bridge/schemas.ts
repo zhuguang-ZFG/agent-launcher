@@ -14,6 +14,10 @@ export interface PlatformIdentity {
 
 export const MAX_COMMAND_ARGUMENT_BYTES = 65_536;
 
+export type NativeHostStatus =
+    | { state: "authenticated"; sessions: number }
+    | { state: "no-owner" | "no-runtime" | "identity-mismatch" | "offline" };
+
 type Validator<T> = (value: unknown) => value is T;
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -28,12 +32,26 @@ export const platformIdentitySchema: Validator<PlatformIdentity> = (value): valu
         (value.shell === "tauri" || value.shell === "browser-preview");
 };
 
+export const hostStatusSchema: Validator<NativeHostStatus> = (value): value is NativeHostStatus => {
+    if (!isPlainObject(value)) return false;
+    if (value.state === "authenticated") {
+        return Object.keys(value).sort().join(",") === "sessions,state" &&
+            typeof value.sessions === "number" && Number.isSafeInteger(value.sessions) && value.sessions >= 0;
+    }
+    return Object.keys(value).join(",") === "state" && typeof value.state === "string" &&
+        ["no-owner", "no-runtime", "identity-mismatch", "offline"].includes(value.state);
+};
+
 export interface CommandSchema {
     readonly args: Validator<unknown>;
     readonly result: Validator<unknown>;
 }
 
 export const commandSchemas = {
+    host_status: {
+        args: (value: unknown): value is undefined => value === undefined,
+        result: hostStatusSchema,
+    },
     platform_identity: {
         args: (value: unknown): value is undefined => value === undefined,
         result: platformIdentitySchema,

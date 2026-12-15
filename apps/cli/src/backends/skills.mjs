@@ -147,7 +147,11 @@ export function listSkills(env = process.env) {
     // 同 ID 时用户安装的版本优先；随包资产只读，不回写代理目录。
     const merged = new Map();
     for (const skill of bundled.skills) merged.set(skill.id, skill);
-    for (const skill of installed) merged.set(skill.id, skill);
+    for (const skill of installed) {
+        // Poteto is a signed bundled method asset; same-id user content cannot shadow it.
+        if (skill.id === "chipdeck.poteto-method" && merged.get(skill.id)?.source === "bundled") continue;
+        merged.set(skill.id, skill);
+    }
     const skills = [...merged.values()].sort((a, b) => a.id.localeCompare(b.id));
     return { root, bundledRoot: bundled.root, bundle: bundled.bundle, skills };
 }

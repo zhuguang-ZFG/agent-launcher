@@ -1,13 +1,8 @@
 // Embit 业务命令注册表（单一来源）：/斜杠、命令面板与 `embit command` 共用。
 // 中文释义缺一即 InvalidCommandDefinition；commandId、flag、错误码保持原样不翻译。
 
-export class InvalidCommandDefinition extends Error {
-    constructor(id, detail) {
-        super(`InvalidCommandDefinition: ${id}: ${detail}`);
-        this.name = "InvalidCommandDefinition";
-        this.commandId = id;
-    }
-}
+import { InvalidCommandDefinition, validateCommandHelp } from "./command-help.mjs";
+export { InvalidCommandDefinition };
 
 const service = {
     target: "工程目标/修订服务未随本 CLI 发行提供",
@@ -24,7 +19,8 @@ const service = {
     measurement: "测量仪器采集服务（E19）未随本 CLI 发行提供",
     performance: "性能实验服务（E19）未随本 CLI 发行提供",
     task: "任务簿与运行状态服务（CLI 无权威回执来源）",
-    mcpManaged: "MCP 受管连接服务（status/connect/prompt/discover）未随本 CLI 发行提供",
+    mcpManaged: "MCP 受管连接、授权预览与目录发现服务未接入本 CLI",
+    history: "本 CLI 尚未接入受权会话历史与分支服务",
     memory: "记忆服务未随本 CLI 发行提供",
     system: "系统图与部署服务（E18–E20）未随本 CLI 发行提供",
     knowledge: "知识维护服务未随本 CLI 发行提供",
@@ -55,6 +51,18 @@ export const COMMANDS = [
             S("preview-digest", OPT, "执行时引用已冻结预览摘要"),
             S("operation-id", OPT, "本次执行的幂等身份（UUID）")],
         preview: "write", availability: LOCAL,
+        example: ["预览工程关联", "--path C:\\work\\demo --preview", "返回工程候选、预览 ID 与摘要"],
+        prerequisite: "先用 --path 和 --preview 生成预览。提交时提供同一状态根中的 --preview-id 与 --preview-digest，不能再提供 --path。",
+        output: "预览返回关联范围和摘要，提交返回工程 ID、识别候选和操作 ID。",
+        effect: "预览会保存快照。提交后记录工程关联，工程源文件保持原样。",
+    },
+    {
+        id: "project.git", aliases: ["git"],
+        summary: "检查仓库状态和差异，按预览暂存、撤销暂存、提交、推送或撤销变更",
+        params: [S("action", REQ, "仓库动作，写入须冻结仓库、工作树及变更范围"),
+            S("input-file", OPT, "用于预览的仓库变更请求文件"), S("preview", FLAG, "仅预览指定动作")],
+        actions: ["status", "diff", "stage", "unstage", "commit", "push", "revert", "discard"],
+        availability: unavailable("本 CLI 尚未接入 Git 工作树核对、变更预览与提交服务"),
     },
     {
         id: "project.select-target", aliases: ["target"],
@@ -78,12 +86,37 @@ export const COMMANDS = [
         actions: ["query", "apply"], availability: unavailable(service.sessionMode),
     },
     {
+        id: "session.history", aliases: ["history"],
+        summary: "在已获授权的本地会话历史中分页浏览或搜索",
+        params: [S("action", REQ, "列出会话 list 或搜索历史 search"), S("query", OPT, "搜索词，search 必需"),
+            S("include-archived", FLAG, "包含归档会话"), S("cursor", OPT, "上一页返回的游标"), S("limit", OPT, "每页条数")],
+        actions: ["list", "search"], rules: [{ whenAction: { search: ["query"] } }],
+        availability: unavailable(service.history),
+    },
+    {
+        id: "session.fork", aliases: ["fork"],
+        summary: "从已结算的会话边界预览分支，保留来源会话",
+        params: [S("session", REQ, "来源会话 ID"), S("input-file", OPT, "含来源修订与分支点的 SessionForkRequest 文件"),
+            S("preview", FLAG, "检查保留的消息前缀与移除的后缀")],
+        availability: unavailable(service.history),
+    },
+    {
+        id: "session.answer", aliases: ["answer"],
+        summary: "向指定会话中等待答复的问题提交回答，核对问题修订",
+        params: [S("session", REQ, "问题所属的会话 ID"), S("question", REQ, "待答复的问题 ID"),
+            S("revision", REQ, "问题修订号"), S("answer", REQ, "回答内容，请勿输入凭据")],
+        availability: unavailable("本 CLI 尚未接入会话问题核对与答复服务"),
+    },
+    {
         id: "session.resume", aliases: ["resume"],
         summary: "检查会话兼容性与权限并恢复；不重放未知工具",
         params: [S("session", REQ, "会话 ID；沿 Pi 会话存储校验"),
             S("mode", OPT, "运行时模式；默认 ask（与 agent run 同名）"),
             S("domain", OPT, "随包领域模板；可省略"),
             S("skill", OPT, "随包技能；可重复，最多 5 个（与 agent run 同名）")],
+        example: ["核对已有会话", "--session demo --json", "返回会话文件和工作目录信息"],
+        prerequisite: "请将 demo 替换为能在当前会话存储中查到的 ID。",
+        effect: "JSON 或重定向仅核对会话。交互终端会保存提交记录并打开 Pi。",
         availability: LOCAL,
     },
     {
@@ -94,14 +127,21 @@ export const COMMANDS = [
     },
     {
         id: "hardware.inspect", aliases: ["hardware"],
-        summary: "只读解析 KiCad 网表并返回元件/网络/边与诊断计数；不写入工程记录",
-        params: [S("path", REQ, "网表文件路径（KiCad .net）")],
+        summary: "只读解析 KiCad 原理图、网表、ERC 报告、立创专业版 SCH/PCB 或 ngspice 直流工作点日志，返回结果和来源摘要",
+        params: [S("path", REQ, "KiCad .net、.kicad_sch、.erc.json、立创 .esch、.epcb 或 ngspice .log 文件路径"), S("ref", OPT, "按位号查看引脚和网络，例如 U1"),
+            S("format", OPT, "markdown 将 ERC 或仿真报告输出到终端，与 --json 互斥")],
+        example: ["查看原理图引脚", "--path demo.kicad_sch --ref U1", "返回指定器件的引脚、网络和来源摘要"],
+        prerequisite: "请替换为可读且格式受支持的文件，位号须在文件中存在。",
+        effect: "只读解析本地文件，不运行工程脚本或操作设备。",
         availability: LOCAL,
     },
     {
         id: "hardware.review", aliases: ["review"],
         summary: "只读列出单条网络边的审核历史或当前断言；写入需 Host authority 上下文（未接）",
         params: [S("request", REQ, "只读审核请求 JSON 绝对路径（history/current）")],
+        example: ["查阅审核记录", "--request C:\\work\\history.json", "返回历史记录或当前断言"],
+        prerequisite: "请替换为已有审核请求文件的绝对路径。",
+        effect: "只读查询，不提交或撤回审核决定。",
         availability: LOCAL,
     },
     {
@@ -174,11 +214,17 @@ export const COMMANDS = [
         params: [S("operation", OPT, "操作 ID"), S("task", OPT, "任务 ID")],
         availability: LOCAL,
         rules: [{ exactlyOne: ["operation", "task"] }],
+        example: ["查询操作", "--operation 00000000-0000-4000-8000-000000000001", "返回运行状态和原操作 ID"],
+        prerequisite: "请替换为当前状态根中的操作 ID 或任务 ID，两者只能选一个。",
+        effect: "查询原任务，不重新提交或取消。",
     },
     {
         id: "task.cancel", aliases: ["cancel"],
         summary: "取消操作并返回进度与最终回执；父任务涵盖所属子任务",
         params: [S("operation", REQ, "要停止的操作 ID"), S("operation-id", OPT, "本次取消调用自身的幂等 ID")],
+        example: ["请求停止任务", "--operation 00000000-0000-4000-8000-000000000001", "返回取消请求的处理结果和任务状态"],
+        prerequisite: "请替换为确实需要取消的本地操作 ID。",
+        effect: "请求停止目标任务，已发生的修改保留。请用 task.status 确认终态。",
         availability: LOCAL,
     },
     {
@@ -190,6 +236,10 @@ export const COMMANDS = [
             S("preview-digest", OPT, "预览摘要"), S("operation-id", OPT, "幂等操作 ID")],
         actions: ["list", "status", "connect", "disconnect", "prompt", "login", "reauthenticate", "logout", "discover"],
         availability: PI,
+        example: ["查看 MCP 服务器", "--action list", "返回服务器列表"],
+        prerequisite: "需要随包 Pi。login 和 logout 仅支持兼容入口 --server，受管预览及提交不可用。",
+        output: "list 返回服务器列表。Pi 登录和登出成功时返回服务器名与操作回执。",
+        effect: "list 通过 Pi 查询配置。login 和 logout 会直接调用 Pi 改变认证状态，可能需要交互。",
         actionAvailability: {
             status: unavailable(service.mcpManaged), connect: unavailable(service.mcpManaged),
             disconnect: unavailable(service.mcpManaged), prompt: unavailable(service.mcpManaged),
@@ -201,6 +251,10 @@ export const COMMANDS = [
         summary: "列出、检查或加载固定版本技能；加载文本不授予脚本权限",
         params: [S("action", REQ, "动作：list、inspect 或 load"), S("id", OPT, "技能 ID"), S("version", OPT, "固定版本；inspect/load 必需")],
         actions: ["list", "inspect", "load"], availability: LOCAL,
+        example: ["查找可用技能", "--action list", "返回技能清单及来源"],
+        prerequisite: "读取当前技能目录及随包清单。inspect 和 load 需要已列出的固定版本。",
+        output: "list 返回清单，inspect 返回来源和版本等元数据，load 返回技能文本。",
+        effect: "list 列出技能，inspect 读取元数据，load 返回文本。三个动作均不执行脚本。",
         rules: [{ whenAction: { inspect: ["id", "version"], load: ["id", "version"], list: [] } }],
     },
     {
@@ -208,6 +262,10 @@ export const COMMANDS = [
         summary: "查看 Pi 插件（包）清单与来源版本；启用/停用未随本发行提供",
         params: [S("action", REQ, "动作：list、inspect、enable 或 disable"), S("id", OPT, "包来源 ID"), S("scope", OPT, "项目/工作区上下文")],
         actions: ["list", "inspect", "enable", "disable"], availability: LOCAL,
+        example: ["查看插件来源", "--action list", "返回已配置的插件包列表"],
+        prerequisite: "按当前目录与用户的 Pi 设置查询。inspect 需要包来源 ID。",
+        output: "list 返回配置中的包清单，inspect 返回指定包的配置条目。",
+        effect: "list 和 inspect 只读取配置，不加载插件或改变启用状态。",
         actionAvailability: { enable: unavailable(service.pluginToggle), disable: unavailable(service.pluginToggle) },
         rules: [{ whenAction: { list: [], inspect: ["id"], enable: ["id", "scope"], disable: ["id", "scope"] } }],
     },
@@ -274,6 +332,11 @@ export const COMMANDS = [
         actions: ["list", "inspect", "validate", "effective", "draft", "test", "publish", "rollback", "bind-role"],
         // 当前仅 validate 接受 input-file；draft/publish 等写入动作由 actionAvailability 拒绝，接通时须改回 preview: "write"。
         preview: "read",
+        example: ["查看模型配置", "--action list", "返回本地配置摘要列表"],
+        prerequisite: "inspect 需要配置 ID，validate 需要 --input-file 指向配置草稿。",
+        rules: [{ whenAction: { inspect: ["id"], validate: ["input-file"] } }],
+        output: "list 返回本地配置摘要，inspect 返回指定修订的详情，validate 返回草稿校验结果。",
+        effect: "list 和 inspect 读取本地配置，validate 校验草稿，不请求模型或发布配置。",
         availability: LOCAL,
         actionAvailability: {
             effective: unavailable(service.modelConfig),
@@ -307,6 +370,10 @@ export const COMMANDS = [
         id: "command.help", aliases: ["help"],
         summary: "查询当前注册版本的命令说明、示例与可用性；无模型、无设备也可用",
         params: [S("command", OPT, "规范 ID 或唯一别名；省略为目录")],
+        example: ["查阅指定命令", "--command mcp", "返回 MCP 命令的参数、动作和限制"],
+        prerequisite: "使用当前发行版中的规范 ID 或唯一别名。",
+        output: "省略 --command 时返回命令目录。指定命令后返回同版帮助、用法、动作与限制。",
+        effect: "离线读取注册表，不执行示例、请求模型或准备设备。",
         availability: LOCAL,
     },
     {
@@ -326,7 +393,7 @@ export const COMMANDS = [
 ];
 
 export const CONVENIENCES = [
-    { name: "doctor", summary: "检查 Node、Pi 运行时、状态目录与代理配置，输出中文诊断" },
+    { name: "doctor", summary: "检查运行环境，使用 doctor --usb 诊断 Windows 串口与驱动" },
     { name: "help", summary: "等同 command.help" },
     { name: "version", summary: "输出 embit CLI 版本" },
     { name: "project list", summary: "列出已记录的工程关联（只读，不打开工程）" },
@@ -340,27 +407,18 @@ export function findCommand(idOrAlias) {
 }
 
 export function validateRegistry(commands = COMMANDS) {
-    const seenIds = new Set();
-    const seenAliases = new Set();
+    const names = new Set();
     for (const command of commands) {
-        if (!command.id || !/^[a-z]+\.[a-z-]+$/.test(command.id)) throw new InvalidCommandDefinition(command.id, "规范 ID 必须为 domain.action 形式");
-        if (seenIds.has(command.id)) throw new InvalidCommandDefinition(command.id, "重复的命令 ID");
-        seenIds.add(command.id);
-        if (!command.summary || !/[\u4e00-\u9fff]/.test(command.summary)) throw new InvalidCommandDefinition(command.id, "缺少中文 summary");
-        if (!Array.isArray(command.aliases) || command.aliases.length === 0) throw new InvalidCommandDefinition(command.id, "缺少斜杠别名");
-        for (const alias of command.aliases) {
-            if (seenAliases.has(alias)) throw new InvalidCommandDefinition(command.id, `别名冲突：${alias}`);
-            seenAliases.add(alias);
+        if (!/^[a-z]+\.[a-z-]+$/.test(command?.id ?? "")) throw new InvalidCommandDefinition(command?.id, "commandId");
+        if (!Array.isArray(command.aliases) || !command.aliases.length ||
+            command.aliases.some(alias => typeof alias !== "string" || !/^[a-z][a-z0-9-]*$/.test(alias))) {
+            throw new InvalidCommandDefinition(command.id, "aliases");
         }
-        for (const param of command.params ?? []) {
-            if (!param.help || !/[\u4e00-\u9fff]/.test(param.help)) throw new InvalidCommandDefinition(command.id, `参数 ${param.name} 缺少中文说明`);
+        for (const name of [command.id, ...command.aliases]) {
+            if (names.has(name)) throw new InvalidCommandDefinition(command.id, "重复的命令 ID 或别名 " + name);
+            names.add(name);
         }
-        if (!command.availability || !["available", "unavailable"].includes(command.availability.state)) {
-            throw new InvalidCommandDefinition(command.id, "缺少可用性声明");
-        }
-        if (command.availability.state === "unavailable" && !command.availability.reason) {
-            throw new InvalidCommandDefinition(command.id, "不可用命令必须给出原因");
-        }
+        validateCommandHelp(command);
     }
     return true;
 }

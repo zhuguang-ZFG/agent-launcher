@@ -8,6 +8,7 @@ import { piBundlePath } from "./backends/pi.mjs";
 import { agentDir } from "./backends/skills.mjs";
 import { sessionsRoot } from "./backends/sessions.mjs";
 import { queryResult, printJson, printHuman } from "./receipts.mjs";
+import { terminalText } from "./terminal-theme.mjs";
 
 function commandAvailability(id) {
     return COMMANDS.find((command) => command.id === id)?.availability;
@@ -82,12 +83,16 @@ export function renderHome(ctx, { json, root }) {
         return 0;
     }
     const lines = [
-        `Embit ${VERSION} — 嵌入式工作台首页`,
+        terminalText(ctx, "brand", `Embit ${VERSION} — 嵌入式工作台首页`),
         "",
-        "首次使用（setup 编排，只读现有服务事实）：",
-        ...data.setup.map((step) => `  [${step.state === "ready" ? "就绪" : "缺项"}] ${step.id}：${step.detail}`),
+        terminalText(ctx, "heading", "首次使用（setup 编排，只读现有服务事实）："),
+        ...data.setup.map((step) => {
+            const ready = step.state === "ready";
+            const status = terminalText(ctx, ready ? "ready" : "missing", `[${ready ? "就绪" : "缺项"}]`);
+            return `  ${status} ${step.id}：${step.detail}`;
+        }),
         "",
-        "发现：",
+        terminalText(ctx, "heading", "发现："),
         ...data.discovery.map((entry) => `  ${entry}`),
         "",
         "命令目录：embit help；诊断：embit doctor；结构化输出：--json",

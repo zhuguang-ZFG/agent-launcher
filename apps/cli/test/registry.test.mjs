@@ -1,11 +1,11 @@
-// 注册表约定：34 条业务命令（32 条手册表格 + 2 条 E10 资源命令）+ 便捷入口，中文释义唯一。
+// 业务命令与便捷入口共用中文释义。
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import { COMMANDS, CONVENIENCES, findCommand, validateRegistry, InvalidCommandDefinition } from "../src/registry.mjs";
 
 test("registry contains the documented business commands", () => {
-    assert.equal(COMMANDS.length, 34);
+    assert.equal(COMMANDS.length, 38);
     const ids = COMMANDS.map((command) => command.id);
     for (const required of [
         "project.open", "project.select-target", "session.select-model", "session.mode", "session.resume",
@@ -14,7 +14,7 @@ test("registry contains the documented business commands", () => {
         "performance.plan", "task.status", "task.cancel", "extension.mcp", "extension.skill",
         "extension.plugin", "memory.manage", "system.manage", "knowledge.manage", "engineering.choose",
         "project.files", "model.manage", "project.integrate", "project.task", "command.help",
-        "device.resource", "host.network",
+        "device.resource", "host.network", "session.history", "session.fork", "session.answer", "project.git",
     ]) {
         assert.ok(ids.includes(required), `missing ${required}`);
     }
@@ -44,4 +44,14 @@ test("aliases resolve to the canonical command", () => {
     assert.equal(findCommand("project-task").id, "project.task");
     assert.equal(findCommand("models").id, "model.manage");
     assert.equal(findCommand("no-such-command"), undefined);
+});
+
+test("AP25.01 rejects alias/ID collisions, ambiguous parameters and stale action declarations", () => {
+    const source = findCommand("mcp");
+    for (const patch of [
+        { aliases: ["command.help"] }, { aliases: [" "] }, { aliases: ["mcp", "mcp"] },
+        { params: [...source.params, source.params[0]] }, { actions: ["list", "list"] },
+        { actionAvailability: { bogus: source.availability } },
+        { actionAvailability: { login: { state: "unavailable", reason: "English only" } } },
+    ]) assert.throws(() => validateRegistry([{ ...source, ...patch }, findCommand("help")]), InvalidCommandDefinition);
 });

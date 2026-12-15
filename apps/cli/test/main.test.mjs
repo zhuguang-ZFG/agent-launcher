@@ -117,7 +117,7 @@ test("CLI26 version and structured catalog", async (t) => {
     assert.match(version.stdout, /^embit 0\.1\.0/);
     const help = await run(["command", "command.help", "--json"]);
     assert.equal(help.exitCode, 0);
-    assert.equal(json(help.stdout).data.commands.length, 34);
+    assert.equal(json(help.stdout).data.commands.length, 38);
 });
 
 test("CLI26 unknown and invalid commands fail with field guidance", async (t) => {

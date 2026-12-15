@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AGENT_NOTES, CHANGES, EVIDENCE, PLAN_ROWS, PROJECT, STEPS, TARGETS, VIEW_NAMES, VIEW_ORDER } from "./model";
 import type { PaneId, SectionId, ViewId } from "./model";
-import { platformIdentity } from "./bridge";
-import type { PlatformIdentity } from "./bridge";
+import { platformIdentity, hostStatus, hostStatusLabel } from "./bridge";
+import type { HostStatus, PlatformIdentity } from "./bridge";
 import iconLight from "./assets/icon-light.svg";
 import iconDark from "./assets/icon-dark.svg";
 
@@ -31,6 +31,8 @@ export default function App() {
     const [patchStatus, setPatchStatus] = useState<PatchStatus>("pending");
     const [selectedChanges, setSelectedChanges] = useState<string[]>(CHANGES.map(change => change.id));
     const [identity, setIdentity] = useState<PlatformIdentity | null>(null);
+    const [host, setHost] = useState<HostStatus>({ state: "checking" });
+    const [probe, setProbe] = useState(0);
     const [commandsOpen, setCommandsOpen] = useState(false);
     const [commandFilter, setCommandFilter] = useState("");
     const dialogRef = useRef<HTMLDialogElement>(null);
@@ -42,6 +44,25 @@ export default function App() {
     useEffect(() => {
         void platformIdentity().then(setIdentity);
     }, []);
+
+    useEffect(() => {
+        let active = true;
+        const timer = window.setTimeout(async () => {
+            const status = await hostStatus();
+            if (active) setHost(status);
+        }, 0);
+        return () => { active = false; window.clearTimeout(timer); };
+    }, [probe]);
+
+    useEffect(() => {
+        if (host.state !== "authenticated") return;
+        // Each receipt is a point-in-time observation. Drop it before rechecking.
+        const timer = window.setTimeout(() => {
+            setHost({ state: "checking" });
+            setProbe(n => n + 1);
+        }, 30000);
+        return () => window.clearTimeout(timer);
+    }, [host]);
 
     useEffect(() => {
         if (!notice) return;
@@ -104,14 +125,14 @@ export default function App() {
                 <div className="app-actions">
                     <button className="icon-button" aria-label="切换专注布局" title="切换专注布局" onClick={() => setLayout(current => (current === "balanced" ? "focus" : "balanced"))}>▥</button>
                     <button className="icon-button" aria-label="切换深色主题" title="切换主题" onClick={() => setTheme(current => (current === "light" ? "dark" : "light"))}>◐</button>
-                    <button className="icon-button" aria-label="说明" title="使用说明" onClick={() => announce("这是壳层脚手架：所有内容来自本地固定夹具，未连接 Host、模型或设备。")}>?</button>
+                    <button className="icon-button" aria-label="说明" title="使用说明" onClick={() => announce("桌面仅查询 Host 状态。可从已绑定目录启动，或使用 --root 指定工作根的绝对路径。")}>?</button>
                 </div>
             </header>
 
             <div className="fixture-banner">
                 <span className="fixture-dot" aria-hidden="true" />
                 <strong>本地示例</strong>
-                <span>所有工程、Agent 回应和复验均为固定夹具；尚未连接 Host、模型或设备。</span>
+                <span>工程、Agent 回应和复验使用示例数据。桌面只读查询 Host，未连接模型或设备。</span>
             </div>
 
             <section className="taskbar" aria-labelledby="task-title">
@@ -222,9 +243,12 @@ export default function App() {
             </main>
 
             <footer className="statusbar">
-                <span><span className="status-dot" />离线原型 <span className="status-divider">|</span>真实设备未连接</span>
-                <span id="status-context">{identity ? `${identity.product} ${identity.version} · ${identity.shell === "tauri" ? "Tauri 桌面壳" : "浏览器预览"} · Host 未连接` : "正在读取壳层标识…"}</span>
-                <button onClick={() => announce("0.1.0-1 · 壳层脚手架，未连接 Host")}>0.1.0-1</button>
+                <span role="status">{hostStatusLabel(host)}</span>
+                <span id="status-context">{identity ? identity.product + " " + identity.version : "正在读取壳层标识…"}</span>
+                {host.state !== "preview" && <button disabled={host.state === "checking"} onClick={() => {
+                    setHost({ state: "checking" });
+                    setProbe(n => n + 1);
+                }}>{host.state === "authenticated" ? "刷新 Host 状态" : "重试连接"}</button>}
             </footer>
 
             <div id="notice" className="toast" role="status" aria-live="polite" hidden={!notice}>{notice}</div>

@@ -4,6 +4,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ChipdeckError } from "../errors.mjs";
+import { inspectEspIdf } from "./esp-idf.mjs";
 import { canonicalJson, sha256Hex } from "../args.mjs";
 import { loadPreview, loadProjects, savePreview, saveProjects } from "../state.mjs";
 
@@ -44,7 +45,8 @@ export function inspectProjectPath(rawPath) {
     } catch { /* 不可列举时保留已识别标记 */ }
     for (const name of solutionFiles) candidates.push({ kind: ".sln", path: join(canonical, name) });
     const projectId = projectUuid(canonical);
-    return { projectId, path: canonical, name: basename(canonical), candidates };
+    const embedded = inspectEspIdf(canonical);
+    return { projectId, path: canonical, name: basename(canonical), candidates, ...(embedded && { embedded }) };
 }
 
 export function createPreview(root, inspected) {
@@ -55,6 +57,7 @@ export function createPreview(root, inspected) {
             projectId: inspected.projectId,
             name: inspected.name,
             candidates: inspected.candidates,
+            ...(inspected.embedded && { embedded: inspected.embedded }),
             associationFile: join(root, "CliState", "projects.json"),
         },
     });
