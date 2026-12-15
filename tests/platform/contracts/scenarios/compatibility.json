@@ -1,5 +1,237 @@
 [
   {
+    "id": "hooks-exact-v1",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [],
+      "optionalContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+        }
+      ],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "contracts": [
+      {
+        "id": "chipdeck.hook.definition",
+        "apiVersion": "1.0.0",
+        "schemaId": "HookDefinition",
+        "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+      },
+      {
+        "id": "chipdeck.hook.invocation",
+        "apiVersion": "1.0.0",
+        "schemaId": "HookInvocation",
+        "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+      }
+    ]
+  },
+  {
+    "id": "hooks-old-peer-missing-required",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "error": "CapabilityNegotiationFailed"
+  },
+  {
+    "id": "hooks-old-peer-does-not-enable-optional",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+        }
+      ],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.session",
+          "apiVersion": "1.0.0",
+          "schemaId": "SessionSnapshot",
+          "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "contracts": [
+      {
+        "id": "chipdeck.session",
+        "apiVersion": "1.0.0",
+        "schemaId": "SessionSnapshot",
+        "schemaDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ]
+  },
+  {
+    "id": "hooks-invocation-digest-substitution",
+    "client": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "host": {
+      "bootstrapVersion": 1,
+      "protocolMajors": [
+        1
+      ],
+      "requiredContracts": [
+        {
+          "id": "chipdeck.hook.definition",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookDefinition",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        },
+        {
+          "id": "chipdeck.hook.invocation",
+          "apiVersion": "1.0.0",
+          "schemaId": "HookInvocation",
+          "schemaDigest": "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8"
+        }
+      ],
+      "optionalContracts": [],
+      "productVersion": "1.0.0",
+      "piVersion": "1.0.0",
+      "hostVersion": "1.0.0",
+      "runtimeManifestDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "extensionManifestDigests": []
+    },
+    "error": "CapabilityNegotiationFailed"
+  },
+  {
     "id": "exact-contract-intersection",
     "client": {
       "bootstrapVersion": 1,

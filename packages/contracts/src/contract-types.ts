@@ -14,8 +14,14 @@ import type * as modes from "./modes.ts";
 import type * as prompts from "./prompts.ts";
 import type * as system_integration from "./system-integration.ts";
 import type * as firmware from "./firmware-inspect.ts";
+import type * as hooks from "./hooks.ts";
 
 export interface ContractTypes {
+    HookDefinition: hooks.HookDefinition;
+    HookInvocation: hooks.HookInvocation;
+    HookEventKind: hooks.HookEventKind;
+    HookMatcher: hooks.HookMatcher;
+    HookReference: hooks.HookReference;
     FirmwareHexWord: firmware.FirmwareHexWord;
     FirmwareHexAddress: firmware.FirmwareHexAddress;
     FirmwareInspection: firmware.FirmwareInspection;

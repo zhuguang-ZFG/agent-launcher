@@ -26,6 +26,8 @@ internal static class ContractSemantics
             "ContextSnapshot" => value.Text("id") != value.Text("parentContextId") &&
                 (!value.Has("compaction") || value.GetProperty("compaction").Text("parentContextId") == value.Text("parentContextId")),
             "EgressPolicy" => value.Text("mode") != "local-only" || value.GetProperty("destinations").GetArrayLength() == 0,
+            "HookDefinition" => Unique(Children(value, "capabilityCeiling"), item => item.GetString()) &&
+                Unique(Children(value, "sourceRefs"), item => item.Text("id")),
             "BootstrapHello" => Unique(Children(value, "protocolMajors"), item => item.GetDouble()) &&
                 Unique(Children(value, "extensionManifestDigests"), item => item.GetString()) && UniqueOfferedContracts(value),
             "BootstrapAgreement" => Unique(Children(value, "contracts"), ContractKey),

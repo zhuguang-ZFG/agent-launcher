@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { testCounts } from './platform-build.mjs';
 
 export const contractTests = ['canonical', 'command-availability', 'compatibility', 'envelope',
-    'hardware', 'hardware-context', 'host-executor-dispatch', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport', 'firmware-inspect']
+    'hardware', 'hardware-context', 'hooks', 'host-executor-dispatch', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport', 'firmware-inspect']
     .map(name => `tests/platform/contracts/${name}.test.ts`);
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -21,7 +21,7 @@ export function contractCoverage(root) {
         if (new Set(names).size !== names.length) throw new Error('Duplicate contract case: ' + file);
         return names;
     }
-    const fixtureNames = ['commands', 'compatibility', 'data', 'envelopes', 'input', 'session', 'terminal', 'review-regressions', 'terminal-reservation', 'input-sync'];
+    const fixtureNames = ['commands', 'compatibility', 'data', 'envelopes', 'hooks', 'input', 'session', 'terminal', 'review-regressions', 'terminal-reservation', 'input-sync'];
     const fixtureFiles = readdirSync(join(directory, 'fixtures')).filter(file => file.endsWith('.json')).sort();
     for (const name of fixtureNames) if (!fixtureFiles.includes(name + '.json')) throw new Error('Missing required contract fixtures: ' + name);
     const fixtures = fixtureFiles.flatMap(file => ids('fixtures/' + file));
@@ -33,6 +33,8 @@ export function contractCoverage(root) {
         'command-availability': ['availability binds the exact view and input digests'],
         compatibility: [...scenarios.compatibility, 'upgrade preserves exact status and cancel for in-flight operations'],
         envelope: fixtures,
+        hooks: ['hooks bind exact v1 schema closures', 'hooks restrict outcomes by event and state',
+            'hooks refuse stale bindings, repeated dispatch and expanded permissions'],
         'firmware-inspect': ['firmware.inspect requires sealed references', 'firmware.inspect constrains static results',
             'firmware.inspect separates ELF and Intel HEX reports', 'firmware.inspect enforces artifact and control limits',
             'firmware.inspect negotiates exact v1 schemas'],

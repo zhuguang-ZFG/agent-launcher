@@ -37,6 +37,8 @@ export type * from "./prompts.ts";
 export type * from "./models.ts";
 export type * from "./system-integration.ts";
 export type * from "./firmware-inspect.ts";
+export type * from "./hooks.ts";
+export { checkHookBinding } from "./hooks.ts";
 export * from "./build-diagnostics.ts";
 
 const registry = loadContractRegistry();
