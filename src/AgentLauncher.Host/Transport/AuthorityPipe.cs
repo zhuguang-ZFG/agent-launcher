@@ -35,7 +35,17 @@ internal sealed record RootCredentialResolveRequest(int ProtocolVersion, string 
 internal sealed record RootCredentialResolveResult(string CredentialId, string ProviderId, int BindingRevision, int SecretVersion, string Secret);
 internal sealed record RootCredentialResolveResponse(int ProtocolVersion, string Nonce, string OperationId, RootCredentialResolveResult? Result, string? Error);
 internal sealed record RootExecutorDispatchRequest(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
-    RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId, ExecutorDispatchRequest Request);
+    RootOwnerBinding Owner, string WorkspaceClaimId, string OperationId, ExecutorDispatchRequest Request)
+{
+    internal void ValidateForWorkspace(RootOwnerBinding owner, string workspaceClaimId)
+    {
+        if (Name != "executor.dispatch" || Owner != owner || WorkspaceClaimId != workspaceClaimId ||
+            Request?.Binding?.AuthorityBinding is not { } binding || string.IsNullOrWhiteSpace(OperationId) ||
+            Request.Binding.ParentOperationId != OperationId || binding.RootId != owner.RootId ||
+            binding.RestoreGeneration != owner.RestoreGeneration)
+            throw new ContractError("OperationConflict");
+    }
+}
 internal sealed record RootExecutorDispatchResponse(int ProtocolVersion, string Nonce, string OperationId, ExecutorDispatchResult? Result, string? Error);
 internal sealed record RootCredentialResolution(int SecretVersion, byte[] Secret);
 internal sealed record RootStatusQuery(int ProtocolVersion, string Name, string Nonce, string AuthorityId, string AuthorityEpoch,
@@ -67,6 +77,7 @@ internal sealed record UserSessionBinding(RootProcessClaim Workspace, Func<strin
 /// <summary>Authenticated discovery and input for explicitly bound, already owned terminals.</summary>
 internal sealed class AuthorityPipeServer : IDisposable
 {
+    internal static readonly TimeSpan PromptTimeout = TimeSpan.FromMinutes(10);
     private readonly HostAuthority authority;
     private readonly ProcessEvidence[] allowedClients;
     private readonly bool allowSameUserReadOnly;
@@ -175,7 +186,8 @@ internal sealed class AuthorityPipeServer : IDisposable
                 await pipe.WaitForConnectionAsync(stop.Token).ConfigureAwait(false);
                 accepted = true;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-                deadline.CancelAfter(TimeSpan.FromSeconds(2));
+                const int pipeDeadlineMs = 2_000;
+                deadline.CancelAfter(pipeDeadlineMs);
                 var peer = provisioningQuery is null || rootProcessRegister is not null
                     ? NativeIdentity.PipePeer(pipe, serverSide: true) : null;
                 if (peer is not null)
@@ -357,8 +369,11 @@ internal sealed class AuthorityPipeServer : IDisposable
                         else if (request.Name == "session.prompt")
                         {
                             var promptRequest = authority.Registry.Validate("SessionPromptRequest", request.Request);
+                            // Use the client prompt budget only after peer, owner and payload validation.
+                            deadline.Token.ThrowIfCancellationRequested();
+                            deadline.CancelAfter(PromptTimeout);
                             result = authority.Registry.Validate("SessionPromptResult",
-                                await session.Command(request.Name, promptRequest).ConfigureAwait(false));
+                                await session.Command(request.Name, promptRequest).WaitAsync(deadline.Token).ConfigureAwait(false));
                         }
                         else
                         {
@@ -450,10 +465,14 @@ internal sealed class AuthorityPipeServer : IDisposable
                     ValidateEnvelope(request.ProtocolVersion, request.Nonce, request.AuthorityId, request.AuthorityEpoch);
                     try
                     {
-                        if (request.Name != "executor.dispatch" || request.Owner != dispatchRoot.Workspace.Owner ||
-                            request.WorkspaceClaimId != dispatchRoot.Workspace.ClaimId)
-                            throw new ContractError("OperationConflict");
+                        request.ValidateForWorkspace(dispatchRoot.Workspace.Owner, dispatchRoot.Workspace.ClaimId);
                         if (executorDispatch is null) throw new ContractError("HostAuthorityUnavailable");
+                        // Keep peer authentication on the ordinary deadline. Only this validated
+                        // dispatch gets the same response budget as AuthorityRootPipe.dispatchExecutor.
+                        var timeoutMs = request.Request.TimeoutMs ?? 30_000;
+                        if (timeoutMs <= 0) throw new ContractError("InvalidContract");
+                        deadline.Token.ThrowIfCancellationRequested();
+                        deadline.CancelAfter((int)Math.Min(int.MaxValue, (long)timeoutMs + pipeDeadlineMs));
                         var result = await executorDispatch(request.Request).ConfigureAwait(false);
                         response = AuthorityJson.Bytes(new RootExecutorDispatchResponse(1, request.Nonce, request.OperationId, result, null));
                     }
@@ -518,6 +537,7 @@ internal sealed class AuthorityPipeServer : IDisposable
                 else throw new ContractError("InvalidContract");
                 await AuthorityPipeFrame.WriteAsync(pipe, response, deadline.Token,
                     root is null ? AuthorityJson.MaxBytes : WireJson.MaxFrameBytes).ConfigureAwait(false);
+                if (name.GetString() is "executor.dispatch" or "session.prompt") deadline.CancelAfter(pipeDeadlineMs);
                 // Keep the OS peer connected while the client verifies the response.
                 // The client closes after its final identity check; no second command is accepted.
                 var peerClosed = await pipe.ReadAsync(new byte[1], deadline.Token).ConfigureAwait(false) == 0;

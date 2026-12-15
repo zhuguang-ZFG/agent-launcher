@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Authority;
@@ -21,6 +24,7 @@ internal sealed record LinuxExecutorIdentity(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DistributionId,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? WslVersion,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SshHostKeyDigest,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SshHostPublicKey,
     string UserId);
 
 internal sealed record LinuxFilesystemFacts(string Identity, bool CaseSensitive, bool Symlinks, bool UnixModes, long FreeBytes);
@@ -229,7 +233,37 @@ internal static class LinuxExecutorBridge
         AuthorityJson.Validate(registry, "LinuxBuildExecutorProfile", profile);
         if (profile.AgentBinaryDigest.Length != 64 || !profile.AgentBinaryDigest.All(Uri.IsHexDigit))
             throw new ContractError("InvalidContract", "agentBinaryDigest must be 64 hex characters");
+        if (profile.Kind == "linux-connector"
+            && (profile.Identity.SshHostKeyDigest is null || profile.Identity.SshHostPublicKey is null))
+            throw new ContractError("InvalidContract", "linux-connector profile requires a pinned SSH host key");
+        if (profile.Kind == "wsl2"
+            && (profile.Identity.SshHostKeyDigest is not null || profile.Identity.SshHostPublicKey is not null))
+            throw new ContractError("InvalidContract", "wsl2 profile must not contain SSH host key pins");
+        if (profile.Kind == "linux-connector") ValidateSshHostKeyPin(profile.Identity.SshHostKeyDigest!, profile.Identity.SshHostPublicKey!);
         return profile;
+    }
+
+    internal static void ValidateSshHostKeyPin(string digest, string publicKey)
+    {
+        try
+        {
+            var fields = publicKey.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length != 2 || fields[0].Any(char.IsControl) || fields[1].Any(char.IsControl)) throw new FormatException();
+            var blob = Convert.FromBase64String(fields[1]);
+            if (blob.Length == 0 || Convert.ToBase64String(blob) != fields[1]) throw new FormatException();
+            if (blob.Length < 5) throw new FormatException();
+            var algorithmLength = BinaryPrimitives.ReadUInt32BigEndian(blob.AsSpan(0, 4));
+            if (algorithmLength == 0 || algorithmLength > (uint)(blob.Length - 4)
+                || Encoding.ASCII.GetString(blob, 4, checked((int)algorithmLength)) != fields[0]) throw new FormatException();
+            if (fields[0] == "ssh-ed25519" && (blob.Length - 4 - checked((int)algorithmLength) != 36
+                || BinaryPrimitives.ReadUInt32BigEndian(blob.AsSpan(4 + checked((int)algorithmLength), 4)) != 32)) throw new FormatException();
+            var actual = "SHA256:" + Convert.ToBase64String(SHA256.HashData(blob)).TrimEnd('=');
+            if (!string.Equals(actual, digest, StringComparison.Ordinal)) throw new FormatException();
+        }
+        catch (FormatException)
+        {
+            throw new ContractError("InvalidContract", "SSH host key pin is invalid");
+        }
     }
 
     /// <summary>

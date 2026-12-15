@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentLauncher.Host.Authority;
@@ -27,6 +28,8 @@ internal sealed record ExecutorControlConnection(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Destination = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Port = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? IdentityFile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SshHostKeyDigest = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SshHostPublicKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? NodeSha256 = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? HelperSha256 = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ManifestSha256 = null);
@@ -92,8 +95,78 @@ internal sealed class LinuxExecutorControlSession : IAsyncDisposable
             ? new { remoteRoot, remoteRunId = binding.RemoteRunId }
             : new { remoteRoot, remoteRunId = binding.RemoteRunId, timeoutMs });
 
-    internal Task<JsonElement> ReadArtifactAsync(ExecutorRunBinding binding, string path) =>
-        InvokeAsync("readArtifact", new { remoteRoot, remoteRunId = binding.RemoteRunId, path });
+    private sealed record ArtifactChunk(string Path, string RemoteRunId, int Offset, int Size,
+        string Sha256, string ContentBase64, string ChunkSha256);
+
+    internal async Task<ExecutorVerifiedOutput> ReadArtifactAsync(ExecutorRunBinding binding, string path,
+        Action? assertLive = null, string? expectedSha256 = null)
+    {
+        // 384 KiB encodes to 512 KiB, leaving room in the workspace's 1 MiB frame.
+        const int chunkSize = 384 * 1024;
+        byte[]? bytes = null;
+        string? sha256 = null;
+        var offset = 0;
+        do
+        {
+            assertLive?.Invoke();
+            var result = await InvokeAsync("readArtifactChunk", new { remoteRoot, remoteRunId = binding.RemoteRunId, path, offset })
+                .ConfigureAwait(false);
+            assertLive?.Invoke();
+            var chunk = AuthorityJson.Read<ArtifactChunk>(result);
+            if (chunk.Path != path || chunk.RemoteRunId != binding.RemoteRunId || chunk.Offset != offset ||
+                chunk.Size is < 0 or > 8 * 1024 * 1024 || chunk.Sha256 is not { Length: 64 } ||
+                (bytes is not null && (chunk.Size != bytes.Length || chunk.Sha256 != sha256)))
+                throw new ContractError("InvalidContract", "invalid executor artifact chunk metadata");
+            if (expectedSha256 is not null && expectedSha256 != chunk.Sha256)
+                throw new ContractError("AttachmentInvalid", "executor output differs from the Host manifest");
+            bytes ??= new byte[chunk.Size];
+            sha256 ??= chunk.Sha256;
+            var length = Math.Min(chunkSize, bytes.Length - offset);
+            var part = bytes.AsSpan(offset, length);
+            if (chunk.ContentBase64?.Length != 4 * ((length + 2) / 3) ||
+                !Convert.TryFromBase64String(chunk.ContentBase64, part, out var count) || count != length ||
+                Convert.ToBase64String(part) != chunk.ContentBase64 ||
+                Convert.ToHexStringLower(SHA256.HashData(part)) != chunk.ChunkSha256)
+                throw new ContractError("InvalidContract", "executor artifact chunk integrity check failed");
+            offset += length;
+        } while (offset < bytes.Length);
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != sha256)
+            throw new ContractError("InvalidContract", "executor artifact integrity check failed");
+        return new ExecutorVerifiedOutput(path, sha256, bytes);
+    }
+
+    internal async Task<IReadOnlyList<ExecutorVerifiedOutput>?> ReadOutputsAsync(ExecutorRunBinding binding,
+        string executable, string[] args, ExecutorOutputTransfer outputs, Action assertLive, bool failedWithFive)
+    {
+        assertLive();
+        var manifest = await outputs.ResolveAsync(binding).ConfigureAwait(false);
+        assertLive();
+        // Only a trusted Host receipt distinguishes verify-kicad findings from an ordinary exit 5.
+        if (failedWithFive && manifest?.ErcViolations != true) return null;
+        if (manifest is null || manifest.ErcViolations != failedWithFive ||
+            manifest.Binding != binding || manifest.Executable != executable ||
+            manifest.Args is null || !manifest.Args.SequenceEqual(args) || manifest.Files is not { Length: > 0 })
+            throw new ContractError("AttachmentInvalid", "missing or mismatched Host output manifest");
+
+        // Freeze every entry and reject ambiguous output names before requesting any bytes.
+        var files = manifest.Files.ToArray();
+        const string suffix = ".erc.json";
+        if (failedWithFive && (files.Length != 1 || files[0]?.Path is not { } report ||
+            report.Length <= suffix.Length || !report.EndsWith(suffix, StringComparison.Ordinal) || report.Contains('/')))
+            throw new ContractError("AttachmentInvalid", "expected a single KiCad ERC report");
+        var paths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            if (file is null || string.IsNullOrEmpty(file.Path) || file.Path.Any(char.IsControl) ||
+                file.Path.IndexOfAny(['\\', ':']) >= 0 || file.Path.Split('/').Any(part => part is "" or "." or "..") ||
+                !paths.Add(file.Path) || file.Sha256 is not { Length: 64 } || !file.Sha256.All(char.IsAsciiHexDigitLower))
+                throw new ContractError("AttachmentInvalid", "invalid Host output manifest entry");
+        }
+        var verified = new List<ExecutorVerifiedOutput>(files.Length);
+        foreach (var file in files)
+            verified.Add(await ReadArtifactAsync(binding, file.Path, assertLive, file.Sha256).ConfigureAwait(false));
+        return verified.AsReadOnly();
+    }
 
     internal async Task CloseAsync()
     {
@@ -129,8 +202,11 @@ internal static class LinuxExecutorDispatch
         {
             if (profile.CredentialRef is not { Length: > 0 } credentialRef)
                 throw new ContractError("InvalidContract", "linux-connector profile requires credentialRef");
-            var ssh = resolver.Resolve(credentialRef);
-            Require(ssh.Destination, "ssh.destination");
+            var sshHostKeyDigest = profile.Identity.SshHostKeyDigest;
+            var sshHostPublicKey = profile.Identity.SshHostPublicKey;
+            if (sshHostKeyDigest is null || sshHostPublicKey is null)
+                throw new ContractError("InvalidContract", "linux-connector profile requires a pinned SSH host key");
+            LinuxExecutorBridge.ValidateSshHostKeyPin(sshHostKeyDigest, sshHostPublicKey);
             if (!installation.NodeCommand.StartsWith('/')
                 || !installation.HelperMainPath.StartsWith('/')
                 || !installation.ManifestPath.StartsWith('/'))
@@ -138,9 +214,15 @@ internal static class LinuxExecutorDispatch
             var nodeSha256 = RequireDigest(installation.NodeSha256);
             var helperSha256 = RequireDigest(installation.HelperSha256);
             var manifestSha256 = RequireDigest(installation.ManifestSha256);
+            // The sealed agent digest and the SSH preflight both identify the installed helper entry file.
+            if (helperSha256 != profile.AgentBinaryDigest)
+                throw new ContractError("ExecutorIdentityMismatch", "installed helper differs from the sealed executor profile");
+            var ssh = resolver.Resolve(credentialRef);
+            Require(ssh.Destination, "ssh.destination");
             return new ExecutorControlConnection(
                 "ssh", installation.NodeCommand, installation.HelperMainPath, installation.ManifestPath,
-                ssh.Destination, ssh.Port, ssh.IdentityFile, nodeSha256, helperSha256, manifestSha256);
+                ssh.Destination, ssh.Port, ssh.IdentityFile, sshHostKeyDigest, sshHostPublicKey,
+                nodeSha256, helperSha256, manifestSha256);
         }
         if (profile.Kind == "wsl2")
         {
@@ -166,8 +248,8 @@ internal static class LinuxExecutorDispatch
     internal static Task<LinuxExecutorDispatchResult> DispatchAsync(
         Func<object, Task<JsonElement>> exchange,
         ContractRegistry registry,
-        HostAuthorityDescriptor descriptor,
-        long liveFencingToken,
+        Func<HostAuthorityDescriptor> descriptorProvider,
+        Func<string, long> fencingTokenForClaim,
         byte[] sealedProfileBytes,
         ImmutableReference profileRef,
         ExecutorRunBinding binding,
@@ -177,11 +259,12 @@ internal static class LinuxExecutorDispatch
         string[] args,
         TimeSpan timeout,
         Func<DateTimeOffset>? now = null,
-        Func<int, Task>? delay = null)
+        Func<int, Task>? delay = null,
+        ExecutorOutputTransfer? outputs = null)
     {
         var profile = LinuxExecutorBridge.VerifySealedProfileBytes(sealedProfileBytes, profileRef, registry);
-        return DispatchAsync(exchange, registry, descriptor, liveFencingToken, profile, binding,
-            installation, resolver, executable, args, timeout, now, delay);
+        return DispatchAsync(exchange, registry, descriptorProvider, fencingTokenForClaim, profile, binding,
+            installation, resolver, executable, args, timeout, now, delay, outputs);
     }
 
     /// <summary>
@@ -192,8 +275,8 @@ internal static class LinuxExecutorDispatch
     internal static async Task<LinuxExecutorDispatchResult> DispatchAsync(
         Func<object, Task<JsonElement>> exchange,
         ContractRegistry registry,
-        HostAuthorityDescriptor descriptor,
-        long liveFencingToken,
+        Func<HostAuthorityDescriptor> descriptorProvider,
+        Func<string, long> fencingTokenForClaim,
         LinuxBuildExecutorProfile profile,
         ExecutorRunBinding binding,
         ExecutorInstallation installation,
@@ -202,10 +285,14 @@ internal static class LinuxExecutorDispatch
         string[] args,
         TimeSpan timeout,
         Func<DateTimeOffset>? now = null,
-        Func<int, Task>? delay = null)
+        Func<int, Task>? delay = null,
+        ExecutorOutputTransfer? outputs = null)
     {
+        void AssertLive() => LinuxExecutorBridge.AssertDispatchable(binding, registry,
+            descriptorProvider(), fencingTokenForClaim(binding.ProcessClaimId));
+
         LinuxExecutorBridge.ValidateLinuxProfile(profile, registry);
-        LinuxExecutorBridge.AssertDispatchable(binding, registry, descriptor, liveFencingToken);
+        AssertLive();
         // The ref id is the sealed content artifact, not profile.Id; the
         // revision is the profile revision and must match.
         if (binding.ExecutorProfileRef.Version != profile.Revision.ToString(CultureInfo.InvariantCulture))
@@ -227,19 +314,56 @@ internal static class LinuxExecutorDispatch
         await session.OpenAsync(connection).ConfigureAwait(false);
         var inspect = await session.InspectAsync().ConfigureAwait(false);
         LinuxExecutorBridge.ValidateConnectedExecutorIdentity(profile, inspect);
+        AssertLive();
         await session.PrepareAsync(binding, executable, frozenArgs).ConfigureAwait(false);
+        AssertLive();
         await session.RunAsync(binding).ConfigureAwait(false);
 
         var deadline = clock() + timeout;
         while (true)
         {
+            AssertLive();
             var status = await session.StatusAsync(binding).ConfigureAwait(false);
-            if (status.ValueKind != JsonValueKind.Object
-                || !status.TryGetProperty("status", out var state)
-                || state.GetString() is not { Length: > 0 } terminal)
-                throw new ContractError("InvalidContract", "executor status reply has no status");
-            if (terminal is "succeeded" or "failed" or "cancelled") return new LinuxExecutorDispatchResult(status, false);
-            if (clock() >= deadline) return new LinuxExecutorDispatchResult(status, true);
+            AssertLive();
+            var terminal = status.Text("status");
+            var arguments = status.Field("args");
+            var authority = status.Field("authority");
+            if (terminal is not ("prepared" or "running" or "unknown" or "succeeded" or "failed" or "cancelled") ||
+                status.Text("remoteRunId") != binding.RemoteRunId || status.Text("executable") != executable ||
+                arguments.ValueKind != JsonValueKind.Array || arguments.GetArrayLength() != frozenArgs.Length ||
+                arguments.EnumerateArray().Where((arg, i) => arg.ValueKind != JsonValueKind.String || arg.GetString() != frozenArgs[i]).Any() ||
+                authority.ValueKind != JsonValueKind.Object || AuthorityJson.Read<ExecutorAuthorityBinding>(authority) != binding.AuthorityBinding)
+                throw new ContractError("InvalidContract", "executor status does not match the dispatched run");
+            if (terminal == "succeeded")
+            {
+                var exitCode = status.Field("exitCode");
+                if (exitCode.ValueKind != JsonValueKind.Number || !exitCode.TryGetInt32(out var code) || code != 0 ||
+                    status.Field("signal").ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined))
+                    throw new ContractError("InvalidContract", "executor success requires zero exit code and no signal");
+            }
+            var finished = terminal is "succeeded" or "failed" or "cancelled";
+            if (finished || clock() >= deadline)
+            {
+                // Only a confirmed running process can produce a timed-out ExecutorDispatchResult.
+                // Unresolved runs stay interrupted in the workspace journal for reconciliation.
+                if (terminal is "unknown" or "prepared")
+                    throw new ContractError("HostAuthorityUnavailable", "executor run state unresolved at timeout");
+                var failedWithFive = terminal == "failed" && status.Field("exitCode").ValueKind == JsonValueKind.Number &&
+                    status.Field("exitCode").TryGetInt32(out var failure) && failure == 5 &&
+                    status.Field("signal").ValueKind is JsonValueKind.Null or JsonValueKind.Undefined;
+                var verified = (terminal == "succeeded" || failedWithFive) && outputs is not null
+                    ? await session.ReadOutputsAsync(binding, executable, frozenArgs, outputs, AssertLive, failedWithFive).ConfigureAwait(false)
+                    : null;
+                // Closing is another asynchronous exchange during which the owner or claim can change.
+                await session.CloseAsync().ConfigureAwait(false);
+                AssertLive();
+                if (verified is not null)
+                {
+                    await outputs!.StageAsync(binding, verified).ConfigureAwait(false);
+                    AssertLive();
+                }
+                return new LinuxExecutorDispatchResult(status, TimedOut: !finished);
+            }
             await wait(250).ConfigureAwait(false);
         }
     }

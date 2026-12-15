@@ -1,0 +1,56 @@
+﻿using System;
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using AgentLauncher.Host.Authority;
+using AgentLauncher.Host.Processes;
+using AgentLauncher.Host.Protocol;
+
+static string Id() => Guid.NewGuid().ToString("D");
+static string Digest(string file) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));
+static void Require(bool flag, string message) { if (!flag) throw new Exception(message); }
+static JsonElement Child(string exe, params string[] argv)
+{
+    var start = new ProcessStartInfo(exe) { UseShellExecute=false, RedirectStandardOutput=true, RedirectStandardError=true, StandardOutputEncoding=new System.Text.UTF8Encoding(false,true), StandardErrorEncoding=System.Text.Encoding.UTF8, CreateNoWindow=true };
+    foreach (var arg in argv) start.ArgumentList.Add(arg);
+    using var child = Process.Start(start)!;
+    var stdout = child.StandardOutput.ReadToEndAsync();
+    var stderr = child.StandardError.ReadToEndAsync();
+    Require(child.WaitForExit(65000), "Child did not exit");
+    Require(child.ExitCode == 0, stdout.Result + stderr.Result);
+    return JsonSerializer.Deserialize<JsonElement>(stdout.Result);
+}
+var hostDigest = Digest(typeof(HostSessionRuntime).Assembly.Location);
+var registry = ContractRegistry.LoadEmbedded();
+var scratch = args[0];
+string Make(string part) => Directory.CreateDirectory(Path.Combine(scratch, part)).FullName;
+var root = Make("live-root");
+var instance = Environment.ProcessId;
+const string version="0.1.0-1";
+var ownerFile = Path.Combine(root,".chipdeck-owner.json");
+var cli = Path.Combine(Path.GetDirectoryName(args[1])!,"AgentLauncher.Host.exe");
+var session = Id();
+var runtime = await HostSessionRuntime.StartNewRootAsync(Make("first"),root,Id(),args[1],args[2],args[3],args[4],registry,version,credentialDirectory:Make("first-credentials"));
+using var writer = Process.GetProcessById(runtime.Claim.Process.Identity.Pid);
+var writerPid = writer.Id;
+var claimId = runtime.Claim.ClaimId;
+string before,after;
+JsonElement desktop;
+try
+{
+    var attached=Child(cli,"session","attach","--owner",ownerFile,"--session-id",session,"--create").GetProperty("result");
+    Require(attached.GetProperty("created").GetBoolean() && attached.GetProperty("snapshot").GetProperty("sessionId").GetString()==session,"attach");
+    before=Digest(ownerFile);
+    var powershell=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
+    desktop=Child(powershell,"-NoProfile","-NonInteractive","-File",Environment.GetEnvironmentVariable("DESKTOP_TEST_SCRIPT")!,"-Package",Directory.GetParent(Path.GetDirectoryName(args[1])!)!.FullName,"-Root",root);
+    after=Digest(ownerFile);
+    Require(before==after && !writer.HasExited && runtime.Claim.ClaimId==claimId,"owner or writer changed");
+    var sessions=Child(cli,"session","list","--owner",ownerFile).GetProperty("result").GetProperty("sessions");
+    Require(sessions.GetArrayLength()==1 && sessions[0].GetProperty("sessionId").GetString()==session && sessions[0].GetProperty("phase").GetString()=="idle","list");
+}
+finally { runtime.Dispose(); }
+Require(writer.WaitForExit(5000),"writer not stopped");
+Console.WriteLine(JsonSerializer.Serialize(new {instance,hostDigest,writerPid,claimId,ownerHashBefore=before,ownerHashAfter=after,writerExited=true,cli,session,attachCreated=true,state="idle",listCount=1,desktop}));
+
