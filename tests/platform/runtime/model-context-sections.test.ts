@@ -34,6 +34,31 @@ function setup(t: TestContext) {
 const user = { role: "user", content: "question" };
 const tool = (name: string, description = name) => ({ name, description, parameters: { type: "object", properties: {} } });
 
+test("F09 freezes only replayable Pi turns after failed or aborted assistant output", t => {
+    const { freeze } = setup(t);
+    const answer = { role: "assistant", stopReason: "stop", content: "prior answer" };
+    const next = { role: "user", content: "next question" };
+    const expected = freeze({ messages: [user, answer, next] });
+    for (const stopReason of ["error", "aborted"]) {
+        const partial = { role: "assistant", stopReason, content: [
+            { type: "text", text: "unfinished draft" }, { type: "toolCall", id: "unconfirmed" },
+        ] };
+        const frozen = freeze({ messages: [user, answer, partial, next] });
+        assert.deepEqual(frozen.sources, ["question", "prior answer", "next question"]);
+        assert.equal(frozen.snapshot.messageManifestDigest, expected.snapshot.messageManifestDigest);
+    }
+});
+
+test("F09 still rejects unpaired tool calls and stray results before authorization", t => {
+    const { freeze, authorized } = setup(t);
+    const assistant = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "call" }] };
+    const result = { role: "toolResult", toolCallId: "call", content: "unexpected result" };
+    assert.throws(() => freeze({ messages: [user, assistant] }), { code: "InvalidInput" });
+    assert.throws(() => freeze({ messages: [user, { ...assistant, stopReason: "error" }, result] }),
+        { code: "InvalidInput" });
+    assert.deepEqual(authorized, []);
+});
+
 test("AP02.08 seals ordered Pi sections including section-only instructions, replacements and removals", t => {
     const { freeze } = setup(t);
     const messages = [

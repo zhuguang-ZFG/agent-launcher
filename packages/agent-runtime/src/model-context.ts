@@ -174,6 +174,8 @@ function contextMessages(input: FreezeModelContextOptions, rawMessages: Record<s
             continue;
         }
         if (role === "assistant") {
+            // Pi's transformMessages omits interrupted replies, including any unconfirmed tool calls.
+            if (message.stopReason === "error" || message.stopReason === "aborted") continue;
             const text = textOf(message.content);
             const toolCallIds = toolCallIdsOf(message.content);
             if (text.length === 0 && toolCallIds.length === 0) continue;
