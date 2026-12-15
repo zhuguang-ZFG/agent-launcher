@@ -1,8 +1,10 @@
-import { callCommand, type CommandInvoker } from "./bridge/client.ts";
-import type { NativeHostStatus, PlatformIdentity } from "./bridge/schemas.ts";
+import { callCommand, encodeCommandArguments, type CommandInvoker } from "./bridge/client.ts";
+import {
+    MAX_COMMAND_ARGUMENT_BYTES, promptError, type AgentReply, type NativeHostStatus, type PlatformIdentity, type ProjectPick,
+} from "./bridge/schemas.ts";
 
 export type { CommandInvoker } from "./bridge/client.ts";
-export type { PlatformIdentity } from "./bridge/schemas.ts";
+export type { AgentReply, PlatformIdentity, ProjectPick } from "./bridge/schemas.ts";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -16,6 +18,28 @@ const browserIdentity: PlatformIdentity = {
 async function tauriInvoke(): Promise<CommandInvoker> {
     const { invoke } = await import("@tauri-apps/api/core");
     return invoke as CommandInvoker;
+}
+
+export async function pickProject(invoke?: CommandInvoker): Promise<ProjectPick> {
+    if (!inTauri && !invoke) return { state: "unavailable" };
+    try {
+        return await callCommand("project_pick", undefined, invoke ?? await tauriInvoke()) as ProjectPick;
+    } catch {
+        return { state: "unavailable" };
+    }
+}
+
+export async function sendPrompt(project: number, text: string, invoke?: CommandInvoker): Promise<AgentReply> {
+    const error = promptError(project, text);
+    if (error) return { state: error };
+    const args = { project, text };
+    if (encodeCommandArguments(args).byteLength > MAX_COMMAND_ARGUMENT_BYTES) return { state: "too-long" };
+    if (!inTauri && !invoke) return { state: "unavailable" };
+    try {
+        return await callCommand("agent_prompt", args, invoke ?? await tauriInvoke()) as AgentReply;
+    } catch {
+        return { state: "unknown" };
+    }
 }
 
 export type HostStatus = NativeHostStatus | { state: "preview" | "checking" };

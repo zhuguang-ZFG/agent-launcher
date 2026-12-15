@@ -13,11 +13,11 @@
     "windows": [
       {
         "label": "main",
-        "title": "Embit — 工程工作台",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 1180,
-        "minHeight": 700,
+        "title": "Embit",
+        "width": 1040,
+        "height": 720,
+        "minWidth": 480,
+        "minHeight": 420,
         "center": true
       }
     ],

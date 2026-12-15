@@ -2,6 +2,18 @@
 
 ## 2026-12-14 current batch
 
+- 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。
+
+- 2026-12-15 F12 /root/draft_guard 追加独占 apps/desktop/src/features/agent/draft-store.ts、tests/platform/desktop/draft-persistence.test.ts，冻结 DraftSession.reject(receipt:PromptSubmission):void，仅释放严格同对象的未决提交，不清空正文或附件，验 node --test。/root/desktop_check 适配右上角“连接状态”开关，离线探针与原范围相同。
+
+- 2026-12-15 F12 主 Agent 补充独占 apps/desktop/{index.html,src/main.tsx}；原生子进程独立给 /root/cli_outcome，仅 apps/desktop/src-tauri/src/runner.rs。冻结 runner::run(package:&Path, project:&Path, agent_dir:&Path, session:&str, provider:&str, model:&str, prompt:&str) -> Result<String, RunError>，RunError::{Unavailable,Failed,Unknown}，使用随包 CLI 参数 --print --mode json --stdin-raw --runtime-mode ask --session-id UUID，显式 provider/model、标准输入、无窗口和受限时长/输出；直接依赖 uuid v4 与 windows 0.62.2 Job，验 cargo test --lib runner（主 Agent 执行实包回环两轮）。
+
+- 2026-12-15 F12 用户选定“选工程，直接交代任务”，无示例。冻结 project_pick(undefined) → {state:"selected",project:number,path:string,model:string|null} 或 {state:"cancelled"|"unavailable"|"managed"|"busy"}，agent_prompt({project:number,text:string}) → {state:"answered",text:string} 或 {state:"unavailable"|"managed"|"busy"|"stale"|"failed"|"unknown"|"too-long"}。project 为原生进程内递增正整数，路径只读展示；模型未配置时禁发；UTF8 正文 ≤ 12000 字节且非空，回答 ≤ 262144 字节；禁止传会话 ID。/root/phase_native 独占 apps/desktop/src-tauri/{Cargo.toml,Cargo.lock,src/picker.rs}，提供 picker::choose(hwnd:isize) -> Result<Option<std::path::PathBuf>, ()>，原生 Windows 选目录，复用锁内 windows 0.62.2、uuid 1 v4，验 cargo check --locked --offline。/root/phase_bridge 独占 apps/desktop/src/bridge{.ts,/schemas.ts}、tests/platform/desktop/bridge-isolation.test.ts，导出 pickProject、sendPrompt、ProjectPick、AgentReply，验 node --test。主 Agent 独占 src-tauri/src/{lib,agent}.rs、tauri.conf.json，接入原生状态、串行执行随包 CLI 只读提问，受管根拒绝本地回退，验 cargo test 和实包回环模型。下一检查点为桌面真调用/离线回归。
+
+- 2026-12-15 F12 最新用户指令覆盖上条：完全移除示例及本页模拟提交，首屏为单一 Agent 对话，#agent-draft、真实“发送”，未就绪禁发并保留输入，Host 明细/关于不变。主 Agent 范围补充 apps/desktop/src/model.ts 与对话逻辑。/root/draft_guard、/root/desktop_check 以上述输入替代示例往返，验无示例、离线禁发、刷新不丢稿。/root/session_path 只读核查当前 Host 的 session/agent prompt、返回内容、绑定、策略和部署依赖，交付最小可用接入点。下一检查点冻结原生调用接口，实际外发不启用。
+
+- 2026-12-15 F12 用户反馈简化首屏，开始。冻结 8ce1d3fd 的 DraftSession、本页模拟记录、HostSummary/关于入口；默认单输入 #agent-draft，按钮“记下任务”，提示“仅本页保留”“未连接模型”，用“示例工程”打开旧工作台、“返回首页”返回，草稿、记录共享，Ctrl+K 跳工程。主 Agent 独占 apps/desktop/src/{App.tsx,app.css,workbench.css}、平台测试注册和交接/实现记录，验桌面 build、平台 typecheck、桌面回归、上下文与身份检查；/root/draft_guard 独占 tests/platform/desktop/start-screen.test.ts，验 Vite SSR 默认入口与示例隔离；/root/desktop_check 独占 artifacts/desktop-start-p14，依 P13 UIA 准备并待 P14 清单冻结后执行往返/记录/状态检查与截图。/root/phase_review 待集成后只读独审。P13 UIA live-2 通过，原包 2193 文件未变，CI 49545185912 9/10 通过、test 运行中；整包验收转新 P14。下一检查点首屏可用性与回归，整体验收 ETA 未知，依赖真实服务、设备和发行条件。
+
 - 2026-12-15 F12 /root/desktop_check 独占 artifacts/desktop-phase-p13，依赖 P12 已验证的隔离 UIA 驱动与新 host_status 协议，准备 P13 实包 Host 空闲会话与明细对照、刷新、截图、关闭和前后摘要；主 Agent 构建产品后发送清单再执行。禁止触及用户现用根或外发。
 
 - 2026-12-15 e97a157f CI 49538207108 10/10 success。F12 代码冻结，Rust 使用 P12 原生客户端 7/7、桌面定向 12/12；/root/phase_review 只读审查 Rust/TS/HostSummary 及状态映射，验原 F12 套件。/root/session_path 在 F11 回执修改冻结后独审 CLI 确定终态与不重发规则，验 product-runtime.test.ts。主 Agent 验构建和集成。

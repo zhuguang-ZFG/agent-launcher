@@ -1,13 +1,43 @@
 use serde::Serialize;
 
+mod agent;
 mod host;
+mod picker;
+mod runner;
+
+fn local(window: &tauri::WebviewWindow) -> bool {
+    window.label() == "main" && window.url().is_ok_and(|url| host::trusted_page(&url))
+}
+
+#[tauri::command]
+async fn project_pick(window: tauri::WebviewWindow) -> agent::Pick {
+    if !local(&window) {
+        return agent::Pick::Unavailable;
+    }
+    #[cfg(windows)]
+    let Ok(hwnd) = window.hwnd().map(|handle| handle.0 as isize) else {
+        return agent::Pick::Unavailable;
+    };
+    #[cfg(not(windows))]
+    let hwnd = 0;
+    tauri::async_runtime::spawn_blocking(move || agent::pick(hwnd))
+        .await
+        .unwrap_or(agent::Pick::Unavailable)
+}
+
+#[tauri::command]
+async fn agent_prompt(window: tauri::WebviewWindow, project: u32, text: String) -> agent::Reply {
+    if !local(&window) {
+        return agent::Reply::Unavailable;
+    }
+    tauri::async_runtime::spawn_blocking(move || agent::prompt(project, &text))
+        .await
+        .unwrap_or(agent::Reply::Unknown)
+}
 
 #[tauri::command]
 async fn host_status(window: tauri::WebviewWindow) -> host::Status {
-    let Ok(url) = window.url() else {
-        return host::Status::Offline;
-    };
-    if window.label() != "main" || !host::trusted_page(&url) {
+    if !local(&window) {
         return host::Status::Offline;
     }
     tauri::async_runtime::spawn_blocking(host::probe)
@@ -48,7 +78,12 @@ fn desktop_context() -> tauri::Context<tauri::Wry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![platform_identity, host_status])
+        .invoke_handler(tauri::generate_handler![
+            platform_identity,
+            host_status,
+            project_pick,
+            agent_prompt
+        ])
         .run(desktop_context())
         .expect("error while running the Embit desktop shell");
 }

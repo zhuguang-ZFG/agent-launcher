@@ -2,6 +2,12 @@
 
 ## 2026-12-14 current batch
 
+### 2026-12-15 F12 选择工程后直接提问
+
+- 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。
+- 用户明确要工程选择与 Agent 对话，去掉原桌面示例、技术面板及本页模拟提交。App.tsx 单输入、只读提问，Host 明细移到连接状态；src-tauri/src/{picker,agent,runner}.rs 使用系统目录选择、固定工程和会话，每次明确发送才经随包 Embit 运行时提问。受管根不回退；需已有默认模型配置。当前仅本窗口连续对话，不提供模型配置、工程写入或 Host 管理会话的提问。
+- 开发检查：npm.cmd run build --workspace @embit/desktop、npm.cmd run platform:typecheck、node --test --test-reporter=dot tests/platform/desktop/*.test.ts（111 项）exit 0。以 P13 客户端设置 EMBIT_TEST_HOST_CLIENT、artifacts/f12-desktop-host-20261215 设置 CARGO_TARGET_DIR，cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked --offline --jobs 4 --lib -- --include-ignored 首次通过 12/12。SSR、受控回执及原生子进程测试不等同于模型或整包验收。独审发现空白回答和 JSON 体积上限，修复后桌面桥定向回归 13/13。
+
 ### 2026-12-15 F12 Host 会话明细与 F11 回执恢复
 
 - 前一提交 e97a157f 的 CI 49538207108 已 10/10 success。本批 F12 在原 `host_status` 上增加八项计数，拒绝重复/非规范 ID、未知阶段、额外字段与总数不符，WebView 不接收会话 ID。状态栏可展开明细，重新检查或离线时撤去明细。桌面会话输入仍为预览。

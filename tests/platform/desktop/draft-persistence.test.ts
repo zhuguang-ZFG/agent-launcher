@@ -202,6 +202,37 @@ test("AP12.07 identical text and revision in another composer cannot clear this 
     assert.equal(second.text, "");
 });
 
+test("AP12.07 rejection allows a manual retry, but duplicate receipts cannot release the retry", () => {
+    const session = new DraftSession({ key: "prompt:demo" });
+    session.edit({ text: "retry me", attachments: ["artifact:a"] });
+    const original = session.submit();
+    assert.equal(original.state, "frozen");
+    session.reject({ ...original.submission });
+    assert.equal(session.submit().state, "busy");
+
+    session.reject(original.submission);
+    const retry = session.submit();
+    assert.equal(retry.state, "frozen");
+    assert.deepEqual(retry.submission, original.submission);
+    session.reject(original.submission);
+    assert.equal(session.accept(original.submission), "kept");
+    assert.equal(session.submit().state, "busy");
+    assert.equal(session.accept(retry.submission), "accepted");
+});
+
+test("AP12.07 rejection preserves subsequent text and attachment edits across a flush", async () => {
+    const storage = new MemoryStorage();
+    const session = new DraftSession({ key: "prompt:demo", storage, clock: new ManualClock() });
+    session.edit({ text: "original", attachments: ["artifact:a"] });
+    const original = session.submit();
+    assert.equal(original.state, "frozen");
+    session.edit({ text: "newer", attachments: ["artifact:b"] });
+    session.reject(original.submission);
+    await session.flush();
+    assert.deepEqual(storage.stored, { text: "newer", attachments: ["artifact:b"], revision: 2 });
+    assert.equal(session.submit().state, "frozen");
+});
+
 test("AP12.07 an acknowledgement during composition cannot erase the IME buffer or be reused", () => {
     const session = new DraftSession({ key: "prompt:demo", storage: new MemoryStorage(), clock: new ManualClock() });
     session.edit({ text: "old", attachments: ["artifact:a"] });

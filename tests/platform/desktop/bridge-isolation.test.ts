@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { pickProject, sendPrompt } from '../../../apps/desktop/src/bridge.ts';
 import { callCommand, encodeCommandArguments } from '../../../apps/desktop/src/bridge/client.ts';
 import {
     BridgeValidationError, commandSchemas, isCommandName, MAX_COMMAND_ARGUMENT_BYTES, platformIdentitySchema,
@@ -84,6 +85,83 @@ test('F12.2 Host status rejects session identifiers at either level of the respo
         { ...status, phases: { ...phases, sessionId: 'private' } },
     ]) {
         await assert.rejects(callCommand('host_status', undefined, async () => result), /Invalid result for host_status/);
+    }
+});
+
+test('F12 project picker accepts no renderer input and returns a validated native selection', async () => {
+    const selection = { state: 'selected', project: 1, path: 'D:\\work\\demo', model: 'provider/model' };
+    for (const result of [selection, { ...selection, path: 'C:/work', model: null },
+        { ...selection, path: '\\\\server\\share' }, { ...selection, path: '\\\\?\\C:\\work' },
+        { ...selection, path: '\\\\?\\UNC\\server\\share\\work' },
+        ...['cancelled', 'managed', 'unavailable', 'busy'].map(state => ({ state }))]) {
+        const actual = await pickProject(async (name, args) => {
+            assert.equal(name, 'project_pick');
+            assert.equal(args, undefined);
+            return result;
+        });
+        assert.deepEqual(actual, result);
+    }
+    for (const args of [null, {}, { path: selection.path }, { project: 1 }]) {
+        await assert.rejects(callCommand('project_pick', args, async () => assert.fail()), /Invalid arguments/);
+    }
+    for (const result of [
+        ...['', ' ', '/work', 'work', 'D:work', '\\work', '\\\\server', '\\\\server\\ ',
+            '\\\\.\\pipe\\name', 'D:\\x\0', 'D:\\x?'].map(path => ({ ...selection, path })),
+        ...[0, -1, 1.5, 2 ** 32, Number.MAX_SAFE_INTEGER + 1].map(project => ({ ...selection, project })),
+        ...['', '  ', undefined, 1].map(model => ({ ...selection, model })),
+        { ...selection, sessionId: 'private' }, { state: 'cancelled', path: selection.path }, { state: 'failed' },
+    ]) {
+        await assert.rejects(callCommand('project_pick', undefined, async () => result), /Invalid result/);
+    }
+    assert.deepEqual(await pickProject(async () => { throw Error('private'); }), { state: 'unavailable' });
+    assert.deepEqual(await pickProject(), { state: 'unavailable' });
+});
+
+test('F12 agent prompt admits only the project handle and nonblank text within the UTF-8 limit', async () => {
+    const text = '\u4efb'.repeat(4_000);
+    const answer = { state: 'answered', text: '\u{1F600}'.repeat(65_536) };
+    let calls = 0;
+    const invoke = async (name: string, args?: Record<string, unknown>) => {
+        calls++;
+        assert.equal(name, 'agent_prompt');
+        assert.deepEqual(args, { project: 2, text });
+        return answer;
+    };
+    for (const args of [
+        null, {}, { project: 2, text, path: 'C:/work' }, { project: 2, text, sessionId: 'private' },
+        ...[0, -1, 1.5, '2', 2 ** 32, Number.MAX_SAFE_INTEGER + 1].map(project => ({ project, text })),
+        ...[null, 1, '', ' \r\n ', text + 'x'].map(text => ({ project: 2, text })),
+    ]) {
+        await assert.rejects(callCommand('agent_prompt', args, invoke), /Invalid arguments/);
+    }
+    assert.deepEqual(await sendPrompt(2, text + 'x', invoke), { state: 'too-long' });
+    assert.deepEqual(await sendPrompt(2, '\u0007'.repeat(12_000), invoke), { state: 'too-long' });
+    assert.deepEqual(await sendPrompt(2, '   ', invoke), { state: 'failed' });
+    assert.equal(calls, 0);
+    assert.deepEqual(await sendPrompt(2, text, invoke), answer);
+    assert.equal(calls, 1);
+    assert.deepEqual(await sendPrompt(2, text), { state: 'unavailable' });
+});
+
+test('F12 agent prompt preserves native outcomes and never retries after an uncertain result', async () => {
+    for (const state of ['unavailable', 'managed', 'busy', 'stale', 'failed', 'too-long', 'unknown']) {
+        assert.deepEqual(await sendPrompt(1, 'go', async () => ({ state })), { state });
+    }
+    for (const result of [
+        null, { state: 'answered' }, { state: 'answered', text: 1 },
+        { state: 'answered', text: '' }, { state: 'answered', text: ' \r\n\t ' },
+        { state: 'answered', text: 'a'.repeat(262_143) + '\u4efb' },
+        { state: 'answered', text: 'ok', sessionId: 'private' }, { state: 'busy', text: 'private' },
+        { state: 'cancelled' }, new Error('private'),
+    ]) {
+        let calls = 0;
+        const actual = await sendPrompt(1, 'go', async () => {
+            calls++;
+            if (result instanceof Error) throw result;
+            return result;
+        });
+        assert.deepEqual(actual, { state: 'unknown' });
+        assert.equal(calls, 1);
     }
 });
 

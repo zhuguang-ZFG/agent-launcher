@@ -169,6 +169,10 @@ export class DraftSession {
         return "accepted";
     }
 
+    reject(receipt: PromptSubmission): void {
+        if (receipt === this.#pending) this.#pending = null;
+    }
+
     openLayer(name: string): void {
         this.#overlays.push(name);
     }
