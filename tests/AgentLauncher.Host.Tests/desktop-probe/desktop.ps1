@@ -12,6 +12,7 @@ $info.WorkingDirectory=$env:TEMP
 $process=[System.Diagnostics.Process]::Start($info)
 $clock=[System.Diagnostics.Stopwatch]::StartNew()
 $ready=$false
+$opened=$false
 $timing=[ordered]@{ processId=$process.Id; executable=$exe; dataFolder=$env:WEBVIEW2_USER_DATA_FOLDER }
 try {
     while($clock.Elapsed.TotalSeconds -lt 25) {
@@ -28,6 +29,16 @@ try {
         $refresh=$null
         foreach($el in $elements){
             $name=$el.Current.Name
+            if(!$opened -and $name -eq '连接状态' -and $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and !$el.Current.IsOffscreen -and $el.Current.IsEnabled){
+                $action=$null
+                if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$action)){
+                    $action.Invoke()
+                } else {
+                    $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
+                }
+                $opened=$true
+                break
+            }
             if($name -like 'Host *'){ $timing.statusSeen=$name }
             if($name -eq 'Host 已认证 · 1 个会话' -and !$el.Current.IsOffscreen -and $el.Current.BoundingRectangle.Width -gt 0){ $status=$el }
             if($name -eq '刷新 Host 状态' -and !$el.Current.IsOffscreen -and $el.Current.IsEnabled){ $refresh=$el }
