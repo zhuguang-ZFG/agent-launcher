@@ -5,15 +5,11 @@ import { AGENT_NOTES, CHANGES, EVIDENCE, PLAN_ROWS, PROJECT, STEPS, TARGETS, VIE
 import type { PaneId, SectionId, ViewId } from "./model";
 import { platformIdentity, hostStatus, hostStatusLabel } from "./bridge";
 import type { HostStatus, PlatformIdentity } from "./bridge";
+import { DraftSession, type PromptSubmission } from "./features/agent/draft-store";
 import iconLight from "./assets/icon-light.svg";
 import iconDark from "./assets/icon-dark.svg";
 
 type PatchStatus = "pending" | "accepted" | "rejected";
-
-interface Message {
-    role: "user";
-    text: string;
-}
 
 const EVIDENCE_LABELS: Record<string, string> = { passed: "模拟通过", failed: "模拟失败", blocked: "未执行" };
 const EVIDENCE_SYMBOLS: Record<string, string> = { passed: "✓", failed: "×", blocked: "○" };
@@ -26,8 +22,9 @@ export default function App() {
     const [view, setView] = useState<ViewId>("system");
     const [target, setTarget] = useState("system");
     const [pane, setPane] = useState<PaneId>("workspace");
+    const [composer] = useState(() => new DraftSession({ key: "preview" }));
     const [draft, setDraft] = useState("");
-    const [messages, setMessages] = useState<Message[]>([]);
+    const [messages, setMessages] = useState<PromptSubmission[]>([]);
     const [notice, setNotice] = useState("");
     const [patchStatus, setPatchStatus] = useState<PatchStatus>("pending");
     const [selectedChanges, setSelectedChanges] = useState<string[]>(CHANGES.map(change => change.id));
@@ -94,12 +91,18 @@ export default function App() {
 
     const announce = (text: string) => setNotice(text);
 
+    // This preview acknowledges only the message React committed to this page.
+    useEffect(() => {
+        const committed = messages.at(-1);
+        if (!committed) return;
+        if (composer.accept(committed) === "accepted") setDraft(composer.text);
+        setNotice("已记录到本页模拟对话，未连接模型。");
+    }, [composer, messages]);
+
     const submitDraft = () => {
-        const text = draft.trim();
-        if (!text) return;
-        setMessages(list => [...list, { role: "user", text }]);
-        setDraft("");
-        announce("已记录到本页模拟对话；未连接模型。");
+        if (!composer.text.trim()) return;
+        const result = composer.submit();
+        if (result.state === "frozen") setMessages(list => [...list, result.submission]);
     };
 
     const selectStep = (step: ViewId) => setView(step);
@@ -219,7 +222,20 @@ export default function App() {
                     </div>
                     <form className="composer" onSubmit={event => { event.preventDefault(); submitDraft(); }}>
                         <label htmlFor="agent-draft">补充任务上下文</label>
-                        <textarea id="agent-draft" rows={3} placeholder="例如：先核对时钟，不修改 PLC 输出…" spellCheck={false} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.ctrlKey && event.key === "Enter") { event.preventDefault(); submitDraft(); } }} />
+                        <textarea id="agent-draft" rows={3} placeholder="例如：先核对时钟，不修改 PLC 输出…" spellCheck={false} value={draft}
+                            onCompositionStart={() => composer.beginComposition()}
+                            onCompositionEnd={() => composer.endComposition()}
+                            onChange={event => {
+                                composer.edit({ text: event.currentTarget.value });
+                                setDraft(composer.text);
+                            }}
+                            onKeyDown={event => {
+                                if (event.nativeEvent.isComposing || composer.composing || event.repeat) return;
+                                if (event.ctrlKey && event.key === "Enter") {
+                                    event.preventDefault();
+                                    submitDraft();
+                                }
+                            }} />
                         <div className="composer-footer"><span id="draft-status">本页草稿 · Ctrl Enter 提交</span><button className="send-button" id="send-draft" type="submit" aria-label="提交到本页模拟对话" aria-keyshortcuts="Control+Enter">↑</button></div>
                     </form>
                 </aside>

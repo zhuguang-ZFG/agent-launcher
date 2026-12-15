@@ -2,6 +2,16 @@
 
 ## 2026-12-14 current batch
 
+- 2026-12-15 P12 后续 F07/F10/F11/F12 独审与修订已汇合，125/125 exit 0，见 IMPLEMENTATION 的 P12 记录。按需回放、容量保留、命令升级和草稿本地保护已有开发证据；桌面输入仍为本页模拟，未接真实 Host 提交。后续验收需真实终端恢复、容量压力、扩展执行和跨窗口持久化；P12 仍为最后实测包，47/334 通过，剩余基础 33、工程 124、服务与发行 130。下个检查点分支 CI，完整交付 ETA 未知，缺研发接线、实板、干净机、签名和公开下载证据。
+
+- 2026-12-15 P12 同包 live-p12-2 UIA exit 0、2193 文件前后一致。F07/F12 独审后按需分配及草稿条件保存已交回；F10 正补漏映射清理和重启阻写。F11 命令测试 38/38，/root/review_commands 只读独审 registry.ts 与 compatibility.test.ts 变更，核对 AP25.04 当前/历史别名和贡献撤回，验 node --test tests/platform/commands/*.test.ts；各原独审继续复核修订。下一检查点为集成测试和分支 CI。
+
+- 2026-12-15 P12 解冻：artifacts/full-product-p12-source-20261215/gate-report.json exit 1，47 passed、5 partial、282 待验、0 failed；见同目录 spec-progress.md。首次桌面复验 live-p12 未找到状态控件；/root/desktop_check 接回独占 artifacts/desktop-about-p11 下隔离复验，以 9a121852… UIA 声明/回焦和包摘要为准。/root/review_term、/root/review_draft 各只读独立审查当批已冻结 F07（41/41）与 F12（19/19）差异，/root/review_storage 待 F10 冻结只读独审，均以原登记范围、同一组 node --test 和现有验收规则为准。
+
+- 2026-12-15 核对已有测试目录后调整所有权：/root/storage_guard 使用 tests/platform/storage/capacity.test.ts，/root/draft_guard 可用 tests/platform/desktop/draft-persistence.test.ts。主 Agent 另独占 packages/workspace-service/src/commands/{registry,dispatcher}.ts、tests/platform/commands/compatibility.test.ts，按 AP25.04 的旧命令贡献升级与撤回规则核查，冻结现有合同，验 node --test tests/platform/commands/*.test.ts。
+
+- 2026-12-15 fa4edf9a CI 49529547143 10/10 success；P12 9a121852… 开发门禁 165/165，整包复验中。下批以 fa4edf9a、已有 F04 DTO/F05 回执及现有服务 API 为冻结输入，P12 结束前仅读，结束通知后开始写入。/root/term_resume 独占 packages/workspace-service/src/terminals/{service,screen,output}.ts 和 tests/platform/terminals/{reconnect,shutdown}.test.ts，F07 AP12.04 断线恢复与输出缺口；/root/draft_guard 独占 apps/desktop/src/App.tsx、apps/desktop/src/features/agent/ 下草稿相关文件及 tests/platform/desktop/input.test.ts，F12 AP12.07 防迟到回执清空新草稿；/root/storage_guard 独占 packages/workspace-service/src/storage/{capacity,cleanup,pins}.ts 和 tests/platform/data-lifecycle/ 下对应容量清理测试，F10 AP13.06 容量保留。各自先核实真实缺口，验 node --test 相关文件。主 Agent 独占脚本、记录、集成及 P12 验收；下个检查点定向回归及独立审查，完整验收 ETA 未知，受 Host、桌面、实板与发行证据制约。
+
 - 2026-12-15 AP20.01 P11（54bf3f4a，fabe78ed…）2193 文件，实包桌面关于三份声明、关闭回焦通过；CI 49527601091 test 报模拟安装 LICENSE 不可读，commands-cli 亦失败。主 Agent 接回 notices.mjs、notices.test.mjs，目录别名红测 0/1 后修复，3/3。独立 commands-cli-notices-fix-20261215 中 AP25.02 终端 11/15，待单独复查。本轮下一检查点：修复版分支 CI、新包与整包清单；完整发行 ETA 仍取决于桌面、Host、安装器、真实设备及后置发布验证。
 
 - 2026-12-15 AP20.01 两端实现 54bf3f4a，CLI 30/30、桌面 1/1 和构建、联合 41/41 通过，Chrome/Edge Page.enable timeout。P11 构建中；/root/desktop_check 续派独占 artifacts/desktop-about-p11，按 54bf3f4a 和 P11 摘要复用真实桌面 UIA 探针，隔离数据和窗口，尝试打开、切换和关闭声明并截图，验包前后清单。主 Agent 独占其他同包验证与记录。

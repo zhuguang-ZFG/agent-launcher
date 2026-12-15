@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { TerminalOutputBuffer } from "../../../packages/workspace-service/src/terminals/output.ts";
 import { screenFormatVersion, TerminalScreen } from "../../../packages/workspace-service/src/terminals/screen.ts";
+import { TerminalService } from "../../../packages/workspace-service/src/terminals/service.ts";
 
 const encoder = new TextEncoder();
 
@@ -77,6 +78,76 @@ test("AP02.06 output replay is contiguous, byte-bounded and a scrollback gap is 
     assert.equal(retained.bytes.toString("utf8"), "de");
     assert.equal(retained.cursor.sequence, 5);
     assert.throws(() => buffer.read({ ...start, streamEpoch: randomUUID() }), { code: "StreamReset" });
+});
+
+test("AP12.04 idle and short terminal histories do not reserve the full replay window", () => {
+    const before = process.memoryUsage().arrayBuffers;
+    const buffers = Array.from({ length: 128 }, () => new TerminalOutputBuffer());
+    for (const buffer of buffers) {
+        const start = buffer.append(Buffer.alloc(0));
+        assert.deepEqual(buffer.read(start), { bytes: Buffer.alloc(0), cursor: start, truncated: false });
+        buffer.append(encoder.encode("ok"));
+    }
+    // 允许测试运行器自身的少量分配，整窗预分配会占用 32 MiB。
+    assert.ok(process.memoryUsage().arrayBuffers - before < 1024 * 1024);
+    for (const buffer of buffers) {
+        const page = buffer.read({ ...buffer.cursor, sequence: 0 });
+        assert.equal(page.bytes.toString(), "ok");
+    }
+});
+
+test("AP12.04 the same byte window replays across different output chunk boundaries", () => {
+    for (const chunks of [["abc", "def", "gh", "ij"], ["abcdefghij"], ["ab", "cdefghij"]]) {
+        const buffer = new TerminalOutputBuffer(undefined, undefined, 8);
+        const start = buffer.cursor;
+        for (const chunk of chunks) buffer.append(encoder.encode(chunk));
+        const expired = buffer.read({ ...start, sequence: 1 });
+        assert.equal(expired.truncated, true);
+        assert.equal(expired.bytes.length, 0);
+        assert.equal(expired.cursor.sequence, 10);
+        const page = buffer.read({ ...start, sequence: 2 }, 5);
+        assert.equal(page.truncated, false);
+        assert.equal(page.bytes.toString(), "cdefg");
+        buffer.append(encoder.encode("klmn"));
+        assert.equal(buffer.read(page.cursor).bytes.toString(), "hijklmn");
+        assert.equal(page.bytes.toString(), "cdefg");
+    }
+});
+
+test("AP12.04 a detached view recovers a split character from the screen after an oversized output burst", async () => {
+    const service = new TerminalService();
+    const target = { rootId: randomUUID(), restoreGeneration: randomUUID(), terminalId: randomUUID(),
+        terminalGeneration: 1, processClaimId: randomUUID() };
+    const character = Buffer.from("中");
+    const burst = Buffer.concat([Buffer.from("MAIN\x1b[?1049h\x1b[H"), Buffer.alloc(256 * 1024), character.subarray(0, 1)]);
+    const suffix = Buffer.concat([character.subarray(1), Buffer.from(" ok")]);
+    let gap!: ReturnType<TerminalService["output"]>;
+    let recovered!: ReturnType<TerminalService["tailSnapshot"]>;
+    async function* output() {
+        const detached = service.detach(target);
+        yield burst;
+        gap = service.output(target, detached.outputCursor);
+        recovered = service.tailSnapshot(target);
+        yield suffix;
+    }
+    service.attach({ target, cols: 16, rows: 3, lastInputSequence: 8, resizeRevision: 4, inputFrozen: true, output: output() });
+    await service.drain(target);
+    assert.equal(gap.truncated, true);
+    assert.equal(gap.bytes.length, 0);
+    assert.deepEqual(gap.cursor, recovered.snapshot.outputCursor);
+    assert.equal(gap.cursor.sequence, burst.length);
+    assert.equal(recovered.snapshot.phase, "running");
+    assert.equal(recovered.snapshot.inputFrozen, true);
+    assert.equal(recovered.screen.buffer, "alt");
+    assert.equal(recovered.screen.main[0].join("").trimEnd(), "MAIN");
+    const replay = service.output(target, recovered.snapshot.outputCursor);
+    assert.equal(replay.truncated, false);
+    assert.deepEqual(replay.bytes, suffix);
+    assert.equal(Buffer.concat([Buffer.from(recovered.screen.pendingBytes), replay.bytes]).toString(), "中 ok");
+    const current = service.tailSnapshot(target);
+    assert.deepEqual(replay.cursor, current.snapshot.outputCursor);
+    assert.equal(current.screen.alt[0].join("").trimEnd(), "中 ok");
+    assert.deepEqual(current.screen.pendingBytes, []);
 });
 
 test("AP12.04 the screen digest binds content while identical states keep the same reference", () => {

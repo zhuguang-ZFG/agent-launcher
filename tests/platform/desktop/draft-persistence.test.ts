@@ -12,13 +12,15 @@ class MemoryStorage implements DraftStorage {
     stored: DraftSnapshot | null = null;
     failNext = 0;
 
-    async save(_key: string, snapshot: DraftSnapshot): Promise<void> {
+    async save(_key: string, snapshot: DraftSnapshot, expectedRevision: number | null): Promise<boolean> {
         if (this.failNext > 0) {
             this.failNext -= 1;
             throw new Error("disk unavailable");
         }
+        if ((this.stored?.revision ?? null) !== expectedRevision) return false;
         this.stored = snapshot;
         this.saved.push(snapshot);
+        return true;
     }
 
     async load(): Promise<DraftSnapshot | null> {
@@ -181,4 +183,167 @@ test("F12.5 Esc closes only the top layer and leaves the draft untouched", () =>
     assert.equal(session.closeTop(), null);
     assert.equal(session.text, "in progress");
     assert.equal(session.revision, 1);
+});
+
+test("AP12.07 identical text and revision in another composer cannot clear this submission", () => {
+    const options = { key: "prompt:demo", storage: new MemoryStorage(), clock: new ManualClock() };
+    const first = new DraftSession(options);
+    const second = new DraftSession(options);
+    first.edit({ text: "same" });
+    second.edit({ text: "same" });
+    const original = first.submit();
+    const other = second.submit();
+    assert.equal(original.state, "frozen");
+    assert.equal(other.state, "frozen");
+    assert.equal(second.accept(original.submission), "kept");
+    assert.equal(second.text, "same");
+    assert.equal(second.submit().state, "busy");
+    assert.equal(second.accept(other.submission), "accepted");
+    assert.equal(second.text, "");
+});
+
+test("AP12.07 an acknowledgement during composition cannot erase the IME buffer or be reused", () => {
+    const session = new DraftSession({ key: "prompt:demo", storage: new MemoryStorage(), clock: new ManualClock() });
+    session.edit({ text: "old", attachments: ["artifact:a"] });
+    const original = session.submit();
+    assert.equal(original.state, "frozen");
+    session.beginComposition();
+    assert.equal(session.accept(original.submission), "kept");
+    session.endComposition();
+    const next = session.submit();
+    assert.equal(next.state, "frozen");
+    assert.equal(session.accept(original.submission), "kept");
+    assert.equal(session.text, "old");
+    assert.deepEqual(session.attachments, ["artifact:a"]);
+    assert.equal(session.accept(next.submission), "accepted");
+});
+
+test("AP12.07 editing attachments while pending keeps the new draft without a second send", () => {
+    const session = new DraftSession({ key: "prompt:demo", storage: new MemoryStorage(), clock: new ManualClock() });
+    session.edit({ text: "message", attachments: ["artifact:a"] });
+    const original = session.submit();
+    assert.equal(original.state, "frozen");
+    session.edit({ attachments: ["artifact:b"] });
+    assert.equal(session.submit().state, "busy");
+    assert.equal(session.accept(original.submission), "kept");
+    assert.equal(session.text, "message");
+    assert.deepEqual(session.attachments, ["artifact:b"]);
+    assert.equal(session.submit().state, "frozen");
+});
+
+test("AP12.07 a pending restore cannot overwrite an edit or IME composition", async () => {
+    const storage = new MemoryStorage();
+    storage.stored = { text: "stale", attachments: ["old"], revision: 10 };
+    for (const composing of [false, true]) {
+        const session = new DraftSession({ key: "prompt:demo", storage, clock: new ManualClock() });
+        const loading = session.restore();
+        if (composing) session.beginComposition();
+        else session.edit({ text: "typed", attachments: ["new"] });
+        assert.equal(await loading, false);
+        assert.equal(session.text, composing ? "" : "typed");
+        assert.deepEqual(session.attachments, composing ? [] : ["new"]);
+    }
+});
+
+test("AP12.07 a slow save of an accepted clear cannot overwrite the next flushed draft", async () => {
+    const storage = new MemoryStorage();
+    const clock = new ManualClock();
+    const session = new DraftSession({ key: "prompt:demo", storage, clock });
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const save = storage.save.bind(storage);
+    storage.save = async (key, snapshot, expectedRevision) => {
+        if (snapshot.text === "") await delayed;
+        return save(key, snapshot, expectedRevision);
+    };
+    session.edit({ text: "old" });
+    const original = session.submit();
+    assert.equal(original.state, "frozen");
+    assert.equal(session.accept(original.submission), "accepted");
+    clock.advance();
+    await settle();
+    session.edit({ text: "new" });
+    const flushed = session.flush();
+    await settle();
+    release();
+    await flushed;
+    await settle();
+    assert.equal(storage.stored?.text, "new");
+    assert.deepEqual(storage.saved.map(snapshot => snapshot.revision), [2, 3]);
+});
+
+test("AP12.07 accepting in a stale window cannot replace a newer saved draft", async () => {
+    const storage = new MemoryStorage();
+    storage.stored = { text: "original", attachments: ["old"], revision: 10 };
+    const options = { key: "prompt:demo", storage, clock: new ManualClock() };
+    const first = new DraftSession(options);
+    const second = new DraftSession(options);
+    await first.restore();
+    await second.restore();
+    const original = first.submit();
+    assert.equal(original.state, "frozen");
+    second.edit({ text: "new", attachments: ["new-file"] });
+    await second.flush();
+    const updated = { text: "new", attachments: ["new-file"], revision: 11 };
+    assert.deepEqual(storage.stored, updated);
+    first.accept(original.submission);
+    await first.flush();
+    assert.deepEqual(storage.stored, updated);
+    assert.equal(first.persistError, "OperationConflict");
+    first.edit({ text: "local" });
+    await first.flush();
+    assert.deepEqual(storage.stored, updated);
+    assert.equal(first.text, "local");
+    assert.equal(first.persistError, "OperationConflict");
+});
+
+test("AP12.07 flushing during restore leaves the unread draft intact", async () => {
+    const storage = new MemoryStorage();
+    storage.stored = { text: "previous", attachments: ["file"], revision: 10 };
+    const session = new DraftSession({ key: "prompt:demo", storage, clock: new ManualClock() });
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    storage.load = async () => { await delayed; return storage.stored; };
+    const loading = session.restore();
+    await session.flush();
+    release();
+    assert.equal(await loading, true);
+    assert.equal(session.text, "previous");
+    await session.flush();
+    assert.equal(storage.saved.length, 0);
+});
+
+test("AP12.07 failed restoration keeps existing data and can retry before edits", async () => {
+    const storage = new MemoryStorage();
+    storage.stored = { text: "previous", attachments: [], revision: 4 };
+    const session = new DraftSession({ key: "prompt:demo", storage, clock: new ManualClock() });
+    storage.load = async () => { throw new Error("read failed"); };
+    assert.equal(await session.restore(), false);
+    assert.equal(session.persistError, "read failed");
+    await session.flush();
+    assert.equal(storage.saved.length, 0);
+    storage.load = async () => storage.stored;
+    assert.equal(await session.restore(), true);
+    assert.equal(session.persistError, null);
+    assert.equal(session.text, "previous");
+});
+
+test("AP12.07 debounce and flush skip uncommitted IME text and save the final selection", async () => {
+    const storage = new MemoryStorage();
+    const clock = new ManualClock();
+    const options = { key: "prompt:demo", storage, clock };
+    const session = new DraftSession(options);
+    session.edit({ text: "previous" });
+    session.beginComposition();
+    session.edit({ text: "previousni" });
+    clock.advance();
+    await session.flush();
+    const reopened = new DraftSession(options);
+    assert.equal(await reopened.restore(), true);
+    assert.equal(reopened.text, "previous");
+    session.edit({ text: "previous你" });
+    session.endComposition();
+    clock.advance();
+    await settle();
+    assert.deepEqual(storage.saved.map(snapshot => snapshot.text), ["previous", "previous你"]);
 });

@@ -276,6 +276,86 @@ test("AP22.02 unknown commands never leak other command contributions", async ()
     assert.equal(harness.journal.size, 0);
 });
 
+test("AP25.04 restoring historical metadata never rebinds the live slash alias", () => {
+    const fixtures = createCommandFixtures();
+    const registry = new CommandRegistry(fixtures.catalog);
+    const live = registry.registerExtensionContribution(fixtures.extensionMcp);
+    const history = structuredClone(live.definition);
+    history.version = "0.8.0";
+    history.aliases.push("oldmcp");
+    registry.register(history, { historical: true });
+    assert.equal(registry.resolve("oldmcp"), undefined);
+    assert.equal(registry.help("oldmcp", { version: "0.8.0" }).commandId, live.definition.id);
+    assert.equal(registry.resolve("oldmcp", live.definition.version), undefined);
+    assert.equal(registry.resolve("mcp"), live);
+    assert.equal(registry.help(history.id, { version: history.version }).commandVersion, history.version);
+});
+
+test("AP25.04 a broken provider upgrade retires its aliases but preserves exact-version help", () => {
+    const fixtures = createCommandFixtures();
+    const registry = new CommandRegistry(fixtures.catalog);
+    const live = registry.registerExtensionContribution(fixtures.extensionMcp);
+    const oldHelp = registry.help("mcp");
+    const upgrade = structuredClone(fixtures.extensionMcp);
+    upgrade.definition.version = "2.0.0";
+    upgrade.definition.owner.digest = "be".repeat(32);
+    upgrade.definition.help.summary = "Incomplete help";
+    const other = structuredClone(upgrade);
+    other.definition.owner.id = "other";
+    assert.throws(() => registry.registerExtensionContribution(other), ContractError);
+    assert.equal(registry.resolve("mcp"), live);
+    const revision = registry.revision;
+    assert.throws(() => registry.registerExtensionContribution(upgrade), ContractError);
+    assert.equal(registry.currentEntries().length, 0);
+    assert.equal(registry.resolve("mcp"), undefined);
+    assert.equal(registry.revision, revision + 1);
+    assert.equal(live.current, false);
+    assert.deepEqual(registry.help(oldHelp.commandId, { version: oldHelp.commandVersion }).help, oldHelp.help);
+    const delayed = structuredClone(fixtures.extensionMcp);
+    delayed.definition.version = "0.5.0";
+    assert.throws(() => registry.registerExtensionContribution(delayed), ContractError);
+    assert.equal(registry.resolve("mcp"), undefined);
+    upgrade.definition.help.summary = "已修订的中文帮助";
+    registry.registerExtensionContribution(upgrade);
+    assert.equal(registry.help("mcp").commandVersion, "2.0.0");
+    assert.equal(live.current, false);
+});
+
+test("AP25.04 consecutive withdrawals raise the minimum version, including prereleases", () => {
+    const fixtures = createCommandFixtures();
+    const registry = new CommandRegistry(fixtures.catalog);
+    registry.registerExtensionContribution(fixtures.extensionMcp);
+    const update = structuredClone(fixtures.extensionMcp);
+    update.definition.help.summary = "Missing translation";
+    for (const version of ["2.0.0", "3.0.0"]) {
+        update.definition.version = version;
+        assert.throws(() => registry.registerExtensionContribution(update), ContractError);
+    }
+    update.definition.help.summary = "修复后的中文帮助";
+    for (const version of ["2.5.0", "3.0.0-rc.1"]) {
+        update.definition.version = version;
+        assert.throws(() => registry.registerExtensionContribution(update), ContractError);
+        assert.equal(registry.resolve("mcp"), undefined);
+    }
+    update.definition.version = "3.0.0";
+    registry.registerExtensionContribution(update);
+    assert.equal(registry.help("mcp").commandVersion, "3.0.0");
+});
+
+test("AP25.04 alias collisions and malformed upgrades leave the original provider in place", () => {
+    const { fixtures, registry } = createHarness();
+    const live = registry.registerExtensionContribution(fixtures.extensionMcp);
+    const revision = registry.revision;
+    for (const version of ["2.0.0", "9".repeat(129)]) {
+        const upgrade = structuredClone(fixtures.extensionMcp);
+        upgrade.definition.version = version;
+        if (version === "2.0.0") upgrade.definition.aliases.push("mode");
+        assert.throws(() => registry.registerExtensionContribution(upgrade), ContractError);
+        assert.equal(registry.resolve("mcp"), live);
+        assert.equal(registry.revision, revision);
+    }
+});
+
 test("AP22.02 contributions missing Chinese help stay unregistered and invisible", async () => {
     const fixtures = createCommandFixtures();
     const registry = new CommandRegistry(fixtures.catalog);

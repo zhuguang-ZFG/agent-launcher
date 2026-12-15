@@ -28,9 +28,11 @@ export function hasChineseText(value: string): boolean {
     return /[\u3400-\u4dbf\u4e00-\u9fff]/u.test(value);
 }
 
+class MissingChineseHelp extends ContractError {}
+
 function requireChinese(id: string, path: string, value: string): void {
     if (typeof value !== "string" || !hasChineseText(value)) {
-        invalidDefinition(id, `帮助字段 ${path} 缺失中文释义；内置与扩展贡献都必须提供中文帮助`);
+        throw new MissingChineseHelp("InvalidCommandDefinition", `命令定义 ${id} 无效：帮助字段 ${path} 缺失中文释义；内置与扩展贡献都必须提供中文帮助`);
     }
 }
 
@@ -394,6 +396,9 @@ export function validateParameterDraft(
 }
 
 function compareVersions(left: string, right: string): number {
+    // 同一核心版本的正式发布高于它的预发布版本。
+    if (left.startsWith(right + "-")) return -1;
+    if (right.startsWith(left + "-")) return 1;
     const leftParts = left.split(/[.-]/u).map(part => (/^[0-9]+$/u.test(part) ? Number(part) : part));
     const rightParts = right.split(/[.-]/u).map(part => (/^[0-9]+$/u.test(part) ? Number(part) : part));
     const length = Math.max(leftParts.length, rightParts.length);
@@ -457,7 +462,7 @@ function validateHelp(
         requireChinese(id, `help.errors[${index}].meaning`, error.meaning);
         requireChinese(id, `help.errors[${index}].recovery`, error.recovery);
     }
-    if (!hasChineseText(definition.title)) invalidDefinition(id, "title 显示名称必须包含中文");
+    requireChinese(id, "title", definition.title);
 }
 
 function validateActionPolicies(definition: CommandDefinition, schema: CommandSchemaInfo): void {
@@ -551,6 +556,7 @@ export class CommandRegistry {
     readonly #versions = new Map<string, RegisteredCommand>();
     readonly #currentById = new Map<string, RegisteredCommand>();
     readonly #aliasOwners = new Map<string, string>();
+    readonly #withdrawnUntil = new Map<string, string>();
     #revision = 0;
 
     constructor(catalog: CommandSchemaCatalog) {
@@ -579,6 +585,10 @@ export class CommandRegistry {
             }
         }
         const versionKey = `${definition.id}@${definition.version}`;
+        const minimum = this.#withdrawnUntil.get(id);
+        if (minimum && !options.historical && compareVersions(definition.version, minimum) < 0) {
+            invalidDefinition(id, "此贡献已撤回，旧版本只允许恢复历史帮助");
+        }
         if (this.#versions.has(versionKey)) {
             invalidDefinition(id, `同一 id/version（${versionKey}）已经注册，不能覆盖`);
         }
@@ -618,7 +628,6 @@ export class CommandRegistry {
         }
         validateBindings(definition, schema);
         validateActionPolicies(definition, schema);
-        validateHelp(definition, schema, invocation => this.#checkExample(definition, schema, invocation));
 
         const previewOnlyActions = [...(options.previewOnlyActions ?? [])];
         for (const action of previewOnlyActions) {
@@ -655,16 +664,19 @@ export class CommandRegistry {
         }
 
         const conflicts: string[] = [];
-        for (const alias of definition.aliases) {
+        const active = this.#currentById.get(id);
+        const becomesCurrent = !options.historical && (!active || compareVersions(definition.version, active.definition.version) > 0);
+        for (const alias of becomesCurrent ? definition.aliases : []) {
             const owner = this.#aliasOwners.get(alias);
             if (owner !== undefined && owner !== definition.id) conflicts.push(`${alias} 已被 ${owner} 使用`);
         }
         if (conflicts.length > 0) {
             invalidDefinition(id, `别名冲突：${conflicts.join("；")}；拒绝后注册的贡献`);
         }
+        validateHelp(definition, schema, invocation => this.#checkExample(definition, schema, invocation));
 
         const entry: RegisteredCommand = {
-            definition,
+            definition: structuredClone(definition),
             digest: sha256Hex(definition),
             schema,
             outputSchema,
@@ -680,11 +692,6 @@ export class CommandRegistry {
         };
         this.#versions.set(versionKey, entry);
         this.#refreshCurrent(definition.id);
-        // 新版本的别名接管；同 id 旧版本不再声明的别名一并移除，避免解析到过期分支。
-        for (const [alias, owner] of [...this.#aliasOwners.entries()]) {
-            if (owner === definition.id && !definition.aliases.includes(alias)) this.#aliasOwners.delete(alias);
-        }
-        for (const alias of definition.aliases) this.#aliasOwners.set(alias, definition.id);
         this.#revision += 1;
         return entry;
     }
@@ -695,6 +702,27 @@ export class CommandRegistry {
         if (definition.owner.kind !== "extension") {
             invalidDefinition(definition.id, "扩展贡献必须声明 owner.kind=extension");
         }
+        const active = this.#currentById.get(definition.id);
+        try {
+            return this.#registerExtensionMetadata(contribution);
+        } catch (error) {
+            // 仅在提供者升级后丢失中文释义时撤回；别名冲突等错误不影响原命令。
+            // register 已在帮助校验前验证所有权；连续升级失败时仍须推进撤回水位。
+            const previous = active?.definition.version ?? this.#withdrawnUntil.get(definition.id);
+            if (error instanceof MissingChineseHelp && previous && compareVersions(definition.version, previous) > 0) {
+                this.#withdrawnUntil.set(definition.id, definition.version);
+                for (const entry of this.#versions.values()) {
+                    if (entry.definition.id === definition.id) entry.historical = true;
+                }
+                this.#refreshCurrent(definition.id);
+                this.#revision += 1;
+            }
+            throw error;
+        }
+    }
+
+    #registerExtensionMetadata(contribution: ExtensionCommandContribution): RegisteredCommand {
+        const definition = contribution.definition;
         if (contribution.executable !== false) {
             invalidDefinition(definition.id, "扩展贡献当前只能登记元数据；不得声明可执行 handler");
         }
@@ -731,8 +759,12 @@ export class CommandRegistry {
     /** 解析 id 或别名；version 缺省取当前版本。 */
     resolve(reference: string, version?: string): RegisteredCommand | undefined {
         if (version !== undefined) {
-            const id = this.#aliasOwners.get(reference) ?? reference;
-            return this.#versions.get(`${id}@${version}`);
+            const byId = this.#versions.get(`${reference}@${version}`);
+            if (byId) return byId;
+            // 历史别名仅用于同版查询；不同提供者重用别名时必须指定完整命令 ID。
+            const matches = [...this.#versions.values()].filter(entry =>
+                entry.definition.version === version && entry.definition.aliases.includes(reference));
+            return matches.length === 1 ? matches[0] : undefined;
         }
         const byId = this.#currentById.get(reference);
         if (byId !== undefined) return byId;
@@ -844,8 +876,14 @@ export class CommandRegistry {
             if (current === undefined || compareVersions(entry.definition.version, current.definition.version) > 0) current = entry;
         }
         for (const entry of versions) entry.current = entry === current;
+        const previous = this.#currentById.get(id);
+        if (previous === current) return;
+        for (const alias of previous?.definition.aliases ?? []) this.#aliasOwners.delete(alias);
         if (current === undefined) this.#currentById.delete(id);
-        else this.#currentById.set(id, current);
+        else {
+            this.#currentById.set(id, current);
+            for (const alias of current.definition.aliases) this.#aliasOwners.set(alias, id);
+        }
     }
 
     #checkExample(definition: CommandDefinition, schema: CommandSchemaInfo, invocation: string): string | undefined {

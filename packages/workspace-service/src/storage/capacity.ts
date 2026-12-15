@@ -185,6 +185,7 @@ export class CapacityLedger {
     #freeBytes = 0;
     #observedAt: UtcTimestamp;
     #state: CapacityState = "normal";
+    #persistedState: CapacityState = "normal";
     #closed = false;
     #leaseHeld = false;
 
@@ -224,7 +225,7 @@ export class CapacityLedger {
         try {
             this.#acquireLease();
             this.#load();
-            this.#observeInternal();
+            this.#checkAdmission("open");
         } catch (error) {
             activeDirectories.delete(directoryKey);
             this.#releaseLease();
@@ -277,6 +278,8 @@ export class CapacityLedger {
         }
         const expiresAt = requireUtc(request.expiresAt);
         const control = request.control === true;
+        // 已消耗的额度不再计入预留，准入前必须重读包含实际写入的卷余额。
+        this.#checkAdmission("admission");
         if (request.expectedObservationToken !== undefined) {
             if (!count(request.expectedObservationToken)) invalid();
             if (request.expectedObservationToken !== this.#observationToken) {
@@ -320,9 +323,7 @@ export class CapacityLedger {
             state: "reserved",
             control,
         };
-        this.#reservations.set(record.id, record);
-        this.#persist();
-        return structuredClone(record);
+        return this.#saveReservation(record);
     }
 
     /** 按批次增长；累计消耗不能超过 maxBytes，也不能把无限输出塞进内存。 */
@@ -336,10 +337,7 @@ export class CapacityLedger {
         if (record.consumedBytes + bytes > record.maxBytes) {
             throw new ContractError("StorageCapacityExceeded", "batch would exceed the reserved maximum");
         }
-        record.consumedBytes += bytes;
-        record.state = "consuming";
-        this.#persist();
-        return structuredClone(record);
+        return this.#saveReservation({ ...record, consumedBytes: record.consumedBytes + bytes, state: "consuming" });
     }
 
     /** 提交结算：释放未使用部分，只保留实际消耗。 */
@@ -352,10 +350,7 @@ export class CapacityLedger {
         }
         const consumed = input.consumedBytes ?? record.consumedBytes;
         if (!count(consumed) || consumed > record.maxBytes || consumed < record.consumedBytes) invalid();
-        record.consumedBytes = consumed;
-        record.state = "committed";
-        this.#persist();
-        return structuredClone(record);
+        return this.#saveReservation({ ...record, consumedBytes: consumed, state: "committed" });
     }
 
     /**
@@ -374,17 +369,16 @@ export class CapacityLedger {
             throw new ContractError("StorageReservationConflict",
                 "active or expired reservation requires a confirmed producer stop before release");
         }
-        record.state = "released";
-        this.#persist();
-        return structuredClone(record);
+        return this.#saveReservation({ ...record, state: "released" });
     }
 
     /** 运维确认已回收空间后显式退出 write-blocked/recovering，不静默恢复普通写入。 */
     acknowledgeRecovery(): CapacitySnapshot {
         this.#requireUsable();
         this.#observeInternal();
-        if (this.#state === "recovering" && this.#freeBytes > this.#policy.lowWaterBytes) this.#state = "normal";
-        this.#persist();
+        const state = this.#state === "recovering" && this.#freeBytes > this.#policy.lowWaterBytes ? "normal" : this.#state;
+        this.#persist(this.#reservations, state);
+        this.#state = state;
         return this.snapshot();
     }
 
@@ -403,13 +397,28 @@ export class CapacityLedger {
         return requireUtc(this.#now());
     }
 
-    #observeInternal(): void {
-        const identity = this.#probe.identify(this.#volumePath);
-        const free = this.#probe.freeBytes(this.#volumePath);
+    #checkAdmission(mode: "open" | "admission"): void {
+        this.#observeInternal(mode);
+        // 首次写入失败后，即使余额未变或已回升，拒绝准入前也要补写恢复要求。
+        if ((this.#state === "write-blocked" || this.#state === "recovering") && this.#state !== this.#persistedState) {
+            this.#persist();
+        }
+    }
+
+    #observeInternal(mode: "refresh" | "open" | "admission" = "refresh"): void {
+        let identity: VolumeIdentity | undefined;
+        let free: number;
+        try {
+            identity = this.#probe.identify(this.#volumePath);
+            free = this.#probe.freeBytes(this.#volumePath);
+        } catch {
+            throw new ContractError("StorageUnavailable", "volume observation failed");
+        }
         if (!identity || !count(free)) throw new ContractError("StorageUnavailable", "volume observation failed");
         if (this.#volumeIdentity !== "" && identity.volumeIdentity !== this.#volumeIdentity) {
             throw new ContractError("StorageUnavailable", "volume identity changed under the capacity ledger");
         }
+        if (mode === "admission" && free === this.#freeBytes) return;
         this.#volumeIdentity = identity.volumeIdentity;
         this.#freeBytes = free;
         this.#observedAt = this.#nowUtc();
@@ -417,10 +426,10 @@ export class CapacityLedger {
         const previous = this.#state;
         if (free <= this.#policy.writeBlockFloorBytes) {
             this.#state = "write-blocked";
-        } else if (free <= this.#policy.lowWaterBytes) {
-            this.#state = "low";
         } else if (previous === "write-blocked" || previous === "recovering") {
             this.#state = "recovering";
+        } else if (free <= this.#policy.lowWaterBytes) {
+            this.#state = "low";
         } else {
             this.#state = "normal";
         }
@@ -431,19 +440,26 @@ export class CapacityLedger {
     }
 
     #blockedProducers(): Uuid[] {
-        if (this.#state !== "low" && this.#state !== "write-blocked") return [];
-        return this.#outstanding().map(record => record.id).sort();
+        if (this.#state === "normal") return [];
+        return this.#outstanding().filter(record => !record.control).map(record => record.id).sort();
     }
 
-    #persist(): void {
+    #saveReservation(record: StorageReservation): StorageReservation {
+        // 未落盘的结算不得让其他生产者复用仍被占用的额度。
+        this.#persist(new Map(this.#reservations).set(record.id, record));
+        this.#reservations.set(record.id, record);
+        return structuredClone(record);
+    }
+
+    #persist(reservations = this.#reservations, state = this.#state): void {
         const payload: PersistedPayload = {
             schemaVersion: 1,
             hostAuthorityId: this.#hostAuthorityId,
             authorityEpoch: this.#authorityEpoch,
             volumeIdentity: this.#volumeIdentity,
             observation: { token: this.#observationToken, freeBytes: this.#freeBytes, observedAt: this.#observedAt },
-            state: this.#state,
-            reservations: [...this.#reservations.values()].sort((left, right) => left.id.localeCompare(right.id)),
+            state,
+            reservations: [...reservations.values()].sort((left, right) => left.id.localeCompare(right.id)),
         };
         const content = canonicalize({ checksum: sha256(canonicalize(payload)), payload });
         const temporary = `${this.#statePath}.tmp-${randomUUID()}`;
@@ -468,6 +484,7 @@ export class CapacityLedger {
             try { unlinkSync(temporary); } catch { /* no partial state may mask the original failure */ }
             throw new ContractError("StorageWriteFailed");
         }
+        this.#persistedState = state;
     }
 
     #load(): void {
@@ -507,6 +524,7 @@ export class CapacityLedger {
             corrupt();
         }
         this.#state = payload.state;
+        this.#persistedState = payload.state;
         for (const value of payload.reservations) {
             const record = this.#requireReservation(value);
             if (this.#reservations.has(record.id)) corrupt();

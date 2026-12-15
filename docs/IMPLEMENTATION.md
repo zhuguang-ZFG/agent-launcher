@@ -2,6 +2,17 @@
 
 ## 2026-12-14 current batch
 
+### 2026-12-15 P12 同包验收与后续开发
+
+- P12 基于 fa4edf9a（CI 49529547143 10/10 success），`node scripts/lib/platform-build.mjs product artifacts/f13-p12 artifacts/f13-p10.evidence/source 3e95b8523ddfb3e1de343bc729700e7ef8bf80a6d8e28753a2e73c7fe14eff24` exit 0，清单 `9a12185228f84b43a19761862294544a9a60b44359cdd4cae1344fa368d5e5d5`，未签名。开发门禁 `node scripts/lib/platform-test.mjs --suite all --scope development --artifacts artifacts/gate-p12-dev-20261215` exit 0，165/165。单独 commands-cli-p12-20261215 的 terminal 曾 11/15；直接重跑 `node --test --test-reporter=tap tests/platform/cli/terminal.test.ts` 15/15，开发门禁和远端均通过，间歇原因未定。先前本机 Host 专项 access-denied 不以远端结果替代。
+- 同包完整门禁首次漏传复用的源码路径，full-product-p12-20261215 中 5 个源码核验失败。指定 `node scripts/lib/platform-test.mjs --suite all --scope full-product --package-directory artifacts/f13-p12 --package-digest <P12 清单> --source-directory artifacts/f13-p10.evidence/source --artifacts artifacts/full-product-p12-source-20261215`（实际传绝对源码路径，复用 F03 离线工具和 npm 缓存）exit 1；同目录 gate-report.json 和 spec-progress.md 共 334 项，47 通过、5 部分、282 待验、0 探针失败。基础/工程/服务与发行分别未通过 33/124/130，发布前 285、发布后 2，缺 44 个开发套件。未通过数衡量验收缺口。
+- AP20.01：artifacts/notices-p12-GMAaI7/report.json 的 CLI 目录别名和三份声明正文、摘要核对通过。首次桌面 live-p12 未识别状态控件；`node artifacts/desktop-about-p11/run.mjs --candidate artifacts/f13-p12 --manifest-sha256 <P12 清单> --sdk artifacts/toolchains/dotnet-10.0.404 --evidence artifacts/desktop-about-p11/live-p12-2` exit 0，UIA 三份全文去空白比对、关闭回焦及退出正常。两端均核对 2193 个文件前后不变。未验证真实键鼠、主题或完整许可审查。
+- P12 后续源码：F07 终端按字节回放、F10 容量与保留、F11 历史别名与贡献撤回、F12 草稿回执与输入法。首轮联合 `node --test tests/platform/commands/*.test.ts tests/platform/terminals/reconnect.test.ts tests/platform/terminals/service.test.ts tests/platform/terminals/input.test.ts tests/platform/sessions/terminal-tail.test.ts tests/platform/sessions/shutdown.test.ts tests/platform/desktop/draft-persistence.test.ts tests/platform/desktop/about.test.ts tests/platform/desktop/bridge-isolation.test.ts tests/platform/storage/capacity.test.ts` 122/122 exit 0。终端测试使用模拟输出，独立验证 128 个空终端的回放 ArrayBuffer 增量由 32 MiB 到 0；未验真实 ConPTY 重连。命令注册使用夹具，未交付插件执行器；桌面仍为页面内存模拟，条件写使用内存存储，未验真实 Host 接收、磁盘恢复或 WebView2 输入法。
+
+- 独审修订后上述联合命令 125/125 exit 0（终端和会话 42、存储 20、命令 40、桌面 23）。F10 的写阻塞首次落盘失败、同余额重试和余额回升后重试均须重开确认；清理缺任何受保护映射时保留，使用隔离文件操作、模拟卷容量，依赖受信调用方提供正确物理映射，未验真实写满及跨进程协调。F11 连续缺中文释义升级、迟到旧版或预发布版、一般别名冲突和精确历史版本分开处理。追加用例均先复现失败。上述源码修订不在 P12 内。
+
+- `npm.cmd run platform:typecheck`、`npm.cmd run build --workspace @embit/desktop`、`node scripts/check-agent-context.mjs`、`node scripts/check-product-identity.mjs` 均 exit 0，检查范围为源码、桌面前端构建及静态引用。
+
 ### 2026-12-15 P10 同包复核与 AP20.01 离线声明
 
 - P11 以 54bf3f4a 执行 `node scripts/lib/platform-build.mjs product artifacts/f13-p11 artifacts/f13-p10.evidence/source 3e95b8523ddfb3e1de343bc729700e7ef8bf80a6d8e28753a2e73c7fe14eff24` exit 0，摘要 `fabe78ed53cefd695248ae39a1ef540c8f03332dfc1fec43968c314ab242cf13`。独立 `node artifacts/desktop-about-p11/run.mjs --candidate artifacts/f13-p11 --manifest-sha256 <P11 摘要> --sdk artifacts/toolchains/dotnet-10.0.404 --evidence artifacts/desktop-about-p11/live-2` exit 0，2193 文件前后一致，UIA 切换、去空白后全文一致、关闭回焦与桌面退出通过，截图在 work/about-*.png；未涵盖真实键鼠、窄屏和主题。初次 live-1 的 InvokePattern 不可用，改用原生 ExpandCollapse。
