@@ -47,6 +47,8 @@ export interface BoundRootControl {
     /** Immutable tuple this authenticated pipe belongs to; compare before fencing or exchanging. */
     readonly owner: RootOwnerBinding;
     readonly workspaceClaimId: Uuid;
+    /** Only the inherited Host binding can submit an already admitted executor run. */
+    dispatchExecutor?: AuthorityRootPipe["dispatchExecutor"];
     dispatch(input: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady>;
     /** Resolve one Host-held credential bound to this root's principal. Missing or
      *  revoked credentials reject: a bound projection must never fall back. */
@@ -199,6 +201,7 @@ export function bindRootControl(value: unknown, owner: RootOwnerBinding, workspa
     return {
         owner: structuredClone(owner),
         workspaceClaimId: claim,
+        dispatchExecutor: request => pipe.dispatchExecutor(request),
         async dispatch(value: unknown): Promise<RootDrainIntent | RootChildStop | RootWriterStop | RootWriterReady> {
             const input = object(value, ["name", "operationId"]);
             const operationId = validateContract("Uuid", input.operationId);

@@ -7,7 +7,7 @@ import { canonicalize } from "../../../contracts/src/index.ts";
 import { hardwareContextDigestMatches, type HardwareContext } from "./context.ts";
 import type { HardwareSourceSnapshot } from "./sources.ts";
 
-export type CoverageObjectKind = "component" | "net" | "edge";
+export type CoverageObjectKind = "component" | "net" | "edge" | "pin" | "sheet" | "sheet-pin";
 export type CoverageObjectState = "included" | "excluded" | "unresolved";
 
 export interface CoverageObject {
@@ -56,6 +56,11 @@ function digestOf(value: unknown): string {
     return createHash("sha256").update(canonicalize(value), "utf8").digest("hex");
 }
 
+/** Both ends refer to page-local nets. Keep a bounded, stable CAS key for each cross-page edge. */
+export function projectEdgeIds(context: HardwareContext): string[] {
+    return (context.schematicProject?.links ?? []).map(link => "sheet-edge:" + digestOf(link));
+}
+
 function body(manifest: Omit<HardwareCoverageManifest, "digest">): Omit<HardwareCoverageManifest, "digest"> {
     return {
         schemaVersion: 1,
@@ -98,6 +103,12 @@ export function buildCoverageManifest(
             ...context.components.map((component) => factObject(component.source.objectId, "component", component.status)),
             ...context.nets.map((net) => factObject(net.source.objectId, "net", net.status)),
             ...context.edges.map((edge) => factObject(edge.source.objectId, "edge", edge.status)),
+            ...projectEdgeIds(context).map(id => factObject(id, "edge", "confirmed")),
+            ...(context.pins ?? []).map((pin) => factObject(pin.source.objectId, "pin", pin.status)),
+            ...(context.childSheets ?? []).flatMap((sheet) => [
+                factObject(sheet.source.objectId, "sheet", sheet.status),
+                ...sheet.pins.map((pin) => factObject(pin.source.objectId, "sheet-pin", pin.status)),
+            ]),
         ],
     };
     return { ...manifest, digest: digestOf(manifest) };
@@ -107,8 +118,9 @@ function validateObject(value: unknown): CoverageObject {
     if (typeof value !== "object" || value === null) invalid("coverage object must be an object");
     const object = value as Record<string, unknown>;
     if (typeof object.objectId !== "string" || object.objectId.trim() === "") invalid("coverage objectId is required");
-    if (object.kind !== "component" && object.kind !== "net" && object.kind !== "edge") {
-        invalid("coverage kind must be component, net or edge");
+    if (object.kind !== "component" && object.kind !== "net" && object.kind !== "edge" &&
+        object.kind !== "pin" && object.kind !== "sheet" && object.kind !== "sheet-pin") {
+        invalid("coverage kind is unsupported");
     }
     if (object.state !== "included" && object.state !== "excluded" && object.state !== "unresolved") {
         invalid("coverage state must be included, excluded or unresolved");
@@ -174,6 +186,18 @@ export function assertCoverageClosed(
         ...context.edges.map((edge) => ({
             objectId: edge.source.objectId, kind: "edge" as const, status: edge.status, sourceId: edge.sourceId,
         })),
+        ...projectEdgeIds(context).map(objectId => ({
+            objectId, kind: "edge" as const, status: "confirmed" as const, sourceId: context.source.sourceId,
+        })),
+        ...(context.pins ?? []).map((pin) => ({
+            objectId: pin.source.objectId, kind: "pin" as const, status: pin.status, sourceId: pin.sourceId,
+        })),
+        ...(context.childSheets ?? []).flatMap((sheet) => [
+            { objectId: sheet.source.objectId, kind: "sheet" as const, status: sheet.status, sourceId: sheet.sourceId },
+            ...sheet.pins.map((pin) => ({
+                objectId: pin.source.objectId, kind: "sheet-pin" as const, status: pin.status, sourceId: pin.sourceId,
+            })),
+        ]),
     ];
     if (facts.length === 0) incomplete("context has no covered objects");
     const seenFacts = new Set<string>();

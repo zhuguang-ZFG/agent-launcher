@@ -1,8 +1,5 @@
-// E17 解析 worker：把一条已登记来源的字节按声明的解析器投影为 HardwareContext。
-// 请求与响应都是 JSON 安全结构；任何输入/校验/解析错误都返回结构化拒绝，绝不向宿主
-// 抛异常，也不读写来源字节以外的文件。宿主（Host）后续可把该入口作为受控 sidecar。
-// `sourceStoreDirectory` 是调用方显式授权的来源库绝对路径（与请求文件同一用户权限），
-// worker 只在该目录的 sources/ 下写入，不做跨用户或提权访问。
+// Host supplies all filesystem authority. The standalone sidecar accepts single-file input only.
+// In-process project requests identify a published manifest. They cannot select files or stores.
 
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
@@ -11,8 +8,9 @@ import { validateContract } from "../../../contracts/src/index.ts";
 import { buildHardwareContext, HardwareContextError } from "./context.ts";
 import type { HardwareContext } from "./context.ts";
 import { FileHardwareSourceStore } from "./source-store.ts";
-import { HardwareSourceError } from "./sources.ts";
-import type { HardwareSourceSnapshot } from "./sources.ts";
+import { registerSchematicProject, type SchematicAuthority } from "./project-schematic.ts";
+import { hardwareSourceVisible, HardwareSourceError } from "./sources.ts";
+import type { HardwareSourcePrincipal, HardwareSourceScope, HardwareSourceSnapshot } from "./sources.ts";
 
 export type ParseWorkerErrorCode =
     | "WorkerRequestInvalid"
@@ -23,7 +21,17 @@ export type ParseWorkerErrorCode =
     | "ContextMismatch"
     | "SourceInvalid"
     | "SourceConflict"
-    | "SourceNotFound";
+    | "SourceNotFound"
+    | "SourceScopeDenied";
+
+/** Identity and scope selected by the authenticated Host call path, never by JSON input. */
+export interface ParseWorkerAuthority {
+    principal: HardwareSourcePrincipal;
+    sourceScope: HardwareSourceScope;
+    /** Host-selected store root; if present, the verified source is registered there. */
+    sourceStoreDirectory?: string;
+    schematic?: SchematicAuthority;
+}
 
 export type ParseWorkerResult =
     | { ok: true; context: HardwareContext; registered?: true }
@@ -35,6 +43,21 @@ const maxRequestBytes = 16 * 1024 * 1024;
 
 function fail(code: ParseWorkerErrorCode, message: string): ParseWorkerResult {
     return { ok: false, code, message: message.slice(0, 512) };
+}
+
+function sameScope(left: HardwareSourceScope, right: HardwareSourceScope): boolean {
+    if (left.kind !== right.kind) return false;
+    return left.kind === "public" ||
+        (right.kind === "root-local" && left.rootId === right.rootId &&
+            left.principalIdentity === right.principalIdentity);
+}
+
+function authorizedScope(scope: HardwareSourceScope, authority: ParseWorkerAuthority | undefined): boolean {
+    if (authority === undefined || !sameScope(scope, authority.sourceScope)) return false;
+    if (scope.kind === "public") return true;
+    const principal = authority.principal;
+    return typeof principal?.rootId === "string" && typeof principal.principalIdentity === "string" &&
+        hardwareSourceVisible(scope, principal);
 }
 
 function objectOf(value: unknown, label: string): Record<string, unknown> {
@@ -67,12 +90,27 @@ function snapshotOf(value: unknown): HardwareSourceSnapshot {
 }
 
 /** Parse one registered source revision. Never throws for any request value. */
-export function runParseWorker(request: unknown): ParseWorkerResult {
+export function runParseWorker(request: unknown, authority?: ParseWorkerAuthority): ParseWorkerResult {
     try {
         if (request === null || typeof request !== "object" || Array.isArray(request)) {
             return fail("WorkerRequestInvalid", "worker request must be an object");
         }
         const input = request as Record<string, unknown>;
+        if ("sourceManifestRef" in input) {
+            if (Object.keys(input).some(key => key !== "sourceManifestRef")) {
+                return fail("WorkerRequestInvalid", "Project requests accept only the manifest reference");
+            }
+            if (!authority?.schematic || authority.sourceScope.kind !== "root-local" || !authorizedScope(authority.sourceScope, authority)) {
+                return fail("SourceScopeDenied", "Project authority is required");
+            }
+            try {
+                const ref = validateContract("ImmutableReference", input.sourceManifestRef);
+                const context = registerSchematicProject(authority.schematic, authority.principal, ref);
+                return { ok: true, context, registered: true };
+            } catch {
+                return fail("ContextMismatch", "Project manifest or schematic is unavailable or stale");
+            }
+        }
         // Snapshot once: a getter must not be able to change the checked value.
         const contentBase64 = input.contentBase64;
         if (typeof contentBase64 !== "string") {
@@ -90,12 +128,19 @@ export function runParseWorker(request: unknown): ParseWorkerResult {
             return fail("WorkerRequestInvalid", "fileName is required");
         }
         const source = snapshotOf(input.source);
-        let store: FileHardwareSourceStore | undefined;
+        if ((source.scope.kind === "root-local" || authority !== undefined) &&
+            !authorizedScope(source.scope, authority)) {
+            return fail("SourceScopeDenied", "source scope does not match the authenticated caller authority");
+        }
         if (input.sourceStoreDirectory !== undefined) {
-            if (typeof input.sourceStoreDirectory !== "string" || !isAbsolute(input.sourceStoreDirectory)) {
-                return fail("WorkerRequestInvalid", "sourceStoreDirectory must be an absolute path");
+            return fail("WorkerRequestInvalid", "sourceStoreDirectory must come from authenticated Host authority");
+        }
+        let store: FileHardwareSourceStore | undefined;
+        if (authority?.sourceStoreDirectory !== undefined) {
+            if (typeof authority.sourceStoreDirectory !== "string" || !isAbsolute(authority.sourceStoreDirectory)) {
+                return fail("WorkerRequestInvalid", "Host sourceStoreDirectory must be an absolute path");
             }
-            store = new FileHardwareSourceStore(input.sourceStoreDirectory);
+            store = new FileHardwareSourceStore(authority.sourceStoreDirectory);
         }
         const content = Buffer.from(contentBase64, "base64");
         // Verify the source identity and bytes before any durable registration, so a

@@ -4,6 +4,9 @@
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { ContractError } from "../../../contracts/src/index.ts";
+import { parseErcReport } from "../../../embedded-tools/src/kicad-erc.ts";
+import { parseOperatingPoint } from "../../../embedded-tools/src/ngspice.ts";
+import { inspectKicadBytes, isKicadSource } from "../../../embedded-tools/src/hardware-context/inspection.ts";
 
 export type ByteFormat = "utf-8" | "utf-16le" | "utf-16be" | "gbk";
 
@@ -14,6 +17,8 @@ export interface ReadToolInput {
 }
 
 export interface ReadToolResult {
+    erc?: ReturnType<typeof parseErcReport>;
+    simulation?: ReturnType<typeof parseOperatingPoint> & { provenance: "local-unverified" };
     path: string;
     byteFormat: ByteFormat;
     text: string;
@@ -302,9 +307,35 @@ export function readTool(projectRoot: unknown, input: ReadToolInput, hooks?: Rea
     const confined = resolveConfinedPath(projectRoot, input.path);
     const bytes = readStableBytes(confined.realPath, hooks);
     const decoded = decode(bytes);
+    if (startLine === undefined && endLine === undefined && isKicadSource(decoded.text, confined.realPath)) {
+        // Keep the local path and original line count for explicit follow-up ranges.
+        // A rejected source must never fall back to sending a slice of the whole sheet.
+        let inspected;
+        try { inspected = inspectKicadBytes(bytes, basename(confined.realPath)); }
+        catch { return invalid("KiCad source could not be parsed"); }
+        if (!inspected) return invalid("KiCad source is unsupported or exceeds inspection limits");
+        const { summary } = inspected;
+        return {
+            path: confined.displayPath, byteFormat: "utf-8", text: JSON.stringify(summary),
+            truncated: summary.functions.truncated,
+            ...(summary.functions.truncated && { truncationNote: "Some function candidates and their evidence were omitted." }),
+            byteLength: bytes.length, lineCount: applyLineRange(decoded.text, startLine, endLine).lineCount,
+        };
+    }
     const ranged = applyLineRange(decoded.text, startLine, endLine);
     const truncated = truncateUtf8(ranged.text);
+    let erc: ReadToolResult["erc"];
+    if (startLine === undefined && endLine === undefined && !truncated.truncated && decoded.text.includes('schemas.kicad.org/erc.v1.json')) {
+        try { erc = parseErcReport(bytes); } catch { /* Preserve raw text without claiming a valid report. */ }
+    }
+    let simulation: ReadToolResult["simulation"];
+    if (startLine === undefined && endLine === undefined && !truncated.truncated && /^Doing analysis at TEMP = /mu.test(decoded.text)) {
+        try { simulation = { ...parseOperatingPoint(bytes), provenance: "local-unverified" }; }
+        catch { /* Keep failed runs readable for diagnosis without asserting any values. */ }
+    }
     return {
+        ...(erc ? { erc } : {}),
+        ...(simulation ? { simulation } : {}),
         path: confined.displayPath,
         byteFormat: decoded.byteFormat,
         text: truncated.text,

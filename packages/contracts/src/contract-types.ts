@@ -13,8 +13,16 @@ import type * as hardware_context from "./hardware-context.ts";
 import type * as modes from "./modes.ts";
 import type * as prompts from "./prompts.ts";
 import type * as system_integration from "./system-integration.ts";
+import type * as firmware from "./firmware-inspect.ts";
 
 export interface ContractTypes {
+    FirmwareHexWord: firmware.FirmwareHexWord;
+    FirmwareHexAddress: firmware.FirmwareHexAddress;
+    FirmwareInspection: firmware.FirmwareInspection;
+    FirmwareAnalysisContract: firmware.FirmwareAnalysisContract;
+    FirmwareInspectRequest: firmware.FirmwareInspectRequest;
+    FirmwareInspectResult: firmware.FirmwareInspectResult;
+    FirmwareInspectReport: firmware.FirmwareInspectReport;
     ModelRequestLink: operations.ModelRequestLink;
     ToolEventSource: operations.ToolEventSource;
     Uuid: operations.Uuid;
@@ -117,11 +125,15 @@ export interface ContractTypes {
     HardwareBoardIdentity: hardware.HardwareBoardIdentity;
     HardwareCatalogEntry: hardware.HardwareCatalogEntry;
     HardwareSourceScope: hardware_context.HardwareSourceScope;
+    HardwareSourceFormat: hardware_context.HardwareSourceFormat;
     HardwareProvenanceRef: hardware_context.HardwareProvenanceRef;
     HardwareContextSource: hardware_context.HardwareContextSource;
     HardwareComponentFact: hardware_context.HardwareComponentFact;
     HardwareNetFact: hardware_context.HardwareNetFact;
     HardwarePinEdgeFact: hardware_context.HardwarePinEdgeFact;
+    HardwarePinFact: hardware_context.HardwarePinFact;
+    HardwareSchematicSheetPortFact: hardware_context.HardwareSchematicSheetPortFact;
+    HardwareSchematicChildSheetFact: hardware_context.HardwareSchematicChildSheetFact;
     HardwareDiagnostic: hardware_context.HardwareDiagnostic;
     HardwareContext: hardware_context.HardwareContext;
     HardwareCoverageObject: hardware_context.HardwareCoverageObject;

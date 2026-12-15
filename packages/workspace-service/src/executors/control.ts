@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { ContractError } from "../../../contracts/src/index.ts";
 import {
@@ -19,7 +19,7 @@ export interface ExecutorControlDeps {
     createTransport(connection: ExecutorConnectionSpec): ExecutorTransport;
 }
 
-export type ExecutorSessionMethod = "inspect" | "prepare" | "run" | "status" | "cancel" | "readArtifact";
+export type ExecutorSessionMethod = "inspect" | "prepare" | "run" | "status" | "cancel" | "readArtifact" | "readArtifactChunk";
 
 export interface ExecutorControlHostOptions {
     /** Maximum concurrently open helper sessions. */
@@ -32,6 +32,8 @@ interface ExecutorSession {
     kind: ExecutorConnectionSpec["kind"];
     transport: ExecutorTransport;
     client: ExecutorClient;
+    readingChunk?: boolean;
+    artifact?: ReturnType<typeof parseReadArtifact> & { bytes: Buffer; sha256: string; nextOffset: number };
 }
 
 function invalid(message: string): never {
@@ -75,7 +77,7 @@ function parseConnection(value: unknown): ExecutorConnectionSpec {
     const connection = record(value, "connection");
     const kind = text(connection, "kind", "connection");
     if (kind === "ssh") {
-        onlyKeys(connection, ["kind", "destination", "nodeCommand", "helperMainPath", "manifestPath", "port", "identityFile", "nodeSha256", "helperSha256", "manifestSha256"], "connection");
+        onlyKeys(connection, ["kind", "destination", "nodeCommand", "helperMainPath", "manifestPath", "port", "identityFile", "nodeSha256", "helperSha256", "manifestSha256", "sshHostKeyDigest", "sshHostPublicKey"], "connection");
         const port = connection.port;
         if (port !== undefined && port !== null
             && (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535)) {
@@ -85,6 +87,8 @@ function parseConnection(value: unknown): ExecutorConnectionSpec {
         const nodeSha256 = text(connection, "nodeSha256", "connection");
         const helperSha256 = text(connection, "helperSha256", "connection");
         const manifestSha256 = text(connection, "manifestSha256", "connection");
+        const sshHostKeyDigest = text(connection, "sshHostKeyDigest", "connection");
+        const sshHostPublicKey = text(connection, "sshHostPublicKey", "connection");
         for (const digest of [nodeSha256, helperSha256, manifestSha256]) {
             if (!/^[0-9a-f]{64}$/u.test(digest)) invalid("connection digests must be 64 lowercase hex characters");
         }
@@ -97,6 +101,8 @@ function parseConnection(value: unknown): ExecutorConnectionSpec {
             nodeSha256,
             helperSha256,
             manifestSha256,
+            sshHostKeyDigest,
+            sshHostPublicKey,
             ...(typeof port === "number" ? { port } : {}),
             ...(identityFile !== undefined ? { identityFile } : {}),
         };
@@ -210,6 +216,38 @@ function parseReadArtifact(
         remoteRunId: text(params, "remoteRunId", "params"),
         path: text(params, "path", "params"),
     };
+}
+
+// Matches LinuxExecutorSession.ReadArtifactAsync. Only the internal workspace pipe
+// needs chunking. Read and verify the helper's immutable snapshot exactly once.
+const chunkSize = 384 * 1024;
+
+async function readArtifactChunk(session: ExecutorSession, params: Record<string, unknown>) {
+    if (session.readingChunk) throw new ContractError("ResourceBusy", "artifact read in progress");
+    session.readingChunk = true;
+    let artifact = session.artifact;
+    delete session.artifact;
+    try {
+        const { offset, ...request } = params;
+        const target = parseReadArtifact(request, session.kind);
+        if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset !== (artifact?.nextOffset ?? 0)) {
+            invalid("unexpected artifact offset");
+        }
+        if (!artifact) {
+            const { contentBase64, sha256 } = await session.client.readArtifact(target);
+            artifact = { ...target, bytes: Buffer.from(contentBase64, "base64"), sha256, nextOffset: 0 };
+        } else if (target.remoteRoot !== artifact.remoteRoot || target.remoteRunId !== artifact.remoteRunId || target.path !== artifact.path) {
+            invalid("artifact identity changed during read");
+        }
+        const chunk = artifact.bytes.subarray(offset, offset + chunkSize);
+        artifact.nextOffset += chunk.length;
+        if (artifact.nextOffset < artifact.bytes.length) session.artifact = artifact;
+        return { path: target.path, remoteRunId: target.remoteRunId, offset, size: artifact.bytes.length,
+            sha256: artifact.sha256, contentBase64: chunk.toString("base64"),
+            chunkSha256: createHash("sha256").update(chunk).digest("hex") };
+    } finally {
+        delete session.readingChunk;
+    }
 }
 
 async function invokeSessionMethod(
@@ -343,6 +381,7 @@ export class ExecutorControlHost {
         const method = text(request, "method", "request") as ExecutorSessionMethod;
         const params = record(request.params, "params");
         try {
+            if (method === "readArtifactChunk") return await readArtifactChunk(session, params);
             return await invokeSessionMethod(session.client, session.kind, method, params);
         } catch (error) {
             if (error instanceof ExecutorClientError

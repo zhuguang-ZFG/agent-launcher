@@ -62,7 +62,8 @@
             "bootId": { "type": "string" },
             "distributionId": { "type": "string" },
             "wslVersion": { "type": "integer", "const": 2 },
-            "sshHostKeyDigest": { "type": "string" },
+            "sshHostKeyDigest": { "type": "string", "pattern": "^SHA256:[A-Za-z0-9+/]{43}$" },
+            "sshHostPublicKey": { "type": "string" },
             "userId": { "type": "string" }
           },
           "required": ["hostId", "bootId", "userId"],

@@ -57,6 +57,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "sheetPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
         }
       },
       "required": [
@@ -78,7 +83,10 @@
           "$ref": "#/$defs/Sha256"
         },
         "format": {
-          "const": "kicad-netlist"
+          "enum": [
+            "kicad-netlist",
+            "kicad-schematic"
+          ]
         },
         "parserVersion": {
           "type": "string",
@@ -134,6 +142,21 @@
           "minLength": 1,
           "maxLength": 1024
         },
+        "unit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "libId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "uuid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
         "status": {
           "enum": [
             "confirmed",
@@ -170,6 +193,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
+        },
+        "scope": {
+          "enum": [
+            "sheet",
+            "global",
+            "hierarchical"
+          ]
         },
         "status": {
           "enum": [
@@ -218,6 +248,16 @@
           "minLength": 1,
           "maxLength": 256
         },
+        "unit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "pinObjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
         "status": {
           "enum": [
             "confirmed",
@@ -242,6 +282,117 @@
         "source",
         "sourceId"
       ],
+      "additionalProperties": false
+    },
+    "HardwarePinFact": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "unit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "number": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "electricalType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "mapping": {
+          "type": "object",
+          "properties": {
+            "version": { "const": "kicad-embedded/1" },
+            "libraryDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "unit": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+            "line": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["version", "libraryDigest", "unit", "line"],
+          "additionalProperties": false
+        },
+        "connection": {
+          "enum": [
+            "connected",
+            "unconnected",
+            "no-connect",
+            "unknown"
+          ]
+        },
+        "componentObjectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "status": {
+          "enum": [
+            "confirmed",
+            "partial",
+            "unknown"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/HardwareProvenanceRef"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "ref",
+        "unit",
+        "number",
+        "connection",
+        "componentObjectId",
+        "status",
+        "source",
+        "sourceId"
+      ],
+      "additionalProperties": false
+    },
+    "HardwareSchematicSheetPortFact": {
+      "type": "object",
+      "properties": {
+        "uuid": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "electricalType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "enum": ["confirmed", "partial", "unknown"] },
+        "source": { "$ref": "#/$defs/HardwareProvenanceRef" },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "required": ["uuid", "name", "electricalType", "status", "source", "sourceId"],
+      "additionalProperties": false
+    },
+    "HardwareSchematicChildSheetFact": {
+      "type": "object",
+      "properties": {
+        "uuid": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "file": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "status": { "enum": ["confirmed", "partial", "unknown"] },
+        "source": { "$ref": "#/$defs/HardwareProvenanceRef" },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "pins": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": { "$ref": "#/$defs/HardwareSchematicSheetPortFact" }
+        }
+      },
+      "required": ["uuid", "name", "file", "status", "source", "sourceId", "pins"],
       "additionalProperties": false
     },
     "HardwareDiagnostic": {
@@ -285,6 +436,42 @@
     "HardwareContext": {
       "type": "object",
       "properties": {
+        "schematicProject": {
+          "type": "object",
+          "required": ["sourceManifestRef", "sheetParserVersion", "sheets", "links"],
+          "additionalProperties": false,
+          "properties": {
+            "sourceManifestRef": { "$ref": "#/$defs/ImmutableReference" },
+            "sheetParserVersion": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "sheets": {
+              "type": "array", "minItems": 1, "maxItems": 256,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["file", "uuid", "path", "digest", "byteLength"],
+                "properties": {
+                  "file": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                  "uuid": { "$ref": "#/$defs/Uuid" },
+                  "path": { "type": "string", "minLength": 1, "maxLength": 4096 },
+                  "digest": { "$ref": "#/$defs/Sha256" },
+                  "byteLength": { "type": "integer", "minimum": 1, "maximum": 1048576 }
+                }
+              }
+            },
+            "links": {
+              "type": "array", "maxItems": 100000,
+              "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["from", "to", "kind"],
+                "properties": {
+                  "from": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                  "to": { "type": "string", "minLength": 1, "maxLength": 1024 },
+                  "kind": { "enum": ["hierarchical", "global"] },
+                  "portObjectId": { "type": "string", "minLength": 1, "maxLength": 1024 }
+                }
+              }
+            }
+          }
+        },
         "schemaVersion": {
           "const": 1
         },
@@ -336,6 +523,18 @@
             "$ref": "#/$defs/HardwarePinEdgeFact"
           }
         },
+        "pins": {
+          "type": "array",
+          "maxItems": 1000000,
+          "items": {
+            "$ref": "#/$defs/HardwarePinFact"
+          }
+        },
+        "childSheets": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": { "$ref": "#/$defs/HardwareSchematicChildSheetFact" }
+        },
         "diagnostics": {
           "type": "array",
           "maxItems": 1000000,
@@ -371,7 +570,10 @@
           "enum": [
             "component",
             "net",
-            "edge"
+            "edge",
+            "pin",
+            "sheet",
+            "sheet-pin"
           ]
         },
         "state": {

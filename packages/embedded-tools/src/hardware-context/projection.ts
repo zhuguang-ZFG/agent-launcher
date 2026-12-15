@@ -4,6 +4,7 @@
 // current authority rather than trusted from the artifact.
 
 import type { HardwareContext } from "./context.ts";
+import { projectIsCurrent, projectParserVersion, type SchematicAuthority } from "./project-schematic.ts";
 import { hardwareSourceVisible, type HardwareSourcePrincipal } from "./sources.ts";
 
 export type HardwareContextPrincipal = HardwareSourcePrincipal;
@@ -30,9 +31,12 @@ export function projectVisibleHardwareContexts(
     contexts: readonly HardwareContext[],
     principal: HardwareContextPrincipal,
     revokedSourceIds: ReadonlySet<string> = new Set(),
+    authority?: SchematicAuthority,
 ): HardwareContext[] {
     return contexts
         .filter((context) => !revokedSourceIds.has(context.source.sourceId) &&
-            hardwareSourceVisible(context.source.scope, principal))
+            hardwareSourceVisible(context.source.scope, principal) &&
+            ((!context.schematicProject && context.source.parserVersion !== projectParserVersion) ||
+                projectIsCurrent(context, authority, principal)))
         .sort(order);
 }

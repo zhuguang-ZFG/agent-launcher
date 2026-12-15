@@ -367,7 +367,51 @@ export class FileHardwareSourceStore {
         for (const key of ["project", "target", "boardRevision"] as const) {
             if (values[key] !== undefined) requireText(values[key], key);
         }
-        return this.#registry.list().filter(record =>
+        // A store instance may outlive another instance revoking a source.
+        // Re-enumerate durable records and re-read each candidate while holding
+        // the same per-source lock used by revoke(), so a query cannot return a
+        // cached active snapshot after a completed revocation. The result is a
+        // per-source snapshot: a later revoke can still happen after this call;
+        // consumers that authorize a derived write must use withSourceLock().
+        let entries: string[];
+        try {
+            const directory = lstatSync(this.#sources);
+            if (directory.isSymbolicLink() || !directory.isDirectory()) invalid("source library is not a directory");
+            entries = readdirSync(this.#sources).filter(entry => entry.endsWith(".json")).sort();
+        } catch (error) {
+            if (error instanceof HardwareSourceError) throw error;
+            invalid("source library cannot be queried");
+        }
+
+        const diskIds = new Set<string>();
+        const records: HardwareSourceSnapshot[] = [];
+        for (const entry of entries) {
+            const path = join(this.#sources, entry);
+            let candidate: HardwareSourceSnapshot;
+            try {
+                const metadata = lstatSync(path);
+                if (metadata.isSymbolicLink() || !metadata.isFile()) invalid("source record is not a regular file");
+                candidate = decode(readFileSync(path, "utf8"), entry);
+            } catch (error) {
+                if (error instanceof HardwareSourceError) throw error;
+                invalid("source record cannot be queried");
+            }
+            diskIds.add(candidate.sourceId);
+            const current = this.#withLock(candidate.sourceId, () => {
+                const durable = this.#readDurable(candidate.sourceId);
+                if (durable === undefined) invalid(`source ${candidate.sourceId} record is missing from the library`);
+                this.#ensureLoaded(durable);
+                return this.#registry.get(candidate.sourceId);
+            });
+            if (current !== undefined) records.push(current);
+        }
+        // A previously loaded identity disappearing from disk is corruption or
+        // an out-of-band deletion, not an implicit revocation/deletion signal.
+        for (const cached of this.#registry.list()) {
+            if (!diskIds.has(cached.sourceId)) invalid(`source ${cached.sourceId} record is missing from the library`);
+        }
+
+        return records.filter(record =>
             record.status === status &&
             hardwareSourceVisible(record.scope, { rootId, principalIdentity }) &&
             (values.project === undefined || record.project === values.project) &&

@@ -1,0 +1,68 @@
+{
+  "$defs": {
+    "FirmwareInspectRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": { "$ref": "#/$defs/Uuid" },
+        "worktreeId": { "$ref": "#/$defs/Uuid" },
+        "artifactRef": { "$ref": "#/$defs/DigestReference" },
+        "artifactManifestRef": { "$ref": "#/$defs/DigestReference" },
+        "buildResultRef": { "$ref": "#/$defs/DigestReference" },
+        "format": { "enum": ["auto", "elf", "intel-hex"] }
+      },
+      "required": ["projectId", "worktreeId", "artifactRef", "artifactManifestRef", "buildResultRef", "format"],
+      "additionalProperties": false
+    },
+    "FirmwareInspectResult": {
+      "type": "object",
+      "properties": {
+        "artifactRef": { "$ref": "#/$defs/DigestReference" },
+        "artifactManifestRef": { "$ref": "#/$defs/DigestReference" },
+        "buildResultRef": { "$ref": "#/$defs/DigestReference" },
+        "sourceDigest": { "$ref": "#/$defs/Sha256" },
+        "environmentDigest": { "$ref": "#/$defs/Sha256" },
+        "format": { "enum": ["elf", "intel-hex"] },
+        "fileBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "reportRef": { "$ref": "#/$defs/DigestReference" },
+        "analysisContract": { "$ref": "#/$defs/FirmwareAnalysisContract" },
+        "evidenceKind": { "const": "static-analysis" }
+      },
+      "required": ["artifactRef", "artifactManifestRef", "buildResultRef", "sourceDigest", "environmentDigest", "format", "fileBytes", "reportRef", "analysisContract", "evidenceKind"],
+      "additionalProperties": false
+    },
+    "FirmwareInspectReport": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": { "const": 1 },
+        "request": { "$ref": "#/$defs/FirmwareInspectRequest" },
+        "sourceDigest": { "$ref": "#/$defs/Sha256" },
+        "environmentDigest": { "$ref": "#/$defs/Sha256" },
+        "analysisContract": { "$ref": "#/$defs/FirmwareAnalysisContract" },
+        "inspection": { "$ref": "#/$defs/FirmwareInspection" }
+      },
+      "oneOf": [
+        { "properties": {
+          "request": { "properties": { "format": { "enum": ["auto", "elf"] } } },
+          "inspection": { "properties": { "format": { "const": "elf" } } }
+        } },
+        { "properties": {
+          "request": { "properties": { "format": { "enum": ["auto", "intel-hex"] } } },
+          "inspection": { "properties": { "format": { "const": "intel-hex" } } }
+        } }
+      ],
+      "required": ["schemaVersion", "request", "sourceDigest", "environmentDigest", "analysisContract", "inspection"],
+      "additionalProperties": false
+    },
+    "FirmwareAnalysisContract": {
+      "allOf": [
+        { "$ref": "#/$defs/ApiContractRef" },
+        { "const": {
+          "id": "firmware.inspect",
+          "apiVersion": "1.0.0",
+          "schemaId": "FirmwareInspection",
+          "schemaDigest": "a65680f300f999bf8bb379a64348ad116e62e58990b5d2865bdd6fcd11a13bde"
+        } }
+      ]
+    }
+  }
+}

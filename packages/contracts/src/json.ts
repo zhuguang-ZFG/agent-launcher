@@ -3,6 +3,13 @@ import { createHash } from "node:crypto";
 export const MAX_FRAME_BYTES = 1024 * 1024;
 export const MAX_JSON_DEPTH = 64;
 
+export function contractByteLimit(name: string): number {
+    // The full inspection is an Artifact. It never travels on the control channel.
+    if (name === "FirmwareInspectReport") return 4 * 1024 * 1024;
+    if (name === "FirmwareInspectResult") return 64 * 1024;
+    return MAX_FRAME_BYTES;
+}
+
 export type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 export class ContractError extends Error {
@@ -43,8 +50,8 @@ function isExactlyIntegral(token: string): boolean {
 }
 
 /** Parse before validation so duplicate keys, including escaped spellings, cannot disappear. */
-export function parseFrame(bytes: Uint8Array | string, roundedIntegers?: Set<string>): JsonValue {
-    if ((typeof bytes === "string" ? Buffer.byteLength(bytes, "utf8") : bytes.byteLength) > MAX_FRAME_BYTES) {
+export function parseFrame(bytes: Uint8Array | string, roundedIntegers?: Set<string>, byteLimit = MAX_FRAME_BYTES): JsonValue {
+    if ((typeof bytes === "string" ? Buffer.byteLength(bytes, "utf8") : bytes.byteLength) > byteLimit) {
         throw new ContractError("FrameTooLarge");
     }
     let text: string;
