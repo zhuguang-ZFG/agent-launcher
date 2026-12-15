@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -340,6 +340,46 @@ test("AP12.04 bootstrap root.stop drives the workspace stop orchestration withou
     assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId, request }), reply);
     assert.deepEqual(host.requests.map(entry => entry.name), ["root.beginDrain", "root.stopChildren", "root.queryDrain"]);
     assert.equal(runtime.child.exitCode, null);
+});
+
+test("F07 rejected root.stop leaves existing executor sessions open", { timeout: 15_000 }, async t => {
+    let seededOperationId = "";
+    const runtime = await workspace(t, directory => { seededOperationId = seedRunningSession(directory).operationId; });
+    assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
+        launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    const helper = join(runtime.directory, "fake-executor.cjs");
+    const manifest = join(runtime.directory, "executor-manifest.json");
+    writeFileSync(helper, [
+        "const readline = require('node:readline');",
+        "readline.createInterface({ input: process.stdin }).on('line', line => {",
+        "    const request = JSON.parse(line);",
+        "    process.stdout.write(JSON.stringify({ id: request.id, ok: true, result: { alive: process.pid } }) + '\\n');",
+        "});",
+        "",
+    ].join("\n"));
+    writeFileSync(manifest, "{}\n");
+    const opened = await runtime.exchange({ name: "executor.internal", request: {
+        name: "executor.session.open",
+        connection: { kind: "local", nodeCommand: process.execPath, helperMainPath: helper, manifestPath: manifest },
+    } });
+    const sessionId = opened.result.sessionId as string;
+    assert.ok(typeof sessionId === "string" && sessionId.length > 0);
+    const invokeStatus = () => runtime.exchange({ name: "executor.internal", request: {
+        name: "executor.session.invoke", sessionId, method: "status",
+        params: { remoteRoot: runtime.directory, remoteRunId: "probe-run" },
+    } });
+    const first = await invokeStatus();
+    assert.equal(typeof first.result.alive, "number", "the opened executor session must reach its helper");
+    const alive = first.result.alive as number;
+
+    assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
+        request: { rootId: randomUUID(), restoreGeneration: binding.restoreGeneration } }),
+    { error: "OwnerIdentityMismatch" });
+    assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: seededOperationId,
+        request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } }),
+    { error: "OperationConflict" });
+    assert.deepEqual(await invokeStatus(), { result: { alive } },
+        "a rejected root.stop must not close an existing executor session");
 });
 
 function seedRunningSession(directory: string): { sessionId: string; operationId: string } {

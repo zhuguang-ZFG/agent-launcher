@@ -214,6 +214,11 @@ export class WorkbenchWorkspace {
         return this.#coordinator.stopAndExit(request, operationId);
     }
 
+    validateStopRootAndExit(request: StopRootAndExitRequest, operationId: Uuid): void {
+        if (this.#closed) throw new ContractError("StorageUnavailable");
+        this.#coordinator.validateStopAndExit(request, operationId);
+    }
+
     inspectStop(input: StopRootInput): Promise<ShutdownObservation> {
         return this.#coordinator.inspect(input);
     }

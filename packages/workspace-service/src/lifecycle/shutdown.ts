@@ -244,6 +244,23 @@ export class ShutdownCoordinator {
      * control pipe, never from the request body. A foreign root tuple is rejected before fencing.
      */
     async stopAndExit(request: StopRootAndExitRequest, operationId: Uuid): Promise<ShutdownOutcome> {
+        return this.stop(this.#frozenStopAndExit(request, operationId));
+    }
+
+    /**
+     * Synchronous refusal boundary for callers that must not perform irreversible cleanup
+     * (for example closing executor sessions) before the stop request is known to be accepted.
+     * It applies the same identity and conflict checks as stopAndExit without fencing or I/O.
+     */
+    validateStopAndExit(request: StopRootAndExitRequest, operationId: Uuid): void {
+        const input = this.#frozenStopAndExit(request, operationId);
+        const frozen = freezeStopRequest(input);
+        this.#checkConflicts(frozen);
+        if (this.#operations.has(input.operationId)) return;
+        this.#checkBinding(frozen);
+    }
+
+    #frozenStopAndExit(request: StopRootAndExitRequest, operationId: Uuid): StopRootInput {
         const id = validateContract("Uuid", operationId);
         let frozen: StopRootAndExitRequest;
         try {
@@ -255,7 +272,7 @@ export class ShutdownCoordinator {
         if (frozen.rootId !== owner.rootId || frozen.restoreGeneration !== owner.restoreGeneration) {
             throw new ContractError("OwnerIdentityMismatch");
         }
-        return this.stop({ owner, workspaceClaimId: this.#control.workspaceClaimId, operationId: id });
+        return { owner, workspaceClaimId: this.#control.workspaceClaimId, operationId: id };
     }
 
     /** Read-only status for a frozen operation; never fences, begins, stops or resumes anything. */
