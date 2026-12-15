@@ -6,7 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { executePackageScenarios, packageCoverage, pendingRequirements, probeSkillCli } from '../../../scripts/lib/package-executors.mjs';
+import { executePackageScenarios, packageBlockers, packageCoverage, pendingRequirements, probeSkillCli } from '../../../scripts/lib/package-executors.mjs';
 
 const name = 'builtin-skill-package-provenance';
 const row = { suite: 'package', owner: 'F13', evidencePhase: 'pre-publication', scenarios: { 'AP25.04': [name] } };
@@ -39,8 +39,27 @@ test('S16 exact package admission binds owner, phase, scenario and a single matc
     const success = { key, packageManifestDigest: digest, state: 'passed', evidence: { calls: [{}] } };
     assert.deepEqual(pendingRequirements(rows, [success], digest), others);
     for (const results of [[], [success, success], [{ ...success, packageManifestDigest: 'b'.repeat(64) }],
-        [{ ...success, state: 'failed' }], [{ ...success, evidence: null }], [{ ...success, key: key + '-other' }]]) {
+        [{ ...success, state: 'failed' }], [{ ...success, key: key + '-other' }],
+        ...[null, {}, 'ok', { then() {} }].map(evidence => [{ ...success, evidence }])]) {
         assert.deepEqual(pendingRequirements(rows, results, digest), rows);
+    }
+});
+
+test('S16 a candidate cannot pass the product gate with only public downloads or required suites pending', () => {
+    const pendingScenarios = { 'pre-publication': 0, 'post-publication': 2 };
+    assert.match(packageBlockers({ pendingScenarios, missingSuites: [] }).join(), /post-publication.*2/);
+    pendingScenarios['post-publication'] = 0;
+    assert.match(packageBlockers({ pendingScenarios, missingSuites: ['host'] }).join(), /not registered: host/);
+    assert.deepEqual(packageBlockers({ pendingScenarios, missingSuites: [] }), []);
+});
+
+test('S16 local-only resume evidence cannot settle OS recovery, even if reported as passed', () => {
+    const local = { suite: 'sessions', owner: 'F07', evidencePhase: 'pre-publication', scenarios: { 'AP13.04': ['local-resume'] } };
+    assert.deepEqual(packageCoverage([local]), { registered: [], partial: ['sessions'], missing: [], scenarios: [] });
+    const receipt = { key: 'pre-publication/sessions/F07/AP13.04/local-resume', packageManifestDigest: digest,
+        evidence: { osLockSleepTested: false } };
+    for (const state of ['partial', 'passed']) {
+        assert.deepEqual(pendingRequirements([local], [{ ...receipt, state }], digest), [local]);
     }
 });
 

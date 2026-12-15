@@ -44,7 +44,8 @@ try
     Require(attached.GetProperty("created").GetBoolean() && attached.GetProperty("snapshot").GetProperty("sessionId").GetString()==session,"attach");
     before=Digest(ownerFile);
     var powershell=Path.Combine(Environment.SystemDirectory,"WindowsPowerShell","v1.0","powershell.exe");
-    desktop=Child(powershell,"-NoProfile","-NonInteractive","-File",Environment.GetEnvironmentVariable("DESKTOP_TEST_SCRIPT")!,"-Package",Directory.GetParent(Path.GetDirectoryName(args[1])!)!.FullName,"-Root",root);
+    desktop=Child(powershell,"-NoProfile","-NonInteractive","-ExecutionPolicy","RemoteSigned","-File",
+        Environment.GetEnvironmentVariable("DESKTOP_TEST_SCRIPT")!,"-Package",Directory.GetParent(Path.GetDirectoryName(args[1])!)!.FullName,"-Root",root);
     after=Digest(ownerFile);
     Require(before==after && !writer.HasExited && runtime.Claim.ClaimId==claimId,"owner or writer changed");
     var sessions=Child(cli,"session","list","--owner",ownerFile).GetProperty("result").GetProperty("sessions");

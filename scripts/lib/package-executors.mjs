@@ -6,13 +6,18 @@ import { join, relative } from 'node:path';
 import { verifyProductLayout } from './product-package.mjs';
 import { verifyProductSkillBundle } from './skill-bundle.mjs';
 import { executeKiCad } from './package-hardware.mjs';
-import { executeRelocation } from './package-relocation.mjs';
+import { executeRelocation, relocateExecutors } from './package-relocation.mjs';
+import { legacyExecutors } from './package-legacy.mjs';
+import { resumeExecutors } from './package-resume.mjs';
+import { backupExecutors } from './package-backup.mjs';
+import { partialDesktopExecutors } from './package-desktop.mjs';
+import { partialOfflineExecutors } from './package-offline.mjs';
 import { executeGateRejections } from './package-requirements.mjs';
 import { executeRuntimeTurn, executeRuntimeCancel } from './package-runtime.mjs';
 import { executeCommandRegistry, executeCommandHelp } from './package-commands.mjs';
 import { executeSourceIdentity, executeSourceEvidence } from './package-source.mjs';
 import { contractExecutors } from './package-contracts.mjs';
-import { projectExecutors } from './package-project.mjs';
+import { projectExecutors, extraProjectExecutors } from './package-project.mjs';
 import { operationExecutors } from './package-operations.mjs';
 import { sourceExecutors } from './package-f03.mjs';
 import { cliStatusExecutors } from './package-cli-status.mjs';
@@ -20,7 +25,12 @@ import { workspaceExecutors } from './package-workspace.mjs';
 import { promptExecutors } from './package-prompt.mjs';
 import { serviceExecutors } from './package-service.mjs';
 
+// Local probes cannot settle requirements that also depend on external machines or OS events.
+const partialExecutors = new Map([
+    ...resumeExecutors, ...backupExecutors, ...partialDesktopExecutors, ...extraProjectExecutors, ...partialOfflineExecutors,
+]);
 const executors = new Map([
+    ...relocateExecutors, ...legacyExecutors,
     ...sourceExecutors, ...cliStatusExecutors, ...workspaceExecutors,
     ...promptExecutors, ...serviceExecutors,
     ['pre-publication/contracts/F04/AP02.02/envelope-and-settlement', contractExecutors['envelope-and-settlement']],
@@ -49,15 +59,19 @@ const executors = new Map([
     ['pre-publication/engineering-E17/E17/AP08.01/kicad-schematic-netlist-and-pin-mapping', executeKiCad],
 ]);
 
-export function packageCoverage(rows) {
-    const required = rows.flatMap(({ suite, owner, evidencePhase, scenarios }) => Object.entries(scenarios).flatMap(([ap, names]) =>
+function requiredScenarios(rows) {
+    return rows.flatMap(({ suite, owner, evidencePhase, scenarios }) => Object.entries(scenarios).flatMap(([ap, names]) =>
         names.map(name => ({ suite, key: [evidencePhase, suite, owner, ap, name].join('/') }))));
+}
+
+export function packageCoverage(rows) {
+    const required = requiredScenarios(rows);
     const registered = [], missing = [], partial = [];
     for (const suite of new Set(required.map(item => item.suite))) {
         const keys = required.filter(item => item.suite === suite);
         const available = keys.filter(item => typeof executors.get(item.key) === 'function');
         if (available.length === keys.length) registered.push(suite);
-        else if (available.length) partial.push(suite);
+        else if (available.length || keys.some(item => partialExecutors.has(item.key))) partial.push(suite);
         else missing.push(suite);
     }
     return { registered, partial, missing, scenarios: required.filter(item => typeof executors.get(item.key) === 'function').map(item => item.key) };
@@ -67,9 +81,23 @@ function requireReceipt(condition, message) {
     if (!condition) throw new Error(message);
 }
 
+export function packageBlockers({ pendingScenarios, missingSuites }) {
+    const blockers = [];
+    const pre = pendingScenarios['pre-publication'];
+    const post = pendingScenarios['post-publication'];
+    if (pre) blockers.push('Pending exact-package scenarios: ' + pre);
+    if (post) blockers.push('Pending post-publication scenarios: ' + post);
+    if (missingSuites.length) blockers.push('Development: Required suites are not registered: ' + missingSuites.join(', '));
+    return blockers;
+}
+
+function hasEvidence(value) {
+    return value !== null && typeof value === 'object' && typeof value.then !== 'function' && Object.keys(value).length > 0;
+}
+
 export function pendingRequirements(rows, results, digest) {
     const passed = new Set(results.filter(item => item.state === 'passed' && item.packageManifestDigest === digest &&
-        executors.has(item.key) && item.evidence && results.filter(other => other.key === item.key).length === 1).map(item => item.key));
+        executors.has(item.key) && hasEvidence(item.evidence) && results.filter(other => other.key === item.key).length === 1).map(item => item.key));
     return rows.flatMap(row => {
         const scenarios = {};
         for (const [ap, names] of Object.entries(row.scenarios)) {
@@ -134,17 +162,17 @@ function executeSkills({ directory, digest }, root) {
 }
 
 export function executePackageScenarios(candidate, rows, root) {
-    const selected = packageCoverage(rows).scenarios;
     const results = [];
-    for (const key of selected) {
+    for (const { key } of requiredScenarios(rows)) {
+        const execute = executors.get(key) ?? partialExecutors.get(key);
+        if (!execute) continue;
         const item = { key, packageManifestDigest: candidate.digest };
         try {
             verifyProductLayout(candidate.directory, candidate.digest);
-            const evidence = executors.get(key)(candidate, root);
-            requireReceipt(evidence && typeof evidence === 'object' && typeof evidence.then !== 'function' && Object.keys(evidence).length,
-                'Package executor did not return synchronous evidence');
+            const evidence = execute(candidate, root);
+            requireReceipt(hasEvidence(evidence), 'Package executor did not return synchronous evidence');
             verifyProductLayout(candidate.directory, candidate.digest);
-            results.push({ ...item, state: 'passed', evidence });
+            results.push({ ...item, state: executors.has(key) ? 'passed' : 'partial', evidence });
         } catch (error) {
             results.push({ ...item, state: 'failed', error: error.message, evidence: error.evidence });
         }

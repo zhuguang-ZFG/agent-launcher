@@ -1,13 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { constants, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { probeKiCadCli } from './package-hardware.mjs';
 import { verifyProductLayout } from './product-package.mjs';
 
 // Run this test controller in a separate Node process so the loopback server
 // can respond while the synchronous release gate waits. No checkout imports.
-async function projectReadTurn() {
+async function projectReadTurn(options) {
     const { createServer } = await import('node:http');
     const { execFile } = await import('node:child_process');
     const { randomUUID, createHash } = await import('node:crypto');
@@ -52,8 +53,12 @@ async function projectReadTurn() {
         writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'loopback', defaultModel: 'probe' }));
         writeFileSync('README.md', marker, { flag: 'wx' });
         const output = await new Promise((done, reject) => {
-            const cli = execFile(process.execPath, [process.argv[2], 'agent', 'run', '--mode', 'build', '--skill', 'build-diagnose',
-                '--operation-id', operationId, '--json'], { windowsHide: true, timeout: 60_000 },
+            const args = ['agent', 'run', '--mode', 'build', '--skill', 'build-diagnose', '--operation-id', operationId, '--json'];
+            const executable = options ? join(process.env.SystemRoot, 'System32/cmd.exe') : process.execPath;
+            // Only fixed switches and the generated UUID go through cmd.exe.
+            const argv = options ? ['/d', '/v:off', '/s', '/c', '""%RELOCATED_ENTRY%" ' + args.join(' ') + '"'] : [process.argv[2], ...args];
+            const cli = execFile(executable, argv, { windowsHide: true, timeout: 60_000,
+                windowsVerbatimArguments: Boolean(options), env: { ...process.env, ...options } },
                 (error, stdout) => error ? reject(new Error('Agent CLI failed: ' + error.code)) : done(stdout));
             cli.stdin.end('Read README.md with project_read.');
         });
@@ -67,6 +72,7 @@ async function projectReadTurn() {
         assert.ok(first.tools.some(tool => tool.function?.name === 'project_read'));
         const messages = second.messages.filter(message => message.role === 'tool');
         assert.equal(messages.length, 1);
+        assert.equal(messages[0].tool_call_id, 'read1');
         assert.ok(JSON.stringify(messages[0].content).includes(marker));
         assert.equal(readFileSync('README.md', 'utf8'), marker);
         console.log(JSON.stringify({ operationId, state: receipt.state, requests: requests.length, tool: 'project_read',
@@ -82,12 +88,69 @@ function run(program, args, cwd, env, input) {
         windowsHide: true, maxBuffer: 1024 * 1024 });
     if (result.error || result.status !== 0) throw new Error('Relocated ' + (input ? 'Pi project turn' : 'version check') +
         ' failed (' + (result.error?.code ?? result.status) + ')');
-    return result.stdout.trim();
+    return result;
+}
+
+// Match the actual load records emitted by the pinned self-contained Host.
+// A deps.json listing or a successful file existence check is insufficient.
+export function verifyRelocatedHostTrace(directory, trace) {
+    const runtime = join(directory, 'runtime');
+    const lines = trace.split(/\r?\n/u);
+    const expected = [
+        [/^Resolved fxr \[(.+)\]\.\.\.$/u, 'hostfxr.dll'],
+        [/^Executing as a self-contained app as per config file \[(.+)\]$/u, 'AgentLauncher.Host.runtimeconfig.json'],
+        [/^Loaded library from (.+hostpolicy\.dll)$/iu, 'hostpolicy.dll'],
+        [/^CoreCLR path = '(.+)', CoreCLR dir = /u, 'coreclr.dll'],
+    ];
+    for (const [pattern, file] of expected) {
+        const paths = lines.map(line => line.match(pattern)?.[1]).filter(Boolean);
+        if (paths.length !== 1 || paths[0] !== join(runtime, file)) {
+            throw new Error('Relocated Host runtime did not resolve ' + file + ' from the package');
+        }
+    }
+    return ['hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll'];
+}
+
+// Observe both Node entrypoints from inside the actual command launcher.
+// Keep the controller outside NODE_OPTIONS so it cannot supply either receipt.
+async function observeEntry(directory, cwd) {
+    const { join, dirname, relative } = await import('node:path');
+    const { writeFileSync } = await import('node:fs');
+    const assert = (await import('node:assert/strict')).default;
+    assert.equal(relative(join(directory, 'runtime/node.exe'), process.execPath), '');
+    assert.ok(!process.env.PATH && !process.env.NODE_PATH);
+    assert.equal(process.permission.has('fs.read', dirname(directory)), false);
+    assert.equal(process.permission.has('fs.write', directory), false);
+    const entry = relative(directory, process.argv[1]).replaceAll('\\', '/');
+    if (entry === 'dist/bundle/cli.js') {
+        assert.equal(relative(directory, process.env.PI_PACKAGE_DIR), '');
+        assert.equal(relative(join(directory, 'runtime'), process.env.EMBIT_CLI_RUNTIME_ROOT), '');
+    }
+    if (entry === 'app/bin/embit.mjs' || entry === 'dist/bundle/cli.js') {
+        writeFileSync(join(cwd, entry.endsWith('.mjs') ? 'cli.entry' : 'pi.entry'), entry, { flag: 'wx' });
+    }
+}
+
+function standaloneEnvironment(directory, cwd) {
+    mkdirSync(join(cwd, '.git'));
+    const observer = join(cwd, 'observe.mjs');
+    writeFileSync(observer, 'await (' + observeEntry.toString() + ')(' + JSON.stringify(directory) + ',' + JSON.stringify(cwd) + ');', { flag: 'wx' });
+    const options = ['--permission', '--allow-child-process', '--no-global-search-paths',
+        '--allow-fs-read=' + JSON.stringify(directory), '--allow-fs-read=' + JSON.stringify(cwd),
+        '--allow-fs-write=' + JSON.stringify(cwd), '--import=' + pathToFileURL(observer).href];
+    // Pi checks ancestor skill directories even when discovery is disabled.
+    for (let parent = dirname(cwd); ; parent = dirname(parent)) {
+        const skills = join(parent, '.agents/skills');
+        if (lstatSync(skills, { throwIfNoEntry: false })) throw new Error('Relocation requires TEMP without inherited skills');
+        options.push('--allow-fs-read=' + JSON.stringify(skills));
+        if (dirname(parent) === parent) break;
+    }
+    return { RELOCATED_ENTRY: join(directory, 'embit.cmd'), NODE_OPTIONS: options.join(' ') };
 }
 
 // This component probe is also usable before sealing a product. It does not
 // establish the presence or identity of the entire distribution on its own.
-export function probeRelocatedRuntime(directory, { version, nodeVersion }, root) {
+export function probeRelocatedRuntime(directory, { version, nodeVersion }, root, standalone = false) {
     const cwd = mkdtempSync(join(realpathSync.native(tmpdir()), 'Embit 只读工程 '));
     const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, PATH: '',
         HOME: cwd, USERPROFILE: cwd, TEMP: cwd, TMP: cwd, LOCALAPPDATA: join(cwd, 'local'), APPDATA: join(cwd, 'roaming'),
@@ -98,12 +161,20 @@ export function probeRelocatedRuntime(directory, { version, nodeVersion }, root)
         const node = resolve(directory, 'runtime/node.exe');
         const host = resolve(directory, 'runtime/AgentLauncher.Host.exe');
         const cli = resolve(directory, 'app/bin/embit.mjs');
-        const nodeIdentity = run(node, ['--version'], cwd, env);
+        const nodeIdentity = run(node, ['--version'], cwd, env).stdout.trim();
         if (nodeIdentity !== 'v' + nodeVersion) throw new Error('Relocated Node version mismatch');
-        const hostIdentity = run(host, ['--version'], cwd, env);
+        const hostResult = run(host, ['--version'], cwd, standalone ? { ...env, DOTNET_HOST_TRACE: '1' } : env);
+        const hostIdentity = hostResult.stdout.trim();
         if (hostIdentity.split('+')[0] !== 'ChipDeck Host ' + version) throw new Error('Relocated Host version mismatch');
+        const hostLibraries = standalone && verifyRelocatedHostTrace(directory, hostResult.stderr);
+        const options = standalone ? standaloneEnvironment(directory, cwd) : null;
         const turn = JSON.parse(run(node, ['--input-type=module', '-', cli], cwd, env,
-            'await (' + projectReadTurn.toString() + ')();'));
+            'await (' + projectReadTurn.toString() + ')(' + JSON.stringify(options) + ');').stdout);
+        if (standalone) {
+            const entries = ['cli.entry', 'pi.entry'].map(file => readFileSync(join(cwd, file), 'utf8'));
+            if (entries[0] !== 'app/bin/embit.mjs' || entries[1] !== 'dist/bundle/cli.js') throw new Error('Relocated entry mismatch');
+            return { nodeIdentity, hostIdentity, turn, hostLibraries, launcher: 'embit.cmd', entries, globalSearchPaths: false };
+        }
         const hardware = probeKiCadCli(directory, root);
         return { nodeIdentity, hostIdentity, turn, hardware };
     } finally {
@@ -111,7 +182,7 @@ export function probeRelocatedRuntime(directory, { version, nodeVersion }, root)
     }
 }
 
-export function executeRelocation({ directory, digest }, root) {
+function relocate({ directory, digest }, root, standalone) {
     const original = verifyProductLayout(directory, digest);
     const temp = realpathSync.native(tmpdir());
     for (const parent of [root, original.directory]) {
@@ -128,11 +199,21 @@ export function executeRelocation({ directory, digest }, root) {
         }
         const copy = verifyProductLayout(target, digest);
         const manifest = JSON.parse(readFileSync(copy.manifestPath));
-        const result = probeRelocatedRuntime(target, manifest, root);
+        const result = probeRelocatedRuntime(target, manifest, root, standalone);
         verifyProductLayout(target, digest);
+        verifyProductLayout(original.directory, digest);
         return { packageManifestDigest: digest, files: copy.files.length, isolatedChinesePath: true, developmentPath: false,
             ...result };
     } finally {
         rmSync(work, { recursive: true, force: true, maxRetries: 3 });
     }
 }
+
+export function executeRelocation(candidate, root) {
+    return relocate(candidate, root, false);
+}
+
+export const relocateExecutors = [
+    ['pre-publication/services-S16/S16/AP20.02/relocate-product-without-development-dependencies',
+        (candidate, root) => relocate(candidate, root, true)],
+];

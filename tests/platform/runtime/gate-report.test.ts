@@ -134,6 +134,9 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
         'scripts/lib/package-contracts.mjs',
         'scripts/lib/package-workspace.mjs', 'scripts/lib/package-f03.mjs', 'scripts/lib/package-cli-status.mjs',
         'scripts/lib/package-prompt.mjs', 'scripts/lib/package-service.mjs',
+        'scripts/lib/package-backup.mjs', 'scripts/lib/package-resume.mjs', 'scripts/lib/package-legacy.mjs',
+        'scripts/lib/package-desktop.mjs',
+        'scripts/lib/package-offline.mjs',
         'scripts/lib/package-source.mjs', 'scripts/lib/workspace-runtime.mjs',
         'scripts/lib/package-project.mjs',
         'scripts/lib/package-operations.mjs',
@@ -249,6 +252,7 @@ test('AP13.01 S16 inventory includes every foundation and mandatory scenario wit
     assert.equal(report.packageChecks[0].state, 'failed');
     assert.equal(report.package.consumed, false);
     assert.deepEqual(report.pendingScenarios, { 'pre-publication': 332, 'post-publication': 2 });
+    assert.match(report.error, /Pending post-publication scenarios: 2/);
     assert.ok(report.missingSuites.length > 0);
     assert.deepEqual(report.developmentSuites, { registered: report.registeredSuites, missing: report.missingSuites });
     assert.ok(report.developmentSuites.registered.includes('runtime'));
@@ -450,7 +454,7 @@ test('AP19.03 AP16.03 foundation does not acquire later mandatory Hook or subage
     assert.equal(result.status, 1);
     assert.match(report.error, /Required suites are not registered: host, package/);
     assert.deepEqual(report.developmentSuites.missing, ['host', 'package']);
-    assert.deepEqual(report.packageExecutors.partial, ['sessions', 'data-lifecycle', 'commands-cli', 'package']);
+    assert.deepEqual(report.packageExecutors.partial, ['sessions', 'data-lifecycle', 'commands-cli', 'desktop', 'package']);
     assert.deepEqual(report.packageExecutors.registered, ['source', 'contracts', 'operations', 'context-egress', 'runtime']);
     assert.deepEqual([...report.packageExecutors.registered, ...report.packageExecutors.partial, ...report.packageExecutors.missing].sort(),
         report.requirements.map(({ suite }: GateRequirement) => suite).sort());

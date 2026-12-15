@@ -8,7 +8,7 @@ import { buildSource, proposedOutput, testCounts } from './platform-build.mjs';
 import { verifyProductLayout, verifyProductPackage } from './product-package.mjs';
 import { verifyProductSkillBundle } from './skill-bundle.mjs';
 import { validateFullProductRequirements } from './package-requirements.mjs';
-import { executePackageScenarios, packageCoverage, pendingRequirements } from './package-executors.mjs';
+import { executePackageScenarios, packageBlockers, packageCoverage, pendingRequirements } from './package-executors.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -85,6 +85,7 @@ const suites = new Map([
         'tests/platform/cli/hardware-inspect.test.ts',
         'tests/platform/cli/hardware-inspect-failures.test.ts',
         'apps/cli/test/home-theme.test.mjs',
+        'apps/cli/test/hardware-formats.test.mjs',
         'apps/cli/test/command-help.test.mjs',
         'tests/platform/cli/product-runtime.test.ts',
         'tests/platform/cli/setup.test.ts',
@@ -158,6 +159,11 @@ const suites = new Map([
         'tests/platform/release/package-workspace.test.mjs',
         'tests/platform/release/package-prompt.test.mjs',
         'tests/platform/release/package-service.test.mjs',
+        'tests/platform/release/package-backup.test.mjs',
+        'tests/platform/release/package-resume.test.mjs',
+        'tests/platform/release/package-legacy.test.mjs',
+        'tests/platform/release/package-desktop.test.mjs',
+        'tests/platform/release/package-offline.test.mjs',
         'tests/platform/release/package-f03.test.mjs',
         'tests/platform/release/package-cli-status.test.mjs',
         'tests/platform/release/package-project.test.mjs',
@@ -266,10 +272,7 @@ try {
         const blockers = [];
         if (failures.length) blockers.push('Product package check failed: ' + failures[0].error);
         if (failedRun) blockers.push(failedRun.key + ': ' + failedRun.error);
-        if (report.pendingScenarios['pre-publication']) {
-            blockers.push('Pending exact-package scenarios: ' + report.pendingScenarios['pre-publication']);
-            if (report.missingSuites.length) blockers.push('Development: Required suites are not registered: ' + report.missingSuites.join(', '));
-        }
+        blockers.push(...packageBlockers(report));
         if (blockers.length) throw new Error(blockers.join('. '));
     } else await runDevelopment();
     report.state = 'passed';
@@ -457,6 +460,7 @@ async function runDevelopment() {
             ['tests/platform/cli/hardware-inspect.test.ts', 'commands-cli-hardware-inspect.tap'],
             ['tests/platform/cli/hardware-inspect-failures.test.ts', 'commands-cli-hardware-inspect-failures.tap'],
             ['apps/cli/test/home-theme.test.mjs', 'commands-cli-home-theme.tap'],
+            ['apps/cli/test/hardware-formats.test.mjs', 'commands-cli-hardware-formats.tap'],
             ['apps/cli/test/command-help.test.mjs', 'commands-cli-command-help.tap'],
             ['tests/platform/cli/product-runtime.test.ts', 'commands-cli-product-runtime.tap'],
             ['tests/platform/cli/setup.test.ts', 'commands-cli-setup.tap'],
@@ -578,6 +582,11 @@ async function runDevelopment() {
             ['tests/platform/release/package-workspace.test.mjs', 'distribution-package-workspace.tap'],
             ['tests/platform/release/package-prompt.test.mjs', 'distribution-package-prompt.tap'],
             ['tests/platform/release/package-service.test.mjs', 'distribution-package-service.tap'],
+            ['tests/platform/release/package-backup.test.mjs', 'distribution-package-backup.tap'],
+            ['tests/platform/release/package-resume.test.mjs', 'distribution-package-resume.tap'],
+            ['tests/platform/release/package-legacy.test.mjs', 'distribution-package-legacy.tap'],
+            ['tests/platform/release/package-desktop.test.mjs', 'distribution-package-desktop.tap'],
+            ['tests/platform/release/package-offline.test.mjs', 'distribution-package-offline.tap'],
             ['tests/platform/release/package-f03.test.mjs', 'distribution-package-f03.tap'],
             ['tests/platform/release/package-cli-status.test.mjs', 'distribution-package-cli-status.tap'],
             ['tests/platform/release/package-project.test.mjs', 'distribution-package-project.tap'],

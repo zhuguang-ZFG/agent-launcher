@@ -5,10 +5,39 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { executeRelocation, probeRelocatedRuntime } from '../../../scripts/lib/package-relocation.mjs';
+import { executeRelocation, probeRelocatedRuntime, relocateExecutors, verifyRelocatedHostTrace } from '../../../scripts/lib/package-relocation.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
+
+test('S16 AP20.02 requires an exact product independently of the F13 result', t => {
+    assert.deepEqual(relocateExecutors.map(([key]) => key),
+        ['pre-publication/services-S16/S16/AP20.02/relocate-product-without-development-dependencies']);
+    const [[, execute]] = relocateExecutors;
+    const directory = fixture(t);
+    writeFileSync(join(directory, 'source-manifest.json'), '{}');
+    assert.throws(() => execute({ directory, digest: sha256('{}') }, root), /PRODUCT_PACKAGE_SOURCE_MANIFEST/);
+    writeFileSync(join(directory, 'package-manifest.json'), '{}');
+    assert.throws(() => execute({ directory, digest: '0'.repeat(64) }, root), /PRODUCT_PACKAGE_MANIFEST_DIGEST/);
+});
+
+test('S16 AP20.02 rejects incomplete or externally resolved Host runtime traces', t => {
+    const directory = fixture(t);
+    const runtime = join(directory, 'runtime');
+    const lines = [
+        'Resolved fxr [' + join(runtime, 'hostfxr.dll') + ']...',
+        'Executing as a self-contained app as per config file [' + join(runtime, 'AgentLauncher.Host.runtimeconfig.json') + ']',
+        'Loaded library from ' + join(runtime, 'hostpolicy.dll'),
+        "CoreCLR path = '" + join(runtime, 'coreclr.dll') + "', CoreCLR dir = '" + runtime + "'",
+    ];
+    const verify = entries => verifyRelocatedHostTrace(directory, entries.join('\r\n'));
+    assert.deepEqual(verify(lines), ['hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll']);
+    for (const line of lines) {
+        assert.throws(() => verify(lines.filter(item => item !== line)), /Host runtime/);
+        assert.throws(() => verify(lines.map(item => item === line ? item.replace(runtime, root) : item)), /Host runtime/);
+        assert.throws(() => verify([...lines, line.replace(runtime, root)]), /Host runtime/);
+    }
+});
 
 function fixture(t) {
     const directory = mkdtempSync(join(realpathSync.native(tmpdir()), 'Embit 搬迁反例 '));
