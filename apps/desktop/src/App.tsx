@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import About from "./About";
 import { AGENT_NOTES, CHANGES, EVIDENCE, PLAN_ROWS, PROJECT, STEPS, TARGETS, VIEW_NAMES, VIEW_ORDER } from "./model";
 import type { PaneId, SectionId, ViewId } from "./model";
 import { platformIdentity, hostStatus, hostStatusLabel } from "./bridge";
@@ -114,10 +115,7 @@ export default function App() {
         <>
             <a id="skip-workspace" className="skip-link" href="#workspace">跳到工程内容</a>
             <header className="appbar">
-                <button className="brand" aria-label="关于 Embit" onClick={() => announce("Embit · 桌面壳脚手架 0.1.0-1")}>
-                    <img id="brand-icon" src={theme === "dark" ? iconDark : iconLight} alt="" width="32" height="32" />
-                    <span><b>Embit</b></span>
-                </button>
+                <About icon={theme === "dark" ? iconDark : iconLight} version={identity?.version} />
                 <span className="prototype-label">壳层脚手架</span>
                 <button className="command-trigger" aria-keyshortcuts="Control+K" onClick={() => setCommandsOpen(true)}>
                     <span aria-hidden="true">⌕</span> 跳转到工程、任务或证据 <kbd>Ctrl K</kbd>

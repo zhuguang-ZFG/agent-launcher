@@ -10,6 +10,7 @@ import { readTypedInput } from "./input-file.mjs";
 import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
 import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
+import { readNotices } from "./notices.mjs";
 import { commandHelp, validateCommandInput } from "./command-help.mjs";
 import { renderHome, setupSteps } from "./home.mjs";
 import { applySetup, probeEndpoint, readSetupInputFile, withSetupLock } from "./setup.mjs";
@@ -216,7 +217,7 @@ async function runCommand(rest, ctx, session) {
     const rootIdentity = contextIdentity(values);
 
     switch (command.id) {
-        case "command.help": return runCommandHelp(values, ctx, json);
+        case "command.help": return runCommandHelp(values, flags, ctx, json);
         case "project.open": return runProjectOpen(root, values, flags, ctx, json, rootIdentity);
         case "hardware.inspect": return await runHardwareInspect(values, ctx, json);
         case "hardware.review": return await runHardwareReview(values, ctx, json);
@@ -236,8 +237,15 @@ async function runCommand(rest, ctx, session) {
     }
 }
 
-function runCommandHelp(values, ctx, json) {
+function runCommandHelp(values, flags, ctx, json) {
     const target = values.get("command");
+    if (flags.has("notices")) {
+        if (target) throw new ChipdeckError("InvalidInput", "--notices 与 --command 不能同时使用");
+        const notices = readNotices();
+        emit(ctx, json, queryResult({ commandId: "command.help", action: "notices", data: { version: VERSION, notices } }),
+            notices.map(({ path, text }) => `=== ${path} ===\n${text}`));
+        return EXIT.OK;
+    }
     if (!target) {
         if (json) {
             printJson(ctx.stdout, queryResult({

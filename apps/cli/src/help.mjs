@@ -40,6 +40,7 @@ export function renderCatalog(io) {
         "  embit command <commandId> [--参数 值] [--json]",
         "  embit <Pi 兼容参数> [--runtime-mode <模式> --runtime-domain <领域> --runtime-skill <技能>]",
         "  embit help [--command <commandId|别名>]",
+        "  embit help --notices [--json]  离线查看许可和版权声明",
         "  embit doctor",
         "  embit --version",
         "",

@@ -369,10 +369,11 @@ export const COMMANDS = [
     {
         id: "command.help", aliases: ["help"],
         summary: "查询当前注册版本的命令说明、示例与可用性；无模型、无设备也可用",
-        params: [S("command", OPT, "规范 ID 或唯一别名；省略为目录")],
+        params: [S("command", OPT, "按规范 ID 或唯一别名查询命令详情"),
+            S("notices", FLAG, "离线查看许可和版权声明，与 --command 互斥")],
         example: ["查阅指定命令", "--command mcp", "返回 MCP 命令的参数、动作和限制"],
         prerequisite: "使用当前发行版中的规范 ID 或唯一别名。",
-        output: "省略 --command 时返回命令目录。指定命令后返回同版帮助、用法、动作与限制。",
+        output: "默认返回命令目录。指定 --command 返回同版帮助、用法、动作与限制；--notices 返回随包许可和版权声明。",
         effect: "离线读取注册表，不执行示例、请求模型或准备设备。",
         availability: LOCAL,
     },

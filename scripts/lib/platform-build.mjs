@@ -398,8 +398,12 @@ export async function buildProduct(outputDirectory, { sourceDirectory, sourceMan
             'scripts/lib/platform-build.mjs', 'scripts/lib/product-package.mjs', 'scripts/lib/platform-desktop-pins.mjs',
             'runtime', 'package.json', 'package-lock.json', 'scripts/build-cli.ps1', 'scripts/build-cli-runtime.mjs',
             'scripts/build-workspace-runtime.mjs', 'scripts/lib/workspace-runtime.mjs', 'scripts/stage-coordinator-payload.ps1',
-            'docs/assets/chipdeck/skills', 'LICENSE', 'NOTICE'];
+            'docs/assets/chipdeck/skills', 'LICENSE', 'NOTICE', 'vendor/pi/LICENSE'];
         const pinned = freezeWorkspace(run, 'before', inputs);
+        const piLicense = pinned.find(file => file.path === 'vendor/pi/LICENSE');
+        if (!piLicense || piLicense.sha256 !== json(join(root, 'runtime/pi-upstream.json')).source.licenseSha256) {
+            throw new Error('Desktop Pi license differs from the pinned source');
+        }
         writeJson(join(evidence, 'workspace-inputs.json'), pinned);
         run.phase('verify-source');
         if (!sourceDirectory) {
@@ -435,8 +439,15 @@ export async function buildProduct(outputDirectory, { sourceDirectory, sourceMan
         const desktop = join(root, 'apps/desktop');
         const desktopPaths = ['apps/desktop/src', 'apps/desktop/src-tauri/src', 'apps/desktop/src-tauri/tauri.conf.json',
             'apps/desktop/src-tauri/Cargo.lock', 'apps/desktop/src-tauri/Cargo.toml', 'apps/desktop/src-tauri/build.rs',
-            'apps/desktop/src-tauri/capabilities', 'apps/desktop/index.html', 'apps/desktop/package.json', 'apps/desktop/vite.config.ts'];
+            'apps/desktop/src-tauri/capabilities', 'apps/desktop/index.html', 'apps/desktop/package.json', 'apps/desktop/vite.config.ts',
+            'LICENSE', 'NOTICE', 'vendor/pi/LICENSE'];
         const desktopInputs = freezeWorkspace(run, 'desktop-before', desktopPaths);
+        for (const path of ['LICENSE', 'NOTICE', 'vendor/pi/LICENSE']) {
+            const name = path === 'vendor/pi/LICENSE' ? 'PI-LICENSE.txt' : path;
+            if (desktopInputs.find(file => file.path === path)?.sha256 !== sha256(join(payload, name))) {
+                throw new Error('Desktop notice differs from CLI: ' + name);
+            }
+        }
         writeJson(join(evidence, 'desktop-inputs.json'), desktopInputs);
         const front = join(components, 'desktop-dist');
         run('desktop-types', node, [join(root, 'node_modules/typescript/bin/tsc'), '-p', 'tsconfig.json'], { ...opts, cwd: desktop });
@@ -458,8 +469,9 @@ export async function buildProduct(outputDirectory, { sourceDirectory, sourceMan
         }
         copyPhysicalTree(join(desktop, 'resources/webview2-fixed'), join(payload, 'webview2-fixed'));
         copyPhysicalTree(join(desktop, 'resources/brand'), join(payload, 'resources/brand'));
-        copyPhysicalTree(join(source.directory, 'PI-LICENSE.txt'), join(payload, 'PI-LICENSE.txt'));
-        files.push(source.manifest.files.find(file => file.path === 'PI-LICENSE.txt'));
+        if (sha256(join(payload, 'PI-LICENSE.txt')) !== sha256(join(source.directory, 'PI-LICENSE.txt'))) {
+            throw new Error('CLI Pi license differs from the verified source package');
+        }
         writeJson(join(payload, 'sbom.json'), { schemaVersion: 1, product: product.productName, version: product.version, sourceCommit,
             sourceManifestDigest, workspaceInputsDigest: sha256(join(evidence, 'workspace-inputs.json')),
             desktopInputsDigest: sha256(join(evidence, 'desktop-inputs.json')), source: sourceSbom,

@@ -175,8 +175,9 @@ foreach($entry in $runtimeAssets){
 }
 # AP25.04: the installed package must carry the exact LICENSE/NOTICE bytes its
 # skill manifest references, and the copied skill bundle must still verify there.
-foreach($legalName in @('LICENSE','NOTICE')){
-    $legalSource=Join-Path $root $legalName
+$legalFiles=[ordered]@{'LICENSE'='LICENSE';'NOTICE'='NOTICE';'PI-LICENSE.txt'='vendor/pi/LICENSE'}
+foreach($legalName in $legalFiles.Keys){
+    $legalSource=Join-Path $root $legalFiles[$legalName]
     if(-not (Test-Path -LiteralPath $legalSource)){throw "Repository legal file missing: $legalName"}
     Copy-Item -LiteralPath $legalSource -Destination (Join-Path $product $legalName) -Force
 }
@@ -202,9 +203,11 @@ foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packa
 }
 # AP25.04: pin the installed skill payload (bodies, manifest, decision file) and
 # the repository legal texts the manifest references, so package bytes cannot drift.
-foreach($legalName in @('LICENSE','NOTICE')){
+foreach($legalName in $legalFiles.Keys){
     $productFiles.files[$legalName]=(Get-FileHash -LiteralPath (Join-Path $product $legalName) -Algorithm SHA256).Hash.ToLowerInvariant()
 }
+$piPin=Get-Content -LiteralPath (Join-Path $root 'runtime/pi-upstream.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if($productFiles.files['PI-LICENSE.txt'] -ne $piPin.source.licenseSha256){throw 'Pi license digest mismatch'}
 $skillsRoot=Join-Path $runtime 'skills'
 $skillsPrefixLength=$skillsRoot.Length+1
 foreach($file in Get-ChildItem -LiteralPath $skillsRoot -Recurse -File){
@@ -307,8 +310,18 @@ try{
         $runtimePath=Join-Path $runtime $runtimeRel
         if(-not (Test-Path -LiteralPath $runtimePath)){throw "Smoke failed: runtime payload missing $runtimePath"}
     }
-    foreach($legalName in @('LICENSE','NOTICE')){
-        if(-not (Test-Path -LiteralPath (Join-Path $product $legalName))){throw "Smoke failed: packaged legal file missing $legalName"}
+    $noticesRaw=& $nodeExe $cli help --notices --json
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: offline notices unavailable'}
+    $notices=($noticesRaw -join "`n") | ConvertFrom-Json
+    if($notices.data.version -ne $productVersion -or @($notices.data.notices).Count -ne $legalFiles.Count){throw 'Smoke failed: unexpected notices version or count'}
+    $index=0
+    foreach($legalName in $legalFiles.Keys){
+        $entry=$notices.data.notices[$index]
+        $original=[IO.File]::ReadAllText((Join-Path $root $legalFiles[$legalName]))
+        if($entry.path -cne $legalName -or $entry.sha256 -cne $productFiles.files[$legalName] -or $entry.text -cne $original){
+            throw "Smoke failed: offline notice differs from source: $legalName"
+        }
+        $index++
     }
     # 预编译产物必须能被原生 Node ESM 装载（不经过 jiti），否则编译/相对导入已损坏。
     $extensionUrl=[Uri]::new((Join-Path $runtime 'packages/cli-runtime/src/extension.js')).AbsoluteUri
