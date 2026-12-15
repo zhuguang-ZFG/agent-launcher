@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ChipdeckError } from "../errors.mjs";
 import { inspectEasyEda } from "./easyeda-pro.mjs";
+import { inspectOtherFormat } from "./hardware-formats.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 let corePromise;
@@ -142,6 +143,11 @@ export async function inspectHardwareFile(rawPath, ref) {
     }
     if (/^\s*\[\s*"DOCTYPE"/u.test(text)) return inspectEasyEda(text, canonical, createHash("sha256").update(bytes).digest("hex"), ref);
     const inspected = inspectKicadBytes(bytes, basename(canonical));
+    if (!inspected && !/^\s*\(\s*(?:kicad_sch|export)\b/u.test(text)) {
+        const additional = inspectOtherFormat(text, ref, INSPECTION_SUMMARY_LIMIT);
+        if (additional) return { path: canonical, sourceDigest: createHash("sha256").update(bytes).digest("hex"),
+            sizeBytes: bytes.length, ...additional };
+    }
     if (!inspected) throw new ChipdeckError("InvalidInput", "不是可识别的 KiCad 网表或原理图（需要 .net export 或 .kicad_sch 结构）");
     const { summary, context } = inspected;
     return { path: canonical, ...summary,

@@ -127,8 +127,8 @@ export const COMMANDS = [
     },
     {
         id: "hardware.inspect", aliases: ["hardware"],
-        summary: "只读解析 KiCad 原理图、网表、ERC 报告、立创专业版 SCH/PCB 或 ngspice 直流工作点日志，返回结果和来源摘要",
-        params: [S("path", REQ, "KiCad .net、.kicad_sch、.erc.json、立创 .esch、.epcb 或 ngspice .log 文件路径"), S("ref", OPT, "按位号查看引脚和网络，例如 U1"),
+        summary: "只读解析 KiCad 原理图、网表、ERC 报告、立创专业版 SCH/PCB、Eagle 原理图、CSV 物料表、PDF 文本或 ngspice 工作点日志，返回结果和来源摘要",
+        params: [S("path", REQ, "KiCad .net、.kicad_sch、.erc.json、立创 .esch、.epcb、Eagle 6–9 XML、单行记录 CSV、含未压缩 ASCII 文本的简单 PDF 1.x 或 ngspice .log 文件路径"), S("ref", OPT, "按位号查看元件和已知引脚、网络，例如 U1"),
             S("format", OPT, "markdown 将 ERC 或仿真报告输出到终端，与 --json 互斥")],
         example: ["查看原理图引脚", "--path demo.kicad_sch --ref U1", "返回指定器件的引脚、网络和来源摘要"],
         prerequisite: "请替换为可读且格式受支持的文件，位号须在文件中存在。",

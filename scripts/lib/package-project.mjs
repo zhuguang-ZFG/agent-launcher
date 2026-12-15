@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -164,3 +164,156 @@ function executeProject({ directory, digest }, root) {
 }
 
 export const projectExecutors = { 'cross-sheet-project-source-identity': executeProject };
+
+// Repository-authored boundary samples, not vendor exports or a visual corpus.
+function summaryPdf() {
+    const content = 'BT /F1 12 Tf 24 48 Td (U1 sample controller) Tj ET\n';
+    const objects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 100] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+        '<< /Length ' + content.length + ' >>\nstream\n' + content + 'endstream',
+        '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = ['0000000000 65535 f '];
+    for (const object of objects) {
+        offsets.push(String(pdf.length).padStart(10, '0') + ' 00000 n ');
+        pdf += (offsets.length - 1) + ' 0 obj\n' + object + '\nendobj\n';
+    }
+    return pdf + 'xref\n0 ' + offsets.length + '\n' + offsets.join('\n') +
+        '\ntrailer\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\nstartxref\n' + pdf.length + '\n%%EOF\n';
+}
+
+function importSamples() {
+    const records = rows => rows.map(row => JSON.stringify(row)).join('\n') + '\n';
+    const sheet = records([['DOCTYPE', 'SCH', '1.1'], ['COMPONENT', 'a'], ['ATTR', 'd', 'a', 'Designator', 'U1'],
+        ['WIRE', 'w', [[0, 0, 10, 0]]], ['ATTR', 'n', 'w', 'NET', 'CTRL']]);
+    const pcb = records([['DOCTYPE', 'PCB', '1.4'], ['COMPONENT', 'a'], ['ATTR', 'd', 0, 'a', 3, 0, 0, 'Designator', 'U1'],
+        ['NET', 'CTRL'], ['PAD_NET', 'a', '1', 'CTRL'], ['PAD_NET', 'a', '2', 'missing']]);
+    const eagle = '<?xml version="1.0" encoding="utf-8"?>\n<eagle version="9.6.2"><drawing>' +
+        '<layers><layer number="91" name="Nets" color="2" fill="1"/></layers><schematic>' +
+        '<libraries/><parts>\n<part name="U1" library="demo" deviceset="Controller" device="SOIC8"/>\n' +
+        '</parts><sheets><sheet><instances/><busses/><nets>\n<net name="CTRL" class="0"/>\n' +
+        '</nets></sheet></sheets></schematic></drawing></eagle>';
+    const bom = 'Designator,Value,Footprint,Quantity\r\nU1,"Sample, controller",SOIC-8,1\r\n';
+    const pdf = summaryPdf();
+    return [
+        ['control.esch', sheet, 'partial'], ['control.epcb', pcb, 'partial'],
+        ['bad.esch', sheet + '["ATTR",', 'damaged'], ['bad.epcb', pcb + '["PAD_NET","a","1","CTRL"]', 'damaged'],
+        ['future.esch', sheet.replace('"1.1"', '"9.0"'), 'future'],
+        ['eagle.sch', eagle, 'normal'], ['bad.sch', eagle.slice(0, -12), 'damaged'],
+        ['illegal-text.sch', eagle.replace('<parts>', '<parts>]]>'), 'damaged'],
+        ['bom.csv', bom, 'normal'], ['bad.csv', bom.replace('controller"', 'controller'), 'damaged'],
+        ['summary.pdf', pdf, 'normal'], ['bad.pdf', pdf.slice(0, pdf.indexOf('endstream')), 'damaged'],
+        ['bad-offset.pdf', pdf.replace(/startxref\n(\d+)/u, (_, offset) => 'startxref\n' + (Number(offset) - 1)), 'damaged'],
+    ];
+}
+
+function easyEdaEvidence(data, file, path, inputSha256) {
+    const pcb = file === 'control.epcb';
+    assert.equal(data.path, path);
+    assert.equal(data.sourceDigest, inputSha256);
+    assert.equal(data.ok, true);
+    assert.equal(data.format, pcb ? 'easyeda-pro-pcb' : 'easyeda-pro-schematic');
+    assert.equal(data.version, pcb ? '1.4' : '1.1');
+    assert.equal(data.parserVersion, 'easyeda-pro/1');
+    assert.equal(data.completeness, 'partial');
+    assert.deepEqual([data.diagnostics, data.warnings, data.errors], [1, 1, 0]);
+    assert.deepEqual(data.diagnosticCodes, [pcb ? 'pad-net-only' : 'wire-labels-only']);
+    assert.deepEqual([data.components, data.nets, data.wires, data.pins, data.edges], pcb ? [1, 1, 0, 2, 1] : [1, 1, 1, null, 0]);
+    assert.deepEqual(data.netNames, ['CTRL']);
+    assert.deepEqual(data.lookup, {
+        ref: 'U1', status: 'partial', truncated: false, symbols: [{ id: 'a', line: 2, Designator: 'U1' }],
+        pins: pcb ? [{ number: '1', line: 5, net: 'CTRL', connection: 'connected' },
+            { number: '2', line: 6, net: null, connection: 'unknown' }] : [],
+    });
+    assert.deepEqual(data.functions.candidates, []);
+    const { sourceDigest, format, version, parserVersion, completeness, diagnosticCodes, edges, lookup } = data;
+    return { sourceDigest, format, version, parserVersion, completeness, diagnosticCodes, edges, lookup };
+}
+
+function formatEvidence(data, file, path, inputSha256) {
+    const [format, diagnostic] = {
+        'eagle.sch': ['eagle-schematic', 'parts-and-net-labels-only'],
+        'bom.csv': ['bom-csv', 'component-fields-only'],
+        'summary.pdf': ['pdf-summary', 'explicit-text-only'],
+    }[file];
+    assert.equal(data.path, path);
+    assert.equal(data.sourceDigest, inputSha256);
+    assert.equal(data.format, format);
+    assert.equal(data.parserVersion, format + '/1');
+    assert.equal(data.ok, true);
+    assert.equal(data.truncated, false);
+    assert.equal(data.completeness, 'partial');
+    assert.deepEqual([data.diagnostics, data.warnings, data.errors], [1, 1, 0]);
+    assert.deepEqual(data.diagnosticCodes, [diagnostic]);
+    assert.deepEqual([data.components, data.pins, data.nets, data.edges], [file === 'summary.pdf' ? 0 : 1, null, file === 'eagle.sch' ? 1 : 0, 0]);
+    assert.deepEqual(data.rows, file === 'summary.pdf' ? [] : file === 'eagle.sch'
+        ? [{ line: 3, ref: 'U1', library: 'demo', deviceset: 'Controller', device: 'SOIC8' }]
+        : [{ line: 2, ref: 'U1', value: 'Sample, controller', footprint: 'SOIC-8', quantity: 1 }]);
+    assert.deepEqual(data.labels, file === 'eagle.sch' ? [{ name: 'CTRL', sheet: 1, line: 5 }] : []);
+    assert.deepEqual(data.excerpts, file === 'summary.pdf' ? [{ page: 1, streamObject: 4, text: 'U1 sample controller' }] : []);
+    const { sourceDigest, version, parserVersion, completeness, diagnosticCodes, edges, rows, labels, excerpts } = data;
+    return { sourceDigest, format, version, parserVersion, completeness, diagnosticCodes, edges, rows, labels, excerpts };
+}
+
+function inspectSample(directory, cwd, env, [file, input, sample]) {
+    const path = join(cwd, file);
+    const inputSha256 = sha256(input);
+    writeFileSync(path, input, { flag: 'wx' });
+    const args = [join(directory, 'app/bin/embit.mjs'), 'command', 'hardware.inspect', '--path', path, '--json'];
+    if (sample === 'partial') args.push('--ref', 'U1');
+    const child = spawnSync(join(directory, 'runtime/node.exe'), args, { cwd, env, encoding: 'utf8',
+        timeout: 20_000, windowsHide: true, maxBuffer: 1024 * 1024 });
+    if (child.error || ![0, 2, 4].includes(child.status)) {
+        throw new Error('hardware.inspect failed for ' + file + ' (' + (child.error?.code ?? child.status) + ')');
+    }
+    assert.equal(sha256(readFileSync(path)), inputSha256, 'hardware.inspect changed ' + file);
+    const receipt = JSON.parse(child.stdout);
+    assert.equal(receipt.schemaVersion, 1);
+    assert.equal(receipt.commandId, 'hardware.inspect');
+    assert.ok(!('sourceId' in receipt));
+    const call = { file, sample, inputSha256, exitCode: child.status, stdoutSha256: sha256(child.stdout) };
+    if (sample === 'partial' || (sample === 'normal' && child.status === 0)) {
+        assert.equal(child.status, 0);
+        assert.equal(receipt.kind, 'QueryResult');
+        assert.equal(receipt.state, 'completed');
+        assert.ok(!receipt.error);
+        const validate = sample === 'normal' ? formatEvidence : easyEdaEvidence;
+        return { ...call, ...validate(receipt.data, file, path, inputSha256) };
+    }
+    assert.equal(receipt.kind, 'OperationReceipt');
+    assert.equal(receipt.state, child.status === 4 ? 'unavailable' : 'failed');
+    assert.ok(!('data' in receipt));
+    const { code, message } = receipt.error;
+    assert.ok(code === 'InvalidInput' || (sample !== 'damaged' && code === 'CapabilityUnsupported'));
+    assert.equal(child.status, code === 'InvalidInput' ? 2 : 4);
+    assert.ok(typeof message === 'string' && message.trim() && !message.includes(cwd));
+    return { ...call, errorCode: code, diagnostic: message };
+}
+
+function executeFormats({ directory, digest }) {
+    const pkg = verifyProductPackage(directory, digest);
+    assert.ok(!existsSync(join(pkg.directory, '../packages/embedded-tools/src/hardware-context/inspection.ts')),
+        'development parser would override the packaged parser');
+    const cwd = mkdtempSync(join(realpathSync.native(tmpdir()), 'Embit 格式 '));
+    try {
+        const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, PATH: '',
+            HOME: cwd, USERPROFILE: cwd, TEMP: cwd, TMP: cwd, LOCALAPPDATA: join(cwd, 'local'), APPDATA: join(cwd, 'roaming'),
+            EMBIT_CLI_STATE_DIR: join(cwd, 'state'), EMBIT_CODING_AGENT_DIR: join(cwd, 'agent'), EMBIT_SESSION_DIR: join(cwd, 'sessions') };
+        for (const path of [env.LOCALAPPDATA, env.APPDATA, env.EMBIT_CODING_AGENT_DIR]) mkdirSync(path);
+        const calls = importSamples().map(sample => inspectSample(pkg.directory, cwd, env, sample));
+        verifyProductPackage(pkg.directory, digest);
+        // Preserve the current rejection matrix without awarding import coverage.
+        const blockers = calls.filter(c => (c.sample === 'normal' && c.errorCode) ||
+            (c.sample === 'future' && c.errorCode !== 'CapabilityUnsupported')).map(c => c.file);
+        const evidence = { commandId: 'hardware.inspect', fixtures: 'generated', packageManifestDigest: digest, calls, blockers };
+        if (blockers.length) throw Object.assign(new Error('AP08.02 import support missing for ' + blockers.join(', ')), { evidence });
+        return evidence;
+    } finally { rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }); }
+}
+
+export const extraProjectExecutors = [
+    ['pre-publication/engineering-E17/E17/AP08.02/easyeda-eagle-bom-and-pdf-import-boundaries', executeFormats],
+];

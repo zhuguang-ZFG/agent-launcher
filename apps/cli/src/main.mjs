@@ -527,6 +527,21 @@ async function runHardwareInspect(values, ctx, json) {
         return EXIT.OK;
     }
     if (format) throw new ChipdeckError("InvalidInput", "Markdown 仅支持 KiCad ERC 和 ngspice 工作点报告");
+    if (["eagle-schematic", "bom-csv", "pdf-summary"].includes(data.format)) {
+        const summary = { "eagle-schematic": "Eagle 原理图 · 仅元件和网络标签，未推断引脚连接",
+            "bom-csv": "物料表 · 仅元件字段，未推断引脚连接", "pdf-summary": "PDF · 仅明确文字，未执行 OCR 或图形推断" };
+        const lines = [summary[data.format] + " · " + data.parserVersion + " · " + data.path,
+            ...data.rows.map(row => ["行 " + row.line, row.ref, row.value, row.library, row.deviceset, row.device,
+                row.footprint, row.quantity && "数量 " + row.quantity].filter(Boolean).join(" · ")),
+            ...data.labels.map(label => "第 " + label.sheet + " 页 · 行 " + label.line + " · 网络标签 " + label.name),
+            ...data.excerpts.map(item => "第 " + item.page + " 页 · " + item.text)];
+        if (data.refStatus === "not-found") lines.push("未找到位号 " + data.ref);
+        if (data.truncated) lines.push("超出摘要上限，已省略部分记录");
+        lines.push("源 SHA-256 " + data.sourceDigest + " · 完整度 " + data.completeness);
+        emit(ctx, json, queryResult({ commandId: "hardware.inspect", data }),
+            lines.map(line => line.replace(/[\x00-\x1f\x7f-\x9f]/gu, " ")));
+        return EXIT.OK;
+    }
     const lookup = data.lookup;
     const details = lookup ? [
         lookup.ref + " · " + lookup.status + (lookup.truncated ? "（已截断）" : ""),

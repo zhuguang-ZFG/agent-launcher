@@ -16,7 +16,8 @@ export function inspectEasyEda(text, path, sourceDigest, ref) {
         if (!Array.isArray(r) || !valid(r[0])) invalid();
         const [tag, id] = r;
         if (!kind) {
-            if (tag !== 'DOCTYPE' || !['SCH', 'PCB'].includes(id) || typeof r[2] !== 'string' || !/^1\.\d+$/.test(r[2])) invalid();
+            if (tag !== 'DOCTYPE' || !['SCH', 'PCB'].includes(id) || typeof r[2] !== 'string' || !/^\d+\.\d+$/.test(r[2])) invalid();
+            if (!r[2].startsWith('1.')) throw new ChipdeckError('CapabilityUnsupported', '立创专业版 SCH/PCB 仅支持 1.x 文本记录');
             kind = id;
             version = r[2];
         } else if (tag === 'DOCTYPE') invalid();

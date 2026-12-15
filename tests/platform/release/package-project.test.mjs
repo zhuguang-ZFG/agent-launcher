@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { projectExecutors } from '../../../scripts/lib/package-project.mjs';
+import { extraProjectExecutors, projectExecutors } from '../../../scripts/lib/package-project.mjs';
 import { buildWorkspaceRuntime } from '../../../scripts/lib/workspace-runtime.mjs';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -62,4 +63,55 @@ test('AP08.01 rejects a disconnected port and a changed package before accepting
     assert.throws(() => execute({ ...pkg, digest: '0'.repeat(64) }, root), /PRODUCT_PACKAGE_MANIFEST_DIGEST/);
     rmSync(join(pkg.targetDirectory, 'packages/workspace-service/src/content/source-manifest.ts'));
     assert.throws(() => execute(pkg, root), /PRODUCT_PACKAGE_PAYLOAD/);
+});
+
+const formatsKey = 'pre-publication/engineering-E17/E17/AP08.02/easyeda-eagle-bom-and-pdf-import-boundaries';
+
+test('AP08.02 packaged CLI preserves explicit format evidence and rejects damage and future versions', t => {
+    const executeFormats = new Map(extraProjectExecutors).get(formatsKey);
+    const temp = mkdtempSync(join(realpathSync.native(tmpdir()), 'Embit formats test '));
+    t.after(() => rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
+    const directory = join(temp, 'package');
+    const runtime = join(directory, 'runtime');
+    mkdirSync(runtime, { recursive: true });
+    execFileSync(process.execPath, [join(root, 'scripts/build-cli-runtime.mjs'), '--target', runtime],
+        { cwd: root, windowsHide: true, timeout: 90_000 });
+    cpSync(join(root, 'packages/contracts/schemas'), join(runtime, 'packages/contracts/schemas'), { recursive: true });
+    copyFileSync(process.execPath, join(runtime, 'node.exe'));
+    copyFileSync(join(root, 'runtime/product.json'), join(runtime, 'product.json'));
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'embit', type: 'module' }));
+    for (const part of ['src', 'bin']) cpSync(join(root, 'apps/cli', part), join(directory, 'app', part), { recursive: true });
+    const files = readdirSync(directory, { recursive: true, encoding: 'utf8' })
+        .filter(file => statSync(join(directory, file)).isFile())
+        .map(file => ({ path: file.split(sep).join('/'), sha256: sha256(readFileSync(join(directory, file))) }));
+    const manifest = JSON.stringify({ schemaVersion: 1, phase: 'product', files });
+    writeFileSync(join(directory, 'package-manifest.json'), manifest);
+    const digest = sha256(manifest);
+    assert.throws(() => executeFormats({ directory, digest: '0'.repeat(64) }, root), /PRODUCT_PACKAGE_MANIFEST_DIGEST/);
+    const evidence = executeFormats({ directory, digest }, root);
+    const { calls, packageManifestDigest, blockers } = evidence;
+    assert.equal(packageManifestDigest, digest);
+    assert.deepEqual(blockers, []);
+    assert.equal(calls.length, 13);
+    assert.equal(new Set(calls.map(c => c.inputSha256)).size, calls.length);
+    for (const call of calls) assert.match(call.stdoutSha256, /^[a-f0-9]{64}$/);
+    const [sheet, board] = calls;
+    assert.deepEqual([sheet.edges, sheet.diagnosticCodes, sheet.lookup.pins], [0, ['wire-labels-only'], []]);
+    assert.deepEqual([board.edges, board.diagnosticCodes], [1, ['pad-net-only']]);
+    assert.deepEqual(board.lookup.pins.map(p => [p.net, p.connection]), [['CTRL', 'connected'], [null, 'unknown']]);
+    const accepted = calls.filter(c => c.exitCode === 0);
+    assert.deepEqual(accepted.map(c => c.format), ['easyeda-pro-schematic', 'easyeda-pro-pcb', 'eagle-schematic', 'bom-csv', 'pdf-summary']);
+    for (const row of accepted) {
+        assert.equal(row.completeness, 'partial');
+        assert.equal(row.sourceDigest, row.inputSha256);
+    }
+    for (const row of calls.filter(c => c.errorCode)) {
+        assert.equal(row.exitCode, row.sample === 'future' ? 4 : 2);
+        assert.equal(row.errorCode, row.sample === 'future' ? 'CapabilityUnsupported' : 'InvalidInput');
+        assert.ok(row.diagnostic);
+    }
+    assert.equal(calls.filter(c => c.sample === 'damaged').length, 7);
+    assert.equal(JSON.stringify(evidence).includes(temp), false);
+    rmSync(join(directory, 'app/src/backends/easyeda-pro.mjs'));
+    assert.throws(() => executeFormats({ directory, digest }, root), /PRODUCT_PACKAGE_PAYLOAD/);
 });
