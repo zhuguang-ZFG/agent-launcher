@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -17,12 +17,12 @@ function sandbox(t) {
     return cwd;
 }
 
-function run(cwd, app, args, exit = 0) {
+function run(cwd, app, args, exit = 0, nodeOptions = []) {
     const env = { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, PATH: "",
         TEMP: cwd, TMP: cwd, HOME: cwd, USERPROFILE: cwd, LOCALAPPDATA: cwd, APPDATA: cwd,
         CHIPDECK_PRODUCT_ROOT: cwd, EMBIT_CLI_STATE_DIR: join(cwd, "state") };
     const before = readdirSync(cwd, { recursive: true }).sort();
-    const result = spawnSync(process.execPath, [join(app, "bin/embit.mjs"), ...args],
+    const result = spawnSync(process.execPath, [...nodeOptions, join(app, "bin/embit.mjs"), ...args],
         { cwd, env, windowsHide: true, encoding: "utf8", timeout: 15_000 });
     assert.equal(result.error?.code ?? result.status, exit, result.stderr);
     assert.deepEqual(readdirSync(cwd, { recursive: true }).sort(), before);
@@ -65,6 +65,10 @@ test("AP20.01 packaged help uses only its own legal files and fails without part
     for (const path of paths) writeFileSync(join(product, path), "同版 " + path);
     const args = ["help", "--notices", "--json"];
     assert.deepEqual(run(cwd, app, args).data.notices.map(n => n.text), paths.map(path => "同版 " + path));
+    const alias = join(cwd, "安装目录");
+    symlinkSync(product, alias, "junction");
+    assert.deepEqual(run(cwd, join(alias, "app"), args, 0, ["--preserve-symlinks", "--preserve-symlinks-main"])
+        .data.notices.map(n => n.text), paths.map(path => "同版 " + path));
     rmSync(join(product, "PI-LICENSE.txt"));
     writeFileSync(join(cwd, "PI-LICENSE.txt"), "wrong package");
     assert.equal(run(cwd, app, ["help", "--notices"], 4), "");

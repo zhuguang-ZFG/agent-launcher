@@ -2,6 +2,16 @@
 
 ## 2026-12-14 current batch
 
+### 2026-12-15 P10 同包复核与 AP20.01 离线声明
+
+- P11 以 54bf3f4a 执行 `node scripts/lib/platform-build.mjs product artifacts/f13-p11 artifacts/f13-p10.evidence/source 3e95b8523ddfb3e1de343bc729700e7ef8bf80a6d8e28753a2e73c7fe14eff24` exit 0，摘要 `fabe78ed53cefd695248ae39a1ef540c8f03332dfc1fec43968c314ab242cf13`。独立 `node artifacts/desktop-about-p11/run.mjs --candidate artifacts/f13-p11 --manifest-sha256 <P11 摘要> --sdk artifacts/toolchains/dotnet-10.0.404 --evidence artifacts/desktop-about-p11/live-2` exit 0，2193 文件前后一致，UIA 切换、去空白后全文一致、关闭回焦与桌面退出通过，截图在 work/about-*.png；未涵盖真实键鼠、窄屏和主题。初次 live-1 的 InvokePattern 不可用，改用原生 ExpandCollapse。
+- CI 49527601091 的 test 报模拟安装根 LICENSE 不可读，commands-cli 同轮失败。本机使用目录别名和保留链接的 Node 入口复现 exit 4，先解析实际根后 `node --test apps/cli/test/notices.test.mjs` 3/3。另执行 `node scripts/lib/platform-test.mjs --suite commands-cli --scope development --artifacts artifacts/commands-cli-notices-fix-20261215` exit 1，terminal.test.ts 11/15，四项异步取消未通过，该次没有运行到 notices。
+
+- 93f36426，PR #74 [CI 49521184231](https://github.com/zhuguang-ZFG/agent-launcher/actions/runs/49521184231) 10/10 成功，含 host-foundation 与 test；此前本机 Host 专项的 access-denied 仍是独立限制。沿用下文 F03 环境，`node scripts/lib/platform-build.mjs product artifacts/f13-p10` exit 0，未签名，清单 SHA-256 `de72de8725d77548e646c525994f601c87624aa81c64008c2fd970144c984a0e`，2192 文件。
+- `node scripts/lib/platform-test.mjs --suite all --scope full-product --package-directory artifacts/f13-p10 --package-digest <P10 摘要> --artifacts artifacts/full-product-p10-20261215` exit 1：47 通过、5 部分验证、282 无回执，0 探针失败，发布前未通过 285、发布后 2，缺 44 开发套件。详见该目录 gate-report.json 与由该报告按完整键生成的 spec-progress.md。5 项的边界沿用 P9；同会话续发成功，断流后旧操作派发次数为零。
+- 单独复验：`verifyProductLayout` 前后校验 2192 文件。P10 包内 Node 加载 CLI 和 Workspace 的 contracts 入口，对 tests/platform/contracts/fixtures/hooks.json 各 18 例（5 正、13 反），两端均通过且允许匹配排队请求、拒绝过期事件；见 artifacts/f04-p10-20261215/report.json。F07 的 root-drain.test.ts 六条执行器用例换用包内 Workspace 和 Node，Host/helper 为替身，6/6。对同包调用 package-legacy.mjs 的 `probeLegacyCli`，38 个命令、17 个旧名称拒绝，见 artifacts/legacy-p10-20261215.json；不代替托盘、菜单、MCP 和导入恢复。
+- 54bf3f4a 新增 `embit help --notices [--json]` 和「关于 Embit」离线查看 LICENSE、NOTICE、PI-LICENSE.txt。独立 CLI 构建校验版本、顺序、摘要和正文，缺件查询 exit 4；桌面正文直接嵌入，构建时对照相同文件。该三份声明不代表全部第三方权利材料齐备。CLI 的 notices、command-help、registry、main 四组 `node --test` 30/30，桌面 about.test.ts 1/1，`npm.cmd run build --workspace @embit/desktop` exit 0。brand-help、package-commands、gate-report、product-identity、package-offline 联合 41/41。隔离 Chrome、Edge 在 Page.enable 超时，未进入页面。
+
 ### 2026-12-15 F07/F09、E17 与 S16 复验
 
 - F04 d34d502b 修订后，沿用下列 F03 离线输入，`node scripts/lib/platform-test.mjs --suite all --scope development --artifacts artifacts/gate-p9-dev2-20261215` 163/163 checks、退出 0，含 C# 协议 158/158，pending 仍有 host、package。平台类型检查、`node scripts/check-agent-context.mjs`、`node scripts/check-product-identity.mjs` 均退出 0。独立 `node scripts/lib/platform-test.mjs --suite host --scope development --artifacts artifacts/host-p9-dev-20261215` 退出 1：`authority-status-readonly-absent` 期望 0 实为 4，serviceState=access-denied，固定机器协调存储无法完整核验，未进入后续原生矩阵。保留原验收断言，需满足机器权限和预置条件的标准账户环境复验。

@@ -7,7 +7,8 @@ import { ChipdeckError } from "./errors.mjs";
 export function readNotices() {
     const app = fileURLToPath(new URL("../", import.meta.url));
     const source = basename(app) === "cli" && basename(dirname(app)) === "apps";
-    const root = source ? dirname(dirname(app)) : dirname(app);
+    // Windows may load the CLI through an 8.3 name or a directory junction.
+    const root = realpathSync.native(source ? dirname(dirname(app)) : dirname(app));
     const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     return ["LICENSE", "NOTICE", "PI-LICENSE.txt"].map(path => {
         const file = join(root, source && path === "PI-LICENSE.txt" ? "vendor/pi/LICENSE" : path);

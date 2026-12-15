@@ -2,6 +2,20 @@
 
 ## 2026-12-14 current batch
 
+- 2026-12-15 AP20.01 P11（54bf3f4a，fabe78ed…）2193 文件，实包桌面关于三份声明、关闭回焦通过；CI 49527601091 test 报模拟安装 LICENSE 不可读，commands-cli 亦失败。主 Agent 接回 notices.mjs、notices.test.mjs，目录别名红测 0/1 后修复，3/3。独立 commands-cli-notices-fix-20261215 中 AP25.02 终端 11/15，待单独复查。本轮下一检查点：修复版分支 CI、新包与整包清单；完整发行 ETA 仍取决于桌面、Host、安装器、真实设备及后置发布验证。
+
+- 2026-12-15 AP20.01 两端实现 54bf3f4a，CLI 30/30、桌面 1/1 和构建、联合 41/41 通过，Chrome/Edge Page.enable timeout。P11 构建中；/root/desktop_check 续派独占 artifacts/desktop-about-p11，按 54bf3f4a 和 P11 摘要复用真实桌面 UIA 探针，隔离数据和窗口，尝试打开、切换和关闭声明并截图，验包前后清单。主 Agent 独占其他同包验证与记录。
+
+- 2026-12-15 P10 gate-report.json（artifacts/full-product-p10-20261215）exit 1，47 passed、5 partial、282 未运行，0 探针失败；逐项清单 spec-progress.md。已解冻。AP20.01 主 Agent 独占 scripts/lib/platform-test.mjs 注册两端单测；待 /root/gate_review 只读复核本轮 cli/desktop、构建与门禁变更，对照固定三个文件、入口和同包行为，验 node --test 及现有脚本，不构建或改动源码。主 Agent 验新候选。
+
+- 2026-12-15 AP20.01 所有权补充：/root/legacy_s16 独占 apps/cli/src/registry.mjs 注册 command.help --notices；主 Agent 独占 scripts/build-cli.ps1、scripts/lib/platform-build.mjs 及组装验证，核对独立 CLI 与产品包三份声明同字节。93f36426 GitHub Actions 49521184231 已 success。
+
+- 2026-12-15 P10 de72de87…（93f36426）构建 exit 0，2192 文件，F04 候选两端各 18 样例、F07 6/6、LEG CLI 38 项与旧名称 17 项复核通过，完整门禁运行中。独立审查 S16/LEG 未找到可直接结项的额外场景。AP20.01 局部：冻结 LICENSE、NOTICE、vendor/pi/LICENSE（包内 PI-LICENSE.txt）及三份文件顺序，离线只读展示现有声明，不表述审核完成。/root/desktop_check 独占 apps/desktop/src/{App.tsx,About.tsx,about.css} 和对应桌面组件测试；/root/legacy_s16 独占 apps/cli/src/{main,help,notices}.mjs、apps/cli/test/notices.test.mjs。P10 门禁结束前各自仅在 artifacts/{desktop,cli}-notices-p10 隔离准备差异；不可改工作区源码。验桌面类型/构建、CLI node --test 和同包离线内容。主 Agent 负责集成与产品校验，缺完整逐组件许可材料、发布验收，ETA 未知。
+
+- 2026-12-15 P10 构建期间 93f36426 冻结，/root/hooks_check 续派未能启动，无交付；主 Agent 接回 artifacts/f04-p10-20261215 下的包内协议复验。/root/spec_astra 只读核对 S16 待验场景的可执行条件，/root/legacy_s16 只读核对 LEG 剩余验收中的本地就绪项，均以 93f36426、P9 gate-report.json、现有 AP/LEG 断言与产品入口为输入，输出已有实现及可复现命令和缺口，不写工作区，主 Agent 复验。CI 9 项已通过，test 运行中。
+
+- 2026-12-15 已推送 93f36426，分支 CI 49521184231 运行中。P10 构建期间冻结产品输入；/root/hooks_check 续派独占 artifacts/f04-p10-20261215 预备按 P10 清单只读实测打包 CLI 及 Workspace 两份协议接收端，18 个已冻结 fixtures，验包内 Node、前后摘要。主 Agent 负责同包门禁与 CI。
+
 - 2026-12-15 F04 后置协议 d34d502b（不含执行器或任务协调）修订后，artifacts/gate-p9-dev2-20261215/gate-report.json 全开发 163/163、协议 Host 158/158 exit 0，host、package 仍 pending。artifacts/host-p9-dev-20261215/gate-report.json 专项 exit 1，authority-status-readonly-absent 期望 0、实为 4（access-denied），需标准账户协调存储可核验的环境，分支 CI 分开确认。文档、身份、类型检查均 exit 0。
 
 - 2026-12-15 当前基线：21569946 构建的 P9（606a0a57…，未签名，2188 文件）与 f679811e 门禁，artifacts/full-product-p9-20261215/gate-report.json 退出 1。334 场景中 47 passed，比 P7 增 S16 AP20.02 与 LEG-10；285 发布前 + 2 发布后待验，含 5 partial（F07 断流后续发、F10 五写者备份恢复、F12 关窗、E17 自制样本、S16 CLI），无 failed 探针，缺 44 个开发套件。P9 产品代码不含后续 F04 Hook 协议。修复/复现详见 IMPLEMENTATION 的 2026-12-15 记录。下一检查点：冻结后全量开发门禁、Host 专项和分支 CI；S06 隔离 Host、S10 实际调度、安装器和完整桌面仍有开发缺口，实板、仪器、用户切换、干净机及同字节公开下载均缺实证，ETA 未知。
