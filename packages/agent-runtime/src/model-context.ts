@@ -152,8 +152,14 @@ function replayTranscript(context: unknown, model: unknown) {
 function contextMessages(input: FreezeModelContextOptions, rawMessages: Record<string, unknown>[]): ContextMessage[] {
 
     const mapped: ContextMessage[] = [];
+    const pending = new Set<string>();
     for (const message of rawMessages) {
         const role = message.role;
+        // Pi closes the prior turn even when it then discards an interrupted reply.
+        // Reject a synthetic result that would be absent from the authorized snapshot.
+        if ((role === "assistant" || role === "user") && pending.size > 0) {
+            throw new ContractError("InvalidInput", "tool call has no paired result before the next turn");
+        }
         if (role === "system") {
             const text = textOf(message.content);
             if (text.length > 0) mapped.push({ role: "system", text });
@@ -179,6 +185,7 @@ function contextMessages(input: FreezeModelContextOptions, rawMessages: Record<s
             const text = textOf(message.content);
             const toolCallIds = toolCallIdsOf(message.content);
             if (text.length === 0 && toolCallIds.length === 0) continue;
+            for (const id of toolCallIds) pending.add(id);
             mapped.push({
                 role: "assistant",
                 ...(text.length === 0 ? {} : { text }),
@@ -195,6 +202,7 @@ function contextMessages(input: FreezeModelContextOptions, rawMessages: Record<s
                 throw new ContractError("CapabilityUnsupported",
                     "tool-result images cannot be frozen as text; keep P1 tool results textual");
             }
+            pending.delete(message.toolCallId);
             mapped.push({ role: "tool", text, toolResultForId: message.toolCallId });
             continue;
         }

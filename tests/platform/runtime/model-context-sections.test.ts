@@ -59,6 +59,19 @@ test("F09 still rejects unpaired tool calls and stray results before authorizati
     assert.deepEqual(authorized, []);
 });
 
+test("F09 rejects late results across Pi turn boundaries before authorization", t => {
+    const { freeze, authorized } = setup(t);
+    const assistant = { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "A" }] };
+    const late = { role: "toolResult", toolCallId: "A", content: "late result" };
+    for (const boundary of [
+        { ...assistant, stopReason: "error" }, { ...assistant, stopReason: "aborted" },
+        { role: "assistant", content: [] }, { role: "user", content: "next" },
+    ]) {
+        assert.throws(() => freeze({ messages: [user, assistant, boundary, late] }), { code: "InvalidInput" });
+    }
+    assert.deepEqual(authorized, []);
+});
+
 test("AP02.08 seals ordered Pi sections including section-only instructions, replacements and removals", t => {
     const { freeze } = setup(t);
     const messages = [
