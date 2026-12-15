@@ -470,11 +470,7 @@ try {
                     // The workspace owns the same store/control/gate/ledger as this process. Import it
                     // lazily: agent-runtime depends on workspace-service, so a static import would cycle.
                     workspace ??= await constructStopWorkspace();
-                    // A rejected stop (foreign owner, reused operation id) must not disturb live
-                    // executor sessions; only an accepted stop tears them down.
-                    workspace.validateStopRootAndExit(stopRequest, operationId);
-                    await executorControl.closeAll();
-                    result = { result: await workspace.stopRootAndExit(stopRequest, operationId) };
+                    result = { result: await workspace.stopRootAndExit(stopRequest, operationId, () => executorControl.closeAll()) };
                 } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.readyWriter" || name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");

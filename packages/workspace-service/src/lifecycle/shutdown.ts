@@ -218,7 +218,7 @@ export class ShutdownCoordinator {
      * settle sessions/F05/terminal tails and finally stop the writer. A same-tuple replay is
      * read-only: it queries, never re-begins or re-stops.
      */
-    async stop(input: StopRootInput): Promise<ShutdownOutcome> {
+    async stop(input: StopRootInput, onAccepted?: () => Promise<void>): Promise<ShutdownOutcome> {
         const request = freezeStopRequest(input);
         // Synchronous conflict probe: foreign ledgers claiming this id are rejected before any
         // Host exchange and without touching the admission fence.
@@ -235,7 +235,7 @@ export class ShutdownCoordinator {
         this.#gate.close(request.operationId);
         const operation = operationOf(request);
         this.#operations.set(request.operationId, operation);
-        return this.#run(operation);
+        return this.#run(operation, onAccepted);
     }
 
     /**
@@ -243,24 +243,7 @@ export class ShutdownCoordinator {
      * command's OperationId; the immutable owner/workspace claim comes from the authenticated
      * control pipe, never from the request body. A foreign root tuple is rejected before fencing.
      */
-    async stopAndExit(request: StopRootAndExitRequest, operationId: Uuid): Promise<ShutdownOutcome> {
-        return this.stop(this.#frozenStopAndExit(request, operationId));
-    }
-
-    /**
-     * Synchronous refusal boundary for callers that must not perform irreversible cleanup
-     * (for example closing executor sessions) before the stop request is known to be accepted.
-     * It applies the same identity and conflict checks as stopAndExit without fencing or I/O.
-     */
-    validateStopAndExit(request: StopRootAndExitRequest, operationId: Uuid): void {
-        const input = this.#frozenStopAndExit(request, operationId);
-        const frozen = freezeStopRequest(input);
-        this.#checkConflicts(frozen);
-        if (this.#operations.has(input.operationId)) return;
-        this.#checkBinding(frozen);
-    }
-
-    #frozenStopAndExit(request: StopRootAndExitRequest, operationId: Uuid): StopRootInput {
+    async stopAndExit(request: StopRootAndExitRequest, operationId: Uuid, onAccepted?: () => Promise<void>): Promise<ShutdownOutcome> {
         const id = validateContract("Uuid", operationId);
         let frozen: StopRootAndExitRequest;
         try {
@@ -272,7 +255,7 @@ export class ShutdownCoordinator {
         if (frozen.rootId !== owner.rootId || frozen.restoreGeneration !== owner.restoreGeneration) {
             throw new ContractError("OwnerIdentityMismatch");
         }
-        return { owner, workspaceClaimId: this.#control.workspaceClaimId, operationId: id };
+        return this.stop({ owner, workspaceClaimId: this.#control.workspaceClaimId, operationId: id }, onAccepted);
     }
 
     /** Read-only status for a frozen operation; never fences, begins, stops or resumes anything. */
@@ -319,9 +302,11 @@ export class ShutdownCoordinator {
             known.request.workspaceClaimId !== request.workspaceClaimId)) throw new ContractError("OperationConflict");
     }
 
-    async #run(operation: ShutdownOperation): Promise<ShutdownOutcome> {
+    async #run(operation: ShutdownOperation, onAccepted?: () => Promise<void>): Promise<ShutdownOutcome> {
         try {
             const intent = await this.#begin(operation);
+            // Only an acknowledged Host intent authorizes cleanup, even after a lost begin reply.
+            if (onAccepted) await onAccepted();
             // A durable F05 ledger is required to discover and settle queued work. Without it,
             // keep the Host barrier but do not stop any children or claim successful shutdown.
             if (!this.#ledger) {

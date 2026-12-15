@@ -342,11 +342,7 @@ test("AP12.04 bootstrap root.stop drives the workspace stop orchestration withou
     assert.equal(runtime.child.exitCode, null);
 });
 
-test("F07 rejected root.stop leaves existing executor sessions open", { timeout: 15_000 }, async t => {
-    let seededOperationId = "";
-    const runtime = await workspace(t, directory => { seededOperationId = seedRunningSession(directory).operationId; });
-    assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
-        launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+async function openExecutor(runtime: Awaited<ReturnType<typeof workspace>>) {
     const helper = join(runtime.directory, "fake-executor.cjs");
     const manifest = join(runtime.directory, "executor-manifest.json");
     writeFileSync(helper, [
@@ -370,7 +366,15 @@ test("F07 rejected root.stop leaves existing executor sessions open", { timeout:
     } });
     const first = await invokeStatus();
     assert.equal(typeof first.result.alive, "number", "the opened executor session must reach its helper");
-    const alive = first.result.alive as number;
+    return { invokeStatus, first };
+}
+
+test("F07 rejected root.stop leaves existing executor sessions open", { timeout: 15_000 }, async t => {
+    let seededOperationId = "";
+    const runtime = await workspace(t, directory => { seededOperationId = seedRunningSession(directory).operationId; });
+    assert.deepEqual(await runtime.exchange({ name: "root.attach", endpoint: "root-control-unused",
+        launchKey: randomBytes(32).toString("hex"), workspaceClaimId: runtime.claimId }), { result: null });
+    const { invokeStatus, first } = await openExecutor(runtime);
 
     assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
         request: { rootId: randomUUID(), restoreGeneration: binding.restoreGeneration } }),
@@ -378,9 +382,69 @@ test("F07 rejected root.stop leaves existing executor sessions open", { timeout:
     assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: seededOperationId,
         request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } }),
     { error: "OperationConflict" });
-    assert.deepEqual(await invokeStatus(), { result: { alive } },
+    assert.deepEqual(await invokeStatus(), first,
         "a rejected root.stop must not close an existing executor session");
 });
+
+test("F07 a competing root.stop cannot tear down an executor during an existing drain", { timeout: 15_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId);
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    const { invokeStatus, first } = await openExecutor(runtime);
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: randomUUID() }), { result: host.intent() });
+    assert.deepEqual(await invokeStatus(), first);
+    assert.deepEqual(await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
+        request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } }), { error: "OperationConflict" });
+    assert.deepEqual(host.requests.map(entry => entry.name), ["root.beginDrain"]);
+    assert.deepEqual(await invokeStatus(), first);
+});
+
+test("F07 root.stop preserves executors when only the Host knows a competing drain", { timeout: 15_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId, "drop-begin");
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    const { invokeStatus, first } = await openExecutor(runtime);
+    const original = randomUUID();
+    assert.deepEqual(await runtime.exchange({ name: "root.beginDrain", operationId: original }), { error: "HostAuthorityUnavailable" });
+    assert.equal(host.intent()?.operationId, original);
+    const rejected = await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
+        request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } });
+    assert.deepEqual(rejected.result.errors, ["OperationConflict"]);
+    assert.equal(rejected.result.complete, false);
+    assert.deepEqual(await invokeStatus(), first);
+});
+
+test("F07 root.stop closes executors after a lost Host reply is confirmed by query", { timeout: 15_000 }, async t => {
+    const runtime = await workspace(t);
+    const host = await authority(t, runtime.claimId, "drop-begin");
+    assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+    const { invokeStatus } = await openExecutor(runtime);
+    const reply = await runtime.exchange({ name: "root.stop", operationId: randomUUID(),
+        request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } });
+    assert.deepEqual(reply.result.reconciled, ["beginDrain"]);
+    assert.deepEqual(host.requests.map(entry => entry.name), ["root.beginDrain", "root.queryDrain", "root.stopChildren"]);
+    assert.deepEqual(await invokeStatus(), { error: "InvalidContract" });
+});
+
+for (const replay of [false, true]) {
+    test(`F07 ${replay ? "replayed" : "conflicting"} root.stop leaves a recovery executor alive`, { timeout: 15_000 }, async t => {
+        const runtime = await workspace(t);
+        const host = await authority(t, runtime.claimId);
+        assert.deepEqual(await runtime.exchange(host.attach), { result: null });
+        const initial = await openExecutor(runtime);
+        const stop = { name: "root.stop", operationId: randomUUID(),
+            request: { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration } };
+        const reply = await runtime.exchange(stop);
+        assert.equal(reply.result.complete, false);
+        assert.deepEqual(await initial.invokeStatus(), { error: "InvalidContract" }, "first admission closes existing executors");
+        const recovery = await openExecutor(runtime);
+        const next = await runtime.exchange(replay ? stop : { ...stop, operationId: randomUUID() });
+        assert.deepEqual(next, replay ? reply : { error: "OperationConflict" });
+        assert.deepEqual(host.requests.map(entry => entry.name),
+            ["root.beginDrain", "root.stopChildren", ...(replay ? ["root.queryDrain"] : [])]);
+        assert.deepEqual(await recovery.invokeStatus(), recovery.first);
+    });
+}
 
 function seedRunningSession(directory: string): { sessionId: string; operationId: string } {
     const storeBinding = { rootId: binding.rootId, restoreGeneration: binding.restoreGeneration };

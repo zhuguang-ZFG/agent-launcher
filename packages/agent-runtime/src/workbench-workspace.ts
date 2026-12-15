@@ -209,14 +209,9 @@ export class WorkbenchWorkspace {
     }
 
     /** Public command boundary: root/restoreGeneration come from the request, operationId from the envelope. */
-    stopRootAndExit(request: StopRootAndExitRequest, operationId: Uuid): Promise<ShutdownOutcome> {
+    stopRootAndExit(request: StopRootAndExitRequest, operationId: Uuid, onAccepted?: () => Promise<void>): Promise<ShutdownOutcome> {
         if (this.#closed) throw new ContractError("StorageUnavailable");
-        return this.#coordinator.stopAndExit(request, operationId);
-    }
-
-    validateStopRootAndExit(request: StopRootAndExitRequest, operationId: Uuid): void {
-        if (this.#closed) throw new ContractError("StorageUnavailable");
-        this.#coordinator.validateStopAndExit(request, operationId);
+        return this.#coordinator.stopAndExit(request, operationId, onAccepted);
     }
 
     inspectStop(input: StopRootInput): Promise<ShutdownObservation> {
