@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, posix, resolve, sep } from 'node:path';
+import { verifyProductPackage } from './product-package.mjs';
 
 const digestPattern = /^[a-f0-9]{64}$/u;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -48,8 +49,9 @@ function safeRelativePath(value) {
 
 function within(base, relative, code, label) {
     if (!safeRelativePath(relative)) throw failure(code, `${label} must be a normalized relative POSIX path`);
-    const target = resolve(base, ...relative.split('/'));
     const realBase = realpathSync.native(base);
+    // Resolve both sides against the same physical spelling (e.g. Temp vs temp on Windows).
+    const target = resolve(realBase, ...relative.split('/'));
     if (target !== realBase && !target.startsWith(realBase.endsWith(sep) ? realBase : realBase + sep)) {
         throw failure(code, `${label} resolves outside its root`);
     }
@@ -175,6 +177,7 @@ export function verifySkillBundle({ sourceRoot, repositoryRoot, requireLicenseAp
     const paths = new Set();
     const skills = [];
     const files = new Set([manifestName]);
+    if (approved) files.add(review.decisionPath);
     for (const [index, rawSkill] of manifest.skills.entries()) {
         const skill = record(rawSkill, 'SKILL_BUNDLE_ENTRY', `skills[${index}] must be an object`);
         const id = text(skill.id, 'SKILL_BUNDLE_ENTRY', `skills[${index}].id is required`);
@@ -203,7 +206,8 @@ export function verifySkillBundle({ sourceRoot, repositoryRoot, requireLicenseAp
         const bodyDigest = sha256(body);
         if (bodyDigest !== skill.sha256) throw failure('SKILL_BUNDLE_BODY', `${id} digest changed`);
         const bodyText = body.toString('utf8');
-        if (!/^\uFEFF?---\r?\n/u.test(bodyText) || bodyText.trim().length === 0) {
+        const header = /^\uFEFF?---\r?\n[\s\S]*?^---[ \t]*\r?$/mu.exec(bodyText);
+        if (!header || header.index !== 0 || !bodyText.slice(header[0].length).trim()) {
             throw failure('SKILL_BUNDLE_BODY', `${id} must contain a non-empty frontmatter document`);
         }
 
@@ -260,7 +264,28 @@ export function verifySkillBundle({ sourceRoot, repositoryRoot, requireLicenseAp
         schemaVersion: 1,
         bundleVersion,
         manifestSha256: sha256(manifestBytes),
-        files: [...files].sort(),
+        files: Object.freeze([...files].sort()),
         skills: Object.freeze(skills),
     });
+}
+
+// Static evidence only. A complete product gate must also run its offline CLI.
+export function verifyProductSkillBundle(directory, manifestDigest, repositoryRoot) {
+    const candidate = verifyProductPackage(directory, manifestDigest);
+    const expected = verifySkillBundle({ sourceRoot: join(repositoryRoot, 'docs/assets/chipdeck/skills'), repositoryRoot });
+    const installed = verifySkillBundle({ sourceRoot: join(candidate.directory, 'runtime/skills'), repositoryRoot: candidate.directory });
+    if (installed.manifestSha256 !== expected.manifestSha256) {
+        throw failure('SKILL_BUNDLE_SOURCE', 'packaged manifest differs from the reviewed source');
+    }
+    const paths = new Set(candidate.files);
+    const approvedFiles = new Set(installed.files.map(path => 'runtime/skills/' + path));
+    for (const path of [...approvedFiles, 'LICENSE', 'NOTICE']) {
+        if (!paths.has(path)) throw failure('SKILL_BUNDLE_PATH', 'product manifest missing ' + path);
+    }
+    for (const path of paths) {
+        if (/^runtime\/skills\/(?:.*\/)?SKILL\.md$/iu.test(path) && !approvedFiles.has(path)) {
+            throw failure('SKILL_BUNDLE_PATH', 'unreviewed packaged skill ' + path);
+        }
+    }
+    return Object.freeze({ ...installed, packageManifestDigest: candidate.manifestDigest });
 }

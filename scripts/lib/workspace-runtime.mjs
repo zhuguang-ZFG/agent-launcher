@@ -9,8 +9,9 @@ export const workspaceRuntimeEntry = "packages/workspace-service/src/bootstrap.t
 /** Bounds the Host lease enforces when it opens a runtime manifest. */
 export const workspaceRuntimeLimits = Object.freeze({ maxFiles: 512, maxManifestBytes: 65_536 });
 
-const packageNames = ["contracts", "workspace-service", "agent-runtime"];
-const runtimePath = /^(?:packages\/(?:contracts|workspace-service|agent-runtime)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/u;
+const packageNames = ["contracts", "workspace-service", "agent-runtime", "embedded-tools", "prompt-system", "linux-executor"];
+const runtimePath = new RegExp("^(?:packages/(?:" + packageNames.join("|") +
+    ")/(?:package\\.json|src/.+\\.ts)|packages/contracts/schemas/.+\\.json)$", "u");
 
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 

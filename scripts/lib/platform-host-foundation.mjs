@@ -359,12 +359,12 @@ function files(directory, excludedDirectories = ['bin', 'obj']) {
 
 function inputs() {
     const paths = ['src/AgentLauncher.Core', 'src/AgentLauncher.Windows', 'src/AgentLauncher.Host', 'tests/AgentLauncher.Host.Tests',
-        'packages/contracts', 'packages/workspace-service', 'packages/agent-runtime']
+        'packages/contracts', 'packages/workspace-service', 'packages/agent-runtime', 'packages/linux-executor/src']
         .flatMap(path => files(join(root, path), ['bin', 'obj', 'NuGet']));
     if (values.ownership) paths.push(...files(join(root, 'src/AgentLauncher.Worker'), ['bin', 'obj', 'NuGet']));
     paths.push(...['Directory.Build.props', 'runtime/dotnet-host.json', 'runtime/dependencies.json', 'runtime/product.json',
         'tests/platform/host/workspace-terminal-fixture.ts',
-        'scripts/lib/platform-host-foundation.mjs', 'scripts/lib/platform-build.mjs'].map(path => join(root, path)));
+        'scripts/lib/platform-host-foundation.mjs', 'scripts/lib/workspace-runtime.mjs', 'scripts/lib/platform-build.mjs'].map(path => join(root, path)));
     return paths.sort().map(path => ({ path: path.slice(root.length + 1).replaceAll('\\', '/'), sha256: hash(path) }));
 }
 
@@ -440,6 +440,15 @@ try {
         files(hostOutput).some(path => /(?:PresentationFramework|PresentationCore|WindowsBase|System\.Xaml)\.dll$/i.test(path)))
         throw new Error('Host must use only the pinned console runtime without WPF');
     report.runtime = runtime;
+    run('host-local-executor', process.execPath, [join(root, 'tests/AgentLauncher.Host.Tests/run-local-executor.mjs'),
+        join(hostOutput, 'AgentLauncher.Host.Tests.dll')], hostStage, text => {
+        const result = JSON.parse(text);
+        const transfer = result.transfer;
+        if (!transfer?.passed || result.failed !== 0 || result.passed !== result.total ||
+            transfer.evidence?.bytes !== 1179653 || transfer.evidence.sha256 !== '5482f3bf328c2c5f35bb2c09e5ab9cb969b67a9da9081e584c9bd47a712d4dce')
+            throw new Error('Missing or incorrect local executor transfer evidence');
+        return result;
+    });
     run('host-version', hostSdk, [host, '--version'], hostStage, text => {
         const product = json(join(root, 'runtime/product.json'));
         if (!text.includes(product.version)) throw new Error('Host version differs from product identity');

@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { testCounts } from './platform-build.mjs';
 
 export const contractTests = ['canonical', 'command-availability', 'compatibility', 'envelope',
-    'hardware', 'hardware-context', 'host-executor-dispatch', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport']
+    'hardware', 'hardware-context', 'host-executor-dispatch', 'input-admission', 'schema-registry', 'session', 'terminal', 'transport', 'firmware-inspect']
     .map(name => `tests/platform/contracts/${name}.test.ts`);
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 
@@ -33,8 +33,12 @@ export function contractCoverage(root) {
         'command-availability': ['availability binds the exact view and input digests'],
         compatibility: [...scenarios.compatibility, 'upgrade preserves exact status and cancel for in-flight operations'],
         envelope: fixtures,
+        'firmware-inspect': ['firmware.inspect requires sealed references', 'firmware.inspect constrains static results',
+            'firmware.inspect separates ELF and Intel HEX reports', 'firmware.inspect enforces artifact and control limits',
+            'firmware.inspect negotiates exact v1 schemas'],
         'hardware-context': [
             'the wire schema accepts the embedded-tools context and coverage projection',
+            'the wire schema accepts sheet-scoped schematic pins and their provenance',
             'the schema rejects malformed context and coverage payloads',
             'schema bundle includes the hardware-context file and its sha256 dependency',
         ],

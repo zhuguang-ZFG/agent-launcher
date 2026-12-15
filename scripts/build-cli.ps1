@@ -253,8 +253,9 @@ try{
     $hostExecutable=Join-Path $product 'runtime/AgentLauncher.Host.exe'
     $hostVersion=& $hostExecutable --version
     if($LASTEXITCODE -ne 0 -or $hostVersion -notmatch '^ChipDeck Host '){throw "Smoke failed: packaged Host printed [$hostVersion]"}
-    $version=& $nodeExe $cli --version
-    if($LASTEXITCODE -ne 0 -or $version -notmatch "^embit $escapedVersion"){throw "Smoke failed: --version printed [$version]"}
+    & $nodeExe (Join-Path $PSScriptRoot 'check-convia-preflight.mjs') $product $productVersion
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: Convia version/help compatibility'}
+    $version="embit $productVersion"
     foreach($entryName in @('embit.cmd','chipdeck.cmd')){
         $entry=Join-Path $product $entryName
         $entryVersion=& $entry --version
@@ -271,7 +272,10 @@ try{
     $catalogRaw=& $nodeExe $cli command command.help --json
     $catalogExit=$LASTEXITCODE
     $catalog=($catalogRaw -join "`n") | ConvertFrom-Json
-    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 34){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 34"}
+    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 38){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 38"}
+    foreach($required in @('session.history','session.fork','session.answer','project.git')) {
+        if ($required -notin $catalog.data.commands.id) { throw "Smoke failed: missing command $required" }
+    }
     $mcpRaw=& $nodeExe $cli command extension.mcp --action list --json
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
@@ -285,17 +289,17 @@ try{
     $expectedBundledRoot=[IO.Path]::GetFullPath((Join-Path $product 'runtime/skills'))
     $actualBundledRoot=[IO.Path]::GetFullPath([string]$skillList.data.bundledRoot)
     if(-not [string]::Equals($actualBundledRoot,$expectedBundledRoot,[StringComparison]::OrdinalIgnoreCase)){throw "Smoke failed: skill list read $actualBundledRoot instead of $expectedBundledRoot"}
-    if($skillList.data.bundle.version -ne '1.0.0-design' -or $skillList.data.bundle.authorship -ne 'original-chipdeck-design' -or $skillList.data.bundle.upstreamTextCopied -ne $false -or $skillList.data.bundle.licenseReview.state -ne 'approved'){throw 'Smoke failed: bundled skill review metadata is incomplete'}
+    if($skillList.data.bundle.version -ne '1.1.0-design' -or $skillList.data.bundle.authorship -ne 'original-chipdeck-design' -or $skillList.data.bundle.upstreamTextCopied -ne $false -or $skillList.data.bundle.licenseReview.state -ne 'approved'){throw 'Smoke failed: bundled skill review metadata is incomplete'}
     $packagedSkills=@($skillList.data.skills)
-    if($packagedSkills.Count -ne 5){throw "Smoke failed: packaged skill count $($packagedSkills.Count) != 5"}
-    foreach($skillId in @('chipdeck.build-diagnose','chipdeck.code-review','chipdeck.datasheet-check','chipdeck.device-diagnose','chipdeck.project-inspect')){
+    if($packagedSkills.Count -ne 6){throw "Smoke failed: packaged skill count $($packagedSkills.Count) != 6"}
+    foreach($skillId in @('chipdeck.build-diagnose','chipdeck.code-review','chipdeck.datasheet-check','chipdeck.device-diagnose','chipdeck.project-inspect','chipdeck.poteto-method')){
         $skill=@($packagedSkills | Where-Object {$_.id -eq $skillId})
         if($skill.Count -ne 1){throw "Smoke failed: packaged skill $skillId count $($skill.Count) != 1"}
-        if($skill[0].version -ne '1.0.0-design' -or $skill[0].source -ne 'bundled' -or $skill[0].error -ne $null){throw "Smoke failed: packaged skill $skillId provenance mismatch"}
+        if($skill[0].version -ne '1.1.0-design' -or $skill[0].source -ne 'bundled' -or $skill[0].error -ne $null){throw "Smoke failed: packaged skill $skillId provenance mismatch"}
         if($skill[0].sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skill[0].bytes -le 0){throw "Smoke failed: packaged skill $skillId bytes or digest missing"}
         if($skill[0].license.spdx -ne 'Apache-2.0' -or $skill[0].license.licensePath -ne 'LICENSE' -or $skill[0].license.noticePath -ne 'NOTICE'){throw "Smoke failed: packaged skill $skillId license mismatch"}
     }
-    $skillInspectRaw=& $nodeExe $cli command extension.skill --action inspect --id chipdeck.code-review --version 1.0.0-design --json
+    $skillInspectRaw=& $nodeExe $cli command extension.skill --action inspect --id chipdeck.code-review --version $skillList.data.bundle.version --json
     $skillInspectExit=$LASTEXITCODE
     $skillInspect=($skillInspectRaw -join "`n") | ConvertFrom-Json
     if($skillInspectExit -ne 0 -or $skillInspect.state -ne 'completed' -or $skillInspect.data.source -ne 'bundled' -or $skillInspect.data.sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skillInspect.data.size -le 0 -or $skillInspect.data.license.spdx -ne 'Apache-2.0'){throw 'Smoke failed: packaged skill inspect receipt mismatch'}
@@ -319,7 +323,7 @@ try{
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
     & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
-    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=34 mcp=ok skills=5 product=$product smokeRoot=$smokeRoot")
+    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=$(@($catalog.data.commands).Count) mcp=ok skills=6 product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding
     $env:EMBIT_CLI_STATE_DIR=$previousState
