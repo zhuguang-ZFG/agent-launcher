@@ -16,6 +16,8 @@
 
 - 2026-12-16 E17 EasyEDA/Eagle 导入边界切片：新增 EasyEDA CSV/JSON BOM、Eagle XML 安全 BOM（拒绝 DTD/ENTITY/CDATA/XInclude、无实体展开/网络）及 PDF/图片/二进制导入边界，5/5 并登记 embedded-tools 套件；仅首个切片，不关闭 E17/AP08.02。
 
+- 2026-12-16 E03 构建计划切片：新增 `workspace-service/src/build` 工具链/环境校验、确定性 inert BuildPlan、工具链切换失效决策与产物 attestation，13/13，注册 `build` 开发套件 gate 通过，`platform:typecheck` 0；`embedded-tools` 套件 33 项含 E17 BOM 测试通过。仅首个切片，不关闭 E03/E04。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。

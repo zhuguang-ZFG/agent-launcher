@@ -26,6 +26,7 @@ const suites = new Map([
     ['engineering-E01', ['tests/platform/projects/import-relink.test.ts', 'tests/platform/documents/document-lifecycle.test.ts']],
     ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts', 'tests/platform/changeset/hunks.test.ts']],
     ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
+    ['build', ['tests/platform/build/build-plan.test.ts', 'tests/platform/build/switch-and-attestation.test.ts']],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
@@ -327,6 +328,10 @@ async function runDevelopment() {
             ['tests/platform/changeset/hunks.test.ts', 'engineering-e02-hunks.tap'],
         ], 120_000],
         ['engineering-E21', [['tests/platform/files/e21-files.test.ts', 'engineering-e21-files.tap']], 180_000],
+        ['build', [
+            ['tests/platform/build/build-plan.test.ts', 'build-plan.tap'],
+            ['tests/platform/build/switch-and-attestation.test.ts', 'build-switch-attestation.tap'],
+        ], 120_000],
     ]) {
         if (values.suite !== suite && values.suite !== 'all') continue;
         for (const file of suites.get(suite)) {
