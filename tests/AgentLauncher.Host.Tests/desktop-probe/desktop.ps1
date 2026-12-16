@@ -143,6 +143,9 @@ try {
             $modelState.closed=$true
             break
         }
+        if($modelState.saved -and $tested -and $testFeedback -and !$connectionTest.ok){
+            break
+        }
     }
     $connectionTest.feedback=if($testFeedback){$testFeedback}else{$null}
     if(![string]::IsNullOrWhiteSpace($modelControlUrl)){
