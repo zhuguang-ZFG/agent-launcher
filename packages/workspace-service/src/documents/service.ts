@@ -321,20 +321,36 @@ export class DocumentService {
         const targetPath = normalizeFsPath(input.targetPath);
         ensureNotSymlink(targetPath);
 
+        const expected = input.expectedExistingTarget;
+        if (expected !== undefined && (
+            typeof expected !== "object" || expected === null ||
+            typeof expected.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(expected.sha256) ||
+            !Number.isSafeInteger(expected.byteLength) || expected.byteLength < 0
+        )) {
+            throw new DocumentServiceError("InvalidInput", "expectedExistingTarget requires a lowercase sha256 and byteLength");
+        }
         const targetBytes = maybeReadBytes(targetPath);
-        const targetIdentity = realPathIdentity(targetPath);
+        const owner = this.#pathOwners.get(ownershipKey(targetPath));
         if (targetBytes !== null) {
-            if (!input.allowExistingTarget) {
+            if (!expected) {
                 throw new DocumentServiceError("TargetExists", "save target already exists", { targetPath });
             }
-            // Explicit allow only: caller validated replacement; never silently overwrite another document.
-            const owner = this.#pathOwners.get(ownershipKey(targetPath));
             if (owner && owner !== current.bufferId) {
                 throw new DocumentServiceError("PathOwnershipConflict", "target path is owned by another open document", { targetPath, owner });
             }
+            const actualSha256 = sha256(targetBytes);
+            if (actualSha256 !== expected.sha256 || targetBytes.byteLength !== expected.byteLength) {
+                throw new DocumentServiceError("TargetIdentityConflict", "existing save target does not match the validated digest and size", {
+                    targetPath,
+                    expected: { sha256: expected.sha256, byteLength: expected.byteLength },
+                    actual: { sha256: actualSha256, byteLength: targetBytes.byteLength },
+                });
+            }
         } else {
+            if (expected) {
+                throw new DocumentServiceError("TargetIdentityConflict", "expected existing save target is now absent", { targetPath });
+            }
             // target absent: also ensure no other tracked doc claims the path
-            const owner = this.#pathOwners.get(ownershipKey(targetPath));
             if (owner && owner !== current.bufferId) {
                 throw new DocumentServiceError("PathOwnershipConflict", "target path is owned by another open document", { targetPath, owner });
             }
@@ -348,9 +364,6 @@ export class DocumentService {
             throw new DocumentServiceError("DigestMismatch", "post-write digest verification failed", { path: targetPath, expected: output.format.rawByteHash, actual: postHash });
         }
         const actualIdentity = realPathIdentity(targetPath);
-        if (targetIdentity && actualIdentity && targetIdentity !== actualIdentity) {
-            throw new DocumentServiceError("TargetIdentityConflict", "target identity changed during saveAs", { targetPath, expectedIdentity: targetIdentity, actualIdentity });
-        }
 
         const saved: DocumentRecord = {
             ...current,

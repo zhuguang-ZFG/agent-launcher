@@ -51,6 +51,7 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
     const before = { sha256: product.manifestDigest, verifiedFiles: product.files.length };
     const owner = '2'.repeat(64);
     const report = { passed: true, candidate: directory, work, before, after: { ...before }, desktopHash, screenshotSha256,
+        modelServer: { requestCount: 1, authorizationMatched: true, sawSecretInBody: false },
         runs: ['sdk', 'compile', 'probe'].map(label => ({ label, exitCode: 0 })),
         probe: { cli: join(directory, 'runtime/AgentLauncher.Host.exe'), hostDigest, ownerHashBefore: owner, ownerHashAfter: owner,
             attachCreated: true, session: 'session', listCount: 1, state: 'idle', writerExited: true,
@@ -58,7 +59,9 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
                 button: '刷新 Host 状态', printWindow: true, closeRequested: true, exited: true, exitCode: 0,
                 model: { dialog: true, saved: true, closed: true, provider: 'embit', model: 'probe-model',
                     baseUrl: 'https://api.example.com/v1', placeholder: '$EMBIT_MODEL_API_KEY',
-                    credentialFilePresent: true, secretInFiles: false } } } };
+                    credentialFilePresent: true, secretInFiles: false },
+                connectionTest: { ok: true, text: '连接成功：「probe-ok」（12 毫秒）', elapsedMs: 12, feedback: null,
+                    authorizationMatched: true, requestCount: 1 } } } };
     function read(value) {
         writeFileSync(join(root, 'report.json'), JSON.stringify(value));
         return readDesktopEvidence(product, root);
@@ -74,6 +77,10 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
         r => r.probe.desktop.model = undefined,
         r => r.probe.desktop.model.secretInFiles = true,
         r => r.probe.desktop.model.placeholder = 'sk-plaintext',
+        r => r.probe.desktop.connectionTest.ok = false,
+        r => r.probe.desktop.connectionTest.requestCount = 2,
+        r => r.modelServer.authorizationMatched = false,
+        r => r.modelServer.sawSecretInBody = true,
     ]) {
         const changed = structuredClone(report);
         change(changed);

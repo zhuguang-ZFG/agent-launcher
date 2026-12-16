@@ -33,12 +33,17 @@ export interface SaveDocumentInput {
     readonly beforeCommit?: (tempPath: string, targetPath: string) => void | Promise<void>;
 }
 
+export interface ExpectedExistingTarget {
+    readonly sha256: string;
+    readonly byteLength: number;
+}
+
 export interface SaveAsInput {
     readonly snapshot: DocumentRecord;
     readonly targetPath: string;
     readonly text?: string;
-    /** Required when target exists and caller has validated replacement/identity. */
-    readonly allowExistingTarget?: boolean;
+    /** Required to replace an existing target; must match the exact bytes observed during validation. */
+    readonly expectedExistingTarget?: ExpectedExistingTarget;
     readonly beforeCommit?: (tempPath: string, targetPath: string) => void | Promise<void>;
 }
 

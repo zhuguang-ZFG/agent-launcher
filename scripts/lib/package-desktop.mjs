@@ -41,6 +41,14 @@ export function readDesktopEvidence(product, evidence) {
     assert.equal(desktop.model?.placeholder, '$EMBIT_MODEL_API_KEY');
     assert.equal(desktop.model?.credentialFilePresent, true);
     assert.equal(desktop.model?.secretInFiles, false);
+    assert.equal(desktop.connectionTest?.ok, true);
+    assert.match(desktop.connectionTest?.text ?? '', /probe-ok/u);
+    assert.equal(desktop.connectionTest?.authorizationMatched, true);
+    assert.equal(desktop.connectionTest?.requestCount, 1);
+    assert.equal(typeof desktop.connectionTest?.elapsedMs, 'number');
+    assert.equal(report.modelServer?.requestCount, 1);
+    assert.equal(report.modelServer?.authorizationMatched, true);
+    assert.equal(report.modelServer?.sawSecretInBody, false);
     assert.equal(desktop.closeRequested, true);
     assert.ok(!desktop.forced && desktop.exited && desktop.exitCode === 0, 'Desktop did not close normally');
     assert.match(probe.ownerHashBefore, /^[a-f0-9]{64}$/u);

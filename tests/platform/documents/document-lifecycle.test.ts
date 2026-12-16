@@ -186,12 +186,43 @@ test("saveAs/rename refuses target conflicts and no silent overwrite", async (t)
     );
     assert.equal(readFileSync(bPath, "utf8"), "B\n");
 
-    // explicit allow but target owned by other open document => ownership conflict.
+    const bExpected = { sha256: sha("B\n"), byteLength: Buffer.byteLength("B\n") };
+    // Valid expected digest but target owned by other open document => ownership conflict.
     await assert.rejects(
-        () => svc.saveAs({ snapshot: a, targetPath: bPath, text: "A2\n", allowExistingTarget: true }),
+        () => svc.saveAs({ snapshot: a, targetPath: bPath, text: "A2\n", expectedExistingTarget: bExpected }),
         (err: unknown) => err instanceof DocumentServiceError && err.code === "PathOwnershipConflict",
     );
     assert.equal(readFileSync(bPath, "utf8"), "B\n");
+
+    // Existing unopened file: boolean-free explicit replacement requires exact digest and size.
+    const ePath = join(dir, "e.txt");
+    writeFileSync(ePath, "E\n", "utf8");
+    const eExpected = { sha256: sha("E\n"), byteLength: Buffer.byteLength("E\n") };
+    await assert.rejects(
+        () => svc.saveAs({ snapshot: a, targetPath: ePath, text: "A4\n" }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetExists",
+    );
+    await assert.rejects(
+        () => svc.saveAs({
+            snapshot: a, targetPath: ePath, text: "A4\n",
+            expectedExistingTarget: { sha256: sha("changed\n"), byteLength: eExpected.byteLength },
+        }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetIdentityConflict",
+    );
+    await assert.rejects(
+        () => svc.saveAs({
+            snapshot: a, targetPath: ePath, text: "A4\n",
+            expectedExistingTarget: { sha256: eExpected.sha256, byteLength: eExpected.byteLength + 1 },
+        }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetIdentityConflict",
+    );
+    assert.equal(readFileSync(ePath, "utf8"), "E\n");
+    const replaced = await svc.saveAs({
+        snapshot: a, targetPath: ePath, text: "A4\n", expectedExistingTarget: eExpected,
+    });
+    assert.equal(replaced.bufferId, a.bufferId);
+    assert.equal(readFileSync(ePath, "utf8"), "A4\n");
+    assert.equal(readFileSync(aPath, "utf8"), "A\n");
 
     // Rebinding to a path owned by different doc is refused.
     const cPath = join(dir, "c.txt");
@@ -202,9 +233,17 @@ test("saveAs/rename refuses target conflicts and no silent overwrite", async (t)
         (err: unknown) => err instanceof DocumentServiceError && err.code === "PathOwnershipConflict",
     );
 
-    // saveAs to absent target works and keeps lineage.
+    // saveAs to absent target works and keeps lineage; stale expected token is rejected first.
     const dPath = join(dir, "d.txt");
-    const savedAs = await svc.saveAs({ snapshot: a, targetPath: dPath, text: "A3\n" });
+    await assert.rejects(
+        () => svc.saveAs({
+            snapshot: replaced, targetPath: dPath, text: "A3\n",
+            expectedExistingTarget: { sha256: sha("D\n"), byteLength: 2 },
+        }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetIdentityConflict",
+    );
+    assert.equal(existsSync(dPath), false);
+    const savedAs = await svc.saveAs({ snapshot: replaced, targetPath: dPath, text: "A3\n" });
     assert.equal(savedAs.bufferId, a.bufferId);
     assert.equal(readFileSync(dPath, "utf8"), "A3\n");
     assert.equal(existsSync(aPath), true, "original file remains untouched by saveAs");
