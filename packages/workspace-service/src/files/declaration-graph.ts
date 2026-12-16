@@ -184,7 +184,14 @@ export function queryImpact(
     depth++;
   }
   if (depth >= maxDepth && frontier.length) {
-    // maybe more available
+    for (const node of frontier) {
+      const outs = adjacency.get(node) ?? [];
+      if (outs.some((edge) => !visitedEdges.includes(edge))) {
+        truncated = true;
+        if (!truncationReasons.includes("maxDepth")) truncationReasons.push("maxDepth");
+        break;
+      }
+    }
   }
   return {
     start: nodeId,

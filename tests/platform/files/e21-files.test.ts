@@ -73,6 +73,21 @@ test("queryImpact traversal and truncation", () => {
   assert.ok(res.visitedNodes.includes("a.csproj"));
   assert.ok(res.truncated);
   assert.ok(res.truncationReasons.includes("maxNodes"));
+
+  const chain = buildDeclarationGraph({ root: "/r", files: [
+    { path: "a.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="b.csproj" /></ItemGroup></Project>' },
+    { path: "b.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="c.csproj" /></ItemGroup></Project>' },
+    { path: "c.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="d.csproj" /></ItemGroup></Project>' },
+    { path: "d.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="e.csproj" /></ItemGroup></Project>' },
+    { path: "e.csproj", content: '<Project Sdk="Microsoft.NET.Sdk" />' },
+  ]});
+  const capped = queryImpact(chain, "a.csproj", { direction: "dependencies", maxDepth: 2, maxNodes: 100, maxEdges: 100 });
+  assert.equal(capped.truncated, true);
+  assert.ok(capped.truncationReasons.includes("maxDepth"));
+  assert.ok(!capped.visitedNodes.includes("d.csproj"));
+  const full = queryImpact(chain, "a.csproj", { direction: "dependencies", maxDepth: 4, maxNodes: 100, maxEdges: 100 });
+  assert.equal(full.truncated, false);
+  assert.ok(full.visitedNodes.includes("e.csproj"));
 });
 
 test("validateClassificationRules", () => {
