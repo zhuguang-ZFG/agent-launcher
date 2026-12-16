@@ -445,7 +445,10 @@ test('AP13.01 all acceptance IDs and mandatory bindings still require actual sui
         },
     });
     assert.equal(result.status, 1);
-    assert.match(report.error, /Required suites are not registered: services-S06, services-S10, host/);
+    assert.match(report.error, /Required suites are not registered:/);
+    assert.ok(report.missingSuites.includes('services-S06'));
+    assert.ok(report.missingSuites.includes('host'));
+    assert.ok(!report.missingSuites.includes('services-S10'), 'registered orchestration suite covers services-S10');
     assert.deepEqual(report.checks, []);
 });
 

@@ -22,6 +22,8 @@
 
 - E03 构建计划/工具链切片（2026-12-16）：新增 `packages/workspace-service/src/build/` 纯数据模型：冻结 `ToolchainPin`/环境校验（拒绝浮动版本、相对路径、控制字符、秘密键值及 allowlist/override 冲突）、确定性隔离 `BuildPlan`（project/source digest、owned output dir、有序 inert steps/argv/env/timeout/取消契约与 provenance digest，不含进程执行）、工具链切换预览（pin/version/path/digest/env/source 变化触发 full-rebuild 或 incremental 并失效旧产物证据）、产物 attestation（相对路径逃逸/缺失/多余/摘要或字节长度不符/缺失记录均诚实报告）。`tests/platform/build/*.test.ts` 13/13，源码扫描确认无 `child_process`/进程执行导入；`npm run platform:typecheck` 0；注册 `build` 开发套件，gate 通过（`artifacts/spec-20261216/build/gate-report.json`）。`embedded-tools` 套件含新 BOM 测试 33 项检查全部通过。仅为首个 E03/E04 切片，不关闭完整场景。
 
+- 开发套件别名登记（2026-12-16）：将仓库已有的真实测试映射到全产品需求中的套件键：`services-S01`（protocols/roundtrip/tool-admission/egress-transport）、`services-S04`（configuration/routing/egress/budgets）、`services-S10`（orchestration/run-tree）、`engineering-E17`（hardware-context 全套 + EasyEDA/Eagle + KiCad 校验）、`engineering-E19`（yocto/buildroot/linux-executor/bridge）；分别以 `platform-test.mjs --scope development --suite <key>` 实跑通过（4/5/1/20/6 检查，`artifacts/spec-20261216/alias-*`）。仅登记并复用真实测试文件，**未过滤 pending 场景行**，不把场景视为关闭；`npm run platform:typecheck` 0。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。

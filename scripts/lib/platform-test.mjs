@@ -27,6 +27,50 @@ const suites = new Map([
     ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts', 'tests/platform/changeset/hunks.test.ts']],
     ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
     ['build', ['tests/platform/build/build-plan.test.ts', 'tests/platform/build/switch-and-attestation.test.ts']],
+    ['services-S01', [
+        'tests/platform/model-router/protocols.test.ts',
+        'tests/platform/model-router/roundtrip.test.ts',
+        'tests/platform/model-router/tool-admission.test.ts',
+        'tests/platform/model-router/egress-transport.test.ts',
+    ]],
+    ['services-S04', [
+        'tests/platform/model-router/configuration.test.ts',
+        'tests/platform/model-router/routing.test.ts',
+        'tests/platform/model-router/egress.test.ts',
+        'tests/platform/budgets/reservation.test.ts',
+        'tests/platform/budgets/relay-policy.test.ts',
+    ]],
+    ['services-S10', ['tests/platform/orchestration/run-tree.test.ts']],
+    ['engineering-E17', [
+        'tests/platform/hardware-context/context.test.ts',
+        'tests/platform/hardware-context/coverage.test.ts',
+        'tests/platform/hardware-context/easyeda-eagle.test.ts',
+        'tests/platform/hardware-context/function-patterns.test.ts',
+        'tests/platform/hardware-context/gate.test.ts',
+        'tests/platform/hardware-context/inspection.test.ts',
+        'tests/platform/hardware-context/parse-worker.test.ts',
+        'tests/platform/hardware-context/project-schematic.test.ts',
+        'tests/platform/hardware-context/projection.test.ts',
+        'tests/platform/hardware-context/review-store.test.ts',
+        'tests/platform/hardware-context/review.test.ts',
+        'tests/platform/hardware-context/schematic-context.test.ts',
+        'tests/platform/hardware-context/schematic-netlist-comparison.test.ts',
+        'tests/platform/hardware-context/schematic-routing.test.ts',
+        'tests/platform/hardware-context/source-manifest.test.ts',
+        'tests/platform/hardware-context/source-store.test.ts',
+        'tests/platform/hardware-context/sources.test.ts',
+        'tests/platform/hardware-context/symbol-mapping.test.ts',
+        'tests/platform/embedded-tools/kicad-netlist.test.ts',
+        'tests/platform/embedded-tools/verify-kicad.test.mjs',
+    ]],
+    ['engineering-E19', [
+        'tests/platform/embedded-tools/yocto.test.ts',
+        'tests/platform/embedded-tools/buildroot.test.ts',
+        'tests/platform/linux-executor/inspect.test.ts',
+        'tests/platform/linux-executor/runs.test.ts',
+        'tests/platform/linux-executor/e19-a1.test.ts',
+        'tests/platform/executors/bridge.test.ts',
+    ]],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
@@ -332,13 +376,22 @@ async function runDevelopment() {
             ['tests/platform/build/build-plan.test.ts', 'build-plan.tap'],
             ['tests/platform/build/switch-and-attestation.test.ts', 'build-switch-attestation.tap'],
         ], 120_000],
+        ['services-S01', null, 120_000],
+        ['services-S04', null, 120_000],
+        ['services-S10', null, 180_000],
+        ['engineering-E17', null, 180_000],
+        ['engineering-E19', null, 120_000],
     ]) {
         if (values.suite !== suite && values.suite !== 'all') continue;
         for (const file of suites.get(suite)) {
             if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required ${suite} test missing: ${file}`);
         }
-        for (const [file, tap] of entries) {
-            const check = runSourceCheck(artifactDir, { file, tap, name: `${suite} file, project and change-set core probes`, timeout });
+        const plan = entries ?? suites.get(suite).map(file => [
+            file,
+            `${suite}-${file.split('/').pop().replace(/\.test\.(ts|mjs)$/u, '')}.tap`,
+        ]);
+        for (const [file, tap] of plan) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: `${suite} core probes`, timeout });
             report.checks.push(check);
             if (check.state !== 'passed') throw new Error(check.error);
         }
