@@ -20,7 +20,7 @@
 
 - 2026-12-16 开发套件别名登记：services-S01/S04/S10、engineering-E17/E19 复用已有真实测试并分别 gate 通过（4/5/1/20/6 checks）；仅登记套件，不关闭/过滤任何 pending 场景，`platform:typecheck` 0。
 
-- 2026-12-16 修正与加固：`saveAs` pre-commit 重校验目标摘要/存在性（TOCTOU 回归）、Eagle `lineAt` 改为预计算+二分、`model_config_test` 使用临时 session 目录并修正会话 env（`cargo test --lib` 20 pass/1 ignored，打包 CLI 实测隔离）；桌面探针加 `sessionFilesInAgentDir=0`，待 P17 包复核。
+- 2026-12-16 修正与加固：`saveAs` pre-commit 重校验目标摘要/存在性（TOCTOU 回归）、Eagle `lineAt` 改为预计算+二分、`model_config_test` 使用临时 session 目录并修正会话 env（`cargo test --lib` 20 pass/1 ignored，打包 CLI 实测隔离）；桌面探针加 `sessionFilesInAgentDir=0`。P17（清单 `f1b23d76…`，2224 文件）实包探针通过模型回环连接 + 关闭观察 + `sessionFilesInAgentDir=0` + 包前后摘要一致，证据 `artifacts/desktop-p17-model-loopback-134832/report.json`。
 
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
