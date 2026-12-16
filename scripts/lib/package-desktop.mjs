@@ -37,7 +37,7 @@ export function readDesktopEvidence(product, evidence) {
     assert.equal(desktop.model?.closed, true);
     assert.equal(desktop.model?.provider, 'embit');
     assert.equal(desktop.model?.model, 'probe-model');
-    assert.equal(desktop.model?.baseUrl, 'https://api.example.com/v1');
+    assert.match(desktop.model?.baseUrl ?? '', /^http:\/\/127\.0\.0\.1:\d+\/v1$/u);
     assert.equal(desktop.model?.placeholder, '$EMBIT_MODEL_API_KEY');
     assert.equal(desktop.model?.credentialFilePresent, true);
     assert.equal(desktop.model?.secretInFiles, false);

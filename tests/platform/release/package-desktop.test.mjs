@@ -58,7 +58,7 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
             desktop: { executable, dataFolder: join(work, 'webview'), isolatedWebview: true, status: 'Host 已认证 · 1 个会话',
                 button: '刷新 Host 状态', printWindow: true, closeRequested: true, exited: true, exitCode: 0,
                 model: { dialog: true, saved: true, closed: true, provider: 'embit', model: 'probe-model',
-                    baseUrl: 'https://api.example.com/v1', placeholder: '$EMBIT_MODEL_API_KEY',
+                    baseUrl: 'http://127.0.0.1:53873/v1', placeholder: '$EMBIT_MODEL_API_KEY',
                     credentialFilePresent: true, secretInFiles: false },
                 connectionTest: { ok: true, text: '连接成功：「probe-ok」（12 毫秒）', elapsedMs: 12, feedback: null,
                     authorizationMatched: true, requestCount: 1 } } } };
@@ -77,6 +77,7 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
         r => r.probe.desktop.model = undefined,
         r => r.probe.desktop.model.secretInFiles = true,
         r => r.probe.desktop.model.placeholder = 'sk-plaintext',
+        r => r.probe.desktop.model.baseUrl = 'https://api.example.com/v1',
         r => r.probe.desktop.connectionTest.ok = false,
         r => r.probe.desktop.connectionTest.requestCount = 2,
         r => r.modelServer.authorizationMatched = false,
