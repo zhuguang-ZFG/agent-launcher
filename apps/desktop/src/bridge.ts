@@ -1,10 +1,15 @@
 import { callCommand, encodeCommandArguments, type CommandInvoker } from "./bridge/client.ts";
 import {
-    MAX_COMMAND_ARGUMENT_BYTES, promptError, type AgentReply, type NativeHostStatus, type PlatformIdentity, type ProjectPick,
+    MAX_COMMAND_ARGUMENT_BYTES, promptError, type AgentReply, type ModelConfigSaveRequest,
+    type ModelConfigSaveResult, type ModelConfigTestResult, type ModelConfigView, type NativeHostStatus,
+    type PlatformIdentity, type ProjectPick,
 } from "./bridge/schemas.ts";
 
 export type { CommandInvoker } from "./bridge/client.ts";
-export type { AgentReply, PlatformIdentity, ProjectPick } from "./bridge/schemas.ts";
+export type {
+    AgentReply, ModelConfigReady, ModelConfigSaveRequest, ModelConfigSaveResult, ModelConfigTestResult,
+    ModelConfigView, ModelCredentialState, ModelProtocol, PlatformIdentity, ProjectPick,
+} from "./bridge/schemas.ts";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -71,5 +76,35 @@ export async function platformIdentity(): Promise<PlatformIdentity> {
         return (await callCommand("platform_identity", undefined, await tauriInvoke())) as PlatformIdentity;
     } catch {
         return browserIdentity;
+    }
+}
+
+export async function modelConfigGet(invoke?: CommandInvoker): Promise<ModelConfigView> {
+    if (!inTauri && !invoke) return { state: "unavailable", reason: "preview" };
+    try {
+        return await callCommand("model_config_get", undefined, invoke ?? await tauriInvoke()) as ModelConfigView;
+    } catch {
+        return { state: "unavailable", reason: "io" };
+    }
+}
+
+export async function modelConfigSave(
+    request: ModelConfigSaveRequest,
+    invoke?: CommandInvoker,
+): Promise<ModelConfigSaveResult> {
+    if (!inTauri && !invoke) return { state: "failed", reason: "preview" };
+    try {
+        return await callCommand("model_config_save", { request }, invoke ?? await tauriInvoke()) as ModelConfigSaveResult;
+    } catch {
+        return { state: "failed", reason: "io" };
+    }
+}
+
+export async function modelConfigTest(invoke?: CommandInvoker): Promise<ModelConfigTestResult> {
+    if (!inTauri && !invoke) return { state: "unavailable" };
+    try {
+        return await callCommand("model_config_test", undefined, invoke ?? await tauriInvoke()) as ModelConfigTestResult;
+    } catch {
+        return { state: "unknown" };
     }
 }

@@ -1,12 +1,1 @@
-#root{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr)}
-#connection,#host-phases{position:fixed;inset:52px 20px auto auto;margin:0;padding:16px;font-size:13px}
-#connection button{color:var(--accent);padding:4px 6px}
-#connection>button{display:block;margin-top:8px}
-.host-summary,.host-summary button{display:flex;align-items:center;gap:8px}
-.host-summary button strong{color:var(--warn)}
-#host-phases{inset:142px 20px auto auto;width:278px;max-height:calc(100vh - 154px)}
-#host-phases h2{font-size:13px;margin:0 0 10px}
-#host-phases dl{display:grid;grid-template-columns:repeat(2,1fr);gap:6px 18px;margin:0}
-#host-phases dl>div{display:flex;align-items:center;justify-content:space-between;gap:4px;border-top:1px solid var(--border);padding-top:6px;font-size:12px}
-#host-phases dt{color:var(--ink-2)}
-#host-phases dd{margin:0;font-variant-numeric:tabular-nums}
+#root{height:100dvh;min-width:0;min-height:0}

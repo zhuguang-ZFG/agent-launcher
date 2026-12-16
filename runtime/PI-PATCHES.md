@@ -13,3 +13,7 @@ Raw third-party API responses require separate recorded rights. The default v2 i
 `scripts/prepare-pi-runtime.mjs` applies the `raw-stdin-v1` adapter only to the fresh source copy returned by the existing pinned catalog staging path. The imported source, source pin and dependency lock remain unchanged. Each replacement must match once before either staged file is written; the build records adapter and input/output hashes in its provenance.
 
 The derived CLI accepts `--stdin-raw`: nonempty piped UTF-8 text retains leading whitespace and the final newline. Without that flag, upstream trimming remains unchanged. Embit task workers opt in after validating the frozen prompt digest, avoiding Windows command-line size limits without normalizing the prompt. Checked-in generated CLI output carries the same adapter so isolated CLI tests exercise the shipped boundary; normal builds regenerate it from the staged sources.
+
+## Kimi Code CLI TUI adaptation
+
+The same staged-copy adapter (`raw-stdin-v1+kimi-tui-v1`) applies Embit's Kimi Code CLI visual adaptation after upstream verification: the Kimi dark/light palette from the MIT-licensed MoonshotAI/kimi-code TUI theme (`apps/kimi-code/src/tui/theme/colors.ts`), a rounded welcome box, editor side borders and `>` prompt, `❯`/`●` message markers, and a two-line model/cwd/context footer. It patches only the fresh staging copy and records each modified or added file's input/output SHA-256 in `pi-runtime-patches.json`; `vendor/pi` upstream bytes and `runtime/pi-upstream.json` remain unchanged.

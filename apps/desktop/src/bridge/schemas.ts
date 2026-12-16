@@ -26,6 +26,49 @@ export type AgentReply =
     | { state: "answered"; text: string }
     | { state: "unavailable" | "managed" | "busy" | "stale" | "failed" | "unknown" | "too-long" };
 
+export const MODEL_PROTOCOLS = [
+    "openai-completions",
+    "openai-responses",
+    "anthropic-messages",
+    "google-generative-ai",
+] as const;
+
+export type ModelProtocol = typeof MODEL_PROTOCOLS[number];
+
+export type ModelCredentialState = "host-protected" | "configured" | "missing" | "unreadable";
+
+export interface ModelConfigReady {
+    state: "ready";
+    configured: boolean;
+    provider: string;
+    model: string;
+    baseUrl: string;
+    protocol: ModelProtocol | "";
+    credential: ModelCredentialState;
+    models: string[];
+}
+
+export type ModelConfigView =
+    | ModelConfigReady
+    | { state: "unavailable"; reason: "agent-dir" | "invalid-settings" | "invalid-models" | "io" | "preview" };
+
+export interface ModelConfigSaveRequest {
+    provider: string;
+    baseUrl: string;
+    protocol: ModelProtocol;
+    model: string;
+    apiKey?: string;
+}
+
+export type ModelConfigSaveResult =
+    | { state: "saved"; config: ModelConfigReady; credentialUpdated: boolean }
+    | { state: "invalid"; field: "provider" | "baseUrl" | "protocol" | "model" | "apiKey" }
+    | { state: "failed"; reason: "agent-dir" | "invalid-config" | "credential" | "io" | "preview" };
+
+export type ModelConfigTestResult =
+    | { state: "ok"; text: string; elapsedMs: number }
+    | { state: "unconfigured" | "unavailable" | "failed" | "unknown" };
+
 const HOST_PHASES = [
     "starting", "idle", "running", "awaiting-approval",
     "cancelling", "interrupted", "faulted", "closed",
@@ -124,6 +167,136 @@ export const hostStatusSchema: Validator<NativeHostStatus> = (value): value is N
         ["no-owner", "no-runtime", "identity-mismatch", "offline"].includes(value.state);
 };
 
+const MODEL_CREDENTIAL_STATES = ["host-protected", "configured", "missing", "unreadable"] as const;
+const MODEL_UNAVAILABLE_REASONS = ["agent-dir", "invalid-settings", "invalid-models", "io", "preview"] as const;
+const MODEL_SAVE_FIELDS = ["provider", "baseUrl", "protocol", "model", "apiKey"] as const;
+const MODEL_SAVE_FAILED_REASONS = ["agent-dir", "invalid-config", "credential", "io", "preview"] as const;
+const MODEL_TEST_STATES = ["unconfigured", "unavailable", "failed", "unknown"] as const;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+const WHITESPACE_OR_CONTROL = /[\s\u0000-\u001f\u007f-\u009f]/u;
+
+function characterCount(text: string): number {
+    return Array.from(text).length;
+}
+
+function isModelProtocol(value: unknown): value is ModelProtocol {
+    return typeof value === "string" && (MODEL_PROTOCOLS as readonly string[]).includes(value);
+}
+
+function isModelCredentialState(value: unknown): value is ModelCredentialState {
+    return typeof value === "string" && (MODEL_CREDENTIAL_STATES as readonly string[]).includes(value);
+}
+
+function isModelProvider(value: string): boolean {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && characterCount(trimmed) <= 64 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(trimmed);
+}
+
+function isModelBaseUrl(value: string): boolean {
+    const trimmed = value.trim();
+    const length = characterCount(trimmed);
+    if (length < 1 || length > 2048) return false;
+    if (WHITESPACE_OR_CONTROL.test(trimmed) || trimmed.includes("#") || trimmed.includes("@")) return false;
+    let rest: string;
+    if (trimmed.startsWith("http://")) rest = trimmed.slice("http://".length);
+    else if (trimmed.startsWith("https://")) rest = trimmed.slice("https://".length);
+    else return false;
+    const authorityEnd = rest.search(/[/?]/);
+    const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd);
+    if (!authority) return false;
+    if (authority.startsWith("[")) return authority.indexOf("]") > 1;
+    return authority.split(":", 1)[0].length > 0;
+}
+
+function isModelId(value: string): boolean {
+    const trimmed = value.trim();
+    return trimmed.length > 0 && characterCount(trimmed) <= 256 &&
+        !trimmed.startsWith("-") && !WHITESPACE_OR_CONTROL.test(trimmed);
+}
+
+function isModelApiKey(value: string): boolean {
+    const trimmed = value.trim();
+    if (trimmed.length === 0) return true;
+    return characterCount(trimmed) <= 4096 && !CONTROL_CHARS.test(trimmed);
+}
+
+function modelConfigReadySchema(value: unknown): value is ModelConfigReady {
+    if (!isPlainObject(value)) return false;
+    if (!hasKeys(value, "state", "configured", "provider", "model", "baseUrl", "protocol", "credential", "models")) {
+        return false;
+    }
+    if (value.state !== "ready" || typeof value.configured !== "boolean") return false;
+    if (typeof value.provider !== "string" || typeof value.model !== "string" || typeof value.baseUrl !== "string") {
+        return false;
+    }
+    if (!(value.protocol === "" || isModelProtocol(value.protocol))) return false;
+    if (!isModelCredentialState(value.credential)) return false;
+    if (!Array.isArray(value.models) || value.models.length > 64) return false;
+    const seen = new Set<string>();
+    for (const model of value.models) {
+        if (typeof model !== "string" || model.length === 0 || seen.has(model)) return false;
+        seen.add(model);
+    }
+    return true;
+}
+
+function modelConfigViewSchema(value: unknown): value is ModelConfigView {
+    if (!isPlainObject(value)) return false;
+    if (value.state === "ready") return modelConfigReadySchema(value);
+    return hasKeys(value, "state", "reason") && value.state === "unavailable" &&
+        typeof value.reason === "string" &&
+        (MODEL_UNAVAILABLE_REASONS as readonly string[]).includes(value.reason);
+}
+
+function modelConfigSaveRequestSchema(value: unknown): value is ModelConfigSaveRequest {
+    if (!isPlainObject(value)) return false;
+    const keys = Object.keys(value);
+    if (keys.length < 4 || keys.length > 5) return false;
+    if (keys.some(key => !(MODEL_SAVE_FIELDS as readonly string[]).includes(key))) return false;
+    for (const key of ["provider", "baseUrl", "protocol", "model"] as const) {
+        if (!Object.hasOwn(value, key)) return false;
+    }
+    if (typeof value.provider !== "string" || !isModelProvider(value.provider)) return false;
+    if (typeof value.baseUrl !== "string" || !isModelBaseUrl(value.baseUrl)) return false;
+    if (!isModelProtocol(value.protocol)) return false;
+    if (typeof value.model !== "string" || !isModelId(value.model)) return false;
+    if (Object.hasOwn(value, "apiKey")) {
+        if (typeof value.apiKey !== "string" || !isModelApiKey(value.apiKey)) return false;
+    }
+    return true;
+}
+
+function modelConfigSaveArgsSchema(value: unknown): value is { request: ModelConfigSaveRequest } {
+    return isPlainObject(value) && hasKeys(value, "request") && modelConfigSaveRequestSchema(value.request);
+}
+
+function modelConfigSaveResultSchema(value: unknown): value is ModelConfigSaveResult {
+    if (!isPlainObject(value)) return false;
+    if (value.state === "saved") {
+        return hasKeys(value, "state", "config", "credentialUpdated") &&
+            modelConfigReadySchema(value.config) && typeof value.credentialUpdated === "boolean";
+    }
+    if (value.state === "invalid") {
+        return hasKeys(value, "state", "field") && typeof value.field === "string" &&
+            (MODEL_SAVE_FIELDS as readonly string[]).includes(value.field);
+    }
+    if (value.state === "failed") {
+        return hasKeys(value, "state", "reason") && typeof value.reason === "string" &&
+            (MODEL_SAVE_FAILED_REASONS as readonly string[]).includes(value.reason);
+    }
+    return false;
+}
+
+function modelConfigTestResultSchema(value: unknown): value is ModelConfigTestResult {
+    if (!isPlainObject(value)) return false;
+    if (value.state === "ok") {
+        return hasKeys(value, "state", "text", "elapsedMs") && typeof value.text === "string" &&
+            value.text.trim().length > 0 && characterCount(value.text) <= 200 && isCount(value.elapsedMs);
+    }
+    return hasKeys(value, "state") && typeof value.state === "string" &&
+        (MODEL_TEST_STATES as readonly string[]).includes(value.state);
+}
+
 export interface CommandSchema {
     readonly args: Validator<unknown>;
     readonly result: Validator<unknown>;
@@ -145,6 +318,18 @@ export const commandSchemas = {
     platform_identity: {
         args: (value: unknown): value is undefined => value === undefined,
         result: platformIdentitySchema,
+    },
+    model_config_get: {
+        args: (value: unknown): value is undefined => value === undefined,
+        result: modelConfigViewSchema,
+    },
+    model_config_save: {
+        args: modelConfigSaveArgsSchema,
+        result: modelConfigSaveResultSchema,
+    },
+    model_config_test: {
+        args: (value: unknown): value is undefined => value === undefined,
+        result: modelConfigTestResultSchema,
     },
 } as const satisfies Record<string, CommandSchema>;
 

@@ -170,6 +170,32 @@ pub fn run(
     model: &str,
     prompt: &str,
 ) -> Result<String, RunError> {
+    let credential = crate::model::credential_for(agent_dir, provider);
+    run_with_timeout(
+        package,
+        project,
+        agent_dir,
+        session,
+        provider,
+        model,
+        prompt,
+        credential.as_deref(),
+        std::time::Duration::from_secs(300),
+    )
+}
+
+#[cfg(windows)]
+pub fn run_with_timeout(
+    package: &Path,
+    project: &Path,
+    agent_dir: &Path,
+    session: &str,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    credential: Option<&str>,
+    timeout: std::time::Duration,
+) -> Result<String, RunError> {
     let node = package.join("runtime/node.exe");
     let entry = package.join("app/bin/embit.mjs");
     if !package.is_absolute()
@@ -216,12 +242,25 @@ pub fn run(
         .env("CHIPDECK_CODING_AGENT_DIR", agent_dir)
         .env("EMBIT_SESSION_DIR", agent_dir.join("sessions"))
         .env("PI_SKIP_VERSION_CHECK", "1");
-    let stream = process::exchange(command, prompt, std::time::Duration::from_secs(300))?;
+    if let Some(credential) = credential {
+        if credential.is_empty() || credential.chars().any(char::is_control) {
+            return Err(RunError::Failed);
+        }
+        command.env("EMBIT_MODEL_API_KEY", credential);
+    }
+    let stream = process::exchange(command, prompt, timeout)?;
     answer(&stream, session)
 }
 
 #[cfg(not(windows))]
 pub fn run(
+    _: &Path, _: &Path, _: &Path, _: &str, _: &str, _: &str, _: &str,
+) -> Result<String, RunError> {
+    Err(RunError::Unavailable)
+}
+
+#[cfg(not(windows))]
+pub fn run_with_timeout(
     _: &Path,
     _: &Path,
     _: &Path,
@@ -229,6 +268,8 @@ pub fn run(
     _: &str,
     _: &str,
     _: &str,
+    _: Option<&str>,
+    _: std::time::Duration,
 ) -> Result<String, RunError> {
     Err(RunError::Unavailable)
 }

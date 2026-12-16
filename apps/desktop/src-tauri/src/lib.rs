@@ -2,6 +2,7 @@ use serde::Serialize;
 
 mod agent;
 mod host;
+mod model;
 mod picker;
 mod runner;
 
@@ -45,6 +46,42 @@ async fn host_status(window: tauri::WebviewWindow) -> host::Status {
         .unwrap_or(host::Status::Offline)
 }
 
+#[tauri::command]
+async fn model_config_get(window: tauri::WebviewWindow) -> model::ModelConfigView {
+    if !local(&window) {
+        return model::ModelConfigView::Unavailable { reason: model::UnavailableReason::Io };
+    }
+    tauri::async_runtime::spawn_blocking(model::get)
+        .await
+        .unwrap_or(model::ModelConfigView::Unavailable { reason: model::UnavailableReason::Io })
+}
+
+#[tauri::command]
+async fn model_config_save(window: tauri::WebviewWindow, request: model::SaveRequest) -> model::ModelConfigSaveResult {
+    if !local(&window) {
+        return model::ModelConfigSaveResult::Failed { reason: model::SaveFailureReason::Io };
+    }
+    tauri::async_runtime::spawn_blocking(move || agent::with_settings(
+        model::ModelConfigSaveResult::Failed { reason: model::SaveFailureReason::Io },
+        || model::save(request),
+    ))
+        .await
+        .unwrap_or(model::ModelConfigSaveResult::Failed { reason: model::SaveFailureReason::Io })
+}
+
+#[tauri::command]
+async fn model_config_test(window: tauri::WebviewWindow) -> model::ModelConfigTestResult {
+    if !local(&window) {
+        return model::ModelConfigTestResult::Unavailable;
+    }
+    tauri::async_runtime::spawn_blocking(move || agent::with_settings(
+        model::ModelConfigTestResult::Unavailable,
+        model::test_connection,
+    ))
+        .await
+        .unwrap_or(model::ModelConfigTestResult::Unknown)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PlatformIdentity {
@@ -82,7 +119,10 @@ pub fn run() {
             platform_identity,
             host_status,
             project_pick,
-            agent_prompt
+            agent_prompt,
+            model_config_get,
+            model_config_save,
+            model_config_test
         ])
         .run(desktop_context())
         .expect("error while running the Embit desktop shell");

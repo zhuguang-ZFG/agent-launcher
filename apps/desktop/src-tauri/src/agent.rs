@@ -68,19 +68,7 @@ impl Model {
 }
 
 fn agent_dir() -> Option<PathBuf> {
-    for key in ["EMBIT_CODING_AGENT_DIR", "CHIPDECK_CODING_AGENT_DIR"] {
-        if let Some(path) = env::var_os(key).filter(|path| !path.is_empty()) {
-            return Some(PathBuf::from(path)).filter(|dir| dir.is_absolute());
-        }
-    }
-    let home = PathBuf::from(env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))?);
-    let current = home.join(".embit/agent");
-    let legacy = home.join(".chipdeck/agent");
-    Some(if !current.exists() && legacy.exists() {
-        legacy
-    } else {
-        current
-    })
+    crate::model::agent_dir()
 }
 
 fn managed(dir: &Path) -> bool {
@@ -102,6 +90,11 @@ struct Project {
 // Both selection and inference take this lock without waiting. Only a native
 // folder picker can establish a working directory; WebView receives no session ID.
 static ACTIVE: Mutex<Option<Project>> = Mutex::new(None);
+
+pub fn with_settings<T>(unavailable: T, action: impl FnOnce() -> T) -> T {
+    let Ok(_active) = ACTIVE.try_lock() else { return unavailable; };
+    action()
+}
 
 pub fn pick(hwnd: isize) -> Pick {
     let Ok(mut active) = ACTIVE.try_lock() else {
