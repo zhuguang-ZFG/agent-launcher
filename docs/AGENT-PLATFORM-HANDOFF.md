@@ -26,6 +26,8 @@
 
 - 2026-12-16 适配器解析与修复循环切片：build/adapters 增加 CMakePresets、ESP-IDF、PlatformIO、STM32CubeIDE 解析（4/4，Keil/IAR 未含）；`workspace-service/src/tasks/repair.ts` 有界修复状态机 7/7（最多 3 轮、显式批准、no-progress/stale/unknown 停止）。适配器并入 build gate，repair 登记 engineering-E07 gate 均通过；`platform:typecheck` 0。仅切片，不关闭完整 E04–E07。
 
+- 2026-12-16 ESP32-S3 实板识别、只读备份与真实 IDF 构建：COM3/COM8 同一 ESP32-S3（MAC `30:ed:a0:b6:a5:a8`，16MB flash）；`esptool flash_id` + 16MB `read_flash` 备份（SHA-256 `35ecd6e6…`，无写入）完成。仓库 IDF 夹具经本机 ESP-IDF 5.5.2 + xtensa gcc 真构建退出 0（bootloader/partition/app/ELF 摘要与 ELF inspect 见 `artifacts/board-esp32s3-30eda0b6a5a8-20261216/real-build-evidence.json`）。实板烧录/校验/复位待用户授权后执行。VPS 只读核对：jdcloud/lima/us 有 gcc/cmake/ninja，hermes 缺 cmake/ninja；Linux/Yocto/Buildroot 走 VPS 编译器。新增注入式 ESP-IDF build adapter 8/8 与 ESP32 flash planner 9/9（build/E11 gate 通过），`platform:typecheck` 0。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。
