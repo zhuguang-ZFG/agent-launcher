@@ -113,3 +113,88 @@ export function scanRepoDeclarations(root: string): DeclarationGraph {
   walk(root);
   return buildDeclarationGraph({ root, files, maxNodes: 500, maxEdges: 500 });
 }
+
+export interface ImpactQueryOptions {
+  direction: "dependencies" | "dependents";
+  maxDepth?: number;
+  maxNodes?: number;
+  maxEdges?: number;
+}
+
+export interface ImpactQueryResult {
+  start: string;
+  direction: "dependencies" | "dependents";
+  visitedNodes: string[];
+  visitedEdges: DeclarationEdge[];
+  unresolved: DeclarationEdge[];
+  unknowns: string[];
+  truncated: boolean;
+  truncationReasons: string[];
+  cycles: number;
+}
+
+export function queryImpact(
+  graph: DeclarationGraph,
+  nodeId: string,
+  opts: ImpactQueryOptions,
+): ImpactQueryResult {
+  const maxDepth = Math.max(0, Math.min(8, opts.maxDepth ?? 2));
+  const maxNodes = opts.maxNodes ?? 100;
+  const maxEdges = opts.maxEdges ?? 100;
+  const direction = opts.direction;
+  const adjacency = new Map<string, DeclarationEdge[]>();
+  for (const e of graph.edges) {
+    const key = direction === "dependencies" ? e.from : e.to;
+    if (!adjacency.has(key)) adjacency.set(key, []);
+    adjacency.get(key)!.push(e);
+  }
+  const visitedNodes = new Set<string>([nodeId]);
+  const visitedEdges: DeclarationEdge[] = [];
+  const unresolved: DeclarationEdge[] = [];
+  const unknowns: string[] = [...graph.unknowns];
+  const truncationReasons: string[] = [];
+  let truncated = false;
+  let cycles = 0;
+  // BFS by depth
+  let frontier: string[] = [nodeId];
+  const seenDepth = new Map<string, number>([[nodeId, 0]]);
+  let depth = 0;
+  while (depth < maxDepth && frontier.length) {
+    const next: string[] = [];
+    for (const n of frontier) {
+      const outs = adjacency.get(n) ?? [];
+      for (const e of outs) {
+        if (visitedEdges.length >= maxEdges) { truncated = true; if (!truncationReasons.includes("maxEdges")) truncationReasons.push("maxEdges"); continue; }
+        const target = direction === "dependencies" ? e.to : e.from;
+        if (e.resolution !== "resolved" || e.certainty === "unknown") {
+          if (!unresolved.includes(e)) unresolved.push(e);
+        }
+        if (!visitedEdges.includes(e)) visitedEdges.push(e);
+        if (seenDepth.has(target)) {
+          cycles++;
+          continue;
+        }
+        if (visitedNodes.size >= maxNodes) { truncated = true; if (!truncationReasons.includes("maxNodes")) truncationReasons.push("maxNodes"); continue; }
+        visitedNodes.add(target);
+        seenDepth.set(target, depth + 1);
+        next.push(target);
+      }
+    }
+    frontier = next;
+    depth++;
+  }
+  if (depth >= maxDepth && frontier.length) {
+    // maybe more available
+  }
+  return {
+    start: nodeId,
+    direction,
+    visitedNodes: [...visitedNodes],
+    visitedEdges,
+    unresolved,
+    unknowns,
+    truncated,
+    truncationReasons,
+    cycles,
+  };
+}

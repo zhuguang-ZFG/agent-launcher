@@ -24,7 +24,7 @@ const suites = new Map([
     ['operations', []],
     ['host-control', ['tests/platform/host/root-drain.test.ts']],
     ['engineering-E01', ['tests/platform/projects/import-relink.test.ts', 'tests/platform/documents/document-lifecycle.test.ts']],
-    ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts']],
+    ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts', 'tests/platform/changeset/hunks.test.ts']],
     ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
@@ -323,6 +323,7 @@ async function runDevelopment() {
         ['engineering-E02', [
             ['tests/platform/changeset/changeset.test.ts', 'engineering-e02-changeset.tap'],
             ['tests/platform/changeset/rename.test.ts', 'engineering-e02-rename.tap'],
+            ['tests/platform/changeset/hunks.test.ts', 'engineering-e02-hunks.tap'],
         ], 120_000],
         ['engineering-E21', [['tests/platform/files/e21-files.test.ts', 'engineering-e21-files.tap']], 180_000],
     ]) {

@@ -1,4 +1,5 @@
 import { ContractError } from "../../../contracts/src/index.ts";
+import { createHash } from "node:crypto";
 
 export type FileCategory =
   | "source" | "config" | "generated" | "vendor" | "test"
@@ -53,13 +54,8 @@ export interface NormalizedPath {
 
 const METHOD_DIGEST = "sha256:e21-classifier-v1";
 
-function fnv(input: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return "fnv1a32:" + h.toString(16).padStart(8, "0");
+function sha256(input: string): string {
+  return "sha256:" + createHash("sha256").update(input).digest("hex");
 }
 
 export function normalizePath(input: string, root?: string): NormalizedPath {
@@ -192,6 +188,35 @@ export function classifyFile(item: FileInventoryItem, rules: ClassificationRule[
   roles.add(primary);
   if (origin === "unknown" && primary !== "secret" && primary !== "unknown") origin = "user";
 
-  const ruleSetDigest = fnv(JSON.stringify(rules.map(r => r.id + ":" + r.revision).sort()));
+  const ruleSetDigest = sha256(JSON.stringify(rules.map(r => r.id + ":" + r.revision).sort()));
   return { primaryCategory: primary, roles: [...roles], origin, sensitivity, editPolicy, reasonCode, evidence, ruleSetDigest };
+}
+
+
+export interface RuleValidationResult {
+  valid: boolean;
+  digest: string;
+  errors: string[];
+}
+
+export function validateClassificationRules(rules: ClassificationRule[]): RuleValidationResult {
+  const errors: string[] = [];
+  const ids = new Set<string>();
+  for (const r of rules) {
+    if (ids.has(r.id)) errors.push("duplicate id: " + r.id);
+    ids.add(r.id);
+    if (!Number.isInteger(r.priority)) errors.push("non-integer priority: " + r.id);
+    if (r.priority < 0 || r.priority > 1000) errors.push("invalid priority range: " + r.id);
+    if (r.forceIgnore && r.forceSensitive) errors.push("forceIgnore+forceSensitive conflict: " + r.id);
+    // expression validation
+    if (r.selector.kind === "glob-v1") {
+      try { new RegExp(r.selector.expression.replace(/\*/g, "x")); } catch { errors.push("invalid expression: " + r.id); }
+      if (/[()]/.test(r.selector.expression) === false && r.selector.expression.includes("(")) errors.push("unsupported expr: " + r.id);
+    }
+    if (r.selector.kind === "exact-path" && r.selector.expression.includes("..")) errors.push("escape in exact path: " + r.id);
+    if (!r.reason || r.reason.trim().length === 0) errors.push("missing reason: " + r.id);
+    if (r.revision < 1) errors.push("invalid revision: " + r.id);
+  }
+  const digest = sha256(rules.map(r=>r.id+":"+r.revision+":"+r.priority).sort().join("|"));
+  return { valid: errors.length === 0, digest, errors };
 }

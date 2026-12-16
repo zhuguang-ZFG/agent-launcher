@@ -12,6 +12,8 @@
 
 - 2026-12-16 Document 字节生命周期切片与 P16 实包回环：`workspace-service/src/documents` 完成编码/换行保留、冲突拒绝、原子保存、saveAs 既有目标必须匹配 `{sha256,byteLength}`、case-only 重命名血缘与持久重开，6/6，并入 E01 gate 13/13；`platform:typecheck` 0。模型配置连接测试发现并修复打包 exe canonicalize 产生 `\\?\` 路径导致 Node 无法加载 `app/bin/embit.mjs` 的生产缺陷（runner 归一化 verbatim/UNC 路径，runner 单测 4/4）。P16（清单 `7fd9faf2…`，2211 文件）实包桌面探针通过模型保存 + 回环连接测试 + UIA 关闭观察：回环 `POST /v1/chat/completions` 1 次且 `Authorization` 匹配注入密钥、无明文密钥、界面 `连接成功：「probe-ok」（893 毫秒）`、包前后摘要一致，证据 `artifacts/desktop-p16-model-loopback-final-111642/report.json`；package-desktop 证据校验更新并 2/2。仍不关闭完整 F12/S04 场景。
 
+- 2026-12-16 E02/E21 追加切片：E02 hunk 生成/选择性组合 7 项（总计 26/26，gate 通过）；E21 queryImpact/规则校验与 SHA-256 摘要 8/8（gate 通过）；`platform:typecheck` 0。仍不关闭完整 E02/E21 场景。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。

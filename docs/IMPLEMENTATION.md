@@ -16,6 +16,8 @@
 
 - P16 实包与模型回环连接测试（2026-12-16）：含 verbatim 路径修复的未签名 P16 清单 `7fd9faf2ae35cbe4a68db19ca13d0be0c48848147375183ee561c9ffda0da6cf`（2211 文件，构建 exit 0）。实包桌面探针通过模型配置后续“测试连接”端到端：隔离本机回环 HTTP 夹具收到 1 次 `POST /v1/chat/completions`，`Authorization` 与 DPAPI 解密后注入的密钥匹配，请求体/文件/日志无明文密钥，界面显示 `连接成功：「probe-ok」（893 毫秒）`，关闭对话框经 UIA 观察消失，`settings.json`/`models.json`/DPAPI 凭据文件落盘，包前后 2211 文件摘要一致后正常退出（证据 `artifacts/desktop-p16-model-loopback-final-111642/report.json`；同脚本对旧 P15 失败路径复核确认连接失败仍记录持久化与明文扫描结果）。`scripts/lib/package-desktop.mjs` 与 `package-desktop.test.mjs` 同步校验回环请求计数、授权匹配与无密钥进请求体；`node --test tests/platform/release/package-desktop.test.mjs` 2/2。证明桌面模型配置、凭据加密注入、打包运行时启动与连接测试链路可工作；未调用外部模型/网络，不计完整 F12/S04 场景验收。
 
+- E02/E21 追加切片（2026-12-16）：`changeset/hunks.ts` 增加行级确定性 hunk 生成/校验/按选择组合与 `buildHunkUpdateOperation`（保留 BOM/CRLF/混合换行/无末尾换行，拒绝二进制/非 UTF-8/陈旧或篡改 hunk，选中 hunk 经既有冻结/预览/应用/回滚链路落盘），7 项测试，E02 合计 26/26；`files` 增加有界 `queryImpact` 依赖/被依赖遍历（循环安全、确定性、显式截断与 unknown 边分离）和 `validateClassificationRules`（重复 id/优先级/通配/冲突校验），分类 ruleSetDigest 与 ContextPack id 改用 SHA-256，E21 合计 8/8。`npm run platform:typecheck` 退出 0，E02/E21 gate 通过（`artifacts/spec-20261216/followup-engineering-E02`、`followup-engineering-E21`）。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。

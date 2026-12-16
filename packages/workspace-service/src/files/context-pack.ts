@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 export interface ContextPackEntry {
   nodeId: string;
   reasonEdgeIds: string[];
@@ -15,13 +16,8 @@ export interface ContextPack {
   executedCommands: 0;
 }
 
-function fnv(input: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return "fnv1a32:" + h.toString(16).padStart(8, "0");
+function sha256(input: string): string {
+  return "sha256:" + createHash("sha256").update(input).digest("hex");
 }
 
 export function prepareContextPack(opts: {
@@ -86,7 +82,7 @@ export function prepareContextPack(opts: {
     if (!entries.find(e => e.nodeId === r) && !exclusions.includes(r)) exclusions.push(r);
   }
   return {
-    id: "cp-" + fnv(ordered.join(",")),
+    id: "cp-" + sha256(ordered.join(",")),
     entries,
     budget: { maxItems, maxBytes, maxTokens, actualBytes: bytes, estimatedTokens: tokens, exact: false, tokenizerIdentity },
     truncated,

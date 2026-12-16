@@ -14,3 +14,8 @@ export {
     type ChangeSetHooks, type ChangeSetJournal, type ChangeSetJournalEntry,
     type ChangeSetPreview, type ChangeSetReceipt, type ChangeSetReceiptState,
 } from "./service.ts";
+export {
+    HunkError, buildHunkUpdateOperation, composeSelectedHunks, createHunks,
+    type HunkErrorCode, type HunkLine, type HunkLineType, type HunkTextInput,
+    type TextHunk,
+} from "./hunks.ts";
