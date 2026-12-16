@@ -145,9 +145,6 @@ try {
         }
     }
     $connectionTest.feedback=if($testFeedback){$testFeedback}else{$null}
-    $timing.connectionTest=$connectionTest
-    if(!$modelState.saved){throw "Model configuration did not save (dialog=$($modelState.dialog))"}
-    if(!$connectionTest.ok){$timing.model=$modelState;throw "Model connection test did not report success (saved=$($modelState.saved) tested=$tested feedback=$testFeedback)"}
     if(![string]::IsNullOrWhiteSpace($modelControlUrl)){
         try {
             $control=Invoke-RestMethod -Uri $modelControlUrl -Method GET -TimeoutSec 5
@@ -157,32 +154,38 @@ try {
             $connectionTest.controlError=$_.Exception.Message
         }
     }
+    $timing.connectionTest=$connectionTest
     $agentDir=Join-Path $env:USERPROFILE '.embit\agent'
     $modelsPath=Join-Path $agentDir 'models.json'
     $settingsPath=Join-Path $agentDir 'settings.json'
     $credentialPath=Join-Path $agentDir 'credentials\model-embit.dpapi'
-    if(!(Test-Path -LiteralPath $modelsPath) -or !(Test-Path -LiteralPath $settingsPath) -or !(Test-Path -LiteralPath $credentialPath)){throw 'Model configuration files were not written to the isolated agent directory'}
-    $models=Get-Content -Raw -Encoding UTF8 -LiteralPath $modelsPath | ConvertFrom-Json
-    $settings=Get-Content -Raw -Encoding UTF8 -LiteralPath $settingsPath | ConvertFrom-Json
-    $modelState.provider=$settings.defaultProvider
-    $modelState.model=$settings.defaultModel
-    $modelState.baseUrl=$models.providers.embit.baseUrl
-    $modelState.placeholder=$models.providers.embit.apiKey
-    $modelState.credentialFilePresent=$true
-    $needle=[System.Text.Encoding]::UTF8.GetBytes($modelSecret)
-    $secretFound=$false
-    foreach($file in Get-ChildItem -LiteralPath $agentDir -Recurse -File){
-        $bytes=[System.IO.File]::ReadAllBytes($file.FullName)
-        if($bytes.Length -lt $needle.Length){continue}
-        for($i=0;$i -le $bytes.Length-$needle.Length -and !$secretFound;$i++){
-            $same=$true
-            for($j=0;$j -lt $needle.Length;$j++){ if($bytes[$i+$j] -ne $needle[$j]){ $same=$false; break } }
-            if($same){ $secretFound=$true }
+    $modelState.credentialFilePresent=$false
+    if((Test-Path -LiteralPath $modelsPath) -and (Test-Path -LiteralPath $settingsPath) -and (Test-Path -LiteralPath $credentialPath)){
+        $modelState.credentialFilePresent=$true
+        $models=Get-Content -Raw -Encoding UTF8 -LiteralPath $modelsPath | ConvertFrom-Json
+        $settings=Get-Content -Raw -Encoding UTF8 -LiteralPath $settingsPath | ConvertFrom-Json
+        $modelState.provider=$settings.defaultProvider
+        $modelState.model=$settings.defaultModel
+        $modelState.baseUrl=$models.providers.embit.baseUrl
+        $modelState.placeholder=$models.providers.embit.apiKey
+        $needle=[System.Text.Encoding]::UTF8.GetBytes($modelSecret)
+        $secretFound=$false
+        foreach($file in Get-ChildItem -LiteralPath $agentDir -Recurse -File){
+            $bytes=[System.IO.File]::ReadAllBytes($file.FullName)
+            if($bytes.Length -lt $needle.Length){continue}
+            for($i=0;$i -le $bytes.Length-$needle.Length -and !$secretFound;$i++){
+                $same=$true
+                for($j=0;$j -lt $needle.Length;$j++){ if($bytes[$i+$j] -ne $needle[$j]){ $same=$false; break } }
+                if($same){ $secretFound=$true }
+            }
+            if($secretFound){break}
         }
-        if($secretFound){break}
+        $modelState.secretInFiles=$secretFound
     }
-    $modelState.secretInFiles=$secretFound
     $timing.model=$modelState
+    if(!$modelState.saved){throw "Model configuration did not save (dialog=$($modelState.dialog))"}
+    if(!$modelState.credentialFilePresent){throw 'Model configuration files were not written to the isolated agent directory'}
+    if(!$connectionTest.ok){throw "Model connection test did not report success (saved=$($modelState.saved) tested=$tested feedback=$testFeedback)"}
 }
 finally {
     if(!$process.HasExited){
