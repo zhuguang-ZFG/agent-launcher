@@ -26,7 +26,8 @@ const suites = new Map([
     ['engineering-E01', ['tests/platform/projects/import-relink.test.ts', 'tests/platform/documents/document-lifecycle.test.ts']],
     ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts', 'tests/platform/changeset/hunks.test.ts']],
     ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
-    ['build', ['tests/platform/build/build-plan.test.ts', 'tests/platform/build/switch-and-attestation.test.ts', 'tests/platform/build/validation-evidence.test.ts']],
+    ['engineering-E07', ['tests/platform/tasks/repair.test.ts']],
+    ['build', ['tests/platform/build/build-plan.test.ts', 'tests/platform/build/switch-and-attestation.test.ts', 'tests/platform/build/validation-evidence.test.ts', 'tests/platform/build/adapters.test.ts']],
     ['services-S01', [
         'tests/platform/model-router/protocols.test.ts',
         'tests/platform/model-router/roundtrip.test.ts',
@@ -372,10 +373,12 @@ async function runDevelopment() {
             ['tests/platform/changeset/hunks.test.ts', 'engineering-e02-hunks.tap'],
         ], 120_000],
         ['engineering-E21', [['tests/platform/files/e21-files.test.ts', 'engineering-e21-files.tap']], 180_000],
+        ['engineering-E07', [['tests/platform/tasks/repair.test.ts', 'engineering-e07-repair.tap']], 120_000],
         ['build', [
             ['tests/platform/build/build-plan.test.ts', 'build-plan.tap'],
             ['tests/platform/build/switch-and-attestation.test.ts', 'build-switch-attestation.tap'],
             ['tests/platform/build/validation-evidence.test.ts', 'build-validation-evidence.tap'],
+            ['tests/platform/build/adapters.test.ts', 'build-adapters.tap'],
         ], 120_000],
         ['services-S01', null, 120_000],
         ['services-S04', null, 120_000],

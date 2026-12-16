@@ -28,6 +28,8 @@
 
 - E03 验证证据准入切片（2026-12-16）：新增 `packages/workspace-service/src/build/validation-evidence.ts`，纯数据校验/绑定 subject 源摘要、plan/buildResult、environment/runner/method 版本、required assertion 原始结果与 artifact manifest digest；拒绝源/环境/runner/产物不匹配、零发现测试、任一 skip/blocked/failed、编译退出 0 冒充需执行测试方法、缺失原始结果、unknown/missing input proof（记 `insufficient-evidence` 而非 passed）与畸形记录，成功生成确定性 evidence digest。`tests/platform/build/validation-evidence.test.ts` 9/9，并入 build 开发套件 gate 通过，`npm run platform:typecheck` 0。仅为 E03 验证证据准入切片。
 
+- E04/E05/E06 配置适配器解析与 E07 修复循环切片（2026-12-16）：`packages/embedded-tools/src/build/adapters/` 新增纯 TS 解析器：CMakePresets（configure/build presets、generator/toolchainFile/binaryDir/cache keys、隐藏项继承校验）、ESP-IDF（sdkconfig target/值、project_description、idf_component 锁、target 不一致警告）、PlatformIO（env/platform/board/framework/upload port、未锁定版本警告、重复 section 拒绝）、STM32CubeIDE（.cproject Debug/Release 配置保留、.project 名称、DTD/ENTITY 拒绝、重复配置诊断）；均 `executedCommands: 0`、无工具调用，4/4 通过（Keil/IAR 适配器未包含在本切片）。`packages/workspace-service/src/tasks/repair.ts` 新增有界修复循环状态机（最多 3 轮、no-progress/stale/unapproved/build-unknown/budget 停止、提案只含 inert digest 且须显式批准后才调用 build、未知构建保持未解决、保留原始失败证据），`tests/platform/tasks/repair.test.ts` 7/7。适配器测试并入 build 套件、修复循环登记 `engineering-E07` 套件，gate 均通过；`npm run platform:typecheck` 0。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。

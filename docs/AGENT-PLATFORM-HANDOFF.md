@@ -24,6 +24,8 @@
 
 - 2026-12-16 E03 ValidationEvidence 切片：新增源/环境/runner/方法/产物/原始结果绑定与准入拒绝逻辑（unknown input proof => insufficient-evidence；零测试/skip/失败/compile-only 不通过），9/9，并入 build gate 通过；`platform:typecheck` 0。仅切片，不关闭 E03/E04。
 
+- 2026-12-16 适配器解析与修复循环切片：build/adapters 增加 CMakePresets、ESP-IDF、PlatformIO、STM32CubeIDE 解析（4/4，Keil/IAR 未含）；`workspace-service/src/tasks/repair.ts` 有界修复状态机 7/7（最多 3 轮、显式批准、no-progress/stale/unknown 停止）。适配器并入 build gate，repair 登记 engineering-E07 gate 均通过；`platform:typecheck` 0。仅切片，不关闭完整 E04–E07。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。
