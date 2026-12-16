@@ -22,6 +22,8 @@
 
 - 2026-12-16 修正与加固：`saveAs` pre-commit 重校验目标摘要/存在性（TOCTOU 回归）、Eagle `lineAt` 改为预计算+二分、`model_config_test` 使用临时 session 目录并修正会话 env（`cargo test --lib` 20 pass/1 ignored，打包 CLI 实测隔离）；桌面探针加 `sessionFilesInAgentDir=0`。P17（清单 `f1b23d76…`，2224 文件）实包探针通过模型回环连接 + 关闭观察 + `sessionFilesInAgentDir=0` + 包前后摘要一致，证据 `artifacts/desktop-p17-model-loopback-134832/report.json`。
 
+- 2026-12-16 E03 ValidationEvidence 切片：新增源/环境/runner/方法/产物/原始结果绑定与准入拒绝逻辑（unknown input proof => insufficient-evidence；零测试/skip/失败/compile-only 不通过），9/9，并入 build gate 通过；`platform:typecheck` 0。仅切片，不关闭 E03/E04。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。

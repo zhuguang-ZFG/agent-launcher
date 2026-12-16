@@ -26,6 +26,8 @@
 
 - 开发套件别名登记（2026-12-16）：将仓库已有的真实测试映射到全产品需求中的套件键：`services-S01`（protocols/roundtrip/tool-admission/egress-transport）、`services-S04`（configuration/routing/egress/budgets）、`services-S10`（orchestration/run-tree）、`engineering-E17`（hardware-context 全套 + EasyEDA/Eagle + KiCad 校验）、`engineering-E19`（yocto/buildroot/linux-executor/bridge）；分别以 `platform-test.mjs --scope development --suite <key>` 实跑通过（4/5/1/20/6 检查，`artifacts/spec-20261216/alias-*`）。仅登记并复用真实测试文件，**未过滤 pending 场景行**，不把场景视为关闭；`npm run platform:typecheck` 0。
 
+- E03 验证证据准入切片（2026-12-16）：新增 `packages/workspace-service/src/build/validation-evidence.ts`，纯数据校验/绑定 subject 源摘要、plan/buildResult、environment/runner/method 版本、required assertion 原始结果与 artifact manifest digest；拒绝源/环境/runner/产物不匹配、零发现测试、任一 skip/blocked/failed、编译退出 0 冒充需执行测试方法、缺失原始结果、unknown/missing input proof（记 `insufficient-evidence` 而非 passed）与畸形记录，成功生成确定性 evidence digest。`tests/platform/build/validation-evidence.test.ts` 9/9，并入 build 开发套件 gate 通过，`npm run platform:typecheck` 0。仅为 E03 验证证据准入切片。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。
