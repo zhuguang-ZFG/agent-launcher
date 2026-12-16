@@ -23,7 +23,7 @@ const suites = new Map([
     ['contracts', []],
     ['operations', []],
     ['host-control', ['tests/platform/host/root-drain.test.ts']],
-    ['engineering-E01', ['tests/platform/projects/import-relink.test.ts']],
+    ['engineering-E01', ['tests/platform/projects/import-relink.test.ts', 'tests/platform/documents/document-lifecycle.test.ts']],
     ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts']],
     ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
     ['desktop', [
@@ -316,7 +316,10 @@ async function runDevelopment() {
         report.hostControl = { state: 'passed', scope: 'internal-root-drain-barrier-and-query' };
     }
     for (const [suite, entries, timeout] of [
-        ['engineering-E01', [['tests/platform/projects/import-relink.test.ts', 'engineering-e01-projects.tap']], 120_000],
+        ['engineering-E01', [
+            ['tests/platform/projects/import-relink.test.ts', 'engineering-e01-projects.tap'],
+            ['tests/platform/documents/document-lifecycle.test.ts', 'engineering-e01-documents.tap'],
+        ], 120_000],
         ['engineering-E02', [
             ['tests/platform/changeset/changeset.test.ts', 'engineering-e02-changeset.tap'],
             ['tests/platform/changeset/rename.test.ts', 'engineering-e02-rename.tap'],

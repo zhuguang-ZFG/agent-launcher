@@ -12,6 +12,8 @@
 
 - E01/E02/E21 工程基础切片（2026-12-16，subagent 并行）：E01 `packages/workspace-service/src/projects/` 实现隔离项目导入/原子登记、字节保真快照、边界/排除、纯元数据 git 绑定、稳定 identity relink 与重开，7/7；E02 `packages/workspace-service/src/changeset/` 实现冻结 add/update/delete/rename（含 case-only）ChangeSet、预览拒绝路径、暂存+日志原子提交、注入失败回滚、partial 与中断续办、外部修改冲突保护，11+8=19/19；E21 `packages/workspace-service/src/files/` 实现确定性分类/敏感优先/路径逃逸拒绝、csproj/TS 静态声明图与本仓库只读实例、第三阶段未知/截断显式记录及有界 ContextPack，6/6。注册 `engineering-E01/E02/E21` 开发套件到 `scripts/lib/platform-test.mjs`（分别 gate 通过，tap 11/8/6）；`npm run platform:typecheck` 退出 0。切片不代表对应完整 spec 场景关闭，未过滤 pending 行；E02 rename/case-only 扩展仍为第一版。产物 `artifacts/spec-20261216/{e01,e02,e21}/gate-report.json`。
 
+- Document 字节生命周期与打包路径根因修复（2026-12-16）：`packages/workspace-service/src/documents/` 新增字节保真打开/编辑/保存/另存/重命名绑定服务（UTF-8/BOM/UTF-16/binary 编码与换行保留、未变化保存字节一致、磁盘外部修改冲突零覆盖、原子写与注入失败保留原字节、case-only 重命名保留 document lineage、持久状态重开、路径所有权冲突拒绝），`tests/platform/documents/document-lifecycle.test.ts` 6/6，并入 E01 开发套件 gate（project 7 + document 6 = 13，exit 0），`npm run platform:typecheck` 退出 0。桌面实包模型连接测试定位到生产根因：`env::current_exe().canonicalize()` 的 Windows `\\?\` 包路径传给 Node 脚本后报 `EISDIR lstat 'D:'`，`runner.rs` 现集中归一化 verbatim/UNC 包路径，`cargo test --lib runner` 4/4（新增 verbatim 路径单测）。修复后的 P16 构建与实包回环连接测试待续。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。
