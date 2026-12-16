@@ -19,8 +19,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {createHash, randomUUID} from 'node:crypto';
+import {spawn, spawnSync} from 'node:child_process';
+import http from 'node:http';
 
 const base = import.meta.dirname;
 const repoRoot = path.resolve(base, '../../..');
@@ -31,7 +32,131 @@ function arg(name) {
     return process.argv.slice(i + 1)[0];
 }
 
-export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, evidenceDirectory}) {
+function sha256Text(text) {
+    return createHash('sha256').update(text).digest('hex');
+}
+
+function startLoopbackModelServer(expectedApiKey) {
+    const expectedAuthorization = `Bearer ${expectedApiKey}`;
+    const state = {
+        requestCount: 0,
+        authorizationMatched: false,
+        authorizationSha256: null,
+        sawSecretInBody: false,
+        requestBody: null,
+        lastPath: null,
+        lastMethod: null,
+    };
+
+    const server = http.createServer(async (request, response) => {
+        if (request.method === 'GET' && request.url === '/__probe__') {
+            response.writeHead(200, {'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store'});
+            response.end(JSON.stringify({
+                requestCount: state.requestCount,
+                authorizationMatched: state.authorizationMatched,
+                authorizationSha256: state.authorizationSha256,
+            }));
+            return;
+        }
+
+        if (request.method !== 'POST') {
+            response.writeHead(404, {'content-type': 'application/json; charset=utf-8'});
+            response.end(JSON.stringify({error: {message: 'not found'}}));
+            return;
+        }
+
+        state.requestCount += 1;
+        state.lastPath = String(request.url ?? '');
+        state.lastMethod = String(request.method ?? '');
+        const authorization = String(request.headers.authorization ?? '');
+        state.authorizationMatched = authorization === expectedAuthorization;
+        state.authorizationSha256 = sha256Text(authorization);
+
+        let raw = '';
+        request.setEncoding('utf8');
+        for await (const part of request) raw += part;
+        state.sawSecretInBody = raw.includes(expectedApiKey);
+        try {
+            state.requestBody = JSON.parse(raw);
+        } catch {
+            state.requestBody = null;
+        }
+
+        response.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-store',
+            connection: 'close',
+        });
+        const send = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({
+            id: 'probe-connection',
+            object: 'chat.completion.chunk',
+            created: 1,
+            model: 'probe-model',
+            choices: [{index: 0, delta, finish_reason}],
+        }) + '\n\n');
+        send({role: 'assistant', content: ''});
+        send({content: 'probe-ok'});
+        send({}, 'stop');
+        response.end('data: [DONE]\n\n');
+    });
+
+    return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+            server.off('error', reject);
+            const address = server.address();
+            assert(address && typeof address === 'object', 'loopback server address unavailable');
+            const baseUrl = `http://127.0.0.1:${address.port}/v1`;
+            resolve({
+                server,
+                baseUrl,
+                state,
+                close: () => new Promise(done => {
+                    server.closeAllConnections?.();
+                    server.close(() => done());
+                }),
+            });
+        });
+    });
+}
+
+function runSyncCommand(work, env, label, exe, args, extra = {}) {
+    const r = spawnSync(exe, args, {cwd: work, env: {...env, ...extra}, windowsHide: true, encoding: 'utf8', timeout: 120000});
+    for (const stream of ['stdout', 'stderr']) fs.writeFileSync(path.join(work, label + '.' + stream), r[stream] || '');
+    const record = {label, exe, args, exitCode: r.status};
+    if (r.error) throw Object.assign(r.error, {record, stdout: r.stdout || '', stderr: r.stderr || ''});
+    assert.equal(r.status, 0, label + ' ' + (r.stdout || '').slice(0, 1000) + ' ' + (r.stderr || '').slice(0, 500));
+    return {record, stdout: (r.stdout || '').trim(), stderr: r.stderr || ''};
+}
+
+function runAsyncCommand(work, env, label, exe, args, extra = {}) {
+    return new Promise((resolve, reject) => {
+        const child = spawn(exe, args, {cwd: work, env: {...env, ...extra}, windowsHide: true});
+        let stdout = '';
+        let stderr = '';
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', chunk => { stdout += chunk; });
+        child.stderr.on('data', chunk => { stderr += chunk; });
+        child.on('error', error => {
+            fs.writeFileSync(path.join(work, label + '.stdout'), stdout);
+            fs.writeFileSync(path.join(work, label + '.stderr'), stderr);
+            reject(Object.assign(error, {record: {label, exe, args, exitCode: null}, stdout, stderr}));
+        });
+        child.on('close', (status, signal) => {
+            fs.writeFileSync(path.join(work, label + '.stdout'), stdout);
+            fs.writeFileSync(path.join(work, label + '.stderr'), stderr);
+            const record = {label, exe, args, exitCode: status, signal};
+            if (status !== 0) {
+                reject(Object.assign(new Error(label + ' ' + stdout.slice(0, 1000) + ' ' + stderr.slice(0, 500)), {record, stdout, stderr}));
+                return;
+            }
+            resolve({record, stdout: stdout.trim(), stderr});
+        });
+    });
+}
+
+export async function runDesktopProbe({candidate, manifestSha256, sdkDirectory, evidenceDirectory}) {
     const pkg = path.resolve(candidate);
     const pin = manifestSha256.toLowerCase();
     assert(/^[0-9a-f]{64}$/.test(pin), '--manifest-sha256 must be 64 lowercase hex chars');
@@ -64,6 +189,8 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
     const scratch = mk('AgentLauncher-tests-f06');
     const runtimeDir = path.join(pkg, 'runtime/workspace-runtime');
     const nodeExe = path.join(pkg, 'runtime/node.exe');
+    const modelSecret = `probe-${randomUUID().replace(/-/g, '')}`;
+    const modelServer = await startLoopbackModelServer(modelSecret);
     const env = {
         SystemRoot: process.env.SystemRoot, windir: process.env.SystemRoot, ComSpec: process.env.ComSpec,
         PATH: path.join(process.env.SystemRoot, 'System32'),
@@ -73,6 +200,9 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
         DOTNET_NOLOGO: '1', DOTNET_GENERATE_ASPNET_CERTIFICATE: 'false',
         AGENT_LAUNCHER_DATA_DIRECTORY: mk('data'),
         PI_PACKAGE_DIR: pkg, EMBIT_PI_SDK_ENTRY: path.join(pkg, 'dist/bundle/index.js'),
+        DESKTOP_MODEL_BASE_URL: modelServer.baseUrl,
+        DESKTOP_MODEL_API_KEY: modelSecret,
+        DESKTOP_MODEL_CONTROL_URL: modelServer.baseUrl.replace(/\/v1$/, '/__probe__'),
     };
 
     const dlls = ['AgentLauncher.Host.dll', 'AgentLauncher.Core.dll', 'AgentLauncher.Windows.dll'];
@@ -86,12 +216,15 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
     };
 
     function run(label, exe, args, extra = {}) {
-        const r = spawnSync(exe, args, {cwd: work, env: {...env, ...extra}, windowsHide: true, encoding: 'utf8', timeout: 120000});
-        for (const stream of ['stdout', 'stderr']) fs.writeFileSync(path.join(work, label + '.' + stream), r[stream] || '');
-        out.runs.push({label, exe, args, exitCode: r.status});
-        if (r.error) throw r.error;
-        assert.equal(r.status, 0, label + ' ' + (r.stdout || '').slice(0, 1000) + ' ' + (r.stderr || '').slice(0, 500));
-        return r.stdout.trim();
+        const result = runSyncCommand(work, env, label, exe, args, extra);
+        out.runs.push(result.record);
+        return result.stdout;
+    }
+
+    async function runAsync(label, exe, args, extra = {}) {
+        const result = await runAsyncCommand(work, env, label, exe, args, extra);
+        out.runs.push(result.record);
+        return result.stdout;
     }
 
     try {
@@ -159,7 +292,7 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
             const refs = fs.readdirSync(ref).filter(f => f.endsWith('.dll')).map(f => path.join(ref, f));
             refs.push(...dlls.map(name => path.join(probeDir, name)));
             run('compile', dotnet, [path.join(sdk, `sdk/${hostPin.sdkVersion}/Roslyn/bincore/csc.dll`), '-nologo', '-nullable:enable', '-warnaserror+', '-out:' + target, ...refs.map(r => '-r:' + r), path.join(base, 'Probe.cs.txt')]);
-            out.probe = JSON.parse(run('probe', dotnet, [target, scratch, nodeExe, out.nodeSha256, runtimeDir, out.runtimeSha256]));
+            out.probe = JSON.parse(await runAsync('probe', dotnet, [target, scratch, nodeExe, out.nodeSha256, runtimeDir, out.runtimeSha256]));
             assert.equal(out.probe.hostDigest, out.assemblies['AgentLauncher.Host.dll']);
         }
 
@@ -177,15 +310,54 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
         assert.equal(model?.closed, true);
         assert.equal(model?.provider, 'embit');
         assert.equal(model?.model, 'probe-model');
-        assert.equal(model?.baseUrl, 'https://api.example.com/v1');
+        assert.equal(model?.baseUrl, modelServer.baseUrl);
         assert.equal(model?.placeholder, '$EMBIT_MODEL_API_KEY');
         assert.equal(model?.credentialFilePresent, true);
         assert.equal(model?.secretInFiles, false);
+        const connectionTest = out.probe.desktop.connectionTest ?? {};
+        // Server-side observation is authoritative (no secret in evidence); keep UI-observed fields.
+        connectionTest.requestCount = modelServer.state.requestCount;
+        connectionTest.authorizationMatched = modelServer.state.authorizationMatched;
+        out.probe.desktop.connectionTest = connectionTest;
+        assert.equal(connectionTest.ok, true);
+        assert.equal(typeof connectionTest.text, 'string');
+        assert.match(connectionTest.text, /probe-ok/);
+        assert.equal(connectionTest.authorizationMatched, true);
+        assert.equal(connectionTest.requestCount, 1);
+        assert.equal(typeof connectionTest.elapsedMs, 'number');
+        assert(connectionTest.elapsedMs >= 0);
         assert.equal(out.probe.desktop.exited, true);
+        out.modelServer = {
+            requestCount: modelServer.state.requestCount,
+            authorizationMatched: modelServer.state.authorizationMatched,
+            sawSecretInBody: modelServer.state.sawSecretInBody,
+            lastPath: modelServer.state.lastPath,
+            lastMethod: modelServer.state.lastMethod,
+        };
+        assert.equal(modelServer.state.requestCount, 1);
+        assert.equal(modelServer.state.authorizationMatched, true);
+        assert.equal(modelServer.state.sawSecretInBody, false);
+
+        const logs = out.runs.flatMap(run => {
+            const prefix = path.join(work, run.label);
+            return ['stdout', 'stderr'].map(stream => {
+                const file = prefix + '.' + stream;
+                return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+            });
+        }).join('\n');
+        assert.equal(logs.includes(modelSecret), false, 'model API key leaked into probe logs');
         out.passed = true;
     } catch (e) {
         out.error = String(e);
+        out.modelServer = {
+            requestCount: modelServer.state.requestCount,
+            authorizationMatched: modelServer.state.authorizationMatched,
+            sawSecretInBody: modelServer.state.sawSecretInBody,
+            lastPath: modelServer.state.lastPath,
+            lastMethod: modelServer.state.lastMethod,
+        };
     } finally {
+        await modelServer.close();
         fs.writeFileSync(path.join(evidence, 'report.json'), JSON.stringify(out, null, 2) + '\n');
     }
     if (!out.passed) throw new Error(out.error || 'probe failed');
@@ -194,7 +366,7 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
 
 if (import.meta.main) {
     try {
-        console.log(JSON.stringify(runDesktopProbe({
+        console.log(JSON.stringify(await runDesktopProbe({
             candidate: arg('candidate'), manifestSha256: arg('manifest-sha256'),
             sdkDirectory: arg('sdk'), evidenceDirectory: arg('evidence'),
         })));

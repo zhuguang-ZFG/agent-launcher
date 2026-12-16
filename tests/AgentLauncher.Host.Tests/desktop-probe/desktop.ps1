@@ -66,8 +66,13 @@ try {
     if(!(Test-Path -LiteralPath (Join-Path $env:WEBVIEW2_USER_DATA_FOLDER 'EBWebView'))){throw 'WebView user data directory was not initialized'}
     $timing.isolatedWebview=$true
 
-    $modelSecret='probe-'+[Guid]::NewGuid().ToString('N')
+    $modelSecret=$env:DESKTOP_MODEL_API_KEY
+    if([string]::IsNullOrWhiteSpace($modelSecret)){ $modelSecret='probe-'+[Guid]::NewGuid().ToString('N') }
+    $modelBaseUrl=$env:DESKTOP_MODEL_BASE_URL
+    if([string]::IsNullOrWhiteSpace($modelBaseUrl)){ $modelBaseUrl='https://api.example.com/v1' }
+    $modelControlUrl=$env:DESKTOP_MODEL_CONTROL_URL
     $modelState=[ordered]@{dialog=$false;saved=$false;closed=$false;secretInFiles=$false}
+    $connectionTest=[ordered]@{ok=$false;text=$null;elapsedMs=$null;feedback=$null;authorizationMatched=$false;requestCount=0}
     $modelButton=$null
     foreach($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){
         if($el.Current.Name -eq '模型配置' -and $el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -and $el.Current.IsEnabled -and !$el.Current.IsOffscreen){ $modelButton=$el; break }
@@ -76,9 +81,13 @@ try {
     $modelButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     $modelClock=[System.Diagnostics.Stopwatch]::StartNew()
     $filled=$false
-    while($modelClock.Elapsed.TotalSeconds -lt 25){
+    $tested=$false
+    $savedMsg=$null
+    $cred=$null
+    $testFeedback=$null
+    while($modelClock.Elapsed.TotalSeconds -lt 45){
         Start-Sleep -Milliseconds 250
-        $provider=$null;$base=$null;$model=$null;$key=$null;$save=$null;$close=$null;$savedMsg=$null;$cred=$null
+        $provider=$null;$base=$null;$model=$null;$key=$null;$save=$null;$test=$null;$close=$null
         foreach($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){
             $id=$el.Current.AutomationId
             $name=$el.Current.Name
@@ -88,14 +97,20 @@ try {
             elseif($id -eq 'model-model'){ $model=$el }
             elseif($id -eq 'model-api-key'){ $key=$el }
             if($name -eq '保存配置' -and $type -eq [System.Windows.Automation.ControlType]::Button -and $el.Current.IsEnabled){ $save=$el }
+            if($name -eq '测试连接' -and $type -eq [System.Windows.Automation.ControlType]::Button -and $el.Current.IsEnabled){ $test=$el }
             if($name -eq '关闭' -and $type -eq [System.Windows.Automation.ControlType]::Button -and $el.Current.IsEnabled){ $close=$el }
             if($name -like '*配置已保存*'){ $savedMsg=$name }
             if($name -like '*已保存到本机凭据库*'){ $cred=$name }
+            if($name -match '^连接成功：.*（(\d+) 毫秒）$'){
+                $connectionTest.ok=$true
+                $connectionTest.text=$name
+                $connectionTest.elapsedMs=[int]$Matches[1]
+            } elseif($name -match '^(模型配置不完整|当前环境无法执行|连接测试失败|测试结果未知|请先保存当前修改)'){ $testFeedback=$name }
         }
         if($provider -and $base -and $model -and $key -and $save){
             $modelState.dialog=$true
             if(!$filled){
-                foreach($pair in @(@($provider,'embit'),@($base,'https://api.example.com/v1'),@($model,'probe-model'),@($key,$modelSecret))){
+                foreach($pair in @(@($provider,'embit'),@($base,$modelBaseUrl),@($model,'probe-model'),@($key,$modelSecret))){
                     $valuePattern=$null
                     if(!$pair[0].TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$valuePattern)){throw 'Model config field has no value pattern'}
                     $valuePattern.SetValue($pair[1])
@@ -105,15 +120,43 @@ try {
                 continue
             }
         }
-        if($filled -and $savedMsg -and $cred -and $close){
+        if($filled -and $savedMsg -and $cred -and !$tested){
             $modelState.saved=$true
+            if(!$test){ continue }
+            $test.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $tested=$true
+            continue
+        }
+        if($modelState.saved -and $tested -and $connectionTest.ok -and $close){
             $close.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            Start-Sleep -Milliseconds 300
+            $closeClock=[System.Diagnostics.Stopwatch]::StartNew()
+            $closed=$false
+            while($closeClock.Elapsed.TotalSeconds -lt 10){
+                Start-Sleep -Milliseconds 200
+                $providerLeft=$false
+                foreach($el in $win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)){
+                    if($el.Current.AutomationId -eq 'model-provider'){ $providerLeft=$true; break }
+                }
+                if(!$providerLeft){ $closed=$true; break }
+            }
+            if(!$closed){ throw 'Model configuration dialog did not disappear after close' }
             $modelState.closed=$true
             break
         }
     }
+    $connectionTest.feedback=if($testFeedback){$testFeedback}else{$null}
+    $timing.connectionTest=$connectionTest
     if(!$modelState.saved){throw "Model configuration did not save (dialog=$($modelState.dialog))"}
+    if(!$connectionTest.ok){$timing.model=$modelState;throw "Model connection test did not report success (saved=$($modelState.saved) tested=$tested feedback=$testFeedback)"}
+    if(![string]::IsNullOrWhiteSpace($modelControlUrl)){
+        try {
+            $control=Invoke-RestMethod -Uri $modelControlUrl -Method GET -TimeoutSec 5
+            $connectionTest.authorizationMatched=[bool]$control.authorizationMatched
+            $connectionTest.requestCount=[int]$control.requestCount
+        } catch {
+            $connectionTest.controlError=$_.Exception.Message
+        }
+    }
     $agentDir=Join-Path $env:USERPROFILE '.embit\agent'
     $modelsPath=Join-Path $agentDir 'models.json'
     $settingsPath=Join-Path $agentDir 'settings.json'
@@ -152,4 +195,3 @@ finally {
 }
 if($timing.forced -or !$timing.closeRequested -or $timing.exitCode -ne 0){throw 'Desktop did not exit cleanly'}
 $timing | ConvertTo-Json -Compress
-

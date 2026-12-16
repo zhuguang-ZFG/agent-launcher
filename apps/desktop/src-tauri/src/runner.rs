@@ -185,6 +185,20 @@ pub fn run(
 }
 
 #[cfg(windows)]
+fn node_package_path(path: &Path) -> std::path::PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{unc}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return std::path::PathBuf::from(rest);
+    }
+    path.to_path_buf()
+}
+
+#[cfg(windows)]
 pub fn run_with_timeout(
     package: &Path,
     project: &Path,
@@ -196,6 +210,8 @@ pub fn run_with_timeout(
     credential: Option<&str>,
     timeout: std::time::Duration,
 ) -> Result<String, RunError> {
+    let package = node_package_path(package);
+    let package = package.as_path();
     let node = package.join("runtime/node.exe");
     let entry = package.join("app/bin/embit.mjs");
     if !package.is_absolute()
@@ -385,6 +401,23 @@ mod tests {
         assert_eq!(
             process::exchange(child("wait"), "test", Duration::from_millis(200)),
             Err(RunError::Unknown)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalizes_verbatim_package_paths_for_node() {
+        assert_eq!(
+            node_package_path(Path::new(r"\\?\D:\Embit\package")),
+            std::path::PathBuf::from(r"D:\Embit\package")
+        );
+        assert_eq!(
+            node_package_path(Path::new(r"\\?\UNC\server\share\package")),
+            std::path::PathBuf::from(r"\\server\share\package")
+        );
+        assert_eq!(
+            node_package_path(Path::new(r"D:\Embit\package")),
+            std::path::PathBuf::from(r"D:\Embit\package")
         );
     }
 
