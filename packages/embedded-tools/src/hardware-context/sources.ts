@@ -3,7 +3,7 @@
 // anything. Scope and revocation are recorded here so a later HardwareContext
 // projection can filter by current authority instead of trusting the parser.
 
-export type HardwareSourceFormat = "kicad-netlist";
+export type HardwareSourceFormat = "kicad-netlist" | "kicad-schematic";
 
 export type HardwareSourceScope =
     | { kind: "public" }
@@ -91,7 +91,7 @@ function validate(input: HardwareSourceInput): HardwareSourceInput {
     if (typeof input !== "object" || input === null) {
         throw new HardwareSourceError("SourceInvalid", "source record must be an object");
     }
-    if (input.format !== "kicad-netlist") {
+    if (input.format !== "kicad-netlist" && input.format !== "kicad-schematic") {
         throw new HardwareSourceError("SourceInvalid", `unsupported source format ${String(input.format)}`);
     }
     if (typeof input.contentDigest !== "string" || !SHA256.test(input.contentDigest)) {

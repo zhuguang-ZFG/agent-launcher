@@ -179,8 +179,18 @@ function validateOperation(value: unknown): asserts value is OperationRecord {
 }
 
 function validateState(value: unknown, binding: StoreBinding): asserts value is StoreState {
-    const state = object(value, ["schemaVersion", "binding", "operations", "approvals", "policies", "credentials", "holds"], ["deployment"]);
+    const state = object(value, ["schemaVersion", "binding", "operations", "approvals", "policies", "credentials", "holds"],
+        ["deployment", "sourceManifests"]);
     if (Object.hasOwn(state, "deployment")) validateContract("DeploymentConfig", state.deployment);
+    if (Object.hasOwn(state, "sourceManifests")) {
+        const refs = state.sourceManifests;
+        requireStore(refs && typeof refs === "object" && !Array.isArray(refs));
+        for (const [key, value] of Object.entries(refs)) {
+            validateContract("Sha256", key);
+            const ref = validateContract("ImmutableReference", value);
+            requireStore(revision(Number(ref.version)) && String(Number(ref.version)) === ref.version);
+        }
+    }
     if (typeof state.schemaVersion === "number" && state.schemaVersion > schemaVersion) throw new ContractError("RestoreSchemaUnsupported");
     requireStore(state.schemaVersion === schemaVersion);
     validateBinding(state.binding);
@@ -264,6 +274,10 @@ function validateState(value: unknown, binding: StoreBinding): asserts value is 
 }
 
 function validateHistory(previous: StoreState, candidate: StoreState): void {
+    for (const [key, prior] of Object.entries(previous.sourceManifests ?? {})) {
+        const next = candidate.sourceManifests?.[key];
+        requireStore(next && (matching(prior, next) || Number(next.version) > Number(prior.version)));
+    }
     for (let index = 0; index < previous.operations.length; index++) {
         const original = previous.operations[index];
         const next = candidate.operations[index];

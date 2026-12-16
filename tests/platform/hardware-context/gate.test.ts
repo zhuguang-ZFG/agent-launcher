@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { buildCoverageManifest } from "../../../packages/embedded-tools/src/hardware-context/coverage.ts";
 import { test } from "node:test";
 import { canonicalize } from "../../../packages/contracts/src/index.ts";
 import { buildHardwareContext, type HardwareContext } from "../../../packages/embedded-tools/src/hardware-context/context.ts";
@@ -64,6 +66,44 @@ function review(
         });
     }
 }
+
+test("E17 schematic review requires coverage and a one-to-one binding of mapped pins and edges", () => {
+    const fileName = "mapping.kicad_sch";
+    const content = readFileSync(new URL("../embedded-tools/fixtures/hardware-context/schematic/" + fileName, import.meta.url));
+    const sources = new HardwareSourceRegistry();
+    const source = sources.register({
+        sourceId: "mapped", contentDigest: createHash("sha256").update(content).digest("hex"),
+        format: "kicad-schematic", parserVersion: "kicad-schematic/2", project: "demo",
+        target: "board", boardRevision: "rev-a", scope: { kind: "public" },
+    }, at);
+    const context = buildHardwareContext({ source, content, fileName, revision: 1 });
+    const reviews = new EdgeReviewStore(sources, 7);
+    review(reviews, context, "confirmed");
+    const coverage = buildCoverageManifest(source, context);
+    assert.equal(assertContextReviewed(context, reviews, reviewer, coverage).reviewedEdges, 1);
+    const incomplete = (e: unknown) => e instanceof HardwareGateError && e.code === "ContextIncomplete";
+    assert.throws(() => assertContextReviewed(context, reviews, reviewer), incomplete);
+    assert.throws(() => assertContextReviewed(context, reviews, reviewer, { ...coverage, objects: [] }), incomplete);
+    const pin = context.pins![0]!;
+    const { mapping, ...unmapped } = pin;
+    const edge = context.edges[0]!;
+    const changes: Partial<HardwareContext>[] = [
+        { pins: [] }, { pins: [unmapped] }, { pins: [{ ...pin, status: "unknown" }] },
+        { pins: [{ ...pin, sourceId: "other" }] }, { pins: [{ ...pin, connection: "unconnected" }] },
+        { pins: [{ ...pin, mapping: { ...mapping!, unit: 2 } }] },
+        { pins: [{ ...pin, componentObjectId: "symbol:missing" }] },
+        { edges: [{ ...edge, netCode: "wrong" }] }, { edges: [{ ...edge, pinObjectId: "pin:other" }] },
+        { edges: [{ ...edge, unit: 2 }] }, { components: [{ ...context.components[0]!, status: "partial" }] },
+        { pins: [pin, { ...pin, number: "2", source: { ...pin.source, objectId: "pin:other" } }] },
+    ];
+    for (const change of changes) {
+        const changed = resignContext(context, change);
+        const approved = new EdgeReviewStore(sources, 7);
+        review(approved, changed, "confirmed");
+        const manifest = buildCoverageManifest(source, changed);
+        assert.throws(() => assertContextReviewed(changed, approved, reviewer, manifest), incomplete, JSON.stringify(change));
+    }
+});
 
 test("gate returns a receipt only when every edge is confirmed at this revision", () => {
     const { context, reviews } = fixture();
@@ -137,6 +177,33 @@ test("partial or failed contexts never pass even when reviewed", () => {
     assert.equal(failed.context.status, "failed");
     assert.throws(
         () => assertContextReviewed(failed.context, failed.reviews, reviewer),
+        (error: unknown) => error instanceof HardwareGateError && error.code === "ContextIncomplete",
+    );
+});
+
+test("unresolved hierarchical sheets and ports block reviewed-context admission", () => {
+    const { context, reviews } = fixture();
+    review(reviews, context, "confirmed");
+    const withUnresolvedSheet = resignContext(context, {
+        childSheets: [{
+            uuid: "sheet-1",
+            name: "child",
+            file: "child.kicad_sch",
+            status: "partial",
+            source: { file: "root.kicad_sch", line: 12, objectId: "sheet:sheet-1", sheetPath: "/" },
+            sourceId: context.source.sourceId,
+            pins: [{
+                uuid: "port-1",
+                name: "SIGNAL",
+                electricalType: "input",
+                status: "partial",
+                source: { file: "root.kicad_sch", line: 13, objectId: "sheet-pin:port-1", sheetPath: "/" },
+                sourceId: context.source.sourceId,
+            }],
+        }],
+    });
+    assert.throws(
+        () => assertContextReviewed(withUnresolvedSheet, reviews, reviewer),
         (error: unknown) => error instanceof HardwareGateError && error.code === "ContextIncomplete",
     );
 });

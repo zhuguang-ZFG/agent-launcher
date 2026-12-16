@@ -8,8 +8,10 @@ import { COMMANDS, findCommand, validateRegistry } from "./registry.mjs";
 import { parseFlags, contextIdentity, newOperationId, assertUuid, takeSessionFlags, assertSessionFlags, sha256Hex } from "./args.mjs";
 import { readTypedInput } from "./input-file.mjs";
 import { readPromptFile, readPromptStdin } from "./prompt-input.mjs";
-import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman } from "./receipts.mjs";
+import { previewReceipt, queryResult, operationReceipt, errorReceipt, printJson, printHuman, hostPromptTerminal } from "./receipts.mjs";
 import { renderCatalog, renderCommandHelp, VERSION } from "./help.mjs";
+import { readNotices } from "./notices.mjs";
+import { commandHelp, validateCommandInput } from "./command-help.mjs";
 import { renderHome, setupSteps } from "./home.mjs";
 import { applySetup, probeEndpoint, readSetupInputFile, withSetupLock } from "./setup.mjs";
 import {
@@ -27,7 +29,8 @@ import { followTask, installTaskInterrupt, startTask, waitForProgress } from "./
 import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment, runtimeRoot } from "./runtime-profile.mjs";
 import { attachHostSession, probeHostOwner, queryHostSessionState, queryHostSessions, submitHostPrompt } from "./host-session.mjs";
 import { hostStartInvocation, packagedHostSupply, packagedProductRoot, startPackagedHost } from "./host-launcher.mjs";
-import { inspectHardwareNetlist } from "./backends/hardware.mjs";
+import { hardwareReportLines, inspectHardwareFile } from "./backends/hardware.mjs";
+import { scanUsb } from "./backends/usb-serial.mjs";
 import { reviewHardwareRequest } from "./backends/hardware-review.mjs";
 
 export function defaultContext() {
@@ -112,7 +115,8 @@ function reportError(ctx, error, argv) {
 
 function inferCommandId(argv) {
     const index = argv.indexOf("command");
-    return index >= 0 && argv[index + 1] ? argv[index + 1] : undefined;
+    if (index >= 0 && argv[index + 1]) return findCommand(argv[index + 1])?.id ?? argv[index + 1];
+    if (argv.some(token => ["help", "-h", "--help"].includes(token))) return "command.help";
 }
 
 async function dispatch(argv, ctx) {
@@ -125,10 +129,7 @@ async function dispatch(argv, ctx) {
         refuseSessionControls(session, ctx);
         return renderHome(ctx, { json: verb === "--json", root: session.root });
     }
-    if (verb === "--help" || verb === "-h") {
-        renderCatalog(ctx);
-        return EXIT.OK;
-    }
+    if (["help", "--help", "-h"].includes(verb)) return runCommand(["command.help", ...tail], ctx, session);
     if (verb === "--version" || verb === "-v" || verb === "version") {
         ctx.stdout.write(`embit ${VERSION}\n`);
         return EXIT.OK;
@@ -137,7 +138,6 @@ async function dispatch(argv, ctx) {
     if (verb === "agent") return await runAgent(tail, ctx, session);
     // 其余入口不消费会话控制参数：已校验的开关在此如实拒绝，不静默忽略。
     refuseSessionControls(session, ctx);
-    if (verb === "help") return runHelp(tail, ctx);
     if (verb === "doctor") return runDoctor(tail, ctx, session.root);
     if (verb === "setup") return runSetup(tail, ctx, session.root);
     if (verb === "project") {
@@ -176,24 +176,9 @@ function refuseSessionControls(session, ctx) {
     }
 }
 
-function runHelp(rest, ctx) {
-    let target;
-    for (let index = 0; index < rest.length; index++) {
-        const token = rest[index];
-        if (token === "--command") target = rest[++index];
-        else if (token.startsWith("--command=")) target = token.slice("--command=".length);
-        else throw new ChipdeckError("InvalidInput", `帮助不接受参数「${token}」；用法 embit help [--command <id>]`);
-    }
-    if (!target) {
-        renderCatalog(ctx);
-        return EXIT.OK;
-    }
-    renderCommandHelp(ctx, target);
-    return EXIT.OK;
-}
-
 async function runCommand(rest, ctx, session) {
     const json = rest.includes("--json");
+    if (rest.indexOf("--json") !== rest.lastIndexOf("--json")) throw new ChipdeckError("InvalidInput", "重复参数 --json");
     const [idOrAlias, ...flagArgs] = rest.filter((token) => token !== "--json");
     if (!idOrAlias) throw new ChipdeckError("InvalidInput", "缺少 commandId；用法 embit command <commandId> [--参数 值] [--json]");
     const command = findCommand(idOrAlias);
@@ -205,16 +190,18 @@ async function runCommand(rest, ctx, session) {
     assertSessionFlags(new Map([...session.values, ...values]), new Set([...session.flags, ...flags]));
     const action = values.get("action");
 
-    if (command.actions) {
-        if (action === undefined) throw new ChipdeckError("InvalidInput", `命令 ${command.id} 需要 --action；可选 ${command.actions.join("/")}`);
-        if (!command.actions.includes(action)) {
-            throw new ChipdeckError("InvalidInput", `未知动作「${action}」；${command.id} 支持 ${command.actions.join("/")}`);
-        }
+    validateCommandInput(command, values, flags);
+
+    // Local configuration and task stores have no workspace authority mapping.
+    if (values.has("workspace") && ["model.manage", "task.status", "task.cancel"].includes(command.id)) {
+        throw new ChipdeckError("CapabilityUnavailable", "此命令尚未接入工作区身份验证，无法按 --workspace 访问配置或任务");
     }
 
-    validateRules(command, values, flags);
-    validatePreviewCombinations(command, values, flags);
-
+    // 受管预览没有接入。不能把预览、提交或结构化请求降级为直接执行 Pi 动作。
+    if (command.id === "extension.mcp" && (flags.has("preview") ||
+        ["input-file", "preview-id", "preview-digest", "operation-id"].some(name => values.has(name)))) {
+        throw new ChipdeckError("CapabilityUnavailable", "MCP 受管预览与提交服务尚未接入，未调用 Pi");
+    }
     if (values.has("input-file")) {
         readTypedInput(values.get("input-file"), command.id, action);
     }
@@ -250,60 +237,15 @@ async function runCommand(rest, ctx, session) {
     }
 }
 
-function validateRules(command, values, flags) {
-    const present = (name) => values.has(name) || flags.has(name);
-    for (const rule of command.rules ?? []) {
-        if (rule.allOf && !rule.allOf.every(present)) {
-            throw new ChipdeckError("InvalidInput", `${command.id} 缺少必需参数：${rule.allOf.filter((name) => !present(name)).map((name) => `--${name}`).join(" ")}`);
-        }
-        if (rule.exactlyOne) {
-            const count = rule.exactlyOne.filter(present).length;
-            if (count !== 1) throw new ChipdeckError("InvalidInput", `${command.id} 要求 --${rule.exactlyOne.join(" 或 --")} 二选一`);
-        }
-        if (rule.oneOfGroups) {
-            const full = rule.oneOfGroups.filter((group) => group.every(present));
-            const partial = rule.oneOfGroups.filter((group) => group.some(present) && !group.every(present));
-            if (partial.length > 0) {
-                throw new ChipdeckError("InvalidInput", `${command.id} 参数组不完整：${partial[0].map((name) => `--${name}`).join(" ")} 必须同时提供`);
-            }
-            if (full.length !== 1) {
-                throw new ChipdeckError("InvalidInput", `${command.id} 要求互斥分支之一：${rule.oneOfGroups.map((group) => group.map((name) => `--${name}`).join("+")).join(" 或 ")}`);
-            }
-        }
-        if (rule.whenAction) {
-            const action = values.get("action");
-            const required = rule.whenAction[action] ?? [];
-            const missing = required.filter((name) => !present(name));
-            if (missing.length > 0) {
-                throw new ChipdeckError("InvalidInput", `${command.id} 的 ${action} 需要 ${missing.map((name) => `--${name}`).join(" ")}`);
-            }
-        }
-    }
-}
-
-function validatePreviewCombinations(command, values, flags) {
-    const hasInput = values.has("input-file");
-    const hasPlan = values.has("plan");
-    const hasPreviewId = values.has("preview-id");
-    if (hasInput && hasPlan) throw new ChipdeckError("InvalidInput", "同时传入 input-file 与 plan；保留原稿，只选一条路径");
-    if (hasPlan && !values.has("digest")) throw new ChipdeckError("InvalidInput", "--plan 必须携带 --digest");
-    if ((hasInput || hasPlan) && command.preview !== "read" && !flags.has("preview") && !hasPreviewId) {
-        throw new ChipdeckError("InvalidInput", "结构化输入或计划必须先 --preview 生成冻结预览");
-    }
-    if (hasPreviewId && !values.has("preview-digest")) {
-        throw new ChipdeckError("InvalidInput", "执行必须同时携带 --preview-id 与 --preview-digest");
-    }
-    if (hasPreviewId) {
-        const business = (command.params ?? []).filter((param) => !["preview-id", "preview-digest", "operation-id", "json"].includes(param.name));
-        const conflicting = business.filter((param) => values.has(param.name));
-        if (conflicting.length > 0) {
-            throw new ChipdeckError("InvalidInput", `执行不接受新参数覆盖冻结内容：${conflicting.map((param) => `--${param.name}`).join(" ")}；更改参数须新预览`);
-        }
-    }
-}
-
 function runCommandHelp(values, flags, ctx, json) {
     const target = values.get("command");
+    if (flags.has("notices")) {
+        if (target) throw new ChipdeckError("InvalidInput", "--notices 与 --command 不能同时使用");
+        const notices = readNotices();
+        emit(ctx, json, queryResult({ commandId: "command.help", action: "notices", data: { version: VERSION, notices } }),
+            notices.map(({ path, text }) => `=== ${path} ===\n${text}`));
+        return EXIT.OK;
+    }
     if (!target) {
         if (json) {
             printJson(ctx.stdout, queryResult({
@@ -312,7 +254,8 @@ function runCommandHelp(values, flags, ctx, json) {
                     version: VERSION,
                     commands: COMMANDS.map((command) => ({
                         id: command.id, aliases: command.aliases, summary: command.summary,
-                        availability: command.availability,
+                        availability: command.availability, actionAvailability: command.actionAvailability,
+                        overview: commandHelp(command, VERSION).overview,
                         actions: command.actions, params: command.params,
                     })),
                 },
@@ -327,7 +270,7 @@ function runCommandHelp(values, flags, ctx, json) {
     if (json) {
         printJson(ctx.stdout, queryResult({
             commandId: "command.help", action: command.id,
-            data: { id: command.id, aliases: command.aliases, summary: command.summary, availability: command.availability, actions: command.actions, params: command.params, preview: command.preview ?? undefined },
+            data: commandHelp(command, VERSION),
         }));
         return EXIT.OK;
     }
@@ -372,6 +315,20 @@ function runProjectOpen(root, values, flags, ctx, json, rootIdentity) {
         printHuman(ctx.stdout, [
             `工程：${inspected.name}（${inspected.projectId}）`,
             `路径：${inspected.path}`,
+            ...(inspected.embedded ? ["ESP-IDF · " + [inspected.embedded.project, inspected.embedded.version].filter(Boolean).join(" "),
+                ...inspected.embedded.boards.flatMap(({ name, target, comparison }) => {
+                    const lines = ["板型候选 · " + name + " · " + target];
+                    if (!comparison) return lines;
+                    const { drawing, pins, review } = comparison;
+                    const count = status => pins.filter(pin => pin.status === status).length;
+                    lines.push(drawing + " · 源码声明与图纸一致 " + count("match") + "，不同 " + count("different") + "，未知 " + count("unknown"));
+                    for (const p of pins.filter(pin => pin.status === 'different')) {
+                        lines.push(p.signal + " · 源码 GPIO" + p.gpio + " · 图纸 GPIO" + p.expected + " · " + p.file + ":" + p.line);
+                    }
+                    if (review) lines.push("待核对 · GPIO48 在图纸上为 SD_CMD，源码声明为 BUILTIN_LED_GPIO，是否启用未知");
+                    return lines;
+                }),
+                inspected.embedded.state === "conflict" ? "板型与芯片配置存在冲突" : "当前板型 · " + (inspected.embedded.selected ?? "未确认")] : []),
             `识别候选：${inspected.candidates.length === 0 ? "无" : inspected.candidates.map((item) => item.kind).join(", ")}`,
             `预览：${preview.previewId}`,
             `摘要：${preview.digest}`,
@@ -419,19 +376,20 @@ async function runMcp(values, flags, ctx, json, action) {
 
 function runSkill(values, ctx, json, action) {
     if (action === "list") {
-        const { root, bundledRoot, skills } = listSkills(ctx.env);
+        const { root, bundledRoot, bundle, skills } = listSkills(ctx.env);
         emit(ctx, json,
-            queryResult({ commandId: "extension.skill", action, data: { root, bundledRoot, skills } }),
+            queryResult({ commandId: "extension.skill", action, data: { root, bundledRoot, bundle, skills } }),
             skills.length === 0
                 ? [`没有可用技能（代理目录 ${root}；随包目录 ${bundledRoot}）`]
-                : [`技能 ${skills.length} 个（代理目录 ${root}；随包目录 ${bundledRoot}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}${skill.error ? `  [${skill.error}]` : ""}`)]);
+                : [`技能 ${skills.length} 个（代理目录 ${root}；随包目录 ${bundledRoot}；bundle ${bundle.version}；许可审核 ${bundle.licenseReview.state}）：`, ...skills.map((skill) => `  ${skill.id}@${skill.version}  ${skill.description}${skill.license ? `  [${skill.license.spdx}]` : ""}${skill.error ? `  [${skill.error}]` : ""}`)]);
         return EXIT.OK;
     }
     const skill = loadSkill(ctx.env, values.get("id"), values.get("version"));
     if (action === "inspect") {
+        const size = skill.bytes ?? Buffer.byteLength(skill.text, "utf8");
         emit(ctx, json,
-            queryResult({ commandId: "extension.skill", action, data: { id: skill.id, version: skill.version, description: skill.description, path: skill.file, size: skill.text.length } }),
-            [`技能 ${skill.id}@${skill.version}`, `路径：${skill.file}`, `说明：${skill.description || "（无）"}`]);
+            queryResult({ commandId: "extension.skill", action, data: { id: skill.id, version: skill.version, description: skill.description, path: skill.file, size, source: skill.source, sha256: skill.sha256, bytes: skill.bytes, authorship: skill.authorship, license: skill.license } }),
+            [`技能 ${skill.id}@${skill.version}`, `路径：${skill.file}`, `说明：${skill.description || "（无）"}`, `来源：${skill.source === "bundled" ? "随包" : "代理目录"}${skill.sha256 ? `；SHA-256：${skill.sha256}` : ""}；大小：${size} 字节`, skill.license ? `许可：${skill.license.spdx}（${skill.license.licensePath}/${skill.license.noticePath}；${skill.license.copyright}）` : "许可：未登记"]);
         return EXIT.OK;
     }
     emit(ctx, json,
@@ -562,12 +520,62 @@ async function runHardwareReview(values, ctx, json) {
 
 async function runHardwareInspect(values, ctx, json) {
     const path = values.get("path");
-    if (!path) throw new ChipdeckError("InvalidInput", "hardware.inspect 需要 --path <网表文件>");
-    const data = await inspectHardwareNetlist(path);
+    if (!path) throw new ChipdeckError("InvalidInput", "hardware.inspect 需要 --path <硬件文件或报告>");
+    const format = values.get("format");
+    if (format !== undefined && (format !== "markdown" || json)) {
+        throw new ChipdeckError("InvalidInput", "仅支持 --format markdown，不能与 --json 同用");
+    }
+    const data = await inspectHardwareFile(path, values.get("ref"));
+    if (data.format === "ngspice-op" || data.format === "kicad-erc") {
+        const [title, ...lines] = await hardwareReportLines(data);
+        if (format === "markdown") {
+            // Render untrusted ERC descriptions as indented code, including any fences or links.
+            ctx.stdout.write("# " + title + "\n\n" + lines.map(line => "    " + line).join("\n") + "\n");
+        } else emit(ctx, json, queryResult({ commandId: "hardware.inspect", data }), [title, ...lines]);
+        return EXIT.OK;
+    }
+    if (format) throw new ChipdeckError("InvalidInput", "Markdown 仅支持 KiCad ERC 和 ngspice 工作点报告");
+    if (["eagle-schematic", "bom-csv", "pdf-summary"].includes(data.format)) {
+        const summary = { "eagle-schematic": "Eagle 原理图 · 仅元件和网络标签，未推断引脚连接",
+            "bom-csv": "物料表 · 仅元件字段，未推断引脚连接", "pdf-summary": "PDF · 仅明确文字，未执行 OCR 或图形推断" };
+        const lines = [summary[data.format] + " · " + data.parserVersion + " · " + data.path,
+            ...data.rows.map(row => ["行 " + row.line, row.ref, row.value, row.library, row.deviceset, row.device,
+                row.footprint, row.quantity && "数量 " + row.quantity].filter(Boolean).join(" · ")),
+            ...data.labels.map(label => "第 " + label.sheet + " 页 · 行 " + label.line + " · 网络标签 " + label.name),
+            ...data.excerpts.map(item => "第 " + item.page + " 页 · " + item.text)];
+        if (data.refStatus === "not-found") lines.push("未找到位号 " + data.ref);
+        if (data.truncated) lines.push("超出摘要上限，已省略部分记录");
+        lines.push("源 SHA-256 " + data.sourceDigest + " · 完整度 " + data.completeness);
+        emit(ctx, json, queryResult({ commandId: "hardware.inspect", data }),
+            lines.map(line => line.replace(/[\x00-\x1f\x7f-\x9f]/gu, " ")));
+        return EXIT.OK;
+    }
+    const lookup = data.lookup;
+    const details = lookup ? [
+        lookup.ref + " · " + lookup.status + (lookup.truncated ? "（已截断）" : ""),
+        ...lookup.pins.map((pin) => (pin.unit ? "单元 " + pin.unit + " · " : "") + "引脚 "
+            + pin.number + " → " + (pin.net ?? pin.connection) + "（行 " + pin.line + "）"
+            + (pin.mapping ? " · 库定义行 " + pin.mapping.line + " · 电气类型 " + pin.electricalType : "")),
+    ].map((line) => line.replace(/[\x00-\x1f\x7f-\x9f]/gu, " ")) : [];
+    const title = data.format.endsWith("schematic") ? "原理图" : data.format.endsWith("pcb") ? "PCB" : "网表";
+    if (data.format.startsWith("easyeda-pro-")) {
+        details.push(title === "PCB" ? "仅统计显式焊盘网络，未验证布线" : "仅读取位号和导线网络标签，未推断引脚连接");
+        for (const symbol of lookup?.symbols ?? []) details.push("元件行 " + symbol.line
+            + (symbol.value ? " · 符号 " + symbol.value : "") + (symbol.Footprint ? " · 封装 " + symbol.Footprint : ""));
+    }
+    const labels = { "i2c-label-hint": "SDA/SCL 可能属于 I²C 总线", "rail-label-resistor-link": "电阻连接信号与电源标签",
+        "uart-label-hint": "TX/RX 标签提示可能的 UART 连接", "spi-label-hint": "SCK/MOSI/MISO 标签提示可能的 SPI 连接",
+        "series-resistor-chain": "疑似串联电阻链", "rc-shared-net-hint": "电阻与电容共用网络" };
+    const lines = new Map(data.functions.evidence.map(e => [e.objectId, e.line]));
+    if (data.contextDigest) details.push("上下文版本 " + data.revision + " · SHA-256 " + data.contextDigest);
+    if (data.functions.truncated) details.push("摘要达到字节上限，已省略部分功能候选及其来源");
+    for (const c of data.functions.candidates) {
+        details.push("功能候选（未核验） · " + labels[c.kind] + " · 网络行 " + c.netRefs.map(id => lines.get(id)).join(", "));
+    }
     emit(ctx, json, queryResult({ commandId: "hardware.inspect", data }),
-        [`网表：${data.path}（${data.format} / ${data.parserVersion}）`,
-            `元件 ${data.components} · 网络 ${data.nets} · 边 ${data.edges} · 诊断 ${data.diagnostics}（错误 ${data.errors}，警告 ${data.warnings}）`,
-            data.ok ? "解析状态：ok" : "解析状态：存在错误诊断"]);
+        [`${title}：${data.path}（${data.format} / ${data.parserVersion}）`, ...details,
+            `元件 ${data.components} · 引脚 ${data.pins ?? "未提供"} · 网络 ${data.nets} · 边 ${data.edges} · 未解析子页 ${data.unresolvedChildSheets ?? "未知"}`,
+            `源 SHA-256 ${data.sourceDigest} · 完整度 ${data.completeness} · 诊断 ${data.diagnostics}（错误 ${data.errors}，警告 ${data.warnings}）`]);
     return EXIT.OK;
 }
 
@@ -805,11 +813,30 @@ function settleTask(root, record, ctx, json, resumed) {
     return EXIT.OK;
 }
 
-function replayLegacyCompletion(completion, operationId, ctx, json) {
+function replayCompletion(completion, submission, ctx, json) {
+    const { operationId, hostSessionId, frozen } = submission;
+    const data = completion.data;
+    let terminal;
+    if (completion.schemaVersion === 1 && completion.operationId === operationId &&
+        frozen.commandId === "agent.run" && typeof frozen.promptDigest === "string" &&
+        data?.promptDigest === frozen.promptDigest) {
+        if (hostSessionId && data.sessionId === hostSessionId && data.hostSessionId === hostSessionId &&
+            typeof data.resumed === "boolean") {
+            terminal = hostPromptTerminal(data.hostPrompt, operationId, runtimeRoot(ctx.env));
+        } else if (!hostSessionId && Object.keys(data).length === 1) {
+            // 旧版 Pi 成功记录只有提示摘要。
+            terminal = { state: "completed", exit: EXIT.OK, label: "完成" };
+        }
+    }
+    if (!terminal) {
+        const error = new ChipdeckError("ResultUnknown", `操作 ${operationId} 的终态记录无法核实；保留原记录，不重放`);
+        error.operationId = operationId;
+        throw error;
+    }
     emit(ctx, json,
-        operationReceipt({ commandId: "agent.run", state: "completed", operationId, data: { ...completion.data, resumed: true } }),
-        [`操作 ${operationId} 已完成过；返回原回执，未再次运行`]);
-    return EXIT.OK;
+        operationReceipt({ commandId: "agent.run", state: terminal.state, operationId, data: { ...data, resumed: true } }),
+        [`操作 ${operationId} 上次运行${terminal.label}；返回原回执，未再次运行`]);
+    return terminal.exit;
 }
 
 // 新运行先尝试 Host 会话；只有原生客户端在写出请求前证明 Host 不可达时才回退
@@ -944,7 +971,7 @@ async function runAgentRun(flagArgs, ctx, session) {
                 return settleTask(session.root, record, ctx, json, true);
             }
             const done = loadCompletion(session.root, identity, operationId);
-            if (done) return replayLegacyCompletion(done, operationId, ctx, json);
+            if (done) return replayCompletion(done, submission, ctx, json);
             const storedSessionId = submission.frozen?.commandId === "agent.run"
                 ? submission.hostSessionId ?? loadLegacyHostSession(session.root, identity, operationId)?.sessionId
                 : undefined;
@@ -979,7 +1006,7 @@ async function runAgentRun(flagArgs, ctx, session) {
         const record = readTaskRecord(session.root, id);
         if (record) return settleTask(session.root, record, ctx, json, true);
         const done = loadCompletion(session.root, identity, id);
-        if (done) return replayLegacyCompletion(done, id, ctx, json);
+        if (done) return replayCompletion(done, claim.record, ctx, json);
         if (claim.record.hostSessionId) {
             throw hostResultUnknown({
                 operationId: id, sessionId: claim.record.hostSessionId, root: session.root, identity,
@@ -1034,16 +1061,12 @@ async function runAgentRun(flagArgs, ctx, session) {
                 hostPrompt: receipt,
                 resumed: outcome.resumed,
             };
-            if (receipt.state === "succeeded") {
+            const terminal = hostPromptTerminal(receipt, id, runtimeRoot(ctx.env));
+            if (terminal) {
                 saveCompletion(session.root, identity, id, data);
-                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: "completed", operationId: id, data }),
-                    [`代理运行完成；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
-                return EXIT.OK;
-            }
-            if (receipt.state === "failed" || receipt.state === "cancelled") {
-                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: receipt.state, operationId: id, data }),
-                    [`代理运行${receipt.state === "failed" ? "失败" : "已取消"}；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
-                return receipt.state === "failed" ? EXIT.FAILED : EXIT.CANCELLED;
+                emit(ctx, json, operationReceipt({ commandId: "agent.run", state: terminal.state, operationId: id, data }),
+                    [`代理运行${terminal.label}；操作 ${id}（Host 会话 ${claimedSessionId}）`]);
+                return terminal.exit;
             }
             throw hostResultUnknown({
                 operationId: id, sessionId: claimedSessionId, root: session.root, identity,
@@ -1204,6 +1227,15 @@ async function runSetup(rest, ctx, root = stateRoot(ctx.env)) {
 
 function runDoctor(rest, ctx, root = stateRoot(ctx.env)) {
     const json = rest.includes("--json");
+    if (rest.includes("--usb")) {
+        if (process.platform !== "win32") throw new ChipdeckError("CapabilityUnavailable", "USB 诊断需要 Windows");
+        let data;
+        try { data = scanUsb(); } catch {
+            throw new ChipdeckError("CapabilityUnavailable", "无法读取 PnPUtil 设备列表，请检查设备管理器");
+        }
+        emit(ctx, json, queryResult({ commandId: "doctor", data }), data.advice);
+        return EXIT.OK;
+    }
     const checks = [];
     const nodeMajor = Number(process.versions.node.split(".")[0]);
     checks.push({ name: "node", ok: nodeMajor >= 22, detail: `Node ${process.versions.node}（要求 >=22）` });

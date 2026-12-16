@@ -22,6 +22,7 @@ export interface LinuxProfileAssemblyInput {
     networkPolicyRef: ImmutableReference;
     supportedFamilies: SystemFamily[];
     sshHostKeyDigest?: string;
+    sshHostPublicKey?: string;
 }
 
 /**
@@ -38,6 +39,14 @@ export function assembleLinuxProfile(input: LinuxProfileAssemblyInput): LinuxBui
             `helper protocol ${input.facts.agentProtocolVersion} is not ${AGENT_PROTOCOL_VERSION}`,
         );
     }
+    if (input.kind === "linux-connector"
+        && (input.sshHostKeyDigest === undefined || input.sshHostPublicKey === undefined)) {
+        throw new ExecutorClientError("InvalidContract", "linux-connector requires a pinned SSH host key");
+    }
+    if (input.kind === "wsl2"
+        && (input.sshHostKeyDigest !== undefined || input.sshHostPublicKey !== undefined)) {
+        throw new ExecutorClientError("InvalidContract", "wsl2 profile must not contain SSH host key pins");
+    }
     const profile = {
         id: input.id,
         revision: input.revision,
@@ -49,6 +58,7 @@ export function assembleLinuxProfile(input: LinuxProfileAssemblyInput): LinuxBui
                 ? { distributionId: input.facts.identity.distributionId }
                 : {}),
             ...(input.sshHostKeyDigest !== undefined ? { sshHostKeyDigest: input.sshHostKeyDigest } : {}),
+            ...(input.sshHostPublicKey !== undefined ? { sshHostPublicKey: input.sshHostPublicKey } : {}),
             userId: input.facts.identity.userId,
         },
         agentProtocolVersion: input.facts.agentProtocolVersion,

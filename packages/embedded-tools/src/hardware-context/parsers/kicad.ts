@@ -6,6 +6,7 @@ export interface KicadSourceRef {
     file: string;
     line: number;
     objectId: string;
+    sheetPath?: string;
 }
 
 export type KicadStatus = "confirmed" | "partial" | "unknown";
@@ -72,7 +73,7 @@ export interface KicadCapability {
 export const KICAD_NETLIST_CAPABILITY: KicadCapability = Object.freeze({
     format: "kicad-netlist",
     parserVersion: "kicad-netlist/1",
-    supportedVersions: Object.freeze(["D"]),
+    supportedVersions: Object.freeze(["D", "E"]),
     sections: Object.freeze(["components", "nets"]),
     limits: Object.freeze({ maxBytes: 4 * 1024 * 1024, maxTokens: 500_000, maxDepth: 128 }),
 });
@@ -245,7 +246,7 @@ export function parseKicadNetlist(text: string, file = "<memory>"): KicadContext
         }
         const unknown = (comp.children ?? []).filter((child) => {
             const name = head(child);
-            return name !== undefined && !COMPONENT_FIELDS.has(name);
+            return name !== undefined && !COMPONENT_FIELDS.has(name) && !(version === "E" && name === "units");
         });
         for (const entry of unknown) {
             diag(diagnostics, "unknown-field", `unknown component field ${head(entry) ?? "?"}`, entry.line, "warning");
@@ -278,7 +279,7 @@ export function parseKicadNetlist(text: string, file = "<memory>"): KicadContext
         const name = field(net, "name");
         const unknown = (net.children ?? []).filter((child) => {
             const childHead = head(child);
-            return childHead !== undefined && !NET_FIELDS.has(childHead);
+            return childHead !== undefined && !NET_FIELDS.has(childHead) && !(version === "E" && childHead === "class");
         });
         for (const entry of unknown) {
             diag(diagnostics, "unknown-field", `unknown net field ${head(entry) ?? "?"}`, entry.line, "warning");
@@ -287,6 +288,11 @@ export function parseKicadNetlist(text: string, file = "<memory>"): KicadContext
         let netStatus: KicadStatus = unknown.length === 0 && name !== undefined ? "confirmed" : "partial";
         const netSource = source(file, net.line, `net:${encodeURIComponent(code)}`);
         const nodes = childrenNamed(net, "node");
+        const placeholder = version === "E" && nodes.length === 1 && name?.startsWith("unconnected-(");
+        if (placeholder) {
+            diag(diagnostics, "unconnected-placeholder", "single pin on a possible KiCad unconnected placeholder", net.line, "warning");
+            netStatus = "partial";
+        }
         if (nodes.length === 0) {
             diag(diagnostics, "empty-net", `net ${code} has no nodes`, net.line, "warning");
             netStatus = "partial";
@@ -316,7 +322,7 @@ export function parseKicadNetlist(text: string, file = "<memory>"): KicadContext
                 ...(name === undefined ? {} : { netName: name }),
                 ref,
                 pin,
-                status: declared ? "confirmed" : "partial",
+                status: declared && !placeholder ? "confirmed" : "partial",
                 source: source(file, node.line, `edge:${encodeURIComponent(code)}:${encodeURIComponent(ref)}:${encodeURIComponent(pin)}`),
             });
         }

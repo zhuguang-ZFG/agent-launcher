@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fixture, repository } from "./harness.ts";
 import { sharedExtensionPath } from "./runtime-assets.ts";
 import { piEnv } from "../../../apps/cli/src/backends/pi.mjs";
-import { waitForExit } from "../../../apps/cli/src/task-store.mjs";
+import { killProcessTree, waitForExit } from "../../../apps/cli/src/task-store.mjs";
 
 const piArgs = ["--print", "--stdin-raw", "--no-builtin-tools", "--no-extensions", "--no-skills",
     "--no-prompt-templates", "--no-context-files", "--no-mcp", "--extension", sharedExtensionPath()];
@@ -23,6 +23,19 @@ function receiptOf(stdout: string) {
 function dataOf(stdout: string): Record<string, unknown> {
     return receiptOf(stdout).data ?? {};
 }
+
+test("explicit workspace cannot fall back to local model configuration or task records", t => {
+    const { run } = fixture(t);
+    const id = "e8acc43a-9fcc-4b64-b56c-850fd6edbf8b";
+    for (const args of [["models", "--action", "list"], ["task.status", "--operation", id], ["cancel", "--operation", id]]) {
+        const result = run(["command", ...args, "--workspace", id, "--json"]);
+        assert.notEqual(result.status, 0);
+        const receipt = receiptOf(result.stdout);
+        assert.equal(receipt.error?.code, "CapabilityUnavailable", result.stderr);
+        assert.match(receipt.error!.message, /--workspace/u);
+        assert.equal(receipt.data, undefined);
+    }
+});
 
 function sleep(milliseconds: number) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
@@ -301,7 +314,11 @@ test("AP02.05 frozen agent runs replay the original receipt and never re-run unk
     assert.equal(sideEffects().length, 2, "a completed operation replays its receipt without a second run");
 });
 
-test("AP25.02 cancel uses an independent channel, stops the process tree once, and replays 130", (t) => {
+test("AP25.02 invalid worker identities never confirm tree termination", () => {
+    for (const pid of [0, -1, Number.NaN, 1.5]) assert.equal(killProcessTree(pid), false);
+});
+
+test("AP25.02 cancel uses an independent channel, stops the process tree once, and replays 130", async (t) => {
     const { run, fakeBundle, sideEffects, write } = fixture(t);
     const prompt = write("cancel-prompt.txt", "取消正在运行的操作");
     const operationId = "5d9e2f31-7a4c-4b8d-9e6f-1c2a3b4d5e6f";
@@ -316,10 +333,12 @@ test("AP25.02 cancel uses an independent channel, stops the process tree once, a
         assert.equal(sideEffects().length, 1, "the agent must have started before cancellation");
 
         const cancelled = run(["agent", "cancel", "--operation", operationId,
-            "--operation-id", "8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d", "--json"]);
-        assert.equal(cancelled.status, 130);
+            "--operation-id", "8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d", "--json"],
+            process.platform === "win32" ? { env: { PATH: "", Path: "" } } : {});
+        assert.equal(cancelled.status, 130, cancelled.stdout + cancelled.stderr);
         assert.equal(receiptOf(cancelled.stdout).state, "cancelled");
         assert.equal(dataOf(cancelled.stdout).cancelOutcome, "cancelled");
+        assert.equal(await waitForExit(sideEffects()[0].pid, 5_000), true, "the agent child must have exited");
 
         const again = run(["agent", "cancel", "--operation", operationId,
             "--operation-id", "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d", "--json"]);

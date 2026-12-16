@@ -90,6 +90,9 @@ export function resolveRuntimeProfile(selection = {}, env = process.env) {
             const available = skillsManifest.skills.map((candidate) => candidate.name).join("/");
             throw new ChipdeckError("InvalidInput", `技能「${name}」不在随包清单；可选 ${available}`);
         }
+        if ((entry.id === "chipdeck.poteto-method" || entry.name === "poteto-method") && !["plan", "build"].includes(workMode)) {
+            throw new ChipdeckError("InvalidInput", "技能「poteto-method」仅可用于 plan/build 模式");
+        }
         if (!skills.includes(entry.name)) skills.push(entry.name);
     }
     return { workMode, domain, skills, root, extension: runtimeExtensionPath(root), bundleDirectory };

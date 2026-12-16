@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "FirmwareInspection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "format": { "const": "elf" },
+            "fileBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+            "bitness": { "enum": [32, 64] },
+            "endianness": { "enum": ["little", "big"] },
+            "elfType": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "machine": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "entryPoint": { "$ref": "#/$defs/FirmwareHexWord" },
+            "sectionCount": { "type": "integer", "minimum": 0, "maximum": 4096 },
+            "loadSegments": {
+              "type": "array", "maxItems": 4096,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fileOffset": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+                  "fileSize": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+                  "memorySize": { "$ref": "#/$defs/FirmwareHexWord" },
+                  "virtualAddress": { "$ref": "#/$defs/FirmwareHexWord" },
+                  "physicalAddress": { "$ref": "#/$defs/FirmwareHexWord" },
+                  "flags": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+                  "alignment": { "$ref": "#/$defs/FirmwareHexWord" }
+                },
+                "required": ["fileOffset", "fileSize", "memorySize", "virtualAddress", "physicalAddress", "flags", "alignment"],
+                "additionalProperties": false
+              }
+            },
+            "limitations": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["format", "fileBytes", "bitness", "endianness", "elfType", "machine", "entryPoint", "sectionCount", "loadSegments", "limitations"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "format": { "const": "intel-hex" },
+            "fileBytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+            "recordCount": { "type": "integer", "minimum": 1, "maximum": 262144 },
+            "dataBytes": { "type": "integer", "minimum": 0, "maximum": 16777216 },
+            "entryPoint": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/FirmwareHexAddress" }] },
+            "entryPointKind": { "enum": [null, "segment", "linear"] },
+            "segments": {
+              "type": "array", "maxItems": 4096,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "address": { "$ref": "#/$defs/FirmwareHexAddress" },
+                  "bytes": { "type": "integer", "minimum": 1, "maximum": 16777216 }
+                },
+                "required": ["address", "bytes"],
+                "additionalProperties": false
+              }
+            },
+            "limitations": { "type": "array", "items": { "type": "string" } }
+          },
+          "oneOf": [
+            { "properties": { "entryPoint": { "type": "null" }, "entryPointKind": { "type": "null" } } },
+            { "properties": { "entryPoint": { "type": "string" }, "entryPointKind": { "type": "string" } } }
+          ],
+          "required": ["format", "fileBytes", "recordCount", "dataBytes", "entryPoint", "entryPointKind", "segments", "limitations"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FirmwareHexWord": { "type": "string", "pattern": "^0x[0-9a-f]{1,16}$(?![\\s\\S])" },
+    "FirmwareHexAddress": { "type": "string", "pattern": "^0x[0-9a-f]{1,8}$(?![\\s\\S])" }
+  }
+}

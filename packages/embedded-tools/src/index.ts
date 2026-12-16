@@ -30,6 +30,52 @@ export type {
 } from "./hardware-context/review.ts";
 export { assertContextReviewed, HardwareGateError } from "./hardware-context/gate.ts";
 export type { HardwareGateErrorCode, ReviewedHardwareContext } from "./hardware-context/gate.ts";
+export {
+    ArtifactEvidence,
+    EspIdfPlanError,
+    isSecretLikeEnvKey,
+    parseEspIdfDiagnostics,
+    planEspIdfBuild,
+    runEspIdfBuild,
+    SUPPORTED_ESP_IDF_TARGETS,
+} from "./build/adapters/esp-idf-build.ts";
+export type {
+    ArtifactReader,
+    ArtifactRole,
+    EspDiagnostic,
+    EspIdfBuildInput,
+    EspIdfBuildPlan,
+    EspIdfBuildResult,
+    EspIdfBuildStatus,
+    EspIdfDiagnosticSeverity,
+    EspIdfTarget,
+    EspIdfToolchain,
+    InputProofRef,
+    ProcessRunOptions,
+    ProcessRunResult,
+    ProcessRunner,
+    RunEspIdfBuildOptions,
+} from "./build/adapters/esp-idf-build.ts";
+export {
+    Esp32FlashPlanError,
+    planEsp32Flash,
+    planRestoreFromBackup,
+    verifyEsp32Readback,
+} from "./flash/esp32.ts";
+export type {
+    Esp32Chip,
+    Esp32FlashPlan,
+    Esp32FlashPlanInput,
+    Esp32FlashSegmentInput,
+    Esp32PlannedSegment,
+    Esp32ReadbackInput,
+    Esp32ReadbackSegment,
+    Esp32RestorePlan,
+    Esp32RestorePlanInput,
+    Esp32VerifyResult,
+    Esp32VerifySegmentResult,
+    Esp32VerifyStatus,
+} from "./flash/esp32.ts";
 export { assertCoverageClosed, buildCoverageManifest, CoverageError } from "./hardware-context/coverage.ts";
 export type {
     CoverageErrorCode, CoverageObject, CoverageObjectKind, CoverageObjectState, CoverageReceipt, HardwareCoverageManifest,

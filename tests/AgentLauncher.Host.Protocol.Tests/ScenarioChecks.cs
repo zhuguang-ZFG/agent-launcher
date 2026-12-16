@@ -321,6 +321,10 @@ internal static class ScenarioChecks
 
     internal static void CheckSchemaDigests(ContractRegistry registry)
     {
+        Require(registry.SchemaDigest("HookDefinition") == "85495f9bc5f0c7e510357c30866c6aa000bfeed748230d02481fbfb6485a81c8",
+            "HookDefinition v1 schema digest changed.");
+        Require(registry.SchemaDigest("HookInvocation") == "e91c72eeb82ca2ce9a8e2ded2caaf0d7eb98fa0b853bb47e2c55aac452b3c898",
+            "HookInvocation v1 schema digest changed.");
         var commandEnvelopeDigest = registry.SchemaDigest("CommandEnvelope");
         Require(commandEnvelopeDigest == "2d089e70f6a8f7d5356df31d0f438a5c57a144bd42ca4d8927e1b9be7354f8ef",
             $"Command envelope manifest digest differs: {commandEnvelopeDigest}");

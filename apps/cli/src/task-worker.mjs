@@ -6,7 +6,7 @@ import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { spawn } from "node:child_process";
 import { sha256Hex } from "./args.mjs";
-import { readTaskRecord, updateTask, taskOutputPaths } from "./task-store.mjs";
+import { killProcessTree, readTaskRecord, updateTask, taskOutputPaths } from "./task-store.mjs";
 import { assertProjectConfigCompatible, piAvailable, piBundlePath, piEnv } from "./backends/pi.mjs";
 import { resolveRuntimeProfile, runtimeArguments, runtimeEnvironment } from "./runtime-profile.mjs";
 
@@ -98,17 +98,9 @@ let settled = false;
 let child;
 
 function requestCancel() {
-    if (cancelled) return;
-    cancelled = true;
-    if (child?.pid) {
-        try {
-            if (process.platform === "win32") {
-                spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).unref();
-            } else {
-                try { process.kill(-child.pid, "SIGKILL"); } catch { try { process.kill(child.pid, "SIGKILL"); } catch { /* 已退出 */ } }
-            }
-        } catch { /* 取消仍由父进程的进程树终止兜底 */ }
-    }
+    if (cancelled || !child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+    if (process.platform === "win32") cancelled = killProcessTree(child.pid);
+    else child.kill("SIGTERM"); // 同组子进程收到信号不证明整组已退出，按 exit 事件结算。
 }
 
 process.on("SIGINT", requestCancel);
@@ -139,6 +131,7 @@ try {
         cwd: process.cwd(),
         env: runtimeEnvironment(runtimeProfile, piEnv(process.env), process.cwd()),
         stdio: ["pipe", stdoutFd, stderrFd],
+        // POSIX 子进程继承 worker 的进程组，外部取消按整组终止。
         windowsHide: true,
     });
     // 提示走 stdin：Windows 命令行长 32K 上限，大提示放在 argv 会直接 ENAMETOOLONG。

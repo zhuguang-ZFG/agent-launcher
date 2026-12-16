@@ -71,22 +71,95 @@ function imagesOf(content: unknown): Array<{ data: string; mimeType: string }> {
     return images;
 }
 
-function contextMessages(input: {
-    context: unknown;
-    store: ContentStore;
-    sessionId: Uuid;
-    sessionRevision: number;
-}): ContextMessage[] {
-    if (!isObject(input.context)) throw new ContractError("InvalidInput", "model context must be an object");
-    const messages: ContextMessage[] = [];
-    const rawSystemPrompt = input.context.systemPrompt;
-    const rawMessages = input.context.messages;
-    if (!Array.isArray(rawMessages)) throw new ContractError("InvalidInput", "model context messages must be an array");
+function applyToolChanges(tools: Map<string, ToolSchemaRef>, removed: unknown = [], added: unknown = []): void {
+    if (!Array.isArray(removed) || !Array.isArray(added)) {
+        throw new ContractError("InvalidInput", "model tool changes must be arrays");
+    }
+    for (const tool of removed) {
+        if (!isObject(tool) || typeof tool.name !== "string" || !tool.name) {
+            throw new ContractError("InvalidInput", "removed tool must have a name");
+        }
+        tools.delete(tool.name);
+    }
+    for (const tool of added) {
+        if (!isObject(tool) || typeof tool.name !== "string" || !tool.name ||
+            typeof tool.description !== "string" || !isObject(tool.parameters)) {
+            throw new ContractError("InvalidInput", "invalid model tool declaration");
+        }
+        // Pi's toToolDeclaration excludes runtime callbacks, display fields and schema metadata.
+        const declaration = {
+            name: tool.name, description: tool.description, parameters: JSON.parse(JSON.stringify(tool.parameters)),
+            ...(tool.constrainedSampling === undefined ? {} : { constrainedSampling: tool.constrainedSampling }),
+        };
+        tools.set(tool.name, { name: tool.name, digest: digestValue(declaration) });
+    }
+}
+
+// Mirror the pinned Pi transcript replay before hashing or authorizing the request.
+function replayTranscript(context: unknown, model: unknown) {
+    if (!isObject(context) || !Array.isArray(context.messages)) {
+        throw new ContractError("InvalidInput", "model context messages must be an array");
+    }
+    const inline = isObject(model) && isObject(model.compat) && model.compat.supportsMidConvoSystemMessages === true;
+    const messages: Record<string, unknown>[] = [];
+    const tools = new Map<string, ToolSchemaRef>();
+    const sections = new Map<string, string>();
+    const content: string[] = [];
+    const initial = context.systemPrompt ?? "";
+    if (typeof initial !== "string") throw new ContractError("InvalidInput", "invalid system prompt");
+    applyToolChanges(tools, [], context.tools);
+    if (initial) {
+        if (inline) messages.push({ role: "system", content: initial });
+        else content.push(initial);
+    }
+    let leading = !initial && tools.size === 0;
+    for (const message of context.messages) {
+        if (!isObject(message)) throw new ContractError("InvalidInput", "model context message must be an object");
+        if (message.role !== "system") {
+            messages.push(message);
+            leading = false;
+            continue;
+        }
+        applyToolChanges(tools, message.toolsRemoved, message.toolsAdded);
+        if (message.sections !== undefined && !isObject(message.sections)) {
+            throw new ContractError("InvalidInput", "invalid system sections");
+        }
+        const text = textOf(message.content);
+        const parts = inline ? [] : content;
+        if (text) parts.push(text);
+        for (const [name, value] of Object.entries(message.sections ?? {})) {
+            if (typeof value !== "string" && value !== null) throw new ContractError("InvalidInput", "invalid system section");
+            if (!inline) {
+                if (value === null) sections.delete(name);
+                else sections.set(name, value);
+            } else if (leading) {
+                if (value) parts.push(value);
+            } else {
+                parts.push(value === null ? `Removed system prompt section "${name}".` :
+                    `Updated system prompt section "${name}":\n\n${value}`);
+            }
+        }
+        if (inline && parts.length) messages.push({ role: "system", content: parts.join("\n\n") });
+        leading = false;
+    }
+    if (!inline) {
+        const prompt = [...content, ...Object.values(Object.fromEntries(sections))].filter(Boolean).join("\n\n");
+        if (prompt) messages.unshift({ role: "system", content: prompt });
+    }
+    return { messages, toolSchemas: [...tools.values()] };
+}
+
+function contextMessages(input: FreezeModelContextOptions, rawMessages: Record<string, unknown>[]): ContextMessage[] {
 
     const mapped: ContextMessage[] = [];
+    const pending = new Set<string>();
     for (const message of rawMessages) {
-        if (!isObject(message)) throw new ContractError("InvalidInput", "model context message must be an object");
         const role = message.role;
+        // Pi closes the prior turn even when it then discards an interrupted reply.
+        // Reject a synthetic result that would be absent from the authorized snapshot.
+        if ((role === "assistant" || role === "user") && pending.size > 0) {
+            throw new ContractError("InvalidInput", "tool call has no paired result before the next turn");
+        }
         if (role === "system") {
             const text = textOf(message.content);
             if (text.length > 0) mapped.push({ role: "system", text });
@@ -107,9 +180,12 @@ function contextMessages(input: {
             continue;
         }
         if (role === "assistant") {
+            // Pi's transformMessages omits interrupted replies, including any unconfirmed tool calls.
+            if (message.stopReason === "error" || message.stopReason === "aborted") continue;
             const text = textOf(message.content);
             const toolCallIds = toolCallIdsOf(message.content);
             if (text.length === 0 && toolCallIds.length === 0) continue;
+            for (const id of toolCallIds) pending.add(id);
             mapped.push({
                 role: "assistant",
                 ...(text.length === 0 ? {} : { text }),
@@ -126,31 +202,15 @@ function contextMessages(input: {
                 throw new ContractError("CapabilityUnsupported",
                     "tool-result images cannot be frozen as text; keep P1 tool results textual");
             }
+            pending.delete(message.toolCallId);
             mapped.push({ role: "tool", text, toolResultForId: message.toolCallId });
             continue;
         }
         throw new ContractError("InvalidInput", `unsupported model message role: ${String(role)}`);
     }
 
-    if (typeof rawSystemPrompt === "string" && rawSystemPrompt.length > 0) {
-        const alreadyLeading = mapped.length > 0 && mapped[0].role === "system" &&
-            (mapped[0].text ?? "") === rawSystemPrompt;
-        if (!alreadyLeading) mapped.unshift({ role: "system", text: rawSystemPrompt });
-    }
-    messages.push(...mapped);
-    if (messages.length === 0) throw new ContractError("InvalidInput", "model context has no freezable messages");
-    return messages;
-}
-
-function toolSchemasOf(context: unknown): ToolSchemaRef[] {
-    if (!isObject(context) || context.tools === undefined) return [];
-    if (!Array.isArray(context.tools)) throw new ContractError("InvalidInput", "model context tools must be an array");
-    return context.tools.map(tool => {
-        if (!isObject(tool) || typeof tool.name !== "string" || tool.name.length === 0) {
-            throw new ContractError("InvalidInput", "model context tool must have a name");
-        }
-        return { name: tool.name, digest: digestValue(tool) };
-    });
+    if (mapped.length === 0) throw new ContractError("InvalidInput", "model context has no freezable messages");
+    return mapped;
 }
 
 /** 能力声明只来自模型本身；上下文窗口未知时使用保守输入上限，绝不按模型名推断。 */
@@ -275,7 +335,8 @@ export function freezeModelContext(options: FreezeModelContextOptions): FrozenMo
         typeof options.authorize !== "function") {
         throw new ContractError("InvalidInput", "context freezer requires a service, store, directory and authorizer");
     }
-    const messages = contextMessages(options);
+    const transcript = replayTranscript(options.context, options.model);
+    const messages = contextMessages(options, transcript.messages);
     const snapshot = options.service.prepare({
         snapshotId: options.snapshotId,
         sessionId: options.sessionId,
@@ -284,7 +345,7 @@ export function freezeModelContext(options: FreezeModelContextOptions): FrozenMo
         piCheckpointRef: options.piCheckpointRef,
         modelCapability: capabilityOf(options.model),
         messages,
-        toolSchemas: toolSchemasOf(options.context),
+        toolSchemas: transcript.toolSchemas,
         reservedOutput: options.reservedOutput,
         safetyMargin: options.safetyMargin,
     }, options.authorize);

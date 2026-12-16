@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { connect, type Socket } from "node:net";
 import { canonicalize, ContractError, MAX_FRAME_BYTES, validateContract } from "../../../contracts/src/index.ts";
 import { parseFrame } from "../../../contracts/src/json.ts";
-import type { RootOwnerBinding, Uuid } from "../../../contracts/src/index.ts";
+import type { ExecutorDispatchRequest, ExecutorDispatchResult, RootOwnerBinding, Uuid } from "../../../contracts/src/index.ts";
 import { checkedRootDrainIntent, type RootDrainIntent } from "../lifecycle/root-drain.ts";
 
 const requestLimit = 65_536;
@@ -79,9 +79,12 @@ function connectBefore(path: string, until: number, signal: AbortSignal): Promis
 }
 
 /** Prove the Host before sending exactly one bound command. Failures never retry beginDrain. */
-export class AuthorityRootPipe {    readonly #path: string;
+export class AuthorityRootPipe {
+    readonly #path: string;
     readonly #owner: RootOwnerBinding;
     readonly #claimId: Uuid;
+    // A lost reply cannot prove the helper never ran. Never re-submit that run on this binding.
+    readonly #submittedRuns = new Set<string>();
     #key: Buffer | undefined;
 
     constructor(endpoint: string, owner: RootOwnerBinding, workspaceClaimId: Uuid, key: Buffer) {
@@ -109,6 +112,34 @@ export class AuthorityRootPipe {    readonly #path: string;
     stopWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.stopWriter", operationId, result => result); }
     queryWriter(operationId: Uuid): Promise<unknown> { return this.#exchange("root.queryWriter", operationId, result => result); }
 
+    async dispatchExecutor(input: ExecutorDispatchRequest): Promise<ExecutorDispatchResult> {
+        const request = structuredClone(validateContract("ExecutorDispatchRequest", input));
+        const { parentOperationId, authorityBinding: authority } = request.binding;
+        if (authority.rootId !== this.#owner.rootId || authority.restoreGeneration !== this.#owner.restoreGeneration ||
+            authority.authorityId !== this.#owner.hostAuthorityId || authority.authorityEpoch !== this.#owner.authorityEpoch)
+            throw new ContractError("OwnerIdentityMismatch");
+        const timeout = request.timeoutMs ?? 30_000;
+        if (timeout > 2_147_483_647 || request.executable.includes("\0") || request.args.some(arg => arg.includes("\0")))
+            throw new ContractError("InvalidContract");
+        validateContract("Uuid", parentOperationId);
+        const runId = request.binding.remoteRunId;
+        if (!runId || !request.binding.processClaimId || !request.binding.executorBootId || !authority.fencingToken)
+            throw new ContractError("InvalidContract");
+        if (this.#submittedRuns.has(runId)) throw new ContractError("OperationConflict");
+        return this.#exchange("executor.dispatch", parentOperationId, value => {
+            const result = validateContract("ExecutorDispatchResult", value);
+            if ((result.status === "succeeded" && result.exitCode !== 0) ||
+                (result.status === "running" ? result.exitCode !== null : result.timedOut) ||
+                (result.exitCode !== null && (result.exitCode < -2_147_483_648 || result.exitCode > 2_147_483_647)))
+                throw new ContractError("InvalidContract");
+            return { ...result };
+        }, { request }, () => {
+            if (this.#submittedRuns.has(runId)) throw new ContractError("OperationConflict");
+            this.#submittedRuns.add(runId);
+            return Math.min(2_147_483_647, timeout + pipeDeadlineMs);
+        });
+    }
+
     resolveCredential(credentialId: Uuid, providerId: string, bindingRevision: number): Promise<{ secretVersion: number; secret: string }> {
         validateContract("Uuid", credentialId);
         if (typeof providerId !== "string" || providerId.length === 0 ||
@@ -129,25 +160,33 @@ export class AuthorityRootPipe {    readonly #path: string;
     }
 
     async #exchange<T>(name: RootPipeName, operationId: Uuid, accept: (result: unknown) => T,
-        extra?: Record<string, unknown>): Promise<T> {
+        extra?: Record<string, unknown>, beforeSend?: () => number): Promise<T> {
         validateContract("Uuid", operationId);
         if (!this.#key) throw new ContractError("HostAuthorityUnavailable");
         const until = Date.now() + pipeDeadlineMs;
         const abort = new AbortController();
         let timer: NodeJS.Timeout | undefined;
+        let started!: () => void;
         const deadline = new Promise<never>((_, reject) => {
-            timer = setTimeout(() => {
+            const expire = () => {
                 abort.abort();
                 reject(new ContractError("HostAuthorityUnavailable"));
-            }, pipeDeadlineMs);
+            };
+            timer = setTimeout(expire, pipeDeadlineMs);
+            started = () => {
+                if (!beforeSend) return;
+                const budget = beforeSend();
+                clearTimeout(timer);
+                timer = setTimeout(expire, budget);
+            };
         });
-        try { return await Promise.race([this.#call(until, abort.signal, name, operationId, accept, extra), deadline]); }
+        try { return await Promise.race([this.#call(until, abort.signal, name, operationId, accept, started, extra), deadline]); }
         catch (error) { throw error instanceof ContractError ? error : new ContractError("HostAuthorityUnavailable"); }
         finally { clearTimeout(timer); }
     }
 
     async #call<T>(until: number, signal: AbortSignal, name: RootPipeName, operationId: Uuid,
-        accept: (result: unknown) => T, extra?: Record<string, unknown>): Promise<T> {
+        accept: (result: unknown) => T, started: () => void, extra?: Record<string, unknown>): Promise<T> {
         const socket = await connectBefore(this.#path, until, signal);
         // A deadline that fires mid-protocol destroys the socket; no command is half-sent and replayed.
         const onAbort = () => socket.destroy();
@@ -162,9 +201,13 @@ export class AuthorityRootPipe {    readonly #path: string;
             const expected = createHmac("sha256", key).update(challenge).digest();
             if (proof.length !== expected.length || !timingSafeEqual(proof, expected)) throw new ContractError("OwnerIdentityMismatch");
             const nonce = challenge.toString("hex");
-            await writeFrame(socket, Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
+            const command = Buffer.from(canonicalize({ protocolVersion: 1, name, nonce,
                 authorityId: this.#owner.hostAuthorityId, authorityEpoch: this.#owner.authorityEpoch,
-                owner: this.#owner, workspaceClaimId: this.#claimId, operationId, ...extra })));
+                owner: this.#owner, workspaceClaimId: this.#claimId, operationId, ...extra }));
+            if (command.length > requestLimit) throw new ContractError("FrameTooLarge");
+            if (signal.aborted) throw new ContractError("HostAuthorityUnavailable");
+            started();
+            await writeFrame(socket, command);
             const response = parseFrame(await reader.frame(MAX_FRAME_BYTES));
             if (!response || typeof response !== "object" || Array.isArray(response) ||
                 Object.keys(response).sort().join(",") !== "error,nonce,operationId,protocolVersion,result") throw new ContractError("InvalidContract");
@@ -180,4 +223,4 @@ export class AuthorityRootPipe {    readonly #path: string;
 }
 
 type RootPipeName = "root.beginDrain" | "root.queryDrain" | "root.stopChildren" | "root.queryChildren"
-    | "root.readyWriter" | "root.stopWriter" | "root.queryWriter" | "credential.resolve";
+    | "root.readyWriter" | "root.stopWriter" | "root.queryWriter" | "credential.resolve" | "executor.dispatch";

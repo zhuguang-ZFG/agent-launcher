@@ -32,6 +32,34 @@ test("source registration records identity and returns an isolated copy", () => 
     assert.equal(registry.list().length, 1);
 });
 
+test("source registration accepts the versioned native KiCad schematic format", () => {
+    const registry = new HardwareSourceRegistry();
+    const schematic = registry.register(input({
+        sourceId: "schematic-source",
+        format: "kicad-schematic",
+        parserVersion: "kicad-schematic/1",
+    }), "2026-12-14T00:00:00.000Z");
+
+    assert.equal(schematic.format, "kicad-schematic");
+    assert.equal(schematic.parserVersion, "kicad-schematic/1");
+});
+
+test("a source identity cannot be claimed by a different user scope", () => {
+    const registry = new HardwareSourceRegistry();
+    registry.register(input({
+        sourceId: "shared-name",
+        scope: { kind: "root-local", rootId: "root-alice", principalIdentity: "alice" },
+    }), "2026-12-14T00:00:00.000Z");
+
+    assert.throws(
+        () => registry.register(input({
+            sourceId: "shared-name",
+            scope: { kind: "root-local", rootId: "root-bob", principalIdentity: "bob" },
+        }), "2026-12-14T00:00:01.000Z"),
+        (error: unknown) => error instanceof HardwareSourceError && error.code === "SourceConflict",
+    );
+});
+
 test("exact re-registration is idempotent, a changed identity conflicts", () => {
     const registry = new HardwareSourceRegistry();
     const first = registry.register(input(), "2026-12-12T00:00:00.000Z");

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Embit product package manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "phase", "product", "version", "buildNumber", "protocolMajor", "target", "sourceCommit",
+    "sourceManifestDigest", "coordinatorManifestDigest", "maintenanceManifestDigest", "schemaRange", "piCommit",
+    "patchLedgerSha256", "dependenciesSha256", "workspaceLockSha256", "hostRuntimeVersion", "nodeVersion",
+    "webView2Version", "brandManifestDigest", "files"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "phase": { "const": "product" },
+    "product": { "const": "Embit" },
+    "version": { "$ref": "#/$defs/version" },
+    "buildNumber": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "protocolMajor": { "type": "integer", "minimum": 1 },
+    "target": { "const": "win-x64" },
+    "sourceCommit": { "$ref": "#/$defs/commit" },
+    "sourceManifestDigest": { "$ref": "#/$defs/sha256" },
+    "coordinatorManifestDigest": { "$ref": "#/$defs/sha256" },
+    "maintenanceManifestDigest": { "$ref": "#/$defs/sha256" },
+    "schemaRange": {
+      "type": "object", "additionalProperties": false, "required": ["min", "max"],
+      "properties": { "min": { "type": "integer", "minimum": 1 }, "max": { "type": "integer", "minimum": 1 } }
+    },
+    "piCommit": { "$ref": "#/$defs/commit" },
+    "patchLedgerSha256": { "$ref": "#/$defs/sha256" },
+    "dependenciesSha256": { "$ref": "#/$defs/sha256" },
+    "workspaceLockSha256": { "$ref": "#/$defs/sha256" },
+    "hostRuntimeVersion": { "$ref": "#/$defs/version" },
+    "nodeVersion": { "$ref": "#/$defs/version" },
+    "webView2Version": { "$ref": "#/$defs/version" },
+    "brandManifestDigest": { "$ref": "#/$defs/sha256" },
+    "files": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": {
+        "type": "object", "additionalProperties": false, "required": ["path", "size", "sha256"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1, "pattern": "^(?!/|.*(?:^|/)[.]{1,2}(?:/|$)|.*//|.*[. ](?:/|$)|.*\\/$|package-manifest[.]json$)[^:\\\\\\x00-\\x1f]+$" },
+          "size": { "type": "integer", "minimum": 0 },
+          "sha256": { "$ref": "#/$defs/sha256" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "commit": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "version": { "type": "string", "pattern": "^[0-9]+(?:[.][0-9]+){2,3}(?:-[A-Za-z0-9.-]+)?$" }
+  },
+  "x-requiredFiles": [
+    "embit-desktop.exe", "webview2-fixed/msedgewebview2.exe", "resources/brand/embit.ico",
+    "embit.cmd", "package.json", "app/package.json", "app/bin/embit.mjs", "dist/bundle/cli.js", "node_modules/jiti/package.json",
+    "runtime/node.exe", "runtime/product.json", "runtime/pi-runtime-patches.json", "runtime/packages/cli-runtime/src/extension.js",
+    "runtime/prompts/modes-v2/manifest.json", "runtime/skills/manifest.json", "runtime/skills/LICENSE-REVIEW.json",
+    "runtime/workspace-runtime.sha256", "runtime/workspace-runtime/workspace-runtime.json",
+    "runtime/workspace-runtime/packages/workspace-service/src/bootstrap.ts",
+    "runtime/AgentLauncher.Host.exe", "runtime/AgentLauncher.Host.dll", "runtime/AgentLauncher.Host.runtimeconfig.json",
+    "runtime/AgentLauncher.Host.deps.json", "runtime/hostfxr.dll", "runtime/hostpolicy.dll", "runtime/coreclr.dll",
+    "runtime/System.Private.CoreLib.dll", "runtime/clrjit.dll", "LICENSE", "NOTICE", "PI-LICENSE.txt", "sbom.json"
+  ]
+}

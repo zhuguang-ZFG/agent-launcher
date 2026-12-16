@@ -4,6 +4,7 @@
 
 export type HardwareFactStatus = "confirmed" | "partial" | "unknown";
 export type HardwareContextStatus = "parsed" | "failed";
+export type HardwareSourceFormat = "kicad-netlist" | "kicad-schematic";
 
 export type HardwareSourceScope =
     | { kind: "public" }
@@ -13,12 +14,13 @@ export interface HardwareProvenanceRef {
     file: string;
     line: number;
     objectId: string;
+    sheetPath?: string;
 }
 
 export interface HardwareContextSource {
     sourceId: string;
     contentDigest: string;
-    format: "kicad-netlist";
+    format: HardwareSourceFormat;
     parserVersion: string;
     project: string;
     target: string;
@@ -30,6 +32,9 @@ export interface HardwareComponentFact {
     ref: string;
     value?: string;
     footprint?: string;
+    unit?: number;
+    libId?: string;
+    uuid?: string;
     status: HardwareFactStatus;
     source: HardwareProvenanceRef;
     sourceId: string;
@@ -38,6 +43,7 @@ export interface HardwareComponentFact {
 export interface HardwareNetFact {
     code: string;
     name?: string;
+    scope?: "sheet" | "global" | "hierarchical";
     status: HardwareFactStatus;
     source: HardwareProvenanceRef;
     sourceId: string;
@@ -48,9 +54,51 @@ export interface HardwarePinEdgeFact {
     netName?: string;
     ref: string;
     pin: string;
+    unit?: number;
+    pinObjectId?: string;
     status: HardwareFactStatus;
     source: HardwareProvenanceRef;
     sourceId: string;
+}
+
+export interface HardwarePinMapping {
+    version: "kicad-embedded/1";
+    libraryDigest: string;
+    unit: number;
+    line: number;
+}
+
+export interface HardwarePinFact {
+    ref: string;
+    unit: number;
+    number: string;
+    name?: string;
+    electricalType?: string;
+    mapping?: HardwarePinMapping;
+    connection: "connected" | "unconnected" | "no-connect" | "unknown";
+    componentObjectId: string;
+    status: HardwareFactStatus;
+    source: HardwareProvenanceRef;
+    sourceId: string;
+}
+
+export interface HardwareSchematicSheetPortFact {
+    uuid: string;
+    name: string;
+    electricalType: string;
+    status: HardwareFactStatus;
+    source: HardwareProvenanceRef;
+    sourceId: string;
+}
+
+export interface HardwareSchematicChildSheetFact {
+    uuid: string;
+    name: string;
+    file: string;
+    status: HardwareFactStatus;
+    source: HardwareProvenanceRef;
+    sourceId: string;
+    pins: HardwareSchematicSheetPortFact[];
 }
 
 export interface HardwareDiagnostic {
@@ -61,7 +109,15 @@ export interface HardwareDiagnostic {
     sourceId: string;
 }
 
+export interface SchematicProject {
+    sourceManifestRef: import("./operations.ts").ImmutableReference;
+    sheetParserVersion: string;
+    sheets: Array<{ file: string; uuid: string; path: string; digest: string; byteLength: number }>;
+    links: Array<{ from: string; to: string; portObjectId?: string; kind: "hierarchical" | "global" }>;
+}
+
 export interface HardwareContext {
+    schematicProject?: SchematicProject;
     schemaVersion: 1;
     target: string;
     boardRevision: string;
@@ -72,10 +128,12 @@ export interface HardwareContext {
     components: HardwareComponentFact[];
     nets: HardwareNetFact[];
     edges: HardwarePinEdgeFact[];
+    pins?: HardwarePinFact[];
+    childSheets?: HardwareSchematicChildSheetFact[];
     diagnostics: HardwareDiagnostic[];
 }
 
-export type HardwareCoverageObjectKind = "component" | "net" | "edge";
+export type HardwareCoverageObjectKind = "component" | "net" | "edge" | "pin" | "sheet" | "sheet-pin";
 export type HardwareCoverageObjectState = "included" | "excluded" | "unresolved";
 
 export interface HardwareCoverageObject {

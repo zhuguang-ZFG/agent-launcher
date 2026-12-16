@@ -212,12 +212,48 @@ jobs:
   # on the pinned platform Node; the real disk-fill trial stays blocked until an isolated volume exists.
   data-lifecycle:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "24.14.0"
+      - name: Install the isolated pinned Host SDK
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pin = Get-Content -Raw runtime/dotnet-host.json | ConvertFrom-Json
+          $archive = Join-Path $env:RUNNER_TEMP 'chipdeck-host-sdk.zip'
+          Invoke-WebRequest $pin.officialMirrorUrl -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne $pin.archiveByteLength) { throw 'Host SDK archive length mismatch' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash.ToLowerInvariant() -ne $pin.archiveSha512) { throw 'Host SDK archive SHA512 mismatch' }
+          Expand-Archive -LiteralPath $archive -DestinationPath "artifacts/toolchains/dotnet-$($pin.sdkVersion)"
+      - name: Install pinned workspace dependencies
+        shell: pwsh
+        run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Provision pinned maintenance runtime inputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $deps = Get-Content -Raw runtime/dependencies.json | ConvertFrom-Json
+          New-Item -ItemType Directory -Force -Path artifacts/runtime-cache | Out-Null
+          $nodeZip = Join-Path $PWD 'artifacts/runtime-cache/node-v24.14.0-win-x64.zip'
+          Invoke-WebRequest $deps.node.archive -OutFile $nodeZip
+          if ((Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $deps.node.sha256) { throw 'Pinned Node archive SHA256 mismatch' }
+          $hostPin = Get-Content -Raw runtime/dotnet-host.json | ConvertFrom-Json
+          $package = "microsoft.netcore.app.runtime.$($hostPin.runtimeIdentifier)"
+          $version = $hostPin.runtimeVersion
+          $nuget = Join-Path $env:GITHUB_WORKSPACE 'artifacts/nuget'
+          New-Item -ItemType Directory -Force -Path $nuget | Out-Null
+          "NUGET_PACKAGES=$nuget" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $runtimeDir = Join-Path $nuget "$package/$version"
+          New-Item -ItemType Directory -Force -Path $runtimeDir | Out-Null
+          $runtimeArchive = Join-Path $env:RUNNER_TEMP "$package.$version.zip"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/$package/$version/$package.$version.nupkg" -OutFile $runtimeArchive
+          Expand-Archive -LiteralPath $runtimeArchive -DestinationPath $runtimeDir -Force
+          foreach ($file in @('LICENSE.TXT', 'THIRD-PARTY-NOTICES.TXT')) {
+            if (!(Test-Path -LiteralPath (Join-Path $runtimeDir $file))) { throw "Pinned .NET runtime license missing: $file" }
+          }
       - name: Capacity, retention and backup recovery suites
         shell: pwsh
         run: node scripts/lib/platform-test.mjs --suite data-lifecycle --scope development --artifacts artifacts/data-lifecycle-gate

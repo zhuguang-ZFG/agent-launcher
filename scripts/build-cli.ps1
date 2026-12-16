@@ -156,6 +156,10 @@ foreach($entry in $runtimeAssets){
     $sourcePath=Join-Path $root $entry.Source
     if(-not (Test-Path -LiteralPath $sourcePath)){throw "Runtime payload source missing: $($entry.Source)"}
 }
+# AP19.02/AP25.04: byte-, license-, and NOTICE-pinned skills only. The gate fails
+# closed on an empty directory, unreviewed license, or any body/license drift.
+& node (Join-Path $root 'scripts/verify-skill-bundle.mjs')
+if($LASTEXITCODE -ne 0){throw 'Bundled skill provenance verification failed'}
 if(-not (Test-Path -LiteralPath $runtime)){New-Item -ItemType Directory -Path $runtime -Force | Out-Null}
 foreach($name in @('packages','prompts','skills')){$target=Join-Path $runtime $name;if(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Recurse -Force}}
 & node (Join-Path $root 'scripts/build-cli-runtime.mjs') --target $runtime
@@ -169,6 +173,16 @@ foreach($entry in $runtimeAssets){
     if(-not (Test-Path -LiteralPath $destinationParent)){New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null}
     Copy-Item -LiteralPath $sourcePath -Destination $destinationPath -Recurse
 }
+# AP25.04: the installed package must carry the exact LICENSE/NOTICE bytes its
+# skill manifest references, and the copied skill bundle must still verify there.
+$legalFiles=[ordered]@{'LICENSE'='LICENSE';'NOTICE'='NOTICE';'PI-LICENSE.txt'='vendor/pi/LICENSE'}
+foreach($legalName in $legalFiles.Keys){
+    $legalSource=Join-Path $root $legalFiles[$legalName]
+    if(-not (Test-Path -LiteralPath $legalSource)){throw "Repository legal file missing: $legalName"}
+    Copy-Item -LiteralPath $legalSource -Destination (Join-Path $product $legalName) -Force
+}
+& node (Join-Path $root 'scripts/verify-skill-bundle.mjs') --bundle (Join-Path $runtime 'skills') --repository $product
+if($LASTEXITCODE -ne 0){throw 'Packaged skill license and NOTICE verification failed'}
 # F11① supply: the Host lease verifies a fixed TS source tree plus a per-file manifest,
 # so the package carries that tree (not the compiled JS graph) next to the Node runtime.
 $workspaceRuntime=Join-Path $runtime 'workspace-runtime'
@@ -186,6 +200,19 @@ Copy-Item -LiteralPath $jitiSource -Destination (Join-Path $nodeModules 'jiti') 
 
 foreach($rel in @('runtime/packages/cli-runtime/src/extension.js','runtime/packages/package.json','runtime/prompts/modes-v2/manifest.json','runtime/skills/manifest.json')){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+# AP25.04: pin the installed skill payload (bodies, manifest, decision file) and
+# the repository legal texts the manifest references, so package bytes cannot drift.
+foreach($legalName in $legalFiles.Keys){
+    $productFiles.files[$legalName]=(Get-FileHash -LiteralPath (Join-Path $product $legalName) -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+$piPin=Get-Content -LiteralPath (Join-Path $root 'runtime/pi-upstream.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if($productFiles.files['PI-LICENSE.txt'] -ne $piPin.source.licenseSha256){throw 'Pi license digest mismatch'}
+$skillsRoot=Join-Path $runtime 'skills'
+$skillsPrefixLength=$skillsRoot.Length+1
+foreach($file in Get-ChildItem -LiteralPath $skillsRoot -Recurse -File){
+    $rel='runtime/skills/'+$file.FullName.Substring($skillsPrefixLength).Replace('\','/')
+    $productFiles.files[$rel]=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 foreach($rel in $hostPackageFiles){
     $productFiles.files[$rel]=(Get-FileHash -LiteralPath (Join-Path $product $rel) -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -208,7 +235,7 @@ $productFiles.files['runtime/workspace-runtime.sha256']=(Get-FileHash -LiteralPa
 
 # Smoke: package-local Node only, isolated state/agent dirs; never touches the user's production configuration.
 $smokeRoot=Join-Path $env:TEMP ('AgentLauncher-tests-cli-smoke-'+[guid]::NewGuid().ToString('N'))
-$previousState=$env:EMBIT_CLI_STATE_DIR;$previousAgent=$env:EMBIT_CODING_AGENT_DIR;$previousSession=$env:EMBIT_SESSION_DIR;$previousBundle=$env:EMBIT_PI_BUNDLE;$previousLegacyBundle=$env:CHIPDECK_PI_BUNDLE;$previousPackage=$env:PI_PACKAGE_DIR
+$previousState=$env:EMBIT_CLI_STATE_DIR;$previousAgent=$env:EMBIT_CODING_AGENT_DIR;$previousSession=$env:EMBIT_SESSION_DIR;$previousBundle=$env:EMBIT_PI_BUNDLE;$previousLegacyBundle=$env:CHIPDECK_PI_BUNDLE;$previousPackage=$env:PI_PACKAGE_DIR;$previousRuntimeRoot=$env:EMBIT_CLI_RUNTIME_ROOT
 $previousConsoleEncoding=[Console]::OutputEncoding
 $escapedVersion=[regex]::Escape($productVersion)
 try{
@@ -218,6 +245,7 @@ try{
     $env:EMBIT_CLI_STATE_DIR=Join-Path $smokeRoot 'state'
     $env:EMBIT_CODING_AGENT_DIR=Join-Path $smokeRoot 'agent'
     $env:EMBIT_SESSION_DIR=Join-Path $smokeRoot 'sessions'
+    $env:EMBIT_CLI_RUNTIME_ROOT=$null
     $env:EMBIT_PI_BUNDLE=$null
     $env:CHIPDECK_PI_BUNDLE=$null
     $env:PI_PACKAGE_DIR=$null
@@ -228,8 +256,9 @@ try{
     $hostExecutable=Join-Path $product 'runtime/AgentLauncher.Host.exe'
     $hostVersion=& $hostExecutable --version
     if($LASTEXITCODE -ne 0 -or $hostVersion -notmatch '^ChipDeck Host '){throw "Smoke failed: packaged Host printed [$hostVersion]"}
-    $version=& $nodeExe $cli --version
-    if($LASTEXITCODE -ne 0 -or $version -notmatch "^embit $escapedVersion"){throw "Smoke failed: --version printed [$version]"}
+    & $nodeExe (Join-Path $PSScriptRoot 'check-convia-preflight.mjs') $product $productVersion
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: Convia version/help compatibility'}
+    $version="embit $productVersion"
     foreach($entryName in @('embit.cmd','chipdeck.cmd')){
         $entry=Join-Path $product $entryName
         $entryVersion=& $entry --version
@@ -246,14 +275,53 @@ try{
     $catalogRaw=& $nodeExe $cli command command.help --json
     $catalogExit=$LASTEXITCODE
     $catalog=($catalogRaw -join "`n") | ConvertFrom-Json
-    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 34){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 34"}
+    if($catalogExit -ne 0 -or @($catalog.data.commands).Count -ne 38){throw "Smoke failed: command count $(@($catalog.data.commands).Count) != 38"}
+    foreach($required in @('session.history','session.fork','session.answer','project.git')) {
+        if ($required -notin $catalog.data.commands.id) { throw "Smoke failed: missing command $required" }
+    }
     $mcpRaw=& $nodeExe $cli command extension.mcp --action list --json
     $mcpExit=$LASTEXITCODE
     $mcp=($mcpRaw -join "`n") | ConvertFrom-Json
     if($mcpExit -ne 0 -or $mcp.state -ne 'completed'){throw 'Smoke failed: extension.mcp list did not run through the Pi runtime'}
-    foreach($runtimeRel in @('packages/cli-runtime/src/extension.js','packages/package.json','packages/contracts/schemas','prompts/modes-v2/manifest.json','skills/manifest.json')){
+    # AP25.04: the packaged CLI must expose the packaged skill directory and fixed provenance
+    # without an installed agent directory shadowing it.
+    $skillListRaw=& $nodeExe $cli command extension.skill --action list --json
+    $skillListExit=$LASTEXITCODE
+    $skillList=($skillListRaw -join "`n") | ConvertFrom-Json
+    if($skillListExit -ne 0 -or $skillList.state -ne 'completed'){throw "Smoke failed: extension.skill list exit $skillListExit"}
+    $expectedBundledRoot=[IO.Path]::GetFullPath((Join-Path $product 'runtime/skills'))
+    $actualBundledRoot=[IO.Path]::GetFullPath([string]$skillList.data.bundledRoot)
+    if(-not [string]::Equals($actualBundledRoot,$expectedBundledRoot,[StringComparison]::OrdinalIgnoreCase)){throw "Smoke failed: skill list read $actualBundledRoot instead of $expectedBundledRoot"}
+    if($skillList.data.bundle.version -ne '1.1.0-design' -or $skillList.data.bundle.authorship -ne 'original-chipdeck-design' -or $skillList.data.bundle.upstreamTextCopied -ne $false -or $skillList.data.bundle.licenseReview.state -ne 'approved'){throw 'Smoke failed: bundled skill review metadata is incomplete'}
+    $packagedSkills=@($skillList.data.skills)
+    if($packagedSkills.Count -ne 6){throw "Smoke failed: packaged skill count $($packagedSkills.Count) != 6"}
+    foreach($skillId in @('chipdeck.build-diagnose','chipdeck.code-review','chipdeck.datasheet-check','chipdeck.device-diagnose','chipdeck.project-inspect','chipdeck.poteto-method')){
+        $skill=@($packagedSkills | Where-Object {$_.id -eq $skillId})
+        if($skill.Count -ne 1){throw "Smoke failed: packaged skill $skillId count $($skill.Count) != 1"}
+        if($skill[0].version -ne '1.1.0-design' -or $skill[0].source -ne 'bundled' -or $skill[0].error -ne $null){throw "Smoke failed: packaged skill $skillId provenance mismatch"}
+        if($skill[0].sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skill[0].bytes -le 0){throw "Smoke failed: packaged skill $skillId bytes or digest missing"}
+        if($skill[0].license.spdx -ne 'Apache-2.0' -or $skill[0].license.licensePath -ne 'LICENSE' -or $skill[0].license.noticePath -ne 'NOTICE'){throw "Smoke failed: packaged skill $skillId license mismatch"}
+    }
+    $skillInspectRaw=& $nodeExe $cli command extension.skill --action inspect --id chipdeck.code-review --version $skillList.data.bundle.version --json
+    $skillInspectExit=$LASTEXITCODE
+    $skillInspect=($skillInspectRaw -join "`n") | ConvertFrom-Json
+    if($skillInspectExit -ne 0 -or $skillInspect.state -ne 'completed' -or $skillInspect.data.source -ne 'bundled' -or $skillInspect.data.sha256 -notmatch '^[0-9a-f]{64}$' -or [int64]$skillInspect.data.size -le 0 -or $skillInspect.data.license.spdx -ne 'Apache-2.0'){throw 'Smoke failed: packaged skill inspect receipt mismatch'}
+    foreach($runtimeRel in @('packages/cli-runtime/src/extension.js','packages/package.json','packages/contracts/schemas','prompts/modes-v2/manifest.json','skills/manifest.json','skills/LICENSE-REVIEW.json')){
         $runtimePath=Join-Path $runtime $runtimeRel
         if(-not (Test-Path -LiteralPath $runtimePath)){throw "Smoke failed: runtime payload missing $runtimePath"}
+    }
+    $noticesRaw=& $nodeExe $cli help --notices --json
+    if($LASTEXITCODE -ne 0){throw 'Smoke failed: offline notices unavailable'}
+    $notices=($noticesRaw -join "`n") | ConvertFrom-Json
+    if($notices.data.version -ne $productVersion -or @($notices.data.notices).Count -ne $legalFiles.Count){throw 'Smoke failed: unexpected notices version or count'}
+    $index=0
+    foreach($legalName in $legalFiles.Keys){
+        $entry=$notices.data.notices[$index]
+        $original=[IO.File]::ReadAllText((Join-Path $root $legalFiles[$legalName]))
+        if($entry.path -cne $legalName -or $entry.sha256 -cne $productFiles.files[$legalName] -or $entry.text -cne $original){
+            throw "Smoke failed: offline notice differs from source: $legalName"
+        }
+        $index++
     }
     # 预编译产物必须能被原生 Node ESM 装载（不经过 jiti），否则编译/相对导入已损坏。
     $extensionUrl=[Uri]::new((Join-Path $runtime 'packages/cli-runtime/src/extension.js')).AbsoluteUri
@@ -268,7 +336,7 @@ try{
     # 扩展装载最终由 Pi 的 jiti-static-loader 执行 require("jiti")；用同包 node 验证这份副本可加载。
     & $nodeExe -e "require(process.argv[1])" (Join-Path $product 'node_modules/jiti')
     if($LASTEXITCODE -ne 0){throw 'Smoke failed: packaged node cannot load node_modules/jiti'}
-    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=34 mcp=ok product=$product smokeRoot=$smokeRoot")
+    Write-Output ("SMOKE version=$version entry=$entryVersion pi=$piVersion node=$nodeVersion host=$hostVersion nodeSha=$($exeHash.Substring(0,12)) doctor=ok commands=$(@($catalog.data.commands).Count) mcp=ok skills=6 product=$product smokeRoot=$smokeRoot")
 }finally{
     [Console]::OutputEncoding=$previousConsoleEncoding
     $env:EMBIT_CLI_STATE_DIR=$previousState
@@ -277,6 +345,7 @@ try{
     $env:EMBIT_PI_BUNDLE=$previousBundle
     $env:CHIPDECK_PI_BUNDLE=$previousLegacyBundle
     $env:PI_PACKAGE_DIR=$previousPackage
+    $env:EMBIT_CLI_RUNTIME_ROOT=$previousRuntimeRoot
 }
 }finally{
     if(Test-Path -LiteralPath $vendor){Remove-Item -LiteralPath $vendor -Recurse -Force}

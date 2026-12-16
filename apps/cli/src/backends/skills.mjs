@@ -1,9 +1,9 @@
 // 技能查看：只读扫描 Embit 代理目录下的技能包；加载只返回固定版本文本，不授予脚本权限。
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ChipdeckError } from "../errors.mjs";
 import { sha256Hex } from "../args.mjs";
 // 运行时根解析复用运行时档案；函数声明提升，静态环（pi→skills→runtime-profile→pi）不会在初始化期取值。
@@ -57,18 +57,51 @@ function scanInstalledSkills(root) {
     return skills;
 }
 
+/** 判断解析后的真实路径是否仍在 bundle 根内。 */
+function isInside(base, target) {
+    const rel = relative(base, target);
+    return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+/** 读取清单内逐技能许可记录；字段不完整时返回 undefined，不在运行时推断许可。 */
+function readLicense(item) {
+    const license = item?.license;
+    if (license === null || typeof license !== "object" || Array.isArray(license)) return undefined;
+    const spdx = typeof license.spdx === "string" ? license.spdx : "";
+    const copyright = typeof license.copyright === "string" ? license.copyright : "";
+    const licensePath = typeof license.licensePath === "string" ? license.licensePath : "";
+    const noticePath = typeof license.noticePath === "string" ? license.noticePath : "";
+    if (!spdx || !copyright || !licensePath || !noticePath) return undefined;
+    return { spdx, copyright, licensePath, noticePath };
+}
+
 /** 随包技能：以 runtime/skills/manifest.json 为准，逐项核对字节与摘要；没有运行时就没有随包技能。 */
 function scanBundledSkills(env) {
     const root = join(runtimeRoot(env), "skills");
     const manifestPath = join(root, "manifest.json");
-    if (!existsSync(manifestPath)) return { root, skills: [] };
+    const bundle = { manifestPath, version: "unknown", authorship: "unknown", upstreamTextCopied: undefined, licenseReview: { state: "missing" } };
+    if (!existsSync(manifestPath)) return { root, bundle, skills: [] };
     let manifest;
     try {
         manifest = JSON.parse(readFileSync(manifestPath, "utf-8").replace(/^\uFEFF/, ""));
     } catch {
-        return { root, skills: [{ id: "bundled-manifest", version: "unknown", description: "", path: manifestPath, error: "manifest-unreadable", source: "bundled" }] };
+        return { root, bundle, skills: [{ id: "bundled-manifest", version: "unknown", description: "", path: manifestPath, error: "manifest-unreadable", source: "bundled" }] };
+    }
+    if (manifest === null || typeof manifest !== "object" || Array.isArray(manifest)) {
+        return { root, bundle, skills: [{ id: "bundled-manifest", version: "unknown", description: "", path: manifestPath, error: "manifest-unreadable", source: "bundled" }] };
+    }
+    bundle.version = typeof manifest.bundleVersion === "string" && manifest.bundleVersion ? manifest.bundleVersion : "unknown";
+    bundle.authorship = typeof manifest.authorship === "string" && manifest.authorship ? manifest.authorship : "unknown";
+    bundle.upstreamTextCopied = typeof manifest.upstreamTextCopied === "boolean" ? manifest.upstreamTextCopied : undefined;
+    const review = manifest.licenseReview;
+    if (review !== null && typeof review === "object" && !Array.isArray(review)) {
+        bundle.licenseReview = {
+            state: typeof review.state === "string" && review.state ? review.state : "unknown",
+            decisionPath: typeof review.decisionPath === "string" ? review.decisionPath : undefined,
+        };
     }
     const base = resolve(root);
+    const realBase = realpathSync(base);
     const skills = [];
     for (const item of Array.isArray(manifest.skills) ? manifest.skills : []) {
         const id = String(item.id ?? item.name ?? "");
@@ -79,8 +112,14 @@ function scanBundledSkills(env) {
             continue;
         }
         let bytes;
+        let realFile;
         try {
-            bytes = readFileSync(file);
+            realFile = realpathSync(file);
+            if (!isInside(realBase, realFile)) {
+                skills.push({ id, version, description: "", path: file, error: "escapes-bundle", source: "bundled" });
+                continue;
+            }
+            bytes = readFileSync(realFile);
         } catch {
             skills.push({ id, version, description: "", path: file, error: "read-failed", source: "bundled" });
             continue;
@@ -90,13 +129,15 @@ function scanBundledSkills(env) {
         const expectedBytes = Number(item.bytes);
         const entry = {
             id, version, description: String(item.title ?? ""),
-            path: file, directory: String(item.name ?? id), source: "bundled",
+            path: realFile, directory: String(item.name ?? id), source: "bundled",
             sha256: expectedSha256, bytes: expectedBytes,
+            authorship: typeof item.authorship === "string" ? item.authorship : undefined,
+            license: readLicense(item),
         };
         if (bytes.byteLength !== expectedBytes || digest !== expectedSha256) entry.error = "manifest-mismatch";
         skills.push(entry);
     }
-    return { root, skills };
+    return { root, bundle, skills };
 }
 
 export function listSkills(env = process.env) {
@@ -106,9 +147,13 @@ export function listSkills(env = process.env) {
     // 同 ID 时用户安装的版本优先；随包资产只读，不回写代理目录。
     const merged = new Map();
     for (const skill of bundled.skills) merged.set(skill.id, skill);
-    for (const skill of installed) merged.set(skill.id, skill);
+    for (const skill of installed) {
+        // Poteto is a signed bundled method asset; same-id user content cannot shadow it.
+        if (skill.id === "chipdeck.poteto-method" && merged.get(skill.id)?.source === "bundled") continue;
+        merged.set(skill.id, skill);
+    }
     const skills = [...merged.values()].sort((a, b) => a.id.localeCompare(b.id));
-    return { root, bundledRoot: bundled.root, skills };
+    return { root, bundledRoot: bundled.root, bundle: bundled.bundle, skills };
 }
 
 export function loadSkill(env, id, version) {
@@ -122,13 +167,23 @@ export function loadSkill(env, id, version) {
         throw new ChipdeckError("InvalidInput", `技能「${id}」固定版本不匹配（请求 ${version}；已安装 ${matches.map((skill) => skill.version).join(", ")}）`);
     }
     if (selected.source === "bundled") {
-        const bytes = readFileSync(selected.path);
+        const bundledRoot = join(runtimeRoot(env), "skills");
+        const realFile = realpathSync(selected.path);
+        if (!isInside(realpathSync(resolve(bundledRoot)), realFile)) {
+            throw new ChipdeckError("CapabilityUnsupported", `随包技能「${selected.id}」路径逃逸；拒绝加载`);
+        }
+        const bytes = readFileSync(realFile);
         const digest = createHash("sha256").update(bytes).digest("hex");
         if (bytes.byteLength !== selected.bytes || digest !== selected.sha256) {
             throw new ChipdeckError("CapabilityUnsupported", `随包技能「${selected.id}」与清单不一致；拒绝加载`);
         }
-        return { id: selected.id, version: selected.version, directory: selected.directory, description: selected.description, file: selected.path, text: bytes.toString("utf8") };
+        return {
+            id: selected.id, version: selected.version, directory: selected.directory, description: selected.description,
+            file: selected.path, text: bytes.toString("utf8"), source: "bundled",
+            sha256: selected.sha256, bytes: selected.bytes,
+            authorship: selected.authorship, license: selected.license,
+        };
     }
     const skill = readSkill(join(agentDir(env), "skills"), selected.directory);
-    return skill;
+    return skill === undefined ? skill : { ...skill, source: "agent" };
 }

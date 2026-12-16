@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text.Json;
 using AgentLauncher.Host.Authority;
 using AgentLauncher.Host.Credentials;
 using AgentLauncher.Host.Executors;
@@ -84,10 +85,28 @@ internal sealed class HostSessionRuntime : IDisposable
     internal RootProcessClaim Claim => workspace.Claim;
     internal OwnerDescriptor Owner => owner.Descriptor;
 
+    internal static Task<ExecutorDispatchResult> DispatchExecutorAsync(ExecutorDispatchRequest request,
+        HostAuthority authority, RootOwnerBinding owner, ContractRegistry registry, string contentDirectory,
+        string dataRoot, HostCredentialService credentials, Func<object, Task<JsonElement>> exchange,
+        ExecutorOutputTransfer? executorOutputs = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var binding = request.Binding.AuthorityBinding;
+        if (binding.RootId != owner.RootId || binding.RestoreGeneration != owner.RestoreGeneration)
+            throw new ContractError("OperationConflict", "Executor dispatch belongs to another workspace.");
+        var profile = SealedProfileStore.LoadVerifiedProfile(contentDirectory, request.Binding.ExecutorProfileRef, registry);
+        var installation = ExecutorInstallationStore.Load(dataRoot, profile.Kind);
+        var dispatch = new ExecutorDispatchService(registry, contentDirectory, installation, credentials,
+            exchange, authority.CurrentDescriptor,
+            claimId => authority.ExecutorClaimFencingToken(owner, request.Binding.ParentOperationId, claimId), executorOutputs);
+        return dispatch.DispatchAsync(request);
+    }
+
     internal static async Task<HostSessionRuntime> StartNewRootAsync(string coordinationDirectory, string rootDirectory,
         string operationId, string node, string nodeDigest, string runtimePath, string manifestDigest,
         ContractRegistry registry, string productVersion, bool? create = null, string? credentialDirectory = null,
-        HostCredentialBinding? credentialBinding = null)
+        HostCredentialBinding? credentialBinding = null,
+        Func<RootOwnerBinding, ExecutorOutputTransfer>? bindExecutorOutputs = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentException.ThrowIfNullOrWhiteSpace(productVersion);
@@ -99,6 +118,10 @@ internal sealed class HostSessionRuntime : IDisposable
             authority = HostAuthority.Open(coordinationDirectory, registry, productVersion);
             stage = "claim-root";
             owner = authority.ClaimRoot(rootDirectory);
+            // The Host binds a trusted receiver to its own root before the workspace starts.
+            // An unconfigured Host supports status only, regardless of references on a request.
+            var executorOutputs = bindExecutorOutputs is null ? null : bindExecutorOutputs(owner.Binding)
+                ?? throw new ContractError("HostAuthorityUnavailable", "Executor output authority unavailable.");
             stage = "bind-workspace";
             var initialize = create ?? !File.Exists(Path.Combine(owner.RootPath, "workspace.sqlite"));
             var workspace = await WorkspaceBootstrap.BindAsync(authority, owner.Binding, operationId, node, nodeDigest,
@@ -110,19 +133,9 @@ internal sealed class HostSessionRuntime : IDisposable
             var dataRoot = ApplicationDataDirectory.Resolve(
                 Environment.GetEnvironmentVariable(ApplicationDataDirectory.EnvironmentName));
             var contentDirectory = Path.Combine(owner.RootPath, "content");
-            async Task<ExecutorDispatchResult> DispatchExecutor(ExecutorDispatchRequest request)
-            {
-                ArgumentNullException.ThrowIfNull(request);
-                var profile = SealedProfileStore.LoadVerifiedProfile(contentDirectory, request.Binding.ExecutorProfileRef, registry);
-                var installation = ExecutorInstallationStore.Load(dataRoot, profile.Kind);
-                var dispatch = new ExecutorDispatchService(registry, contentDirectory, installation, credentials,
-                    command => workspace.ExchangeControlAsync(new { name = "executor.internal", request = command }),
-                    () => authority.CurrentDescriptor(),
-                    claimId => authority.ExecutorClaimFencingToken(claimId));
-                return await dispatch.DispatchAsync(request).ConfigureAwait(false);
-            }
             await workspace.AttachRootControlAsync(authority, credentialResolve: credentialResolve,
-                executorDispatch: DispatchExecutor).ConfigureAwait(false);
+                executorDispatch: request => DispatchExecutorAsync(request, authority, owner.Binding, registry,
+                    contentDirectory, dataRoot, credentials, workspace.ExchangeControlAsync, executorOutputs)).ConfigureAwait(false);
             stage = "attach-session";
             try
             {

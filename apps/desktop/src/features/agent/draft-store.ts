@@ -8,7 +8,8 @@ export interface DraftSnapshot extends DraftContent {
 }
 
 export interface DraftStorage {
-    save(key: string, snapshot: DraftSnapshot): Promise<void>;
+    // Atomically compare and save. null requires an absent key. Return false on conflict.
+    save(key: string, snapshot: DraftSnapshot, expectedRevision: number | null): Promise<boolean>;
     load(key: string): Promise<DraftSnapshot | null>;
     clear(key: string): Promise<void>;
 }
@@ -25,6 +26,7 @@ export interface PromptSubmission extends DraftContent {
 
 export type SubmitResult =
     | { readonly state: "frozen"; readonly submission: PromptSubmission }
+    | { readonly state: "busy" }
     | { readonly state: "ime" };
 
 export type AcceptResult = "accepted" | "kept";
@@ -44,24 +46,26 @@ function contentDigest(content: DraftContent): string {
     return hash.toString(16).padStart(8, "0");
 }
 
-// A draft survives window close, reconnect and page switches: edits persist with a 500ms
-// debounce, failures keep the in-memory draft for the next retry, and only an accepted
-// receipt that still matches the frozen revision and content may clear the field.
+// The page preview keeps its draft in memory. With storage, edits persist after
+// a 500ms debounce and failures keep the draft for the next retry.
 export class DraftSession {
     readonly #key: string;
-    readonly #storage: DraftStorage;
+    readonly #storage?: DraftStorage;
     readonly #clock: DraftClock;
     readonly #delay: number;
     #text = "";
     #attachments: readonly string[] = Object.freeze([]);
     #revision = 0;
     #composing = false;
+    #pending: PromptSubmission | null = null;
+    #savedRevision: number | null = null;
+    #writes = Promise.resolve();
     #persistError: string | null = null;
     #timer: unknown = null;
     #restored = false;
     #overlays: string[] = [];
 
-    constructor(options: { key: string; storage: DraftStorage; clock?: DraftClock; delayMs?: number }) {
+    constructor(options: { key: string; storage?: DraftStorage; clock?: DraftClock; delayMs?: number }) {
         if (typeof options.key !== "string" || options.key.length === 0) {
             throw new Error("Draft key is required");
         }
@@ -96,26 +100,38 @@ export class DraftSession {
     }
 
     beginComposition(): void {
+        // Capture the last committed text before the IME edits the buffer.
+        if (this.#timer !== null) void this.flush();
         this.#composing = true;
     }
 
     endComposition(): void {
         this.#composing = false;
+        this.#schedule();
     }
 
     // Reconnect and page switches never reset the draft or steal input; a persisted
     // snapshot is applied once into an untouched draft and never auto-submits.
     async restore(): Promise<boolean> {
-        if (this.#restored || this.#revision !== 0 || this.#text !== "" || this.#attachments.length > 0) return false;
+        if (!this.#storage || this.#restored || this.#revision !== 0 || this.#composing || this.#pending) return false;
         this.#restored = true;
         try {
             const snapshot = await this.#storage.load(this.#key);
-            if (!snapshot || typeof snapshot.text !== "string" || !Array.isArray(snapshot.attachments)) return false;
+            if (this.#revision !== 0 || this.#composing || this.#pending) return false;
+            this.#persistError = null;
+            if (!snapshot) return false;
+            if (typeof snapshot.text !== "string" || !Array.isArray(snapshot.attachments)
+                || !snapshot.attachments.every(entry => typeof entry === "string")
+                || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0) {
+                throw new Error("InvalidDraftSnapshot");
+            }
             this.#text = snapshot.text;
-            this.#attachments = Object.freeze(snapshot.attachments.filter((entry) => typeof entry === "string"));
-            this.#revision = Number.isInteger(snapshot.revision) && snapshot.revision >= 0 ? snapshot.revision : 0;
+            this.#attachments = Object.freeze([...snapshot.attachments]);
+            this.#revision = snapshot.revision;
+            this.#savedRevision = snapshot.revision;
             return true;
         } catch (error) {
+            this.#restored = false;
             this.#persistError = error instanceof Error ? error.message : String(error);
             return false;
         }
@@ -132,24 +148,29 @@ export class DraftSession {
     // text arrives through edit() and only then can be frozen for sending.
     submit(): SubmitResult {
         if (this.#composing) return { state: "ime" };
+        if (this.#pending) return { state: "busy" };
         const content = Object.freeze({ text: this.#text, attachments: Object.freeze([...this.#attachments]) });
-        return {
-            state: "frozen",
-            submission: Object.freeze({ draftRevision: this.#revision, contentDigest: contentDigest(content), ...content }),
-        };
+        this.#pending = Object.freeze({ draftRevision: this.#revision, contentDigest: contentDigest(content), ...content });
+        return { state: "frozen", submission: this.#pending };
     }
 
-    // busy, cancel, unknown results and reconnect never clear a draft; a receipt only
-    // clears the original text when the user has not edited since the submission.
+    // This is the local frozen submission, never a deserialized Host receipt.
+    // Equal revisions and text in two composers do not identify the same send.
     accept(receipt: PromptSubmission): AcceptResult {
+        if (receipt !== this.#pending) return "kept";
+        this.#pending = null;
+        if (this.#composing || receipt.draftRevision !== this.#revision) return "kept";
         const current = { text: this.#text, attachments: this.#attachments };
-        if (!Number.isInteger(receipt.draftRevision) || receipt.draftRevision !== this.#revision) return "kept";
         if (receipt.contentDigest !== contentDigest(current)) return "kept";
         this.#text = "";
         this.#attachments = Object.freeze([]);
         this.#revision += 1;
         this.#schedule();
         return "accepted";
+    }
+
+    reject(receipt: PromptSubmission): void {
+        if (receipt === this.#pending) this.#pending = null;
     }
 
     openLayer(name: string): void {
@@ -167,6 +188,7 @@ export class DraftSession {
     }
 
     #schedule(): void {
+        if (!this.#storage || this.#composing) return;
         this.#cancel();
         this.#timer = this.#clock.setTimeout(() => {
             this.#timer = null;
@@ -181,16 +203,25 @@ export class DraftSession {
         }
     }
 
-    async #write(): Promise<void> {
-        try {
-            await this.#storage.save(this.#key, Object.freeze({
-                text: this.#text,
-                attachments: Object.freeze([...this.#attachments]),
-                revision: this.#revision,
-            }));
-            this.#persistError = null;
-        } catch (error) {
-            this.#persistError = error instanceof Error ? error.message : String(error);
-        }
+    #write(): Promise<void> {
+        const storage = this.#storage;
+        if (!storage || this.#composing || this.#revision === 0) return this.#writes;
+        const snapshot = Object.freeze({ text: this.#text, attachments: this.#attachments, revision: this.#revision });
+        // A slow save of an accepted clear must finish before a newer flush.
+        this.#writes = this.#writes.then(async () => {
+            if (snapshot.revision === this.#savedRevision) return;
+            try {
+                const saved = await storage.save(this.#key, snapshot, this.#savedRevision);
+                if (!saved) {
+                    this.#persistError = "OperationConflict";
+                    return;
+                }
+                this.#savedRevision = snapshot.revision;
+                this.#persistError = null;
+            } catch (error) {
+                this.#persistError = error instanceof Error ? error.message : String(error);
+            }
+        });
+        return this.#writes;
     }
 }

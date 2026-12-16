@@ -6,3 +6,11 @@ vendor/pi/** -text
 vendor/pi-model-data/** -text
 packages/contracts/schemas/*.json -text
 packages/prompt-system/resources/** -text
+# Bundled skills and legal texts are verified by SHA-256 against manifest/decision bytes.
+LICENSE -text
+NOTICE -text
+docs/assets/chipdeck/skills/** -text
+tests/platform/embedded-tools/fixtures/hardware-context/schematic/root.net -text
+tests/platform/embedded-tools/fixtures/hardware-context/schematic/root.kicad_sch -text
+tests/platform/embedded-tools/fixtures/hardware-context/schematic/child.kicad_sch -text
+tests/platform/embedded-tools/fixtures/hardware-context/schematic/mapping.kicad_sch -text

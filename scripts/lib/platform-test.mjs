@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { buildSource, proposedOutput, testCounts } from './platform-build.mjs';
-import { verifyProductPackage } from './product-package.mjs';
+import { verifyProductLayout, verifyProductPackage } from './product-package.mjs';
+import { verifyProductSkillBundle } from './skill-bundle.mjs';
+import { validateFullProductRequirements } from './package-requirements.mjs';
+import { executePackageScenarios, packageBlockers, packageCoverage, pendingRequirements } from './package-executors.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -20,15 +23,70 @@ const suites = new Map([
     ['contracts', []],
     ['operations', []],
     ['host-control', ['tests/platform/host/root-drain.test.ts']],
+    ['engineering-E01', ['tests/platform/projects/import-relink.test.ts', 'tests/platform/documents/document-lifecycle.test.ts']],
+    ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts', 'tests/platform/changeset/hunks.test.ts']],
+    ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
+    ['engineering-E07', ['tests/platform/tasks/repair.test.ts']],
+    ['engineering-E11', ['tests/platform/flash/esp32.test.ts']],
+    ['build', ['tests/platform/build/build-plan.test.ts', 'tests/platform/build/switch-and-attestation.test.ts', 'tests/platform/build/validation-evidence.test.ts', 'tests/platform/build/adapters.test.ts', 'tests/platform/build/esp-idf-build.test.ts']],
+    ['services-S01', [
+        'tests/platform/model-router/protocols.test.ts',
+        'tests/platform/model-router/roundtrip.test.ts',
+        'tests/platform/model-router/tool-admission.test.ts',
+        'tests/platform/model-router/egress-transport.test.ts',
+    ]],
+    ['services-S04', [
+        'tests/platform/model-router/configuration.test.ts',
+        'tests/platform/model-router/routing.test.ts',
+        'tests/platform/model-router/egress.test.ts',
+        'tests/platform/budgets/reservation.test.ts',
+        'tests/platform/budgets/relay-policy.test.ts',
+    ]],
+    ['services-S10', ['tests/platform/orchestration/run-tree.test.ts']],
+    ['engineering-E17', [
+        'tests/platform/hardware-context/context.test.ts',
+        'tests/platform/hardware-context/coverage.test.ts',
+        'tests/platform/hardware-context/easyeda-eagle.test.ts',
+        'tests/platform/hardware-context/function-patterns.test.ts',
+        'tests/platform/hardware-context/gate.test.ts',
+        'tests/platform/hardware-context/inspection.test.ts',
+        'tests/platform/hardware-context/parse-worker.test.ts',
+        'tests/platform/hardware-context/project-schematic.test.ts',
+        'tests/platform/hardware-context/projection.test.ts',
+        'tests/platform/hardware-context/review-store.test.ts',
+        'tests/platform/hardware-context/review.test.ts',
+        'tests/platform/hardware-context/schematic-context.test.ts',
+        'tests/platform/hardware-context/schematic-netlist-comparison.test.ts',
+        'tests/platform/hardware-context/schematic-routing.test.ts',
+        'tests/platform/hardware-context/source-manifest.test.ts',
+        'tests/platform/hardware-context/source-store.test.ts',
+        'tests/platform/hardware-context/sources.test.ts',
+        'tests/platform/hardware-context/symbol-mapping.test.ts',
+        'tests/platform/embedded-tools/kicad-netlist.test.ts',
+        'tests/platform/embedded-tools/verify-kicad.test.mjs',
+    ]],
+    ['engineering-E19', [
+        'tests/platform/embedded-tools/yocto.test.ts',
+        'tests/platform/embedded-tools/buildroot.test.ts',
+        'tests/platform/linux-executor/inspect.test.ts',
+        'tests/platform/linux-executor/runs.test.ts',
+        'tests/platform/linux-executor/e19-a1.test.ts',
+        'tests/platform/executors/bridge.test.ts',
+    ]],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
         'tests/platform/desktop/bridge-isolation.test.ts',
+        'tests/platform/desktop/host-connection.test.ts',
+        'tests/platform/desktop/host-summary.test.ts',
+        'tests/platform/desktop/start-screen.test.ts',
         'tests/platform/desktop/untrusted-content.test.ts',
         'tests/platform/desktop/selection-identity.test.ts',
         'tests/platform/desktop/draft-persistence.test.ts',
+        'tests/platform/desktop/model-config.test.ts',
         'tests/platform/desktop/panel-compatibility.test.ts',
         'tests/platform/desktop/brand-help.test.ts',
+        'tests/platform/desktop/about.test.ts',
         'tests/platform/desktop/modes.test.ts',
         'tests/platform/desktop/workbench-journeys.test.ts',
         'tests/platform/desktop/action-availability.test.ts',
@@ -41,6 +99,9 @@ const suites = new Map([
         'tests/platform/embedded-tools/yocto.test.ts',
         'tests/platform/embedded-tools/buildroot.test.ts',
         'tests/platform/embedded-tools/kicad-netlist.test.ts',
+        'tests/platform/embedded-tools/verify-kicad.test.mjs',
+        'tests/platform/embedded-tools/check-usb-serial.test.mjs',
+        'tests/platform/embedded-tools/build-diagnostics.test.ts',
         'tests/platform/hardware-context/sources.test.ts',
         'tests/platform/hardware-context/context.test.ts',
         'tests/platform/hardware-context/projection.test.ts',
@@ -50,10 +111,21 @@ const suites = new Map([
         'tests/platform/hardware-context/source-store.test.ts',
         'tests/platform/hardware-context/review-store.test.ts',
         'tests/platform/hardware-context/parse-worker.test.ts',
+        'tests/platform/hardware-context/schematic-routing.test.ts',
+        'tests/platform/hardware-context/symbol-mapping.test.ts',
+        'tests/platform/hardware-context/project-schematic.test.ts',
+        'tests/platform/hardware-context/source-manifest.test.ts',
+        'tests/platform/hardware-context/inspection.test.ts',
+        'tests/platform/hardware-context/schematic-context.test.ts',
+        'tests/platform/hardware-context/function-patterns.test.ts',
+        'tests/platform/hardware-context/schematic-netlist-comparison.test.ts',
+        'tests/platform/hardware-context/easyeda-eagle.test.ts',
         'tests/platform/linux-executor/inspect.test.ts',
         'tests/platform/linux-executor/runs.test.ts',
         'tests/platform/linux-executor/e19-a1.test.ts',
         'tests/platform/executors/bridge.test.ts',
+        'tests/platform/executors/pool.test.ts',
+        'tests/platform/executors/completion.test.ts',
     ]],
     ['commands-cli', [
         'tests/platform/commands/parser.test.ts',
@@ -62,8 +134,15 @@ const suites = new Map([
         'tests/platform/commands/availability.test.ts',
         'tests/platform/commands/compatibility.test.ts',
         'tests/platform/cli/onboarding.test.ts',
+        'tests/platform/cli/esp-idf.test.ts',
         'tests/platform/cli/terminal.test.ts',
         'tests/platform/cli/output.test.ts',
+        'tests/platform/cli/hardware-inspect.test.ts',
+        'tests/platform/cli/hardware-inspect-failures.test.ts',
+        'apps/cli/test/home-theme.test.mjs',
+        'apps/cli/test/hardware-formats.test.mjs',
+        'apps/cli/test/command-help.test.mjs',
+        'apps/cli/test/notices.test.mjs',
         'tests/platform/cli/product-runtime.test.ts',
         'tests/platform/cli/setup.test.ts',
         'tests/platform/cli/skills.test.ts',
@@ -103,6 +182,7 @@ const suites = new Map([
         'tests/platform/runtime/prompt.test.ts',
         'tests/platform/runtime/modes.test.ts',
         'tests/platform/runtime/model-requests.test.ts',
+        'tests/platform/runtime/model-context-sections.test.ts',
         'tests/platform/runtime/tool-admission.test.ts',
         'tests/platform/sessions/modes.test.ts',
         'tests/platform/prompts/system.test.ts',
@@ -114,18 +194,62 @@ const suites = new Map([
     ]],
     ['data-lifecycle', [
         'tests/platform/storage/capacity.test.ts',
+        'tests/platform/storage/maintenance-runtime.test.mjs',
         'tests/platform/backup/recovery.test.ts',
         'tests/platform/backup/pi-session.test.ts',
     ]],
     ['distribution', [
         'tests/platform/package/workspace-runtime.test.mjs',
+        'tests/platform/package/skill-bundle.test.mjs',
         'tests/platform/package/verifier.test.mjs',
+        'tests/platform/package/manifest.test.ts',
+        'tests/platform/package/product-identity.test.mjs',
+        'tests/platform/release/full-product.test.ts',
+        'tests/platform/release/package-executors.test.mjs',
+        'tests/platform/release/package-hardware.test.mjs',
+        'tests/platform/release/package-relocation.test.mjs',
+        'tests/platform/release/package-commands.test.mjs',
+        'tests/platform/release/package-runtime.test.mjs',
+        'tests/platform/release/package-source.test.mjs',
+        'tests/platform/release/package-contracts.test.mjs',
+        'tests/platform/release/package-workspace.test.mjs',
+        'tests/platform/release/package-prompt.test.mjs',
+        'tests/platform/release/package-service.test.mjs',
+        'tests/platform/release/package-backup.test.mjs',
+        'tests/platform/release/package-resume.test.mjs',
+        'tests/platform/release/package-legacy.test.mjs',
+        'tests/platform/release/package-desktop.test.mjs',
+        'tests/platform/release/package-offline.test.mjs',
+        'tests/platform/release/package-f03.test.mjs',
+        'tests/platform/release/package-cli-status.test.mjs',
+        'tests/platform/release/package-project.test.mjs',
+        'tests/platform/release/package-operations.test.mjs',
+        'tests/platform/package/maintenance.test.ts',
+        'tests/platform/runtime/gate-report.test.ts',
     ]],
 ]);
 
 function verifyProduct(path, expected) {
     const receipt = verifyProductPackage(path, expected);
     return { directory: receipt.directory, digest: receipt.manifestDigest, consumed: false };
+}
+
+// These checks read the exact requested bytes. They cannot clear a pending
+// runtime scenario, even when the package and every bundled license match.
+function inspectReleasePackage({ directory, digest }, requirements) {
+    const probes = [ ['product-layout', () => ({ files: verifyProductLayout(directory, digest).files.length })] ];
+    if (requirements.some(row => row.owner === 'F13' && row.suite === 'package' && row.evidencePhase === 'pre-publication' &&
+        row.scenarios['AP25.04']?.includes('builtin-skill-package-provenance'))) {
+        probes.push(['builtin-skill-package-provenance', () => {
+            const result = verifyProductSkillBundle(directory, digest, root);
+            return { manifestSha256: result.manifestSha256, skills: result.skills.map(({ id, version, sha256 }) => ({ id, version, sha256 })) };
+        }]);
+    }
+    return probes.map(([name, probe]) => {
+        const item = { name, kind: 'static', packageManifestDigest: digest };
+        try { return { ...item, state: 'passed', evidence: probe() }; }
+        catch (error) { return { ...item, state: 'failed', error: error.message }; }
+    });
 }
 
 function runSourceCheck(artifactDirectory, { file, tap, name, timeout, expected }) {
@@ -157,41 +281,8 @@ function checkSdkAttempt(artifactDirectory) {
         error: passed ? null : step.error ?? 'SDK compatibility did not pass every discovered test' };
 }
 
-function validateFullProductRequirements(fullProduct) {
-    const required = fullProduct?.requiredScenarios;
-    const inventory = fullProduct?.requirements;
-    const valid = rows => Array.isArray(rows) && rows.length > 0 && rows.every(row =>
-        row !== null && typeof row === 'object' &&
-        ['suite', 'owner', 'evidencePhase'].every(key => typeof row[key] === 'string' && row[key].trim().length > 0) &&
-        row.scenarios !== null && typeof row.scenarios === 'object' && !Array.isArray(row.scenarios) &&
-        Object.keys(row.scenarios).length > 0 && Object.entries(row.scenarios).every(([ap, scenarios]) =>
-            /^AP\d{2}\.\d{2}$/.test(ap) && Array.isArray(scenarios) && scenarios.length > 0 &&
-            scenarios.every(scenario => typeof scenario === 'string' && scenario.trim().length > 0)));
-    if (fullProduct?.owner !== 'S16' || !valid(required) || inventory !== null && !valid(inventory)) {
-        throw new Error('Invalid full-product coverage requirements');
-    }
-    const postPublicationCases = new Set(['AP13.08', 'AP13.10']);
-    for (const row of [...required, ...(inventory ?? [])]) {
-        if (!['pre-publication', 'post-publication'].includes(row.evidencePhase) ||
-            row.evidencePhase === 'post-publication' && Object.keys(row.scenarios).some(ap => !postPublicationCases.has(ap))) {
-            throw new Error(`Invalid full-product evidence phase: ${row.owner}/${row.evidencePhase}`);
-        }
-    }
-    if (inventory === null) return;
-    for (const row of required) {
-        for (const [ap, scenarios] of Object.entries(row.scenarios)) {
-            for (const scenario of scenarios) {
-                if (!inventory.some(candidate => candidate.suite === row.suite && candidate.owner === row.owner &&
-                    candidate.evidencePhase === row.evidencePhase && candidate.scenarios[ap]?.includes(scenario))) {
-                    throw new Error(`Full-product required scenario missing: ${row.suite}/${row.owner}/${ap}/${scenario}`);
-                }
-            }
-        }
-    }
-}
-
 const { values } = parseArgs({ options: Object.fromEntries([
-    'suite', 'scope', 'artifacts', 'package-directory', 'package-digest',
+    'suite', 'scope', 'artifacts', 'package-directory', 'package-digest', 'source-directory',
 ].map(name => [name, { type: 'string' }])) });
 const artifactDir = proposedOutput(values.artifacts);
 mkdirSync(artifactDir, { recursive: true });
@@ -208,9 +299,14 @@ try {
     if (requirements?.schemaVersion !== 1 || !Array.isArray(requirements.foundation) || requirements.foundation.length === 0) {
         throw new Error('Invalid foundation requirements');
     }
-    validateFullProductRequirements(requirements.fullProduct);
+    validateFullProductRequirements(root, requirements.fullProduct, requirements.foundation);
     report.requirements = values.scope === 'full-product' ? requirements.fullProduct?.requirements ?? [] : requirements.foundation;
-    report.missingSuites = report.requirements.filter(({ suite }) => !suites.has(suite)).map(({ suite }) => suite);
+    const requiredSuites = [...new Set(report.requirements.map(({ suite }) => suite))];
+    report.missingSuites = requiredSuites.filter(suite => !suites.has(suite));
+    // The original fields describe development suite registration only. Static
+    // package probes cannot execute any of the required scenarios on a candidate.
+    report.developmentSuites = { registered: report.registeredSuites, missing: report.missingSuites };
+    if (values.scope !== 'development') report.packageExecutors = packageCoverage(report.requirements);
     report.pending = [...report.requirements];
     if (values.scope !== 'development' && values.suite !== 'all') throw new Error('Release gate scopes require -Suite all');
     if (values['package-directory'] || values['package-digest'] || values.scope !== 'development') {
@@ -219,10 +315,34 @@ try {
     if (values.scope === 'full-product' && report.requirements.length === 0) {
         throw new Error('Full-product coverage requirements are not registered by S16');
     }
-    if (values.scope !== 'development' && report.missingSuites.length > 0) {
-        throw new Error(`Required suites are not registered: ${report.missingSuites.join(', ')}`);
-    }
-    if (values.scope !== 'development') throw new Error('Exact product-package execution is not registered');
+    if (values.scope !== 'development') {
+        if (values['source-directory']) report.package.sourceDirectory = values['source-directory'];
+        report.packageChecks = inspectReleasePackage(report.package, report.requirements);
+        const failures = report.packageChecks.filter(check => check.state === 'failed');
+        report.packageRuns = failures.length ? [] : executePackageScenarios(report.package, report.requirements, root);
+        report.package.consumed = report.packageRuns.length > 0;
+        report.pending = pendingRequirements(report.requirements, report.packageRuns, report.package.digest);
+        report.pendingScenarios = Object.fromEntries(['pre-publication', 'post-publication'].map(phase => [phase,
+            report.pending.filter(row => row.evidencePhase === phase).reduce((count, row) => count + Object.values(row.scenarios).flat().length, 0)]));
+        const failedRun = report.packageRuns.find(run => run.state === 'failed');
+        const blockers = [];
+        if (failures.length) blockers.push('Product package check failed: ' + failures[0].error);
+        if (failedRun) blockers.push(failedRun.key + ': ' + failedRun.error);
+        blockers.push(...packageBlockers(report));
+        if (blockers.length) throw new Error(blockers.join('. '));
+    } else await runDevelopment();
+    report.state = 'passed';
+    report.exitCode = 0;
+} catch (error) {
+    report.error = error.message;
+    console.error(report.error);
+} finally {
+    writeFileSync(join(artifactDir, 'gate-report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
+    console.log(join(artifactDir, 'gate-report.json'));
+    process.exitCode = report.exitCode;
+}
+
+async function runDevelopment() {
     if (report.package) throw new Error('Product-package execution is not registered in development scope');
     if (values.suite === 'host') {
         const { observeHostFoundation } = await import('./platform-host-admission.mjs');
@@ -242,6 +362,47 @@ try {
             if (check.state !== 'passed') throw new Error(check.error);
         }
         report.hostControl = { state: 'passed', scope: 'internal-root-drain-barrier-and-query' };
+    }
+    for (const [suite, entries, timeout] of [
+        ['engineering-E01', [
+            ['tests/platform/projects/import-relink.test.ts', 'engineering-e01-projects.tap'],
+            ['tests/platform/documents/document-lifecycle.test.ts', 'engineering-e01-documents.tap'],
+        ], 120_000],
+        ['engineering-E02', [
+            ['tests/platform/changeset/changeset.test.ts', 'engineering-e02-changeset.tap'],
+            ['tests/platform/changeset/rename.test.ts', 'engineering-e02-rename.tap'],
+            ['tests/platform/changeset/hunks.test.ts', 'engineering-e02-hunks.tap'],
+        ], 120_000],
+        ['engineering-E21', [['tests/platform/files/e21-files.test.ts', 'engineering-e21-files.tap']], 180_000],
+        ['engineering-E07', [['tests/platform/tasks/repair.test.ts', 'engineering-e07-repair.tap']], 120_000],
+        ['engineering-E11', [['tests/platform/flash/esp32.test.ts', 'engineering-e11-flash.tap']], 120_000],
+        ['build', [
+            ['tests/platform/build/build-plan.test.ts', 'build-plan.tap'],
+            ['tests/platform/build/switch-and-attestation.test.ts', 'build-switch-attestation.tap'],
+            ['tests/platform/build/validation-evidence.test.ts', 'build-validation-evidence.tap'],
+            ['tests/platform/build/adapters.test.ts', 'build-adapters.tap'],
+            ['tests/platform/build/esp-idf-build.test.ts', 'build-esp-idf-build.tap'],
+        ], 120_000],
+        ['services-S01', null, 120_000],
+        ['services-S04', null, 120_000],
+        ['services-S10', null, 180_000],
+        ['engineering-E17', null, 180_000],
+        ['engineering-E19', null, 120_000],
+    ]) {
+        if (values.suite !== suite && values.suite !== 'all') continue;
+        for (const file of suites.get(suite)) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required ${suite} test missing: ${file}`);
+        }
+        const plan = entries ?? suites.get(suite).map(file => [
+            file,
+            `${suite}-${file.split('/').pop().replace(/\.test\.(ts|mjs)$/u, '')}.tap`,
+        ]);
+        for (const [file, tap] of plan) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: `${suite} core probes`, timeout });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report[suite] = { state: 'passed' };
     }
     if (values.suite === 'source' || values.suite === 'all') {
     for (const file of suites.get('source')) {
@@ -301,11 +462,16 @@ try {
             ['tests/platform/desktop/dependency-lock.test.ts', 'desktop-dependency-lock.tap'],
             ['tests/platform/desktop/runtime-pins.test.ts', 'desktop-runtime-pins.tap'],
             ['tests/platform/desktop/bridge-isolation.test.ts', 'desktop-bridge-isolation.tap'],
+            ['tests/platform/desktop/host-connection.test.ts', 'desktop-host-connection.tap'],
+            ['tests/platform/desktop/host-summary.test.ts', 'desktop-host-summary.tap'],
+            ['tests/platform/desktop/start-screen.test.ts', 'desktop-start-screen.tap'],
             ['tests/platform/desktop/untrusted-content.test.ts', 'desktop-untrusted-content.tap'],
             ['tests/platform/desktop/selection-identity.test.ts', 'desktop-selection-identity.tap'],
             ['tests/platform/desktop/draft-persistence.test.ts', 'desktop-draft-persistence.tap'],
+            ['tests/platform/desktop/model-config.test.ts', 'desktop-model-config.tap'],
             ['tests/platform/desktop/panel-compatibility.test.ts', 'desktop-panel-compatibility.tap'],
             ['tests/platform/desktop/brand-help.test.ts', 'desktop-brand-help.tap'],
+            ['tests/platform/desktop/about.test.ts', 'desktop-about.tap'],
             ['tests/platform/desktop/modes.test.ts', 'desktop-modes.tap'],
             ['tests/platform/desktop/workbench-journeys.test.ts', 'desktop-workbench-journeys.tap'],
             ['tests/platform/desktop/action-availability.test.ts', 'desktop-action-availability.tap'],
@@ -331,6 +497,9 @@ try {
             ['tests/platform/embedded-tools/yocto.test.ts', 'embedded-tools-yocto.tap'],
             ['tests/platform/embedded-tools/buildroot.test.ts', 'embedded-tools-buildroot.tap'],
             ['tests/platform/embedded-tools/kicad-netlist.test.ts', 'embedded-tools-kicad-netlist.tap'],
+            ['tests/platform/embedded-tools/verify-kicad.test.mjs', 'embedded-tools-verify-kicad.tap'],
+            ['tests/platform/embedded-tools/check-usb-serial.test.mjs', 'embedded-tools-check-usb-serial.tap'],
+            ['tests/platform/embedded-tools/build-diagnostics.test.ts', 'embedded-tools-build-diagnostics.tap'],
             ['tests/platform/hardware-context/sources.test.ts', 'hardware-context-sources.tap'],
             ['tests/platform/hardware-context/context.test.ts', 'hardware-context-context.tap'],
             ['tests/platform/hardware-context/projection.test.ts', 'hardware-context-projection.tap'],
@@ -340,10 +509,21 @@ try {
             ['tests/platform/hardware-context/source-store.test.ts', 'hardware-context-source-store.tap'],
             ['tests/platform/hardware-context/review-store.test.ts', 'hardware-context-review-store.tap'],
             ['tests/platform/hardware-context/parse-worker.test.ts', 'hardware-context-parse-worker.tap'],
+            ['tests/platform/hardware-context/schematic-routing.test.ts', 'hardware-context-schematic-routing.tap'],
+            ['tests/platform/hardware-context/symbol-mapping.test.ts', 'hardware-context-symbol-mapping.tap'],
+            ['tests/platform/hardware-context/project-schematic.test.ts', 'hardware-context-project-schematic.tap'],
+            ['tests/platform/hardware-context/source-manifest.test.ts', 'hardware-context-source-manifest.tap'],
+            ['tests/platform/hardware-context/inspection.test.ts', 'hardware-context-inspection.tap'],
+            ['tests/platform/hardware-context/schematic-context.test.ts', 'hardware-context-schematic-context.tap'],
+            ['tests/platform/hardware-context/function-patterns.test.ts', 'hardware-context-function-patterns.tap'],
+            ['tests/platform/hardware-context/schematic-netlist-comparison.test.ts', 'hardware-context-schematic-netlist-comparison.tap'],
+            ['tests/platform/hardware-context/easyeda-eagle.test.ts', 'hardware-context-easyeda-eagle.tap'],
+            ['tests/platform/executors/pool.test.ts', 'executor-pool.tap'],
+            ['tests/platform/executors/completion.test.ts', 'executor-completion.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, {
                 file, tap, name: 'Embedded firmware inspection probes', timeout: 30_000,
-                expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 8
+                expected: file === 'tests/platform/hardware-context/source-store.test.ts' ? 10
                     : file === 'tests/platform/hardware-context/review-store.test.ts' ? 12
                     : undefined,
             });
@@ -376,8 +556,15 @@ try {
             ['tests/platform/commands/availability.test.ts', 'commands-availability.tap'],
             ['tests/platform/commands/compatibility.test.ts', 'commands-compatibility.tap'],
             ['tests/platform/cli/onboarding.test.ts', 'commands-cli-onboarding.tap'],
+            ['tests/platform/cli/esp-idf.test.ts', 'commands-cli-esp-idf.tap'],
             ['tests/platform/cli/terminal.test.ts', 'commands-cli-terminal.tap'],
             ['tests/platform/cli/output.test.ts', 'commands-cli-output.tap'],
+            ['tests/platform/cli/hardware-inspect.test.ts', 'commands-cli-hardware-inspect.tap'],
+            ['tests/platform/cli/hardware-inspect-failures.test.ts', 'commands-cli-hardware-inspect-failures.tap'],
+            ['apps/cli/test/home-theme.test.mjs', 'commands-cli-home-theme.tap'],
+            ['apps/cli/test/hardware-formats.test.mjs', 'commands-cli-hardware-formats.tap'],
+            ['apps/cli/test/command-help.test.mjs', 'commands-cli-command-help.tap'],
+            ['apps/cli/test/notices.test.mjs', 'commands-cli-notices.tap'],
             ['tests/platform/cli/product-runtime.test.ts', 'commands-cli-product-runtime.tap'],
             ['tests/platform/cli/setup.test.ts', 'commands-cli-setup.tap'],
             ['tests/platform/cli/skills.test.ts', 'commands-cli-skills.tap'],
@@ -454,6 +641,7 @@ try {
         }
         for (const [file, tap] of [
             ['tests/platform/runtime/model-requests.test.ts', 'runtime-model-requests.tap'],
+            ['tests/platform/runtime/model-context-sections.test.ts', 'runtime-model-context-sections.tap'],
             ['tests/platform/runtime/tool-admission.test.ts', 'runtime-tool-admission.tap'],
             ['tests/platform/runtime/modes.test.ts', 'runtime-modes.tap'],
             ['tests/platform/runtime/read-tool.test.ts', 'runtime-read-tool.tap'],
@@ -482,7 +670,32 @@ try {
         }
         for (const [file, tap] of [
             ['tests/platform/package/verifier.test.mjs', 'distribution-product-package.tap'],
+            ['tests/platform/package/manifest.test.ts', 'distribution-manifest.tap'],
+            ['tests/platform/package/product-identity.test.mjs', 'distribution-identity.tap'],
             ['tests/platform/package/workspace-runtime.test.mjs', 'distribution-workspace-runtime.tap'],
+            ['tests/platform/package/skill-bundle.test.mjs', 'distribution-skill-bundle.tap'],
+            ['tests/platform/release/full-product.test.ts', 'distribution-product-skills.tap'],
+            ['tests/platform/release/package-executors.test.mjs', 'distribution-executors.tap'],
+            ['tests/platform/release/package-hardware.test.mjs', 'distribution-package-hardware.tap'],
+            ['tests/platform/release/package-relocation.test.mjs', 'distribution-package-relocation.tap'],
+            ['tests/platform/release/package-commands.test.mjs', 'distribution-package-commands.tap'],
+            ['tests/platform/release/package-runtime.test.mjs', 'distribution-package-runtime.tap'],
+            ['tests/platform/release/package-source.test.mjs', 'distribution-package-source.tap'],
+            ['tests/platform/release/package-contracts.test.mjs', 'distribution-package-contract.tap'],
+            ['tests/platform/release/package-workspace.test.mjs', 'distribution-package-workspace.tap'],
+            ['tests/platform/release/package-prompt.test.mjs', 'distribution-package-prompt.tap'],
+            ['tests/platform/release/package-service.test.mjs', 'distribution-package-service.tap'],
+            ['tests/platform/release/package-backup.test.mjs', 'distribution-package-backup.tap'],
+            ['tests/platform/release/package-resume.test.mjs', 'distribution-package-resume.tap'],
+            ['tests/platform/release/package-legacy.test.mjs', 'distribution-package-legacy.tap'],
+            ['tests/platform/release/package-desktop.test.mjs', 'distribution-package-desktop.tap'],
+            ['tests/platform/release/package-offline.test.mjs', 'distribution-package-offline.tap'],
+            ['tests/platform/release/package-f03.test.mjs', 'distribution-package-f03.tap'],
+            ['tests/platform/release/package-cli-status.test.mjs', 'distribution-package-cli-status.tap'],
+            ['tests/platform/release/package-project.test.mjs', 'distribution-package-project.tap'],
+            ['tests/platform/release/package-operations.test.mjs', 'distribution-package-operations.tap'],
+            ['tests/platform/package/maintenance.test.ts', 'distribution-maintenance.tap'],
+            ['tests/platform/runtime/gate-report.test.ts', 'distribution-gate-report.tap'],
         ]) {
             const check = runSourceCheck(artifactDir, { file, tap, name: 'Product package manifest and payload verification', timeout: 120_000 });
             report.checks.push(check);
@@ -497,6 +710,7 @@ try {
         }
         for (const [file, tap] of [
             ['tests/platform/storage/capacity.test.ts', 'storage-capacity.tap'],
+            ['tests/platform/storage/maintenance-runtime.test.mjs', 'storage-maintenance-runtime.tap'],
             ['tests/platform/backup/recovery.test.ts', 'backup-recovery.tap'],
             ['tests/platform/backup/pi-session.test.ts', 'backup-pi-session.tap'],
         ]) {
@@ -507,13 +721,4 @@ try {
         report.dataLifecycle = { state: 'passed' };
         report.pending = report.pending.filter(({ suite }) => suite !== 'data-lifecycle');
     }
-    report.state = 'passed';
-    report.exitCode = 0;
-} catch (error) {
-    report.error = error.message;
-    console.error(report.error);
-} finally {
-    writeFileSync(join(artifactDir, 'gate-report.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
-    console.log(join(artifactDir, 'gate-report.json'));
-    process.exitCode = report.exitCode;
 }

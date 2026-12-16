@@ -163,7 +163,8 @@ export function isProcessAlive(pid) {
 }
 
 const IDENTITY_TOLERANCE_MS = 2_000;
-const WINDOWS_POWERSHELL = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+const system32 = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
+const WINDOWS_POWERSHELL = join(system32, "WindowsPowerShell", "v1.0", "powershell.exe");
 const START_TIME_SCRIPT = (pid) =>
     `$p=Get-Process -Id ${pid} -ErrorAction Stop;[int64](($p.StartTime.ToUniversalTime()-[datetime]::new(1970,1,1,0,0,0,[System.DateTimeKind]::Utc)).TotalMilliseconds)`;
 
@@ -196,16 +197,16 @@ function requireWorkerIdentity(record, operationId, root) {
 }
 
 export function killProcessTree(pid) {
-    if (!Number.isInteger(pid) || pid <= 0) return;
+    if (!Number.isInteger(pid) || pid <= 0) return false;
     if (process.platform === "win32") {
-        spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-        return;
+        const result = spawnSync(join(system32, "taskkill.exe"), ["/PID", String(pid), "/T", "/F"],
+            { stdio: "pipe", windowsHide: true, timeout: 10_000 });
+        return result.status === 0;
     }
     try {
         process.kill(-pid, "SIGKILL");
-    } catch {
-        try { process.kill(pid, "SIGKILL"); } catch { /* 已退出 */ }
-    }
+    } catch { return false; }
+    return true;
 }
 
 export async function waitForExit(pid, timeoutMs) {
@@ -271,9 +272,11 @@ export async function cancelTask(root, operationId, { callOperationId } = {}) {
             if (marked.record && isTerminal(marked.record.state)) return { outcome: "terminal", record: marked.record };
             continue;
         }
-        killProcessTree(initial.workerPid);
-        if (!await waitForExit(initial.workerPid, 5_000)) {
-            const error = new ChipdeckError("ResultUnknown", `取消未确认：进程 ${initial.workerPid} 仍在运行；不重放，用 agent status --operation ${operationId} 核对`);
+        const terminated = killProcessTree(initial.workerPid);
+        if (!terminated || !await waitForExit(initial.workerPid, 5_000)) {
+            const current = readTaskRecord(root, operationId);
+            if (current && isTerminal(current.state)) return { outcome: "terminal", record: current };
+            const error = new ChipdeckError("ResultUnknown", `取消未确认：无法确认进程树 ${initial.workerPid} 已退出；不重放，用 agent status --operation ${operationId} 核对`);
             error.operationId = operationId;
             throw error;
         }

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "product": "Embit",
-  "bundleVersion": "1.0.0-design",
+  "bundleVersion": "1.1.0-design",
   "status": "design-assets-not-runtime-installed",
   "createdAt": "2026-12-07",
   "encoding": "UTF-8-no-BOM-LF",
@@ -10,7 +10,17 @@
   "source": {
     "kind": "original",
     "repositoryPath": "docs/assets/chipdeck/skills",
-    "licenseDisposition": "repository-license-and-notice; final-package-license-review-required"
+    "licenseDisposition": "repository-license-and-notice; reviewed-source-notice-retained; final-package-verification-required"
+  },
+  "licenseReview": {
+    "state": "approved",
+    "basis": "repository-license-and-notice",
+    "decisionPath": "LICENSE-REVIEW.json",
+    "decisionRef": {
+      "id": "bundled-skill-license-review-20261214",
+      "version": "2",
+      "digest": "825b4082dbceba124b12a93ed97e8d93da274ea8674e8a135e319250ccf5e6e8"
+    }
   },
   "selectionPolicy": {
     "discovery": "name-description-and-applicability-only",
@@ -42,12 +52,18 @@
       "id": "chipdeck.project-inspect",
       "name": "project-inspect",
       "title": "工程画像",
-      "version": "1.0.0-design",
+      "version": "1.1.0-design",
       "path": "project-inspect/SKILL.md",
-      "sha256": "91e7d29cd7c7e3c17ef7c185220da6529dd7780bb1a4238b2b61c7acf56766c6",
-      "bytes": 1641,
+      "sha256": "dda5db1cfba55b289daea3762c20734de3f44dbfe6bae678d0536e2e18be8234",
+      "bytes": 1617,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "首次打开或接入工程",
         "比较已选择工程的目标与构建入口"
@@ -81,12 +97,18 @@
       "id": "chipdeck.build-diagnose",
       "name": "build-diagnose",
       "title": "构建失败定位",
-      "version": "1.0.0-design",
+      "version": "1.1.0-design",
       "path": "build-diagnose/SKILL.md",
-      "sha256": "571d186463baa5c4cc51612f6d0842ea1a0fe87d01ac6829db55be9993d58fda",
-      "bytes": 1701,
+      "sha256": "8301ce5fd1832427cb0697be98d715301aacb88a58e5c850bcfce0383bccd743",
+      "bytes": 1677,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "编译/链接/生成/打包失败分析"
       ],
@@ -121,12 +143,18 @@
       "id": "chipdeck.code-review",
       "name": "code-review",
       "title": "只读代码审查",
-      "version": "1.0.0-design",
+      "version": "1.1.0-design",
       "path": "code-review/SKILL.md",
-      "sha256": "b7057e80113690d7b91e90337f5c5c19efb0211171c901cd92dedcafe79293a5",
-      "bytes": 1670,
+      "sha256": "1de785ee25076e24136d8ebf09e5ca660b7cd31b1c7d5308c1bd8f8a28ad31f2",
+      "bytes": 1646,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定源码或冻结变更的缺陷审查"
       ],
@@ -161,12 +189,18 @@
       "id": "chipdeck.datasheet-check",
       "name": "datasheet-check",
       "title": "Datasheet与参数核对",
-      "version": "1.0.0-design",
+      "version": "1.1.0-design",
       "path": "datasheet-check/SKILL.md",
-      "sha256": "9db26f080e9ec219754032b14f2c61d1f99238a8fcf72047374af20ccd65bc4e",
-      "bytes": 1733,
+      "sha256": "3e9d92e80ecc4a0e93e2d8d8e1920cdd435bff9dd6b148e21bdcb356bde32cb7",
+      "bytes": 1709,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定器件资料/参数/寄存器/引脚命题核对"
       ],
@@ -202,12 +236,18 @@
       "id": "chipdeck.device-diagnose",
       "name": "device-diagnose",
       "title": "设备故障诊断",
-      "version": "1.0.0-design",
+      "version": "1.1.0-design",
       "path": "device-diagnose/SKILL.md",
-      "sha256": "fcb3d3ff1174c4ded14d192c772eb34abfa07cffe973218827fb823842aff0ab",
-      "bytes": 1743,
+      "sha256": "e16dc9a5a02b30b3c9475bc47055d27c021ef4e6a7225d347244f9246283ea97",
+      "bytes": 1719,
       "status": "design-assets-not-runtime-installed",
       "authorship": "original-chipdeck-design",
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
       "taskKinds": [
         "指定设备/连接的运行、链路或外设故障定位"
       ],
@@ -235,6 +275,63 @@
         "副作用/输出未知或取消",
         "原预算/无进展上限到达",
         "实验将影响未选目标"
+      ],
+      "scripts": [],
+      "networkOrDeviceExecutionByLoading": false,
+      "evaluation": "not-run"
+    },
+    {
+      "id": "chipdeck.poteto-method",
+      "name": "poteto-method",
+      "title": "Poteto 编程方法（Embit 适配版）",
+      "version": "1.1.0-design",
+      "path": "poteto-method/SKILL.md",
+      "sha256": "8428a173eea9485c80f41f8be4da53398609d6dfec8cd1141c4d8111d07d0928",
+      "bytes": 2857,
+      "status": "design-assets-not-runtime-installed",
+      "authorship": "original-chipdeck-design",
+      "adaptation": "original-ChipDeck-wording; no-upstream-prompt-text-copied",
+      "sourceReference": {
+        "repository": "cursor/plugins",
+        "path": "pstack/skills/poteto-mode/SKILL.md",
+        "commit": "0a7e681e52d45436846fd182ca728e7d5b5f7435",
+        "sha256": "7aa026dc1fad7db0ea1ff39171e6b768ee99d03a7f46d0b9cd38973511251d81",
+        "readmeSha256": "d748ce1975d7055b5eb10d8c50af9801cd7c5867c94b597b51ccee6650ef7fe688",
+        "license": "MIT",
+        "copyright": "Copyright (c) 2026 Lauren Tan",
+        "licenseNoticePath": "NOTICE"
+      },
+      "license": {
+        "spdx": "Apache-2.0",
+        "licensePath": "LICENSE",
+        "noticePath": "NOTICE",
+        "copyright": "Copyright 2026 Agent Launcher contributors"
+      },
+      "taskKinds": [
+        "用户明确选择该方法的非平凡软件实现、修复或重构"
+      ],
+      "excludeWhen": [
+        "用户未选择此方法且模式未绑定它",
+        "短问答不需要完整工程流程",
+        "任何操作所需权限或输入尚不具备"
+      ],
+      "requiredCapabilities": [
+        "按现有工程权限读取相关源码、契约与验证入口",
+        "仅使用当前授权范围内可用的验证能力"
+      ],
+      "capabilityNamesAreDescriptive": true,
+      "inputs": [
+        "用户目标和本次变更边界",
+        "项目契约、数据模型、相关输入身份与可用验证证据"
+      ],
+      "outputs": [
+        "最小连贯的改动及其理由",
+        "可复现验证命令、实际观察结果与未验证边界"
+      ],
+      "stopWhen": [
+        "执行越过用户或项目授权范围",
+        "依赖接口未冻结或并发 owner 冲突",
+        "未知副作用要求重放或超出既定预算"
       ],
       "scripts": [],
       "networkOrDeviceExecutionByLoading": false,

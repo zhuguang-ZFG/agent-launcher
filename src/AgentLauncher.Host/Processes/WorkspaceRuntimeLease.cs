@@ -66,9 +66,13 @@ internal sealed class WorkspaceRuntimeLease : IDisposable
         if (path.Contains('\\') || path.Split('/').Any(segment => segment.Length == 0 || segment is "." or ".." ||
             segment.Any(character => !char.IsAsciiLetterOrDigit(character) && character is not ('-' or '_' or '.')))) return false;
         return path is "packages/contracts/package.json" or "packages/workspace-service/package.json" or
-            "packages/agent-runtime/package.json" ||
+            "packages/agent-runtime/package.json" or "packages/embedded-tools/package.json" or
+            "packages/prompt-system/package.json" or "packages/linux-executor/package.json" ||
             path.EndsWith(".ts", StringComparison.Ordinal) && (path.StartsWith("packages/contracts/src/", StringComparison.Ordinal) ||
                 path.StartsWith("packages/workspace-service/src/", StringComparison.Ordinal) ||
+                path.StartsWith("packages/embedded-tools/src/", StringComparison.Ordinal) ||
+                path.StartsWith("packages/prompt-system/src/", StringComparison.Ordinal) ||
+                path.StartsWith("packages/linux-executor/src/", StringComparison.Ordinal) ||
                 path.StartsWith("packages/agent-runtime/src/", StringComparison.Ordinal)) ||
             path.EndsWith(".json", StringComparison.Ordinal) && path.StartsWith("packages/contracts/schemas/", StringComparison.Ordinal);
     }

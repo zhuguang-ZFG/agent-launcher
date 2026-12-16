@@ -1809,6 +1809,63 @@ test("truncated OpenAI SSE without [DONE] never admits a tool call", { timeout: 
     assert.equal(records[0].settlement?.state, "failed", "the truncated model request must settle as failed");
 });
 
+test("F09 new prompt after truncated tool SSE keeps the failed receipt and never replays the call", { timeout: 120_000 }, async (t) => {
+    const requests: CapturedRequest[] = [];
+    const server = createServer((request, response) => {
+        void readBody(request).then(raw => {
+            requests.push({ url: request.url ?? "", raw, body: JSON.parse(raw) });
+            if (requests.length === 1) {
+                toolCallResponse(response, "project_read", "call_interrupted", JSON.stringify({ path: "hello.txt" }),
+                    { input: 7, output: 2 }, false);
+            } else {
+                textResponse(response, "fresh answer");
+            }
+        });
+    });
+    const port = await listen(server);
+    t.after(() => closeServer(server));
+    const run = await startWorkspaceRun(port, "truncated-recovery");
+    const { workspace, session } = run.created;
+    t.after(() => workspace.close());
+    t.after(() => run.store.close());
+    t.after(() => run.budgetLedger.close());
+    const sessionId = session.sessionId;
+    const events: SessionEventInput[] = [];
+    session.subscribe(event => events.push(event));
+    const promptInput = (prompt: string) => {
+        const operationId = randomUUID();
+        return {
+            operationId, prompt,
+            submission: {
+                sessionId, operationId, draftId: randomUUID(), draftRevision: 1,
+                submittedContentDigest: createHash("sha256").update(prompt).digest("hex"),
+            },
+        };
+    };
+    const broken = promptInput("read hello.txt");
+    const { receipt: failed } = await workspace.prompt(sessionId, broken);
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.error?.code, "ProviderInterrupted");
+    assert.deepEqual(await workspace.prompt(sessionId, broken), { receipt: failed, resumed: true });
+    assert.equal(requests.length, 1);
+
+    const fresh = promptInput("say hello without tools");
+    const result = await workspace.prompt(sessionId, fresh);
+    assert.equal(result.receipt.state, "succeeded", JSON.stringify(result.receipt.error));
+    assert.equal(session.getLastAssistantText(), "fresh answer");
+    assert.equal(requests.length, 2);
+    assert.ok(requests[1].raw.includes(fresh.prompt));
+    assert.ok(!requests[1].raw.includes("call_interrupted"));
+    assert.equal(eventsOfKind(events, "tool-start").length, 0);
+    assert.equal(session.getMessages().some(message => message.role === "toolResult"), false);
+    assert.deepEqual(run.store.receipt(broken.operationId), failed);
+    const records = storedModelRequests(join(run.agentDir, "sessions"));
+    assert.equal(records.length, 2);
+    const outcome = (id: string) => records.find(record => record.link.parentPromptOperationId === id)?.settlement?.state;
+    assert.equal(outcome(broken.operationId), "failed");
+    assert.equal(outcome(fresh.operationId), "settled");
+});
+
 test("F08 real Pi compaction creates a child snapshot and carries lineage forward", { timeout: 120_000 }, async (t) => {
     const requests: CapturedRequest[] = [];
     const server = createServer((request, response) => {

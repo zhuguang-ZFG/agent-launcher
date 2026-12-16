@@ -4,8 +4,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
-    copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
-    symlinkSync, unlinkSync, writeFileSync,
+    constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync,
+    renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -41,6 +41,20 @@ function sha(text: string): string {
 
 function now(): string {
     return new Date().toISOString();
+}
+
+// Node 24.14.0 on Windows can abort in recursive cpSync under a Chinese TEMP path.
+function copyFixturePath(source: string, destination: string): void {
+    const entry = lstatSync(source);
+    if (entry.isFile()) {
+        copyFileSync(source, destination, constants.COPYFILE_EXCL);
+        return;
+    }
+    if (!entry.isDirectory()) throw new Error("Expected a regular fixture file or directory");
+    mkdirSync(destination);
+    for (const name of readdirSync(source)) {
+        copyFixturePath(join(source, name), join(destination, name));
+    }
 }
 
 interface ManifestEnvelopeBody {
@@ -393,8 +407,8 @@ test("F10 a complete external backup restores without any local catalog entry", 
     try {
         const copy = join(f.directory, "external-copy");
         mkdirSync(copy);
-        copyFileSync(join(f.backupTarget, "manifest.json"), join(copy, "manifest.json"));
-        cpSync(join(f.backupTarget, "writers"), join(copy, "writers"), { recursive: true });
+        copyFixturePath(join(f.backupTarget, "manifest.json"), join(copy, "manifest.json"));
+        copyFixturePath(join(f.backupTarget, "writers"), join(copy, "writers"));
         const manifestPath = join(copy, "manifest.json");
         assert.equal(readCommittedManifest(manifestPath).manifest.backupId, f.backupId);
 
@@ -539,6 +553,7 @@ test("F10 target pre-creation and ancestor junction changes invalidate the previ
             t.skip("junction creation is unavailable in this environment");
             return;
         }
+        assert.throws(() => copyFixturePath(ancestor, join(f.directory, "junction-copy")), /regular fixture/);
         assert.throws(() => service.execute({ planId: junctionPlan.id, planHash: junctionPlan.planHash }),
             { code: "PreviewStale" });
         assert.equal(existsSync(join(other, "newroot")), false);
@@ -803,7 +818,7 @@ test("F10 restore refuses an unknown writer instead of dropping its data", () =>
     const f = fixture({ after() {} });
     try {
         const copy = join(f.directory, "foreign-writer-backup");
-        cpSync(f.backupTarget, copy, { recursive: true });
+        copyFixturePath(f.backupTarget, copy);
         const manifestPath = join(copy, "manifest.json");
         const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
             checksum: string;
@@ -892,7 +907,7 @@ test("F10 restore refuses payload paths a known writer would drop", () => {
         ];
         for (const [index, variant] of cases.entries()) {
             const copy = join(f.directory, `known-writer-${index}`);
-            cpSync(f.backupTarget, copy, { recursive: true });
+            copyFixturePath(f.backupTarget, copy);
             const manifestPath = join(copy, "manifest.json");
             const envelope = JSON.parse(readFileSync(manifestPath, "utf8")) as {
                 checksum: string;

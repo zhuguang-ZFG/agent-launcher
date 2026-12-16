@@ -75,7 +75,7 @@ function requireUtc(value: unknown): UtcTimestamp {
 export class RetentionPinRegistry {
     readonly #statePath: string;
     readonly #now: () => UtcTimestamp;
-    readonly #pins = new Map<Uuid, RetentionPin>();
+    #pins = new Map<Uuid, RetentionPin>();
     #revision = 0;
     #closed = false;
 
@@ -127,9 +127,7 @@ export class RetentionPinRegistry {
             createdAt: this.#nowUtc(),
             releaseCondition: input.releaseCondition,
         };
-        this.#pins.set(pin.id, pin);
-        this.#revision += 1;
-        this.#persist();
+        this.#persist(new Map(this.#pins).set(pin.id, pin));
         return structuredClone(pin);
     }
 
@@ -138,23 +136,23 @@ export class RetentionPinRegistry {
         this.#requireUsable();
         const pin = this.#pins.get(pinId);
         if (!pin) throw new ContractError("OperationConflict");
-        this.#pins.delete(pinId);
-        this.#revision += 1;
-        this.#persist();
+        const next = new Map(this.#pins);
+        next.delete(pinId);
+        this.#persist(next);
         return structuredClone(pin);
     }
 
     releaseByOwner(ownerRef: string): RetentionPin[] {
         this.#requireUsable();
         const released: RetentionPin[] = [];
-        for (const pin of [...this.#pins.values()]) {
+        const next = new Map(this.#pins);
+        for (const pin of this.#pins.values()) {
             if (pin.ownerRef !== ownerRef) continue;
-            this.#pins.delete(pin.id);
+            next.delete(pin.id);
             released.push(structuredClone(pin));
         }
         if (released.length > 0) {
-            this.#revision += 1;
-            this.#persist();
+            this.#persist(next);
         }
         return released;
     }
@@ -208,11 +206,11 @@ export class RetentionPinRegistry {
         return requireUtc(value);
     }
 
-    #persist(): void {
+    #persist(next: Map<Uuid, RetentionPin>): void {
         const payload: PinsPayload = {
             schemaVersion: 1,
-            revision: this.#revision,
-            pins: [...this.#pins.values()].sort((left, right) => left.id.localeCompare(right.id)),
+            revision: this.#revision + 1,
+            pins: [...next.values()].sort((left, right) => left.id.localeCompare(right.id)),
         };
         const content = canonicalize({ checksum: sha256(canonicalize(payload)), payload });
         const temporary = `${this.#statePath}.tmp-${randomUUID()}`;
@@ -237,6 +235,8 @@ export class RetentionPinRegistry {
             try { unlinkSync(temporary); } catch { /* no partial state may mask the original failure */ }
             throw new ContractError("StorageWriteFailed");
         }
+        this.#pins = next;
+        this.#revision = payload.revision;
     }
 
     #load(): void {

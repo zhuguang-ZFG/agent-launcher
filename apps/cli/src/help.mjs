@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COMMANDS, CONVENIENCES, findCommand } from "./registry.mjs";
-import { WAIT_TIMEOUT_RANGE } from "./args.mjs";
+import { commandHelp, controlFlagLines } from "./command-help.mjs";
+export { controlFlagLines };
 import { ChipdeckError } from "./errors.mjs";
 
 // 源码树取 apps/cli/package.json；产品包由构建脚本把 app/package.json 版本改写为 runtime/product.json。
@@ -26,16 +27,8 @@ function readOwnVersion() {
 export const VERSION = readOwnVersion();
 
 function mark(command) {
-    return command.availability.state === "available" ? "可执行" : "未实现";
-}
-
-export function controlFlagLines() {
-    return [
-        "会话控制参数（所有入口共用，与命令注册表同版）：",
-        "  --data-root <绝对目录>  状态根目录；缺省取 %LOCALAPPDATA%\\Embit（已有旧目录时沿用 ChipDeck）；必须是绝对路径且不能是文件",
-        "  --credential-stdin       从管道读取终端安全凭据；与 --input-file 互斥，终端直连会回显故拒绝读取；S02/S04 handler 未交接时返回 CapabilityUnavailable，不读取凭据",
-        `  --wait-timeout <秒>     仅用于 agent run 跟随单次已提交请求：正整数 ${WAIT_TIMEOUT_RANGE.min}–${WAIT_TIMEOUT_RANGE.max}，默认 300；到期先查原操作，未终态保留 operationId 退出 5，不取消、不重发；不适用于 --detach/status/cancel/只读查询`,
-    ];
+    if (command.availability.state === "unavailable") return "未实现";
+    return command.actions ? "已注册，按动作核对" : "已注册";
 }
 
 export function renderCatalog(io) {
@@ -47,6 +40,7 @@ export function renderCatalog(io) {
         "  embit command <commandId> [--参数 值] [--json]",
         "  embit <Pi 兼容参数> [--runtime-mode <模式> --runtime-domain <领域> --runtime-skill <技能>]",
         "  embit help [--command <commandId|别名>]",
+        "  embit help --notices [--json]  离线查看许可和版权声明",
         "  embit doctor",
         "  embit --version",
         "",
@@ -55,7 +49,7 @@ export function renderCatalog(io) {
     const width = Math.max(...COMMANDS.map((command) => command.id.length));
     for (const command of COMMANDS) {
         const aliases = command.aliases.map((alias) => `/${alias}`).join(" ");
-        lines.push(`  ${command.id.padEnd(width)}  ${aliases.padEnd(12)} [${mark(command)}] ${command.summary}`);
+        lines.push(`  ${command.id.padEnd(width)}  ${aliases.padEnd(12)} [${mark(command)}] ${command.summary}${command.availability.reason ? " — " + command.availability.reason : ""}`);
     }
     lines.push("", "便捷入口：");
     for (const item of CONVENIENCES) lines.push(`  embit ${item.name.padEnd(10)} ${item.summary}`);
@@ -71,29 +65,21 @@ export function renderCommandHelp(io, idOrAlias) {
     if (!command) {
         throw new ChipdeckError("UnknownCommand", `命令不存在或不止一个别名匹配：「${idOrAlias}」；打开目录帮助重新选择`);
     }
+    const { help, usage, commandVersion, definitionDigest } = commandHelp(command, VERSION);
     const lines = [
-        `${command.id}  ${command.aliases.map((alias) => `/${alias}`).join(" ")}`,
-        `  ${command.summary}`,
-        "",
-        `可用性：${mark(command)}${command.availability.state === "unavailable" ? ` — ${command.availability.reason}` : ""}`,
-        "",
-        "参数：",
+        command.id + "  " + command.aliases.map(alias => "/" + alias).join(" "),
+        help.summary, "版本 " + commandVersion + "  定义摘要 " + definitionDigest,
+        "", usage.cli, usage.slash, "", "可用性  " + mark(command), "参数",
     ];
-    for (const param of command.params ?? []) {
+    for (const param of command.params) {
         const requirement = param.value === "flag" ? "开关" : param.value === "required" ? "必需" : "可选";
-        lines.push(`  --${param.name}${param.value === "flag" ? "" : " <值>"}  [${requirement}] ${param.help}`);
+        lines.push("  --" + param.name + "  [" + requirement + "] " + help.parameterDescriptions[param.name]);
     }
-    if (command.actions?.length) {
-        lines.push("", `动作：${command.actions.join("/")}`);
-        for (const [action, availability] of Object.entries(command.actionAvailability ?? {})) {
-            if (availability.state === "unavailable") lines.push(`  ${action}：未实现 — ${availability.reason}`);
-        }
-    }
-    if (command.preview === "write") {
-        lines.push("", "写入规则：先 `--preview` 生成冻结预览（退出码 0），无预览执行返回退出码 3；执行必须携带 --preview-id 与 --preview-digest，不接受新参数覆盖冻结内容。");
-    }
-    lines.push("", "未识别子命令/旗标透传给 Pi，同样收窄到只读运行时；产品选择用 --runtime-*，Pi 自己的 --mode（text/json/rpc）与 --skill 原样转发。");
+    lines.push("", "前置条件与动作限制", ...help.prerequisites, "", "影响", ...help.effects);
+    lines.push("输出  " + help.outputDescription, "取消  " + help.cancellation.description, "", "示例（请替换示例值）");
+    for (const example of help.examples) lines.push(example.title, "  " + example.invocation, "  " + example.expected);
+    lines.push("", "错误及处理方法");
+    for (const error of help.errors) lines.push(error.code + "  " + error.meaning + "。" + error.recovery);
     lines.push("", ...controlFlagLines());
-    lines.push("", "查询类命令无需预览控制参数；诊断写入 stderr，stdout 只输出一份 JSON（--json）。");
-    io.stdout.write(`${lines.join("\n")}\n`);
+    io.stdout.write(lines.join("\n") + "\n");
 }

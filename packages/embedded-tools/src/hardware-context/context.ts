@@ -7,7 +7,11 @@ import { createHash } from "node:crypto";
 import { canonicalize } from "../../../contracts/src/index.ts";
 import { KICAD_NETLIST_CAPABILITY, parseKicadNetlist } from "./parsers/kicad.ts";
 import type { KicadComponent, KicadDiagnostic, KicadNet, KicadPinEdge } from "./parsers/kicad.ts";
+import { KICAD_SCHEMATIC_CAPABILITY, parseKicadSchematic } from "./parsers/kicad-schematic.ts";
+import type { KicadSchematicComponent, KicadSchematicNet, KicadSchematicPin,
+    KicadSchematicPinEdge } from "./parsers/kicad-schematic.ts";
 import type { HardwareSourceFormat, HardwareSourceScope, HardwareSourceSnapshot } from "./sources.ts";
+import type { HardwareSchematicChildSheetFact } from "../../../contracts/src/hardware-context.ts";
 
 export type HardwareContextStatus = "parsed" | "failed";
 
@@ -23,6 +27,7 @@ export interface HardwareContextSource {
 }
 
 export interface HardwareContext {
+    schematicProject?: import("../../../contracts/src/hardware-context.ts").SchematicProject;
     schemaVersion: 1;
     target: string;
     boardRevision: string;
@@ -30,9 +35,11 @@ export interface HardwareContext {
     status: HardwareContextStatus;
     digest: string;
     source: HardwareContextSource;
-    components: Array<KicadComponent & { sourceId: string }>;
-    nets: Array<KicadNet & { sourceId: string }>;
-    edges: Array<KicadPinEdge & { sourceId: string }>;
+    components: Array<(KicadComponent | KicadSchematicComponent) & { sourceId: string }>;
+    nets: Array<(KicadNet | KicadSchematicNet) & { sourceId: string }>;
+    edges: Array<(KicadPinEdge | KicadSchematicPinEdge) & { sourceId: string }>;
+    pins?: Array<KicadSchematicPin & { sourceId: string }>;
+    childSheets?: HardwareSchematicChildSheetFact[];
     diagnostics: Array<KicadDiagnostic & { sourceId: string }>;
 }
 
@@ -97,6 +104,11 @@ function sourceProjection(source: HardwareSourceSnapshot): HardwareContextSource
  * that context as usable topology.
  */
 export function buildHardwareContext(input: BuildHardwareContextInput): HardwareContext {
+    return inspectHardwareSource(input).context;
+}
+
+/** Keep parser display metadata outside the versioned HardwareContext contract. */
+export function inspectHardwareSource(input: BuildHardwareContextInput) {
     if (!Number.isSafeInteger(input.revision) || input.revision < 1) {
         throw new HardwareContextError("ContextInvalid", "revision must be a positive safe integer");
     }
@@ -104,11 +116,14 @@ export function buildHardwareContext(input: BuildHardwareContextInput): Hardware
         throw new HardwareContextError("ContextInvalid", "content must be bytes");
     }
     const source = sourceProjection(input.source);
-    if (source.format !== KICAD_NETLIST_CAPABILITY.format ||
-        source.parserVersion !== KICAD_NETLIST_CAPABILITY.parserVersion) {
+    const parserMatches = source.format === KICAD_NETLIST_CAPABILITY.format
+        ? source.parserVersion === KICAD_NETLIST_CAPABILITY.parserVersion
+        : source.format === KICAD_SCHEMATIC_CAPABILITY.format &&
+            source.parserVersion === KICAD_SCHEMATIC_CAPABILITY.parserVersion;
+    if (!parserMatches) {
         throw new HardwareContextError(
             "ContextMismatch",
-            `source ${source.sourceId} requires parser ${source.parserVersion}, available ${KICAD_NETLIST_CAPABILITY.parserVersion}`,
+            `source ${source.sourceId} requires unsupported parser ${source.format}/${source.parserVersion}`,
         );
     }
     const observed = requireSha256(createHash("sha256").update(input.content).digest("hex"), "content digest");
@@ -116,7 +131,15 @@ export function buildHardwareContext(input: BuildHardwareContextInput): Hardware
         throw new HardwareContextError("ContextMismatch", `content does not match source ${source.sourceId}`);
     }
     const fileName = requireFileName(input.fileName);
-    const parsed = parseKicadNetlist(new TextDecoder().decode(input.content), fileName);
+    let text: string;
+    try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(input.content);
+    } catch {
+        throw new HardwareContextError("ContextInvalid", "content must be valid UTF-8");
+    }
+    const parsed = source.format === "kicad-netlist"
+        ? parseKicadNetlist(text, fileName)
+        : parseKicadSchematic(text, fileName, "/");
     const sourceId = source.sourceId;
     const body: Omit<HardwareContext, "digest"> = {
         schemaVersion: 1,
@@ -129,9 +152,21 @@ export function buildHardwareContext(input: BuildHardwareContextInput): Hardware
         nets: parsed.nets.map((net) => ({ ...net, source: { ...net.source }, sourceId })),
         edges: parsed.edges.map((edge) => ({ ...edge, source: { ...edge.source }, sourceId })),
         diagnostics: parsed.diagnostics.map((diagnostic) => ({ ...diagnostic, sourceId })),
+        ...(source.format === "kicad-schematic" ? {
+            pins: (parsed as ReturnType<typeof parseKicadSchematic>).pins.map((pin) => ({
+                ...pin, source: { ...pin.source }, sourceId,
+            })),
+            childSheets: (parsed as ReturnType<typeof parseKicadSchematic>).childSheets.map((sheet) => ({
+                ...sheet,
+                source: { ...sheet.source },
+                sourceId,
+                pins: sheet.pins.map((pin) => ({ ...pin, source: { ...pin.source }, sourceId })),
+            })),
+        } : {}),
     };
     const digest = createHash("sha256").update(canonicalize(body), "utf8").digest("hex");
-    return { ...body, digest: requireSha256(digest, "context digest") };
+    return { context: { ...body, digest: requireSha256(digest, "context digest") },
+        sheet: "sheet" in parsed ? parsed.sheet : undefined };
 }
 
 /** Recompute the digest over the context body; callers must reject a mismatch before accepting it. */

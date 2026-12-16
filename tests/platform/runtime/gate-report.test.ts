@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test, type TestContext } from 'node:test';
@@ -13,6 +13,8 @@ const build = 'scripts/lib/platform-build.mjs';
 const baseline = 'tests/platform/runtime/source-baseline.test.ts';
 const publishedCatalog = 'tests/platform/runtime/published-catalog.test.ts';
 const compatibility = 'tests/platform/runtime/runtime-compatibility.test.ts';
+const acceptance = 'docs/AGENT-PLATFORM-ACCEPTANCE.md';
+const legacy = 'docs/AGENT-PLATFORM-LEGACY-GAPS.md';
 type GateRequirement = { suite: string; owner: string; evidencePhase: string; scenarios: Record<string, string[]> };
 type GateRequirements = { schemaVersion: number; foundation: GateRequirement[];
     fullProduct: { owner: string; requirements: GateRequirement[] | null; requiredScenarios: GateRequirement[] } };
@@ -96,6 +98,26 @@ function syntheticHostReport(names = syntheticHostCases, scope = syntheticHostSc
     };
 }
 
+function syntheticInventory(required: GateRequirement[]): GateRequirement[] {
+    const { foundation } = JSON.parse(readFileSync(join(repository, 'tests/platform/gate-requirements.json'), 'utf8')) as GateRequirements;
+    const inventory = structuredClone([...required, ...foundation]);
+    const covered = new Set(inventory.filter(row => row.evidencePhase === 'pre-publication').flatMap(row => Object.keys(row.scenarios)));
+    const scenarios: Record<string, string[]> = {};
+    for (const line of readFileSync(join(repository, acceptance), 'utf8').split(/\r?\n/)) {
+        const id = line.split('|')[1]?.trim();
+        if (id && /^AP\d{2}\.\d{2}$/.test(id) && !covered.has(id)) scenarios[id] = ['fixture-only'];
+    }
+    for (const line of readFileSync(join(repository, legacy), 'utf8').split(/\r?\n/)) {
+        const id = line.split('|')[1]?.trim();
+        if (id && /^LEG-[0-9]{2}$/.test(id)) scenarios[id] = ['fixture-exclusion'];
+    }
+    if (!inventory.some(row => row.evidencePhase === 'post-publication')) {
+        inventory.push({ suite: 'release', owner: 'S16', evidencePhase: 'post-publication',
+            scenarios: { 'AP13.08': ['public-download'], 'AP13.10': ['public-install'] } });
+    }
+    return [...inventory, { suite: 'fixture-release', owner: 'S16', evidencePhase: 'pre-publication', scenarios }];
+}
+
 function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTest, sdkTest, hostReport,
     scope = 'development', configureRequirements }: {
     catalogTest?: string;
@@ -106,13 +128,26 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
 } = {}) {
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'AgentLauncher-tests-gate-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    for (const path of [entry, build, 'scripts/lib/pi-source.mjs', 'scripts/lib/product-package.mjs',
+    for (const path of [entry, build, 'scripts/lib/pi-source.mjs', 'scripts/lib/product-package.mjs', 'scripts/lib/package-executors.mjs',
+        'scripts/lib/platform-desktop-pins.mjs', 'scripts/lib/skill-bundle.mjs', 'scripts/lib/package-hardware.mjs', 'scripts/lib/package-relocation.mjs', 'runtime/distribution-schema.json',
+        'scripts/lib/package-requirements.mjs', 'scripts/lib/package-runtime.mjs', 'scripts/lib/package-commands.mjs',
+        'scripts/lib/package-contracts.mjs',
+        'scripts/lib/package-workspace.mjs', 'scripts/lib/package-f03.mjs', 'scripts/lib/package-cli-status.mjs',
+        'scripts/lib/package-prompt.mjs', 'scripts/lib/package-service.mjs',
+        'scripts/lib/package-backup.mjs', 'scripts/lib/package-resume.mjs', 'scripts/lib/package-legacy.mjs',
+        'scripts/lib/package-desktop.mjs',
+        'scripts/lib/package-offline.mjs',
+        'scripts/lib/package-source.mjs', 'scripts/lib/workspace-runtime.mjs',
+        'scripts/lib/package-project.mjs',
+        'scripts/lib/package-operations.mjs',
         'scripts/prepare-pi-model-data.mjs', 'scripts/prepare-pi-runtime.mjs',
-        'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json']) {
+        'runtime/pi-upstream.json', 'tests/platform/gate-requirements.json', acceptance, legacy]) {
         const output = join(root, path);
         mkdirSync(dirname(output), { recursive: true });
         copyFileSync(join(repository, path), output);
     }
+    for (const name of ['src', 'schemas']) cpSync(join(repository, 'packages/contracts', name),
+        join(root, 'packages/contracts', name), { recursive: true });
     if (configureRequirements) {
         const path = join(root, 'tests/platform/gate-requirements.json');
         const requirements = JSON.parse(readFileSync(path, 'utf8')) as GateRequirements;
@@ -142,7 +177,7 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
             import { spawnSync } from 'node:child_process';
             import { mkdirSync, writeFileSync } from 'node:fs';
             import { join } from 'node:path';
-            export { physicalFiles, proposedOutput, testCounts } from './platform-build-real.mjs';
+            export { physicalFiles, proposedOutput, testCounts, verifyProductSource } from './platform-build-real.mjs';
 
             export function buildSource(output, { evidenceDirectory } = {}) {
                 const child = spawnSync(process.execPath, ['--test', '--test-reporter=tap', ${JSON.stringify(compatibility)}],
@@ -186,8 +221,78 @@ function runGate(t: TestContext, suite: string, fixtureTest: string, { catalogTe
     return { result, report: JSON.parse(readFileSync(reportPath, 'utf8')), artifacts };
 }
 
-test('AP19.03 full-product remains unregistered with only its mandatory scenario subset', (t) => {
+test('AP13.01 S16 inventory includes every foundation and mandatory scenario without claiming execution', t => {
+    const bytes = readFileSync(join(repository, 'tests/platform/gate-requirements.json'));
+    const { foundation, fullProduct } = JSON.parse(bytes.toString('utf8')) as GateRequirements;
+    const rows = fullProduct.requirements;
+    assert.ok(rows);
+    const before = rows.filter(row => row.evidencePhase === 'pre-publication');
+    const after = rows.filter(row => row.evidencePhase === 'post-publication');
+    const ids = new Set(before.flatMap(row => Object.keys(row.scenarios)));
+    assert.equal([...ids].filter(id => id.startsWith('AP')).length, 208);
+    assert.equal([...ids].filter(id => id.startsWith('LEG-')).length, 11);
+    assert.deepEqual(after.flatMap(row => Object.keys(row.scenarios)).sort(), ['AP13.08', 'AP13.10']);
+    for (const { owner, suite, evidencePhase, scenarios } of [...foundation, ...fullProduct.requiredScenarios]) {
+        const matching = rows.filter(row => row.owner === owner && row.suite === suite && row.evidencePhase === evidencePhase);
+        for (const [id, names] of Object.entries(scenarios)) {
+            const registered = matching.flatMap(row => row.scenarios[id] ?? []);
+            for (const name of names) assert.ok(registered.includes(name), [suite, owner, id, name].join('/'));
+        }
+    }
+    for (const row of rows) {
+        assert.ok(!['F02', 'S03'].includes(row.owner));
+        assert.ok(!row.suite.startsWith('fixture-'));
+        assert.ok(Object.values(row.scenarios).flat().every(name => !name.startsWith('fixture-')));
+    }
     const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", { scope: 'full-product' });
+    assert.equal(result.status, 1);
+    assert.equal(report.requirementsSha256, createHash('sha256').update(bytes).digest('hex'));
+    assert.deepEqual(report.requirements, rows);
+    assert.deepEqual(report.pending, rows);
+    assert.equal(report.packageChecks[0].state, 'failed');
+    assert.equal(report.package.consumed, false);
+    assert.deepEqual(report.pendingScenarios, { 'pre-publication': 332, 'post-publication': 2 });
+    assert.match(report.error, /Pending post-publication scenarios: 2/);
+    assert.ok(report.missingSuites.length > 0);
+    assert.deepEqual(report.developmentSuites, { registered: report.registeredSuites, missing: report.missingSuites });
+    assert.ok(report.developmentSuites.registered.includes('runtime'));
+    assert.ok(!report.developmentSuites.missing.includes('runtime'));
+    const { registered, partial, missing } = report.packageExecutors;
+    assert.ok(registered.includes('operations'));
+    for (const suite of ['runtime', 'commands-cli', 'package', 'engineering-E17', 'services-S16']) assert.ok(partial.includes(suite));
+    assert.deepEqual([...registered, ...partial, ...missing].sort(), [...new Set(rows.map(row => row.suite))].sort());
+    assert.deepEqual(report.packageRuns, []);
+    assert.ok(!missing.includes('runtime'));
+    assert.match(report.error, /Required suites are not registered/);
+    assert.deepEqual(report.checks, []);
+});
+
+test('AP13.01 retaining every AP cannot replace a foundation scenario, suite, owner or phase', t => {
+    const mutations: Array<(row: GateRequirement) => void> = [
+        row => { row.scenarios['AP12.04'].pop(); },
+        row => { row.suite = 'desktop'; },
+        row => { row.owner = 'F12'; },
+        row => { row.scenarios['AP12.07'].push(row.scenarios['AP12.04'].pop()!); },
+        row => { row.evidencePhase = 'post-publication'; },
+    ];
+    for (const mutate of mutations) {
+        const { result, report } = runGate(t, 'all', '', { scope: 'full-product', configureRequirements(requirements) {
+            const row = requirements.fullProduct.requirements!.find(row => row.suite === 'sessions')!;
+            mutate(row);
+        } });
+        assert.equal(result.status, 1);
+        assert.match(report.error, /Full-product foundation scenario missing: pre-publication\/sessions\/F07\/|Invalid full-product evidence phase/);
+        assert.equal(report.package, null);
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP19.03 full-product rejects a null inventory with only its mandatory scenario subset', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+        scope: 'full-product', configureRequirements(requirements) {
+            requirements.fullProduct.requirements = null;
+        },
+    });
     assert.equal(result.status, 1);
     assert.match(report.error, /Full-product coverage requirements are not registered by S16/);
     assert.deepEqual(report.requirements, []);
@@ -269,21 +374,81 @@ test('AP13.08 AP13.10 publication-dependent evidence can remain post-publication
         scope: 'full-product', configureRequirements(requirements) {
             requirements.fullProduct.requiredScenarios.push({ suite: 'release', owner: 'S16', evidencePhase: 'post-publication',
                 scenarios: { 'AP13.08': ['public-download'], 'AP13.10': ['public-install'] } });
-            requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
+            requirements.fullProduct.requirements = syntheticInventory(requirements.fullProduct.requiredScenarios);
         },
     });
     assert.equal(result.status, 1);
     assert.match(report.error, /Required suites are not registered/);
 });
 
-test('AP19.03 a registered inventory covering mandatory scenarios reaches suite registration checks', (t) => {
+test('AP13.01 copying only the mandatory subset cannot register full-product coverage', (t) => {
     const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
         scope: 'full-product', configureRequirements(requirements) {
             requirements.fullProduct.requirements = structuredClone(requirements.fullProduct.requiredScenarios);
         },
     });
     assert.equal(result.status, 1);
-    assert.match(report.error, /Required suites are not registered: services-S06, services-S10, host/);
+    assert.match(report.error, /Full-product acceptance cases missing: AP01\.01/);
+    assert.match(report.error, /AP33\.08/);
+    assert.deepEqual(report.missingSuites, []);
+    assert.deepEqual(report.checks, []);
+});
+
+test('AP13.01 full-product rejects missing LEG-11 exclusions and undefined acceptance cases', (t) => {
+    for (const missing of [true, false]) {
+        const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+            scope: 'full-product', configureRequirements(requirements) {
+                const inventory = syntheticInventory(requirements.fullProduct.requiredScenarios);
+                const { scenarios } = inventory.at(-1)!;
+                if (missing) delete scenarios['AP11.02'];
+                else scenarios['AP99.99'] = ['undefined-case'];
+                requirements.fullProduct.requirements = inventory;
+            },
+        });
+        assert.equal(result.status, 1);
+        assert.equal(report.error, missing ? 'Full-product acceptance cases missing: AP11.02' :
+            'Full-product acceptance cases undefined: AP99.99');
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP13.01 full-product requires legacy exclusions and both local and public evidence phases', (t) => {
+    for (const [id, phase] of [['LEG-11', 'pre-publication'], ['AP13.08', 'pre-publication'], ['AP13.10', 'post-publication']]) {
+        const { report } = runGate(t, 'all', '', { scope: 'full-product', configureRequirements(requirements) {
+            const inventory = syntheticInventory(requirements.fullProduct.requiredScenarios);
+            for (const row of inventory) if (row.evidencePhase === phase) delete row.scenarios[id];
+            requirements.fullProduct.requirements = inventory;
+        } });
+        assert.match(report.error, new RegExp('missing: ' + id));
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP13.01 full-product rejects coordinated changes to a mandatory owner and duplicate bindings', (t) => {
+    for (const duplicate of [false, true]) {
+        const { report } = runGate(t, 'all', '', { scope: 'full-product', configureRequirements(requirements) {
+            const required = requirements.fullProduct.requiredScenarios;
+            if (!duplicate) required[0].owner = 'S10';
+            const inventory = syntheticInventory(required);
+            if (duplicate) inventory.push(structuredClone(inventory[0]));
+            requirements.fullProduct.requirements = inventory;
+        } });
+        assert.match(report.error, duplicate ? /Duplicate full-product binding/ : /Mandatory binding missing/);
+        assert.deepEqual(report.checks, []);
+    }
+});
+
+test('AP13.01 all acceptance IDs and mandatory bindings still require actual suite registration', (t) => {
+    const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", {
+        scope: 'full-product', configureRequirements(requirements) {
+            requirements.fullProduct.requirements = syntheticInventory(requirements.fullProduct.requiredScenarios);
+        },
+    });
+    assert.equal(result.status, 1);
+    assert.match(report.error, /Required suites are not registered:/);
+    assert.ok(report.missingSuites.includes('services-S06'));
+    assert.ok(report.missingSuites.includes('host'));
+    assert.ok(!report.missingSuites.includes('services-S10'), 'registered orchestration suite covers services-S10');
     assert.deepEqual(report.checks, []);
 });
 
@@ -291,6 +456,11 @@ test('AP19.03 AP16.03 foundation does not acquire later mandatory Hook or subage
     const { result, report } = runGate(t, 'all', "throw new Error('source must not run');", { scope: 'foundation' });
     assert.equal(result.status, 1);
     assert.match(report.error, /Required suites are not registered: host, package/);
+    assert.deepEqual(report.developmentSuites.missing, ['host', 'package']);
+    assert.deepEqual(report.packageExecutors.partial, ['sessions', 'data-lifecycle', 'commands-cli', 'desktop', 'package']);
+    assert.deepEqual(report.packageExecutors.registered, ['source', 'contracts', 'operations', 'context-egress', 'runtime']);
+    assert.deepEqual([...report.packageExecutors.registered, ...report.packageExecutors.partial, ...report.packageExecutors.missing].sort(),
+        report.requirements.map(({ suite }: GateRequirement) => suite).sort());
     assert.ok(report.requirements.every(({ suite }: GateRequirement) => !suite.startsWith('services-')));
     assert.ok(report.requirements.every(({ scenarios }: GateRequirement) =>
         Object.values(scenarios).flat().every(scenario => !scenario.startsWith('hook-') && !scenario.startsWith('subagent-'))));

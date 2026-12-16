@@ -20,7 +20,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
     private AuthorityPipeServer? rootPipe;
     private AuthorityPipeServer? sessionPipe;
     private byte[]? rootLaunchKey;
-    private readonly SemaphoreSlim commands = new(1);
+    private readonly WorkspaceControlExchange control;
     private CoordinatorClient? externalCoordinator;
     private RootProcess? externalProcess;
     private sealed record Startup(int ProtocolVersion, RootOwnerBinding Owner, string ClaimId, string Nonce,
@@ -32,6 +32,7 @@ internal sealed class WorkspaceBootstrap : IDisposable
     {
         Claim = claim;
         this.channel = channel;
+        control = new(channel.ToChild, channel.FromChild);
         this.runtime = runtime;
     }
 
@@ -237,14 +238,9 @@ internal sealed class WorkspaceBootstrap : IDisposable
 
     internal async Task<JsonElement> ExchangeControlAsync<T>(T request)
     {
-        await commands.WaitAsync().ConfigureAwait(false);
         try
         {
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            await AuthorityPipeFrame.WriteAsync(channel.ToChild, JsonSerializer.SerializeToUtf8Bytes(request, AuthorityJson.Options),
-                deadline.Token, WireJson.MaxFrameBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
-            var bytes = await AuthorityPipeFrame.ReadAsync(channel.FromChild, deadline.Token, WireJson.MaxFrameBytes).WaitAsync(deadline.Token).ConfigureAwait(false);
-            var reply = WireJson.Parse(bytes);
+            var reply = await control.SendAsync(request).ConfigureAwait(false);
             if (reply.ValueKind != JsonValueKind.Object || reply.EnumerateObject().Count() != 1) throw new ContractError("InvalidContract");
             if (reply.TryGetProperty("result", out var result)) return result;
             if (reply.TryGetProperty("error", out var error) && error.GetString() is { Length: > 0 } code) throw new ContractError(code);
@@ -260,7 +256,6 @@ internal sealed class WorkspaceBootstrap : IDisposable
             DisposeRuntime();
             throw new ContractError("HostAuthorityUnavailable");
         }
-        finally { commands.Release(); }
     }
 
     internal async Task AttachRootControlAsync(HostAuthority authority, Func<string, CancellationToken, Task>? dropReply = null,

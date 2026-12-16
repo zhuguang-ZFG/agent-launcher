@@ -19,8 +19,18 @@ assert.ok(Number.isInteger(product.buildNumber) && product.buildNumber >= 1 && p
 const core = version.slice(1, 4).map(Number);
 assert.ok(core.every(value => Number.isSafeInteger(value) && value <= 65535), 'Windows version component overflow');
 assert.equal(product.windowsFileVersion, [...core, product.buildNumber].join('.'));
-assert.equal(product.channel, version[4] ? version[4].split('.')[0] : 'stable');
-assert.ok(['alpha', 'beta', 'rc', 'stable'].includes(product.channel));
+const prerelease = version[4];
+if (!prerelease) {
+    assert.equal(product.channel, 'stable', 'A release version requires the stable channel');
+} else {
+    assert.ok(['alpha', 'beta', 'rc'].includes(product.channel), 'Invalid prerelease channel');
+    if (/^[0-9]+$/.test(prerelease)) {
+        // The numeric installer-compatible suffix carries the build number only.
+        assert.equal(prerelease, String(product.buildNumber), 'Numeric prerelease must match buildNumber');
+    } else {
+        assert.equal(product.channel, prerelease.split('.')[0], 'Named prerelease must match the product channel');
+    }
+}
 assert.equal(pkg.version, product.version);
 assert.equal(lock.version, product.version);
 assert.equal(lock.packages[''].version, product.version);

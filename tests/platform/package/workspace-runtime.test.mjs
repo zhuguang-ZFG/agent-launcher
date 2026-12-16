@@ -1,6 +1,7 @@
 // F11①: the packaged workspace runtime is a fixed TS tree plus a per-file manifest
 // whose byte digest the Host lease pins. These checks run without building the product.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +46,18 @@ test("F11 workspace runtime build is deterministic and self-verifying", t => {
     assert.ok(built.fileCount <= workspaceRuntimeLimits.maxFiles, "manifest exceeds the lease file limit");
     assert.ok(readFileSync(join(first, "workspace-runtime.json")).length <= workspaceRuntimeLimits.maxManifestBytes,
         "manifest exceeds the lease byte limit");
+});
+
+test("F11 packaged workspace resolves Pi tools, prompts and execution modules outside the checkout", t => {
+    const targetDirectory = join(scratch(t), "独立工作区");
+    buildWorkspaceRuntime({ sourceRoot: root, targetDirectory });
+    const modules = ["agent-runtime/src/main", "agent-runtime/src/tools/read", "prompt-system/src/sections",
+        "workspace-service/src/executors/pool", "embedded-tools/src/hardware-context/inspection"];
+    const child = spawnSync(process.execPath, ["--input-type=module", "--eval",
+        modules.map(name => "await import('./packages/" + name + ".ts');").join("\n")], {
+        cwd: targetDirectory, env: { SystemRoot: process.env.SystemRoot, PATH: "" }, encoding: "utf8", timeout: 20_000,
+    });
+    assert.equal(child.status, 0, child.stderr);
 });
 
 test("F11 workspace runtime refuses an oversized manifest before writing the target", t => {

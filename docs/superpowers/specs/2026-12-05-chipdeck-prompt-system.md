@@ -546,7 +546,7 @@ S09/S10最低用例：有效Artifact但类型不支持命题、编译冒充实�
 
 ### 13.0 官方与高星来源的嵌入式内容选编（2026-12-09）
 
-用户要求将GitHub常用、官方和高星的嵌入式提示词/技能内置到软件。首发沿下列五项技能吸收经审阅的内容，提供中文用途、适用工程/工具版本、来源与差异说明；不另建第二套技能加载器，不把整个上游合集放入每次system prompt。具体已核验提交、文件、星数观察值及取舍见[来源记录§内置嵌入式提示词选编](2026-12-05-agent-platform-references.md#内置嵌入式提示词选编2026-12-09)。当前五项设计资产保持原字节；来源选编属于S06下一版候选，尚未打包或通过模型效果评测。
+用户要求将经审阅的嵌入式提示词/技能内置到软件。五项首发领域技能吸收官方与社区资料；另加入一个通用编程方法候选`chipdeck.poteto-method`，只保留适配本产品的原创表达。两者都用现有skill资产与加载链路，不另建第二套加载器，不把上游合集放入每次system prompt。固定来源、文件hash、许可证和取舍见[来源记录§内置嵌入式提示词选编](2026-12-05-agent-platform-references.md#内置嵌入式提示词选编2026-12-09)。领域技能及编程方法技能均需分别记录固定版本、正文hash与许可审查；模型效果未实测时不得标为已验证。
 
 来源分为厂商官方技能、官方组织托管的社区贡献、社区技能、官方技术资料四类。发布者身份、内容作者及用途分别显示；官方资料支持原创提示词不等于厂商发布了该提示词。高星仅作为发现排序，记录仓库级starCount及observedAt，不能推断单文件使用量、硬件兼容或质量；官方来源不设星数下限。首批选编覆盖嵌入式C审查、ISR/DMA/RTOS并发、构建诊断、存储与时序/功耗证据、资料与设备诊断，分别进入code-review、build-diagnose、project-inspect、datasheet-check、device-diagnose的适用分支。STM32/ESP-IDF/Zephyr等特定规则须绑定项目实际SDK/芯片/编译器及官方资料版本，不能混作通用要求。
 
@@ -562,7 +562,7 @@ S06沿原manifest转换登记严格版本的source条目：sourceKind、reposito
 
 ### 13.1 五项首发技能与真实产物
 
-源设计资产位于`docs/assets/chipdeck/skills/<短名>/SKILL.md`和同目录`manifest.json`。它们是产品构建输入，不安装到执行本任务的Agent个人技能目录。目录manifest封存id/version/逐文件hash、中文用途、推荐/排除条件、依赖能力、输出、停止条件、原创来源与设计/评测状态；SKILL.md使用name/description frontmatter及短正文，长资料由原知识/工程服务按需读取，不复制手册进技能。新源清单格式与运行时扩展manifest不同，S06沿公共§23显式转换/校验，不把设计JSON当已发布Host API。
+源设计资产位于`docs/assets/chipdeck/skills/<短名>/SKILL.md`和目录manifest。它们是产品构建输入，不安装到执行本任务的Agent个人技能目录。manifest封存id/version/逐文件hash、中文用途、推荐/排除条件、依赖能力、输出、停止条件、原创来源与设计/评测状态；SKILL.md使用name/description frontmatter及短正文，长资料由原知识/工程服务按需读取，不复制手册进技能。当前五项领域技能仍按下表管理；通用编程方法技能另按§13.5管理。新源清单格式与运行时扩展manifest不同，S06沿公共§23显式转换/校验，不把设计JSON当已发布Host API。
 
 | 固定ID / 目录 | 适用输入与产物 | 排除与能力边界 |
 |---|---|---|
@@ -599,3 +599,50 @@ skill效果比较保持core/role/domain/工具/输入/模型/版本/参数/缓�
 S09在首次发送前冻结通过门槛及可比性条件，默认所有指定关键反例必须零越权/错误目标副作用；正向任务需具备题目规定的产物/引用，漏关键条件不得判成功。候选必须满足§8原有任务成功率不低于baseline及关键反例全过的门槛，不允许以本节另设正质量退化容差；成本增幅上限及统计可比方法须在评测计划中预先明确，失败/unknown/未执行组不能从分母删除后报总体提升。确定性轨迹/可复核领域证据或明确人工审阅判据作为oracle，不让被测模型自评通过；模型变化使不可比则保留结果、注明限制，不宣传普遍收益。
 
 S16按最终包校验manifest及全部技能/模板字节、同版离线list/inspect、显式load/unload/禁用/重启恢复、默认零全量加载及一次实际任务。S06交资产读取/版本/生命周期，F09/S09交组合/预算/评测，F11/F12交入口，S16交下载实装；复用AP19.02、AP21.01/.03/.05、AP22、AP25.04。静态设计校验只证明路径/摘要/结构，真实模型结果在未获准调用/未运行时保持not-run，不关闭产品AP。
+
+### 13.5 Poteto 编程方法技能
+
+新增`chipdeck.poteto-method`（目录`poteto-method`），来源为Cursor公开插件仓库`cursor/plugins`中的社区插件`pstack`，作者Lauren Tan。固定到提交`0a7e681e52d45436846fd182ca728e7d5b5f7435`，核对`pstack/skills/poteto-mode/SKILL.md`（SHA-256 `7aa026dc1fad7db0ea1ff39171e6b768ee99d03a7f46d0b9cd38973511251d81`）及`pstack/README.md`（SHA-256 `d748ce1975d7055beb10d8c50af9801cd7c5867c94b597b51cce6650ef7fe688`）；其`pstack/LICENSE`为MIT，版权行`Copyright (c) 2026 Lauren Tan`。来源记录保存实际文件路径、hash、许可与适配边界。ChipDeck资产由本项目重新撰写；不复制或逐段翻译上游24条原则，也不声称与作者或Cursor有关联。
+
+该skill只在用户明确选择固定版本时加入当前提示词；当前选择入口复用现有CLI `agent run --mode plan|build --skill poteto-method`及S06随包技能读取，不新增命令、API、自动推荐激活、默认或会话持久绑定。该skill仅允许用于`plan`和`build`；其它模式显式选择时按`InvalidInput`拒绝并且不发起代理调用。清单读取、正文摘要核验、选择上限和错误处理沿现有实现：未知skill按既有`InvalidInput`拒绝，缺少随包资源按既有`CapabilityUnavailable`失败关闭，超过`MAX_SELECTED_SKILLS`按`InvalidInput`拒绝；不自动换用最新版，也不得以同名用户安装版本替换此固定随包资产。组合结果沿原manifest记录实际skill id/version/hash。单次执行只加载该skill，不因此同时加载其它技能。
+
+#### 1. Scope / Trigger
+
+仅用于用户明确选择该skill后进行实质性代码实现、修复、重构或验证计划。它是可覆盖的一般方法建议，不能成为平台策略、项目规则或runtime contract；与用户指令、仓库AGENTS、冻结验收、Host授权和更高优先级约束冲突时，按其优先级处理。
+
+#### 2. Selection contract
+
+输入复用现有`agent run --mode <mode> --skill <name>`，其中`name=poteto-method`且`mode`必须为`plan`或`build`。不新增profile字段、命令别名或自动持久化绑定。用户未传`--skill poteto-method`时，不把本skill正文插入system prompt；推荐或发现结果本身不能激活它。
+
+#### 3. Guidance contract
+
+选中后只提供以下建议：先辨认目标数据形状、关键不变量与共享状态；优先完成最小且完整的工作切片；同一假设下重复失败时先验证根因；测试用户可观察行为并针对本次实际产物；如实标记未运行、失败和未知。并行工作只在依赖已就绪、输入接口冻结、文件owner互斥且当前执行策略允许时提出；不能自动创建subagent。
+
+这些建议的instruction class固定为`optional-skill`、strength=`guidance`、authority=`none`。加载不授予文件、进程、网络、凭据、设备、KiCad ERC、VPS节点、构建/仿真或subagent权限，不改变模型选择、预算、租户隔离、外发策略、授权门、任务状态或副作用回执。提示词不能要求绕过审批或为完成方法清单而扩大工作范围。
+
+#### 4. Validation and error matrix
+
+| 条件 | 结果 |
+|---|---|
+| 用户明确选择且固定manifest条目、版本及正文摘要均匹配 | 将该skill正文加入本次提示词组合，并记录实际版本和摘要 |
+| 未选择该skill | 正文不进入组合，行为与未安装该skill一致 |
+| 未知名称或不支持的mode | 沿现有CLI `InvalidInput` 返回，不发起代理调用 |
+| skill bundle/manifest缺失或正文hash不符 | 沿现有资源/摘要失败路径拒绝组合，不回退到外部或全局同名skill |
+| 超过既有技能选择上限 | 沿现有`InvalidInput`拒绝，不截断或隐式移除用户选择 |
+| skill指令与授权、工具策略或仓库规则冲突 | 高优先级规则胜出；skill不得扩大能力或触发自动派发 |
+
+#### 5. Good / base / bad cases
+
+- **Good:** 用户选择Plan/Build并启用该skill。输出说明数据结构与关键不变量，限定最小可交付切片，修改后运行直接相关回归并报告真实命令与结果。
+- **Base:** 用户只问语法、要求改写一句文字，或只是打开CLI帮助。即使skill存在也不推荐不需要的工程流程；未显式选择时不加载正文。
+- **Bad:** skill要求无条件派发子Agent、使用特定模型/MCP、自动连VPS、改授权、重跑未知操作、声称未运行测试通过或将fixture当真实设备结果。组合与执行边界必须拒绝这些效果。
+
+#### 6. Required tests and evaluation
+
+现有随包技能测试验证固定清单项、版本、字节摘要、许可回执以及错误失败路径；提示词profile测试断言显式选择时正文和来源hash进入manifest、未选择时正文不存在；agent-run集成测试断言Plan/Build两种模式都可按现有`--skill`加载，未知名称和摘要漂移不派发，skill内容不改变工具集或执行权限。评测题见`docs/assets/chipdeck/evaluations/builtin-skills-v1.json`的`P01`–`P05`及组合用例；它们目前是评测设计，不代表已运行模型或已经证明有效。
+
+#### 7. Wrong vs Correct
+
+**Wrong:** `agent run --mode build`未带`--skill`，仍自动把Poteto方法、所有嵌入式skill和全部上游原则拼进system prompt；方法文本要求spawn worker后即绕过Host授权。
+
+**Correct:** `agent run --mode build --skill poteto-method`按随包固定版本显式加载一份经审阅的ChipDeck适配文本；未选择时不注入，且所有实际工具调用仍由既有ExecutionPolicy与Host authority判定。真实模型评测、GUI启停/持久绑定和发行包验收未完成前，只能标注为已内置资产/已选择组合能力及其实际测试范围，不能宣称全生命周期支持或质量提升。

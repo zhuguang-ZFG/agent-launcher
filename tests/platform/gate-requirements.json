@@ -15,7 +15,415 @@
   ],
   "fullProduct": {
     "owner": "S16",
-    "requirements": null,
+    "requirements": [
+      { "suite": "source", "owner": "F03", "evidencePhase": "pre-publication", "scenarios": {
+        "AP20.01": ["frozen-inputs-and-offline-rebuild"],
+        "AP20.02": ["movable-source-sdk-and-compatibility-probe"],
+        "AP20.04": ["pinned-source-and-notices"]
+      } },
+      { "suite": "contracts", "owner": "F04", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.02": ["envelope-and-settlement"],
+        "AP02.03": ["event-reset"],
+        "AP02.05": ["operation-identity"],
+        "AP02.06": ["cursor-order"],
+        "AP02.07": ["authority-identity"],
+        "AP02.08": ["context-admission"],
+        "AP12.04": ["terminal-identity"],
+        "AP22.02": ["protocol-rejection", "firmware-inspect-schema-negotiation"]
+      } },
+      { "suite": "operations", "owner": "F05", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.05": ["journal-recovery-and-no-replay"],
+        "AP16.02": ["unknown-operation-recovery"],
+        "AP16.03": ["duplicate-side-effect-denied"],
+        "AP19.06": ["revocation-before-dispatch"]
+      } },
+      { "suite": "host", "owner": "F06", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.07": ["single-root-owner-and-shared-authority", "subagent-runtime-claim-capacity-separation"],
+        "AP05.05": ["shared-resource-claims"],
+        "AP12.04": ["conpty-claims-and-root-drain"],
+        "AP13.06": ["shared-capacity-reservation"]
+      } },
+      { "suite": "sessions", "owner": "F07", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.02": ["concurrent-prompt-admission"],
+        "AP02.03": ["runtime-cancel-and-recovery"],
+        "AP02.06": ["snapshot-cursor-reconnect"],
+        "AP12.04": ["terminal-recovery", "root-shutdown-session-tail-writer-last"],
+        "AP12.07": ["input-receipt"],
+        "AP13.04": ["local-resume"],
+        "AP16.02": ["session-recovery"]
+      } },
+      { "suite": "context-egress", "owner": "F08", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.08": ["sealed-context"],
+        "AP09.05": ["atomic-budget"],
+        "AP09.06": ["dispatch-egress"],
+        "AP15.06": ["revoked-source-denied"]
+      } },
+      { "suite": "runtime", "owner": "F09", "evidencePhase": "pre-publication", "scenarios": {
+        "AP02.01": ["local-pi-sdk-turn", "firmware-inspect-real-model-tool-roundtrip"],
+        "AP02.03": ["real-sdk-cancel"],
+        "AP02.04": ["compact-switch-model-and-stop-at-budget"],
+        "AP02.08": ["actual-context-snapshot"],
+        "AP16.04": ["initial-modes"],
+        "AP19.06": ["hook-tool-dispatch-binding"],
+        "AP21.05": ["effective-prompt", "builtin-embedded-skill-effect-comparison"]
+      } },
+      { "suite": "data-lifecycle", "owner": "F10", "evidencePhase": "pre-publication", "scenarios": {
+        "AP13.05": ["consistent-backup-and-restore"],
+        "AP13.06": ["capacity-and-retention"],
+        "AP16.02": ["restore-identity"]
+      } },
+      { "suite": "commands-cli", "owner": "F11", "evidencePhase": "pre-publication", "scenarios": {
+        "AP22.01": ["shared-command-authority", "firmware-inspect-cli-authoritative-result", "toolchain-cli-preview-and-switch"],
+        "AP22.02": ["json-and-exit-status"],
+        "AP25.01": ["registry-and-admission"],
+        "AP25.02": ["command-help-and-input"],
+        "AP25.03": ["deduplicate-operations-across-cli-gui-and-slash"],
+        "AP25.04": ["restore-command-history-with-disabled-or-upgraded-providers"]
+      } },
+      { "suite": "desktop", "owner": "F12", "evidencePhase": "pre-publication", "scenarios": {
+        "AP12.01": ["supported-layouts"],
+        "AP12.02": ["real-pointer-and-keyboard"],
+        "AP12.03": ["large-view-input"],
+        "AP12.04": ["desktop-terminal-and-exit"],
+        "AP12.05": ["layout-and-ime"],
+        "AP12.06": ["selection-identity"],
+        "AP12.07": ["durable-draft-admission", "firmware-inspect-ui-authoritative-result"],
+        "AP12.08": ["action-states"],
+        "AP12.09": ["bounded-ui-feedback"],
+        "AP13.07": ["first-start-and-terminal"],
+        "AP25.02": ["slashed-input"]
+      } },
+      { "suite": "package", "owner": "F13", "evidencePhase": "pre-publication", "scenarios": {
+        "AP13.01": ["exact-package-gate"],
+        "AP13.03": ["independent-package-entry"],
+        "AP13.07": ["clean-windows-start"],
+        "AP20.01": ["published-source-identity"],
+        "AP20.02": ["complete-product-relocation"],
+        "AP20.04": ["package-source-evidence"],
+        "AP25.04": ["builtin-skill-package-provenance"]
+      } },
+      { "suite": "engineering-E01", "owner": "E01", "evidencePhase": "pre-publication", "scenarios": {
+        "AP01.01": ["import-esp-idf-and-stm32-multiple-targets"],
+        "AP01.02": ["diagnose-missing-tools-and-unicode-paths"],
+        "AP01.03": ["isolate-worktrees-and-reopen-targets"],
+        "AP01.04": ["relink-moved-projects-by-physical-identity"],
+        "AP03.01": ["edit-search-save-and-git-status"],
+        "AP03.04": ["reconcile-dirty-buffers-before-agent-edits"],
+        "AP03.06": ["preserve-encoding-bom-and-line-endings"]
+      } },
+      { "suite": "engineering-E02", "owner": "E02", "evidencePhase": "pre-publication", "scenarios": {
+        "AP03.02": ["partial-diff-approval-and-rejection"],
+        "AP03.03": ["undo-after-external-edits-and-reject-path-escape"],
+        "AP03.05": ["recover-partial-changeset-by-operation"]
+      } },
+      { "suite": "build", "owner": "E03", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.04": ["toolchain-project-pin-switch"]
+      } },
+      { "suite": "engineering-E03", "owner": "E03", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.02": ["cancel-build-tree-and-recover-launch-failure"],
+        "AP04.03": ["reject-stale-artifacts-and-bound-repairs"],
+        "AP04.04": ["switch-toolchain-environments-and-rebuild"],
+        "AP04.05": ["isolate-concurrent-cache-and-cancellation"],
+        "AP04.07": ["attest-compiler-inputs-across-transient-source-changes"]
+      } },
+      { "suite": "build", "owner": "E04", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.01": ["first-engineering-frozen-build-repair-inspect"]
+      } },
+      { "suite": "engineering-E04", "owner": "E04", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.01": ["real-esp-idf-and-stm32-build-and-diagnostic-jump"],
+        "AP04.06": ["cmake-ninja-gcc-and-esp-idf-adapter-matrix"],
+        "AP04.07": ["reject-unverified-build-inputs"]
+      } },
+      { "suite": "engineering-E05", "owner": "E05", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.06": ["platformio-and-stm32cubeide-native-builds"]
+      } },
+      { "suite": "engineering-E06", "owner": "E06", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.06": ["keil-and-iar-native-builds-and-license-diagnostics"]
+      } },
+      { "suite": "engineering-E07", "owner": "E07", "evidencePhase": "pre-publication", "scenarios": {
+        "AP04.03": ["stop-repeated-repairs-on-unchanged-diagnostics"],
+        "AP14.01": ["clangd-navigation-with-target-compile-database"],
+        "AP14.02": ["switch-macros-and-recover-language-server-crash"],
+        "AP14.03": ["resolve-agent-symbols-and-references-in-editor"]
+      } },
+      { "suite": "engineering-E08", "owner": "E08", "evidencePhase": "pre-publication", "scenarios": {
+        "AP26.01": ["select-and-launch-boardless-simulation-profile"],
+        "AP26.02": ["replay-pinned-firmware-model-seed-and-virtual-time"],
+        "AP26.05": ["standalone-windows-simulation-start-and-stop"]
+      } },
+      { "suite": "engineering-E09", "owner": "E09", "evidencePhase": "pre-publication", "scenarios": {
+        "AP26.03": ["virtual-debug-from-gui-and-cli"],
+        "AP26.04": ["isolate-concurrent-snapshots-and-sessions"],
+        "AP26.06": ["reject-stale-injections-and-gdb-after-reset"]
+      } },
+      { "suite": "engineering-E10", "owner": "E10", "evidencePhase": "pre-publication", "scenarios": {
+        "AP05.02": ["board-contention-and-device-replacement"],
+        "AP05.05": ["reject-stale-adapter-after-restart-and-replug"],
+        "AP05.06": ["coordinate-probe-serial-and-power-for-one-dut"],
+        "AP06.01": ["physical-serial-hex-and-control-lines", "wired-and-wireless-tcp-udp", "listener-peer-isolation-and-reconnect"],
+        "AP06.02": ["bounded-capture-and-visible-gaps", "agent-trigger-budget-and-egress-revocation"],
+        "AP06.03": ["partial-write-and-unknown-ack-no-replay", "listener-stop-and-late-accept", "wlan-switch-cancel-and-restore"]
+      } },
+      { "suite": "engineering-E11", "owner": "E11", "evidencePhase": "pre-publication", "scenarios": {
+        "AP05.01": ["preview-device-segments-offsets-and-digests"],
+        "AP05.02": ["fence-board-replacement-and-serial-handoff"],
+        "AP05.03": ["real-stm32-flash-verify-reset", "real-esp32-flash-verify-reset"],
+        "AP05.04": ["cancel-failed-flash-and-restore-serial-owner"],
+        "AP20.03": ["bind-firmware-release-to-source-tools-and-verification"]
+      } },
+      { "suite": "embedded-tools", "owner": "E12", "evidencePhase": "pre-publication", "scenarios": {
+        "AP18.03": ["firmware-inspect-artifact-provenance", "firmware-inspect-limits-cancel-recovery"]
+      } },
+      { "suite": "engineering-E12", "owner": "E12", "evidencePhase": "pre-publication", "scenarios": {
+        "AP07.01": ["real-attach-breakpoint-step-and-resume"],
+        "AP07.02": ["inspect-stack-variables-registers-memory-and-disassembly"],
+        "AP07.03": ["reject-wrong-elf-and-recover-probe-or-debugger-loss"],
+        "AP07.04": ["rtt-rtos-swo-and-authorized-register-writes"],
+        "AP07.05": ["prevent-side-effects-on-register-and-fifo-reads"],
+        "AP18.01": ["map-and-elf-version-diff"],
+        "AP18.02": ["heap-stack-freertos-and-crash-symbolication"],
+        "AP18.03": ["reject-corrupt-mismatched-or-truncated-input"]
+      } },
+      { "suite": "engineering-E13", "owner": "E13", "evidencePhase": "pre-publication", "scenarios": {
+        "AP24.01": ["known-clock-pwm-and-bus-decode"],
+        "AP24.02": ["real-instrument-clock-and-i2c-capture"],
+        "AP24.03": ["trigger-timeout-dropped-samples-disconnect-and-cancel"],
+        "AP24.04": ["authorized-bus-power-output-and-measurement-export"],
+        "AP24.05": ["uncertainty-boundaries-and-calibration"]
+      } },
+      { "suite": "engineering-E14", "owner": "E14", "evidencePhase": "pre-publication", "scenarios": {
+        "AP17.01": ["real-board-boot-and-self-test-for-current-build"],
+        "AP17.02": ["reject-stale-pass-missing-tests-and-disconnect"],
+        "AP17.03": ["rerun-failures-with-manual-and-automated-evidence"]
+      } },
+      { "suite": "engineering-E15", "owner": "E15", "evidencePhase": "pre-publication", "scenarios": {
+        "AP27.01": ["freeze-performance-plan-and-correctness-criteria"],
+        "AP27.02": ["map-elf-host-and-simulation-baselines"],
+        "AP27.04": ["review-optimization-diffs-and-check-correctness"],
+        "AP27.05": ["compare-baselines-in-gui-and-export-by-cli"],
+        "AP27.06": ["reject-moved-candidate-and-stale-preview"]
+      } },
+      { "suite": "engineering-E16", "owner": "E16", "evidencePhase": "pre-publication", "scenarios": {
+        "AP27.02": ["collect-real-target-performance-evidence"],
+        "AP27.03": ["isolate-one-variable-and-check-statistical-comparability"],
+        "AP27.04": ["stop-regressions-in-bounded-optimization-loop"],
+        "AP27.07": ["reject-stale-firmware-and-late-instrument-results"]
+      } },
+      { "suite": "engineering-E17", "owner": "E17", "evidencePhase": "pre-publication", "scenarios": {
+        "AP08.01": ["kicad-schematic-netlist-and-pin-mapping", "cross-sheet-project-source-identity"],
+        "AP08.02": ["easyeda-eagle-bom-and-pdf-import-boundaries"],
+        "AP08.03": ["share-sourced-hardware-context-with-agent-and-ui"],
+        "AP08.04": ["compare-schematic-pcb-and-datasheet-evidence", "reject-ambiguous-occluded-and-wrong-revision-images"]
+      } },
+      { "suite": "engineering-E18", "owner": "E18", "evidencePhase": "pre-publication", "scenarios": {
+        "AP29.01": ["select-system-board-and-build-graph"],
+        "AP29.02": ["bare-metal-startup-vectors-linker-and-hal"],
+        "AP29.03": ["standalone-and-esp-idf-freertos"],
+        "AP29.04": ["rt-thread-bsp-and-kconfig"],
+        "AP29.05": ["zephyr-board-and-revision-switch"],
+        "AP29.06": ["preserve-user-edits-during-regeneration"],
+        "AP29.07": ["diagnose-pin-clock-irq-and-dma-conflicts"],
+        "AP29.08": ["integrate-network-storage-usb-ble-and-gui-components"],
+        "AP29.14": ["system-configuration-to-build-in-gui-and-cli"]
+      } },
+      { "suite": "engineering-E19", "owner": "E19", "evidencePhase": "pre-publication", "scenarios": {
+        "AP29.09": ["linux-executor-and-yocto-build-diagnostics"],
+        "AP29.10": ["buildroot-defconfig-and-artifact-provenance"],
+        "AP29.11": ["authorized-linux-deployment-and-recovery"],
+        "AP29.15": ["node-identity-capacity-and-remote-run-recovery"]
+      } },
+      { "suite": "engineering-E20", "owner": "E20", "evidencePhase": "pre-publication", "scenarios": {
+        "AP29.12": ["diagnose-mcu-and-linux-bring-up-failures"],
+        "AP29.13": ["real-multi-target-reboot-and-bus-loss"],
+        "AP29.14": ["trace-deployment-verification-and-evidence-to-source"]
+      } },
+      { "suite": "engineering-E21", "owner": "E21", "evidencePhase": "pre-publication", "scenarios": {
+        "AP30.01": ["classify-source-generated-vendor-and-test-files"],
+        "AP30.02": ["trace-include-import-and-build-dependencies"],
+        "AP30.03": ["invalidate-impact-graph-on-branch-and-file-changes"],
+        "AP30.04": ["compare-compile-database-and-language-service-evidence"],
+        "AP30.05": ["bound-task-context-and-explain-exclusions"],
+        "AP30.06": ["gui-impact-review-and-cli-export"]
+      } },
+      { "suite": "engineering-E22", "owner": "E22", "evidencePhase": "pre-publication", "scenarios": {
+        "AP31.01": ["inventory-four-existing-project-roots"],
+        "AP31.02": ["register-selected-subprojects-and-reject-root-drift"],
+        "AP31.03": ["preserve-external-adapter-license-boundaries"],
+        "AP31.04": ["trace-cross-project-examples-tools-and-derivations"],
+        "AP31.05": ["enforce-redistribution-limits-on-project-transfer"],
+        "AP31.06": ["exercise-selected-subprojects-in-ui-and-cli"]
+      } },
+      { "suite": "engineering-E23", "owner": "E23", "evidencePhase": "pre-publication", "scenarios": {
+        "AP32.01": ["import-rtl-constraints-testbench-and-ip"],
+        "AP32.02": ["review-rtl-and-constraint-changes"],
+        "AP32.03": ["real-elaboration-simulation-and-waveform-assertions"],
+        "AP32.04": ["validate-declared-hdl-and-vendor-implementation"],
+        "AP32.05": ["reject-negative-slack-and-unconstrained-paths"],
+        "AP32.06": ["bind-volatile-and-persistent-programming-to-device"],
+        "AP32.07": ["real-fpga-and-soft-core-observations"],
+        "AP32.08": ["joint-fault-evidence-and-project-roundtrip"]
+      } },
+      { "suite": "engineering-E24", "owner": "E24", "evidencePhase": "pre-publication", "scenarios": {
+        "AP33.01": ["import-controller-formats-languages-and-firmware"],
+        "AP33.02": ["diagnose-io-address-width-scale-and-unit-conflicts"],
+        "AP33.03": ["real-scan-cycle-task-order-and-timer-simulation"],
+        "AP33.04": ["validate-declared-language-and-controller-toolchain"],
+        "AP33.05": ["real-readonly-scan-variable-and-watchdog-observation"],
+        "AP33.06": ["controlled-test-controller-deployment-and-recovery"],
+        "AP33.07": ["reject-unattended-online-changes-and-forcing"],
+        "AP33.08": ["review-hil-assertions-joint-faults-and-project-transfer"]
+      } },
+      { "suite": "services-S01", "owner": "S01", "evidencePhase": "pre-publication", "scenarios": {
+        "AP09.01": ["configure-direct-endpoint-and-test-model"],
+        "AP09.02": ["real-streaming-tools-multiturn-and-cancel"],
+        "AP09.08": ["direct-provider-protocol-capability-matrix"],
+        "AP09.10": ["compare-requested-and-observed-model-identity"]
+      } },
+      { "suite": "services-S02", "owner": "S02", "evidencePhase": "pre-publication", "scenarios": {
+        "AP09.03": ["credential-expiry-revocation-and-auth-cancel"],
+        "AP09.06": ["local-only-and-destination-bound-dispatch"]
+      } },
+      { "suite": "services-S04", "owner": "S04", "evidencePhase": "pre-publication", "scenarios": {
+        "AP09.04": ["project-role-and-subagent-routing"],
+        "AP09.05": ["concurrent-budget-reservations-and-unknown-usage"],
+        "AP09.07": ["direct-binding-precedence-and-recovery"],
+        "AP09.09": ["model-policy-bounded-upgrade-and-no-replay", "preserve-explicit-model-and-bound-upgrades"],
+        "AP09.11": ["repeat-model-probes-with-fixed-cost-bounds"],
+        "AP09.12": ["invalidate-health-after-endpoint-or-adapter-change"]
+      } },
+      { "suite": "services-S05", "owner": "S05", "evidencePhase": "pre-publication", "scenarios": {
+        "AP19.01": ["real-stdio-and-http-mcp-discovery-and-tool-execution"],
+        "AP19.06": ["revoke-mcp-during-approval-and-dispatch"]
+      } },
+      { "suite": "services-S06", "owner": "S06", "evidencePhase": "pre-publication", "scenarios": {
+        "AP19.02": ["builtin-embedded-skill-provenance-lifecycle", "skill-import-binding-lazy-load-and-conflict"],
+        "AP19.03": ["hook-import-isolation-and-inspect-zero", "hook-observer-preserves-authoritative-result", "plugin-install-permissions-crash-upgrade-and-rollback"],
+        "AP19.05": ["verify-plugin-trust-boundary-and-deny-broker-overreach"],
+        "AP19.06": ["hook-unknown-revocation-and-recovery", "revoke-extensions-across-dispatch-states"]
+      } },
+      { "suite": "services-S07", "owner": "S07", "evidencePhase": "pre-publication", "scenarios": {
+        "AP15.01": ["ingest-code-text-and-scanned-pdf-with-page-provenance"],
+        "AP15.02": ["incremental-import-ocr-cancel-and-resume", "reject-source-drift-and-preserve-correction-revisions"],
+        "AP23.01": ["bind-chip-documents-to-part-board-and-version"],
+        "AP23.02": ["offline-use-and-stale-citation-after-updates"]
+      } },
+      { "suite": "services-S08", "owner": "S08", "evidencePhase": "pre-publication", "scenarios": {
+        "AP15.03": ["fulltext-vector-and-offline-citation-retrieval"],
+        "AP15.04": ["restore-index-and-evaluate-fixed-licensed-corpus"],
+        "AP15.05": ["reject-incompatible-index-generations"],
+        "AP15.06": ["revoke-citations-in-restored-and-compacted-sessions"],
+        "AP15.07": ["trace-derived-wiki-claims-and-invalidate-revoked-sources"],
+        "AP23.03": ["ground-register-timing-and-electrical-answers"]
+      } },
+      { "suite": "services-S09", "owner": "S09", "evidencePhase": "pre-publication", "scenarios": {
+        "AP21.01": ["edit-preview-and-publish-effective-prompts"],
+        "AP21.02": ["reject-instructions-from-untrusted-materials"],
+        "AP21.03": ["compare-and-rollback-templates-on-fixed-tasks"],
+        "AP21.05": ["multi-model-cost-quality-comparison", "paired-core-embedded-and-role-prompt-evaluation"],
+        "AP21.06": ["slash-and-variable-completion-in-chat-and-editor"],
+        "AP21.07": ["prevent-stale-rewrite-from-overwriting-new-drafts"]
+      } },
+      { "suite": "services-S10", "owner": "S10", "evidencePhase": "pre-publication", "scenarios": {
+        "AP16.01": ["task-plans-checkpoints-artifacts-and-branch-review"],
+        "AP16.02": ["crash-reconnect-and-resume-task-handoff"],
+        "AP16.03": ["hook-preflight-and-tool-admission", "hook-cycle-rejection", "hook-backpressure-and-subagent-handoff", "subagent-configured-concurrency-and-fair-recovery", "stable-root-readonly-review-handoff", "stop-dependent-tasks-and-propagate-cancellation"],
+        "AP16.04": ["select-modes-and-enforce-tool-policy"],
+        "AP16.05": ["evidence-upgrade-parent-limits-and-recovery", "enforce-approval-and-preview-by-operation"],
+        "AP16.06": ["change-mode-during-active-runs-without-replay"],
+        "AP19.04": ["coordinate-development-review-and-test-resource-claims"]
+      } },
+      { "suite": "services-S11", "owner": "S11", "evidencePhase": "pre-publication", "scenarios": {
+        "AP10.01": ["exclude-new-api-and-ccs-imports"],
+        "AP10.04": ["exclude-gateway-management-and-billing"],
+        "AP10.06": ["reconcile-removed-behaviors-and-preserve-source-values"],
+        "AP11.01": ["verify-retained-pointer-entrypoints-and-removed-surface-exclusions"],
+        "AP11.02": ["run-cancel-save-and-recover-retained-tools"],
+        "AP11.03": ["review-controlled-maintenance-and-outbound-connections"]
+      } },
+      { "suite": "services-S12", "owner": "S12", "evidencePhase": "pre-publication", "scenarios": {
+        "AP20.04": ["toolchain-side-by-side-update-rollback", "reject-replaced-artifacts-publishers-and-downgrades"]
+      } },
+      { "suite": "services-S13", "owner": "S13", "evidencePhase": "pre-publication", "scenarios": {
+        "AP13.05": ["consistent-cross-service-backup-and-restore"],
+        "AP13.06": ["concurrent-disk-reservations-retention-and-cleanup"],
+        "AP13.09": ["erase-owned-data-with-pins-and-resumable-receipts"]
+      } },
+      { "suite": "services-S14", "owner": "S14", "evidencePhase": "pre-publication", "scenarios": {
+        "AP10.02": ["exclude-resumed-external-migrations"],
+        "AP10.03": ["prevent-external-client-takeover-after-import"],
+        "AP13.03": ["isolated-workspace-import-and-exact-undo"]
+      } },
+      { "suite": "services-S15", "owner": "S15", "evidencePhase": "pre-publication", "scenarios": {
+        "AP10.05": ["exclude-proxy-cutover-and-gateway-rollback"],
+        "AP13.03": ["drain-before-version-switch-and-preserve-new-data-on-rollback"]
+      } },
+      { "suite": "services-S16", "owner": "S16", "evidencePhase": "pre-publication", "scenarios": {
+        "AP11.01": ["verify-removed-surfaces-across-ui-cli-and-automation"],
+        "AP11.02": ["verify-tool-outcomes-in-candidate"],
+        "AP11.03": ["reject-removed-tools-after-import-and-restore"],
+        "AP12.01": ["app-and-installer-layout-theme-and-dpi"],
+        "AP12.02": ["app-and-installer-real-pointer-keyboard-and-input"],
+        "AP12.03": ["large-logs-files-and-sessions-under-load"],
+        "AP12.04": ["tray-background-reopen-and-late-results"],
+        "AP12.05": ["keyboard-focus-ime-and-workspace-layout-persistence"],
+        "AP12.06": ["preserve-project-session-and-artifact-selection"],
+        "AP12.07": ["real-project-diagnostic-repair-and-verification-journey"],
+        "AP12.08": ["command-state-consistency-across-entrypoints"],
+        "AP12.09": ["bounded-feedback-and-responsiveness-under-load"],
+        "AP13.01": ["freeze-source-package-and-required-gates", "reject-substituted-package-and-missing-tests"],
+        "AP13.02": ["audit-real-model-stm32-esp32-instrument-and-migration-evidence"],
+        "AP13.03": ["start-installed-desktop-cli-and-rollback-package"],
+        "AP13.04": ["recover-after-lock-sleep-and-resume-without-replay"],
+        "AP13.05": ["verify-backup-and-restore-against-candidate"],
+        "AP13.06": ["enforce-capacity-under-competing-workloads"],
+        "AP13.07": ["clean-windows-standard-user-first-start-and-repair"],
+        "AP13.08": ["verify-local-gui-cli-and-portable-assets", "reject-damaged-wrong-architecture-and-missing-runtime"],
+        "AP13.09": ["shared-install-upgrade-repair-uninstall-transaction", "coordinator-claim-handoff-and-health-rollback", "interrupted-operation-resume-and-portable-retention", "offline-maintenance-after-uninstall-and-root-erasure"],
+        "AP13.10": ["follow-same-version-offline-guide-and-help", "single-setup-uac-denial-and-original-user-continuation", "noninteractive-bootstrap-json-and-exit-codes", "maintenance-and-coordinator-retirement-guide"],
+        "AP20.01": ["verify-reproducible-source-locks-and-model-data"],
+        "AP20.02": ["relocate-product-without-development-dependencies"],
+        "AP20.03": ["reconcile-firmware-build-and-acceptance-provenance"],
+        "AP20.04": ["verify-sbom-licenses-publisher-and-rollback"],
+        "AP22.01": ["share-task-and-operation-receipts-between-cli-and-gui"],
+        "AP22.02": ["json-status-cancellation-and-stable-exit-codes"],
+        "AP22.03": ["reject-unauthorized-headless-side-effects-and-secret-disclosure"],
+        "LEG-01": ["exclude-retired-launcher-toolbox-entrypoints"],
+        "LEG-02": ["exclude-new-api-channel-scheduling-and-account-pools"],
+        "LEG-03": ["exclude-new-api-auth-billing-and-administration"],
+        "LEG-04": ["exclude-ccs-client-projection-and-takeover"],
+        "LEG-05": ["exclude-external-agent-login-and-runtime-bridges"],
+        "LEG-06": ["exclude-gateway-cutover-and-external-client-migration"],
+        "LEG-07": ["exclude-old-workbench-and-check-current-pointer-layouts"],
+        "LEG-08": ["verify-current-tray-recovery-without-legacy-activation"],
+        "LEG-09": ["exclude-launcher-templates-broadcast-and-remote-workspaces"],
+        "LEG-10": ["separate-historical-gates-from-candidate-evidence"],
+        "LEG-11": ["exclude-security-center-system-cleanup-and-clash-activation"]
+      } },
+      { "suite": "services-S17", "owner": "S17", "evidencePhase": "pre-publication", "scenarios": {
+        "AP28.01": ["persist-preferences-and-project-decisions-across-sessions"],
+        "AP28.02": ["isolate-project-and-board-specific-memory"],
+        "AP28.03": ["share-reviewed-memory-and-revoke-membership"],
+        "AP28.04": ["resolve-contradictory-evidence-and-correct-extractions"],
+        "AP28.05": ["invalidate-stale-sdk-and-board-memories"],
+        "AP28.06": ["reconcile-concurrent-subagent-memory-revisions"],
+        "AP28.07": ["bounded-recall-without-embeddings-and-fixed-evaluation"],
+        "AP28.08": ["prevent-memory-instructions-from-authorizing-actions"],
+        "AP28.09": ["forget-derived-summaries-vectors-and-caches-after-restore"],
+        "AP28.10": ["gui-and-cli-correction-sharing-and-transfer"]
+      } },
+      { "suite": "services-S18", "owner": "S18", "evidencePhase": "pre-publication", "scenarios": {
+        "AP23.04": ["schedule-update-checks-after-sleep-offline-and-rate-limits"],
+        "AP23.05": ["validate-document-updates-and-preserve-last-good-generation"],
+        "AP23.06": ["select-libraries-with-ram-flash-and-toolchain-evidence"],
+        "AP23.07": ["compare-languages-on-the-same-target-requirements"],
+        "AP23.08": ["research-versioned-apis-without-paid-search"],
+        "AP23.09": ["compare-controlled-research-against-fixed-baseline"]
+      } },
+      { "suite": "services-S16", "owner": "S16", "evidencePhase": "post-publication", "scenarios": {
+        "AP13.08": ["download-public-gui-cli-and-portable-assets-and-verify-hashes"],
+        "AP13.10": ["install-from-public-release-following-same-version-guide"]
+      } }
+    ],
     "requiredScenarios": [
       { "suite": "services-S06", "owner": "S06", "evidencePhase": "pre-publication", "scenarios": { "AP19.02": ["builtin-embedded-skill-provenance-lifecycle"], "AP19.03": ["hook-import-isolation-and-inspect-zero", "hook-observer-preserves-authoritative-result"], "AP19.06": ["hook-unknown-revocation-and-recovery"] } },
       { "suite": "services-S10", "owner": "S10", "evidencePhase": "pre-publication", "scenarios": { "AP16.03": ["hook-preflight-and-tool-admission", "hook-cycle-rejection", "hook-backpressure-and-subagent-handoff", "subagent-configured-concurrency-and-fair-recovery"] } },

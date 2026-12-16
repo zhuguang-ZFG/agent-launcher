@@ -1,4 +1,4 @@
-import type { DeploymentConfig, JsonValue, OperationReceipt, RootOwnerBinding, Sha256, UtcTimestamp, Uuid } from "../../../contracts/src/index.ts";
+import type { DeploymentConfig, ImmutableReference, JsonValue, OperationReceipt, RootOwnerBinding, Sha256, UtcTimestamp, Uuid } from "../../../contracts/src/index.ts";
 import type { DefinitiveTerminalWrite } from "./terminal.ts";
 
 export type StoreBinding = Pick<RootOwnerBinding, "rootId" | "restoreGeneration"> & { readonly userSid?: string };
@@ -115,4 +115,6 @@ export interface StoreState {
     holds: ResourceHold[];
     /** Machine-local deployment configuration; restore drops it (re-provision per root). */
     deployment?: DeploymentConfig;
+    /** Root-local publication pointers. Project permissions are always read from the live owner. */
+    sourceManifests?: Record<Sha256, ImmutableReference>;
 }

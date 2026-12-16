@@ -38,6 +38,7 @@ export interface LinuxBuildExecutorProfile {
         distributionId?: string;
         wslVersion?: 2;
         sshHostKeyDigest?: string;
+        sshHostPublicKey?: string;
         userId: string;
     };
     agentProtocolVersion: string;

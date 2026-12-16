@@ -3,6 +3,7 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { canonicalize, ContractError } from "../../../contracts/src/index.ts";
 import type { DataRootIdentity, Sha256, UtcTimestamp, Uuid } from "../../../contracts/src/index.ts";
@@ -116,7 +117,9 @@ export class CleanupService {
         }
         const root = this.#rootPath(input.rootIdentity);
         const excludedRefs: Array<{ ref: string; reason: string }> = [];
-        const candidates: CleanupPlanCandidate[] = [];
+        const inspected: CleanupPlanCandidate[] = [];
+        const pinnedFiles = new Set<string>();
+        const unmapped = this.#protectedRefs();
         const seen = new Set<string>();
         for (const candidate of input.candidates) {
             if (!candidate || typeof candidate !== "object" || typeof candidate.ref !== "string" ||
@@ -132,34 +135,43 @@ export class CleanupService {
             if (!regenerableKinds.includes(candidate.kind)) {
                 throw new ContractError("PermissionDenied", "only provably regenerable cache content may be cleaned");
             }
-            if (this.#pins.isPinned(candidate.ref)) {
-                excludedRefs.push({ ref: candidate.ref, reason: "pinned" });
-                continue;
-            }
+            const pinned = unmapped.has(candidate.ref);
             const path = resolve(candidate.path);
             let real: string;
-            let stat: ReturnType<typeof lstatSync>;
+            let stat: BigIntStats;
             try {
                 real = realpathSync.native(path);
-                stat = lstatSync(real);
+                stat = lstatSync(real, { bigint: true });
             } catch {
-                excludedRefs.push({ ref: candidate.ref, reason: "missing" });
+                excludedRefs.push({ ref: candidate.ref, reason: pinned ? "pinned" : "missing" });
                 continue;
             }
             // 联接点/符号链接解析后越界，或目录/链接本身不是普通文件，都拒绝清理。
             if (!withinRoot(root, resolve(real)) || !stat.isFile() || lstatSync(path).isSymbolicLink()) {
                 throw new ContractError("PermissionDenied", "cleanup candidate escapes the data root");
             }
+            if (pinned) {
+                pinnedFiles.add(`${stat.dev}:${stat.ino}`);
+                unmapped.delete(candidate.ref);
+                excludedRefs.push({ ref: candidate.ref, reason: "pinned" });
+                continue;
+            }
             const bytes = readFileSync(real);
             if (bytes.byteLength !== candidate.bytes || sha256(bytes) !== candidate.hash) {
                 throw new ContractError("InvalidInput", "cleanup candidate changed after the caller computed its digest");
             }
-            candidates.push({
+            inspected.push({
                 ref: candidate.ref, path: real, kind: candidate.kind, hash: candidate.hash, bytes: candidate.bytes,
-                device: String((stat as unknown as { dev: number }).dev),
-                fileId: String((stat as unknown as { ino: number }).ino),
+                device: String(stat.dev), fileId: String(stat.ino),
             });
         }
+        // 只有本次预览定位了所有受保护文件，才能排除其它引用指向同一文件的可能。
+        const candidates = inspected.filter(candidate => {
+            const pinned = pinnedFiles.has(`${candidate.device}:${candidate.fileId}`);
+            if (!pinned && unmapped.size === 0) return true;
+            excludedRefs.push({ ref: candidate.ref, reason: pinned ? "pinned" : "pin-mapping-incomplete" });
+            return false;
+        });
         const createdAt = this.#nowUtc();
         const body: Omit<CleanupPlan, "planHash"> = {
             id: randomUUID(),
@@ -186,6 +198,13 @@ export class CleanupService {
         const { planHash: expected, ...body } = plan;
         if (planHash(body) !== expected || command.planHash !== expected) throw new ContractError("PreviewStale");
         if (Date.parse(plan.createdAt) > Date.parse(this.#nowUtc())) throw new ContractError("PreviewStale");
+        if (plan.candidates.length > 0) {
+            const unmapped = this.#protectedRefs();
+            for (const entry of plan.excludedRefs) {
+                if (entry.reason === "pinned") unmapped.delete(entry.ref);
+            }
+            if (unmapped.size > 0) throw new ContractError("CleanupPlanStale", "cleanup plan lacks protected references");
+        }
         const removedRefs: string[] = [];
         const retainedRefs: Array<{ ref: string; reason: string }> = plan.excludedRefs.map(entry => ({ ...entry }));
         const interruptedRefs: Uuid[] = [];
@@ -198,15 +217,14 @@ export class CleanupService {
                 retainedRefs.push({ ref: candidate.ref, reason: "pinned" });
                 continue;
             }
-            let stat: ReturnType<typeof lstatSync>;
+            let stat: BigIntStats;
             try {
-                stat = lstatSync(candidate.path);
+                stat = lstatSync(candidate.path, { bigint: true });
             } catch {
                 retainedRefs.push({ ref: candidate.ref, reason: "missing" });
                 continue;
             }
-            if (!stat.isFile() || String((stat as unknown as { dev: number }).dev) !== candidate.device ||
-                String((stat as unknown as { ino: number }).ino) !== candidate.fileId) {
+            if (!stat.isFile() || String(stat.dev) !== candidate.device || String(stat.ino) !== candidate.fileId) {
                 retainedRefs.push({ ref: candidate.ref, reason: "identity-changed" });
                 continue;
             }
@@ -237,6 +255,10 @@ export class CleanupService {
             reclaimedBytes: reclaimed,
             interruptedRefs,
         };
+    }
+
+    #protectedRefs(): Set<string> {
+        return new Set(this.#pins.pins().flatMap(pin => [pin.artifactOrGenerationId, ...pin.dependencyRefs]));
     }
 
     #rootPath(identity: DataRootIdentity): string {

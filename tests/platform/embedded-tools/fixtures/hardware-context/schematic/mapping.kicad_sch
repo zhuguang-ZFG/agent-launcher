@@ -1,0 +1,10 @@
+(kicad_sch (version 20250114) (uuid "sheet")
+  (lib_symbols
+    (symbol "Fixture:Gate"
+      (symbol "Gate_1_1"
+        (pin input line (at 0 0 0) (name "A") (number "1")))
+      (symbol "Gate_2_1"
+        (pin output line (at 0 0 0) (name "B") (number "2")))))
+  (symbol (lib_id "Fixture:Gate") (at 10 20 0) (unit 1) (uuid "gate")
+    (property "Reference" "U1") (pin "1" (uuid "gate-1")))
+  (label "SCL" (at 10 20 0) (uuid "wire-label")))

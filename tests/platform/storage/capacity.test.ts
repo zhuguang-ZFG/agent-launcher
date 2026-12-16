@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import {
-    existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+    existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,19 @@ function sha(bytes: Uint8Array | string): string {
 
 function tempDirectory(): string {
     return mkdtempSync(join(realpathSync.native(tmpdir()), "AgentLauncher-tests-F10-storage-"));
+}
+
+// Force a real atomic replacement failure without filling the shared test volume.
+function blockReplacement(path: string, run: () => void): void {
+    const saved = path + ".saved";
+    renameSync(path, saved);
+    mkdirSync(path);
+    try {
+        run();
+    } finally {
+        rmdirSync(path);
+        renameSync(saved, path);
+    }
 }
 
 interface FakeVolume extends VolumeProbe {
@@ -194,6 +207,132 @@ test("AP13.06 low water and write-blocked escalate, recovering requires explicit
     }
 });
 
+test("AP13.06 admission rechecks actual free space before another root can reuse consumed bytes", () => {
+    const directory = tempDirectory();
+    try {
+        const volume = fakeVolume(4_000);
+        const ledger = new CapacityLedger(ledgerOptions(directory, volume));
+        try {
+            const first = ledger.reserve(request(1, 1_000));
+            ledger.consume(first.id, 200);
+            volume.free -= 200;
+            const second = request(2, 200, { rootId: uuid(11) });
+            assert.throws(() => ledger.reserve(second), { code: "StorageCapacityExceeded" });
+            assert.equal(ledger.snapshot().freeBytes, 3_800);
+            assert.equal(ledger.snapshot().reservedBytes, 800);
+            ledger.commit(first.id);
+            const observed = ledger.snapshot();
+            volume.free = 3_200;
+            assert.throws(() => ledger.reserve({ ...second, expectedObservationToken: observed.observationToken }),
+                { code: "StorageReservationConflict" });
+            assert.equal(ledger.reserve(second).maxBytes, 200);
+            volume.identify = () => undefined;
+            assert.throws(() => ledger.reserve(request(3, 1)), { code: "StorageUnavailable" });
+        } finally {
+            ledger.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("AP13.06 refused admission keeps the recovery barrier after reopening the ledger", () => {
+    const directory = tempDirectory();
+    try {
+        const volume = fakeVolume(4_000);
+        const options = ledgerOptions(directory, volume);
+        const ledger = new CapacityLedger(options);
+        try {
+            ledger.reserve(request(1, 500));
+            volume.free = 400;
+            assert.throws(() => ledger.reserve(request(2, 100)), { code: "StorageCapacityExceeded" });
+            assert.equal(ledger.snapshot().state, "write-blocked");
+        } finally {
+            ledger.close();
+        }
+        volume.free = 4_000;
+        const reopened = new CapacityLedger(options);
+        try {
+            assert.equal(reopened.snapshot().state, "recovering");
+            assert.equal(reopened.snapshot().reservedBytes, 500);
+            assert.throws(() => reopened.reserve(request(2, 100)), { code: "StorageCapacityExceeded" });
+            assert.equal(reopened.acknowledgeRecovery().state, "normal");
+            assert.equal(reopened.reserve(request(2, 100)).state, "reserved");
+        } finally {
+            reopened.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+for (const retryFree of [400, 4_000]) {
+    test(`AP13.06 failed barrier write is retried before refusing admission at ${retryFree} free bytes`, () => {
+        const directory = tempDirectory();
+        try {
+            const volume = fakeVolume(4_000);
+            const options = ledgerOptions(directory, volume);
+            const ledger = new CapacityLedger(options);
+            try {
+                ledger.reserve(request(1, 500));
+                volume.free = 400;
+                const retry = request(2, 100);
+                blockReplacement(join(directory, "capacity-state.json"), () => {
+                    assert.throws(() => ledger.reserve(retry), { code: "StorageWriteFailed" });
+                });
+                volume.free = retryFree;
+                assert.throws(() => ledger.reserve(retry), { code: "StorageCapacityExceeded" });
+                assert.equal(ledger.snapshot().state, retryFree === 400 ? "write-blocked" : "recovering");
+            } finally {
+                ledger.close();
+            }
+            volume.free = 4_000;
+            const reopened = new CapacityLedger(options);
+            try {
+                assert.equal(reopened.snapshot().state, "recovering");
+                assert.equal(reopened.snapshot().reservedBytes, 500);
+                assert.throws(() => reopened.reserve(request(3, 100)), { code: "StorageCapacityExceeded" });
+                assert.equal(reopened.acknowledgeRecovery().state, "normal");
+                assert.equal(reopened.reserve(request(3, 100)).state, "reserved");
+            } finally {
+                reopened.close();
+            }
+        } finally {
+            rmSync(directory, { recursive: true, force: true });
+        }
+    });
+}
+
+test("AP13.06 gradual recovery still needs a durable acknowledgement before admitting writers", () => {
+    const directory = tempDirectory();
+    try {
+        const volume = fakeVolume(4_000);
+        const ledger = new CapacityLedger(ledgerOptions(directory, volume));
+        try {
+            const producer = ledger.reserve(request(1, 500));
+            ledger.reserve(request(2, 100, { control: true }));
+            volume.free = 400;
+            assert.equal(ledger.observe().state, "write-blocked");
+            volume.free = 800;
+            ledger.observe();
+            volume.free = 4_000;
+            const recovered = ledger.observe();
+            assert.equal(recovered.state, "recovering");
+            assert.deepEqual(recovered.blockedProducers, [producer.id]);
+            blockReplacement(join(directory, "capacity-state.json"), () => {
+                assert.throws(() => ledger.acknowledgeRecovery(), { code: "StorageWriteFailed" });
+            });
+            assert.throws(() => ledger.reserve(request(3, 1)), { code: "StorageCapacityExceeded" });
+            assert.equal(ledger.acknowledgeRecovery().state, "normal");
+            assert.equal(ledger.reserve(request(3, 1)).state, "reserved");
+        } finally {
+            ledger.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("AP13.06 release refuses active producers until stopped, and commit keeps consumed bytes", () => {
     const directory = tempDirectory();
     try {
@@ -220,6 +359,43 @@ test("AP13.06 release refuses active producers until stopped, and commit keeps c
             assert.throws(() => ledger.reserve(request(4, 0)), { code: "InvalidContract" });
         } finally {
             ledger.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("AP13.06 failed capacity writes preserve commitments and allow a single retry", () => {
+    const directory = tempDirectory();
+    try {
+        const volume = fakeVolume(4_000);
+        const ledger = new CapacityLedger(ledgerOptions(directory, volume));
+        try {
+            const first = ledger.reserve(request(1, 700));
+            const second = request(2, 300, { rootId: uuid(11) });
+            blockReplacement(join(directory, "capacity-state.json"), () => {
+                for (const action of [
+                    () => ledger.consume(first.id, 100),
+                    () => ledger.commit(first.id),
+                    () => ledger.release(first.id, { producerStopped: true }),
+                    () => ledger.reserve(second),
+                ]) {
+                    assert.throws(action, { code: "StorageWriteFailed" });
+                    assert.deepEqual(ledger.reservation(first.id), first);
+                    assert.equal(ledger.snapshot().reservedBytes, 700);
+                }
+            });
+            assert.throws(() => ledger.reserve(request(3, 301)), { code: "StorageCapacityExceeded" });
+            ledger.reserve(second);
+            assert.equal(ledger.snapshot().reservedBytes, 1_000);
+        } finally {
+            ledger.close();
+        }
+        const reopened = new CapacityLedger(ledgerOptions(directory, volume));
+        try {
+            assert.equal(reopened.snapshot().reservedBytes, 1_000);
+        } finally {
+            reopened.close();
         }
     } finally {
         rmSync(directory, { recursive: true, force: true });
@@ -385,6 +561,89 @@ test("AP13.06 pins protect active references and cleanup only deletes provably r
     }
 });
 
+test("AP13.06 cleanup retains every alias of a pinned file regardless of candidate order", () => {
+    const directory = tempDirectory();
+    try {
+        const pins = new RetentionPinRegistry({ directory: join(directory, "pins") });
+        const cleanup = new CleanupService(pins, { quarantineDirectory: join(directory, "quarantine") });
+        const live = candidate(directory, "live.cache", "evidence");
+        const alias = { ...live, ref: "cache:other" };
+        pins.pin({
+            artifactOrGenerationId: live.ref, reason: "effect-unknown", ownerRef: uuid(800),
+            releaseCondition: "operation reconciled",
+        });
+        for (const candidates of [[live, alias], [alias, live]]) {
+            const plan = cleanup.preview({
+                rootIdentity: rootIdentity(directory), candidates, activeReaderRevision: 1, permissionEpoch: 1,
+            });
+            const receipt = cleanup.apply(plan, { operationId: randomUUID(), planHash: plan.planHash });
+            assert.equal(existsSync(live.path), true);
+            assert.equal(shaFile(live.path), live.hash);
+            assert.equal(receipt.reclaimedBytes, 0);
+            assert.equal(plan.bytes, 0);
+            assert.deepEqual(receipt.retainedRefs.map(entry => entry.ref).sort(), [live.ref, alias.ref].sort());
+        }
+        pins.close();
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("AP13.06 incomplete cleanup inventory cannot omit a protected file or dependency after reopen", () => {
+    const directory = tempDirectory();
+    try {
+        const options = { directory: join(directory, "pins") };
+        const quarantine = { quarantineDirectory: join(directory, "quarantine") };
+        const pins = new RetentionPinRegistry(options);
+        const cleanup = new CleanupService(pins, quarantine);
+        const live = candidate(directory, "active.cache", "unknown effect");
+        const dependency = candidate(directory, "dep.cache", "evidence");
+        const alias = { ...live, ref: "cache:alias" };
+        const input = { rootIdentity: rootIdentity(directory), activeReaderRevision: 1, permissionEpoch: 1 };
+        const pin = pins.pin({
+            artifactOrGenerationId: live.ref, reason: "effect-unknown", ownerRef: uuid(800),
+            dependencyRefs: [dependency.ref], releaseCondition: "operation reconciled",
+        });
+        assert.equal(cleanup.preview({ ...input, candidates: [live, dependency, alias] }).bytes, 0);
+        pins.close();
+        const reopened = new RetentionPinRegistry(options);
+        try {
+            const service = new CleanupService(reopened, quarantine);
+            const earlier = new RetentionPinRegistry({ directory: join(directory, "earlier") });
+            earlier.pin({
+                artifactOrGenerationId: dependency.ref, reason: "session", ownerRef: uuid(801),
+                releaseCondition: "session archived",
+            });
+            const oldPlan = new CleanupService(earlier, quarantine).preview({ ...input, candidates: [dependency, alias] });
+            earlier.close();
+            assert.equal(oldPlan.pinSnapshotRevision, reopened.revision());
+            assert.deepEqual(oldPlan.candidateRefs, [alias.ref]);
+            assert.throws(() => service.apply(oldPlan, { operationId: randomUUID(), planHash: oldPlan.planHash }),
+                { code: "CleanupPlanStale" });
+            const absent = { ...live, path: join(directory, "absent.cache") };
+            for (const candidates of [[alias], [dependency, alias], [absent, dependency, alias],
+                [live, { ...dependency, ref: "cache:other" }]]) {
+                const plan = service.preview({ ...input, candidates });
+                const receipt = service.apply(plan, { operationId: randomUUID(), planHash: plan.planHash });
+                assert.deepEqual(receipt.removedRefs, []);
+                assert.equal(receipt.reclaimedBytes, 0);
+                assert.ok(receipt.retainedRefs.some(entry => entry.reason === "pin-mapping-incomplete"));
+                assert.equal(shaFile(live.path), live.hash);
+                assert.equal(shaFile(dependency.path), dependency.hash);
+            }
+            assert.throws(() => service.preview({ ...input, candidates: [{ ...live, path: directory }, dependency, alias] }),
+                { code: "PermissionDenied" });
+            reopened.release(pin.id);
+            const fresh = service.preview({ ...input, candidates: [alias] });
+            assert.deepEqual(fresh.candidateRefs, [alias.ref]);
+        } finally {
+            reopened.close();
+        }
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
 test("AP13.06 cleanup rechecks pin generation and per-item identity before deleting", () => {
     const directory = tempDirectory();
     const root = join(directory, "root");
@@ -407,20 +666,65 @@ test("AP13.06 cleanup rechecks pin generation and per-item identity before delet
         assert.throws(() => cleanup.apply(plan, { operationId: uuid(901), planHash: plan.planHash }),
             { code: "CleanupPlanStale" });
 
+        const session = candidate(root, "session.cache", "session bytes", { ref: "session:new" });
         const fresh = cleanup.preview({
             rootIdentity: rootIdentity(root),
-            candidates: [stalePlanCandidate, evidenceCandidate],
+            candidates: [stalePlanCandidate, evidenceCandidate, session],
             activeReaderRevision: 1, permissionEpoch: 1,
         });
         // 内容被改写后执行：逐项保留而不是删除未验证字节。
         writeFileSync(evidenceCandidate.path, "rewritten bytes");
         const receipt = cleanup.apply(fresh, { operationId: uuid(902), planHash: fresh.planHash });
         assert.deepEqual(receipt.removedRefs, [stalePlanCandidate.ref]);
-        assert.deepEqual(receipt.retainedRefs, [{ ref: evidenceCandidate.ref, reason: "content-changed" }]);
+        assert.deepEqual(receipt.retainedRefs, [
+            { ref: session.ref, reason: "pinned" }, { ref: evidenceCandidate.ref, reason: "content-changed" },
+        ]);
+        assert.equal(shaFile(session.path), session.hash);
         assert.equal(existsSync(evidenceCandidate.path), true);
         assert.throws(() => cleanup.apply(fresh, { operationId: uuid(903), planHash: "0".repeat(64) }),
             { code: "PreviewStale" });
         pins.close();
+    } finally {
+        rmSync(directory, { recursive: true, force: true });
+    }
+});
+
+test("AP13.06 failed pin writes cannot clear live dependencies or fake a durable retry", () => {
+    const directory = tempDirectory();
+    try {
+        const pins = new RetentionPinRegistry({ directory });
+        const cleanup = new CleanupService(pins, { quarantineDirectory: join(directory, "quarantine") });
+        const live = candidate(directory, "live.cache", "live bytes");
+        const pin = pins.pin({
+            artifactOrGenerationId: "backup:b1", reason: "backup", ownerRef: uuid(910),
+            dependencyRefs: [live.ref], releaseCondition: "backup retention release",
+        });
+        const next = {
+            artifactOrGenerationId: "session:s2", reason: "session" as const,
+            ownerRef: uuid(911), releaseCondition: "session closed",
+        };
+        const revision = pins.revision();
+        blockReplacement(join(directory, "retention-pins.json"), () => {
+            for (const action of [() => pins.release(pin.id), () => pins.releaseByOwner(pin.ownerRef), () => pins.pin(next)]) {
+                assert.throws(action, { code: "StorageWriteFailed" });
+                assert.equal(pins.revision(), revision);
+                assert.deepEqual(pins.pins(), [pin]);
+            }
+        });
+        const plan = cleanup.preview({
+            rootIdentity: rootIdentity(directory), candidates: [live], activeReaderRevision: 1, permissionEpoch: 1,
+        });
+        assert.deepEqual(plan.excludedRefs, [{ ref: live.ref, reason: "pinned" }]);
+        const added = pins.pin(next);
+        pins.close();
+        const reopened = new RetentionPinRegistry({ directory });
+        try {
+            assert.equal(reopened.revision(), revision + 1);
+            assert.deepEqual(reopened.pinsFor(next.artifactOrGenerationId), [added]);
+            assert.deepEqual(reopened.pinsFor(live.ref), [pin]);
+        } finally {
+            reopened.close();
+        }
     } finally {
         rmSync(directory, { recursive: true, force: true });
     }

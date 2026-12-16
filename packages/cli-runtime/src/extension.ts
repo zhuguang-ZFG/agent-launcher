@@ -11,6 +11,8 @@ import type { CliPromptProfile, CliSkillSelection } from "../../prompt-system/sr
 import { inspectFirmwareTool } from "../../agent-runtime/src/tools/firmware-inspect.ts";
 import { inspectTool } from "../../agent-runtime/src/tools/inspect.ts";
 import { readTool, realProjectRoot } from "../../agent-runtime/src/tools/read.ts";
+import { ercLines } from "../../embedded-tools/src/kicad-erc.ts";
+import { localSimulationLines } from "../../embedded-tools/src/ngspice.ts";
 
 const profileEnv = "EMBIT_CLI_PROFILE";
 const runtimeRootEnv = "EMBIT_CLI_RUNTIME_ROOT";
@@ -213,7 +215,7 @@ function createTools(projectRoot: string): PiToolDefinition[] {
     const read: PiToolDefinition = {
         name: "project_read",
         label: "Read project file",
-        description: "Read a UTF-8/UTF-16/GBK text file inside the project root, optionally limited to a line range.",
+        description: "Read a UTF-8/UTF-16/GBK text file inside the project root, optionally limited to a line range. Read a complete ngspice operating point log to obtain simulation values. Show the user temperature, voltages and currents with units and source lines. Label these as simulated, never measured.",
         promptSnippet: "project_read {path, startLine?, endLine?} - read a text file inside the project root",
         parameters: {
             type: "object",
@@ -233,6 +235,11 @@ function createTools(projectRoot: string): PiToolDefinition[] {
                     startLine: params.startLine as number | undefined,
                     endLine: params.endLine as number | undefined,
                 });
+                if (result.erc) process.stderr.write(ercLines(result.erc).join("\n") + "\n");
+                if (result.simulation) {
+                    aborted(signal);
+                    process.stderr.write(localSimulationLines(result.simulation).join("\n") + "\n");
+                }
                 const structuredContent = { toolCallId, ...result };
                 return {
                     content: [{ type: "text", text: JSON.stringify(structuredContent) }],

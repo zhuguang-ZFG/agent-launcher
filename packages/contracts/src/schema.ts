@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { canonicalize, ContractError, parseFrame, MAX_FRAME_BYTES } from "./json.ts";
+import { canonicalize, contractByteLimit, ContractError, parseFrame } from "./json.ts";
 import type { JsonValue } from "./json.ts";
 import { validateSemantics } from "./semantics.ts";
 
@@ -255,7 +255,7 @@ export function loadContractRegistry(directory: URL | string = new URL("../schem
     return {
         validateSchema(name, value) {
             const encoded = canonicalize(value);
-            if (Buffer.byteLength(encoded) > MAX_FRAME_BYTES) throw new ContractError("FrameTooLarge");
+            if (Buffer.byteLength(encoded) > contractByteLimit(name)) throw new ContractError("FrameTooLarge");
             validateWireValue(name, value);
         },
         validateWireValue,

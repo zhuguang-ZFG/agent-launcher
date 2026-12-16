@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { parseArgs } from 'node:util';
 import { proposedOutput } from './platform-build.mjs';
+import { buildWorkspaceRuntime, listWorkspaceRuntimeFiles } from './workspace-runtime.mjs';
 
 // F06 isolated foundation. The complete host suite stays unavailable until shared
 // execution admission, terminal receipts and root drain have their own evidence.
@@ -359,12 +360,13 @@ function files(directory, excludedDirectories = ['bin', 'obj']) {
 
 function inputs() {
     const paths = ['src/AgentLauncher.Core', 'src/AgentLauncher.Windows', 'src/AgentLauncher.Host', 'tests/AgentLauncher.Host.Tests',
-        'packages/contracts', 'packages/workspace-service', 'packages/agent-runtime']
+        'packages/contracts', 'packages/workspace-service', 'packages/agent-runtime', 'packages/embedded-tools',
+        'packages/prompt-system', 'packages/linux-executor']
         .flatMap(path => files(join(root, path), ['bin', 'obj', 'NuGet']));
     if (values.ownership) paths.push(...files(join(root, 'src/AgentLauncher.Worker'), ['bin', 'obj', 'NuGet']));
     paths.push(...['Directory.Build.props', 'runtime/dotnet-host.json', 'runtime/dependencies.json', 'runtime/product.json',
         'tests/platform/host/workspace-terminal-fixture.ts',
-        'scripts/lib/platform-host-foundation.mjs', 'scripts/lib/platform-build.mjs'].map(path => join(root, path)));
+        'scripts/lib/platform-host-foundation.mjs', 'scripts/lib/workspace-runtime.mjs', 'scripts/lib/platform-build.mjs'].map(path => join(root, path)));
     return paths.sort().map(path => ({ path: path.slice(root.length + 1).replaceAll('\\', '/'), sha256: hash(path) }));
 }
 
@@ -440,6 +442,15 @@ try {
         files(hostOutput).some(path => /(?:PresentationFramework|PresentationCore|WindowsBase|System\.Xaml)\.dll$/i.test(path)))
         throw new Error('Host must use only the pinned console runtime without WPF');
     report.runtime = runtime;
+    run('host-local-executor', process.execPath, [join(root, 'tests/AgentLauncher.Host.Tests/run-local-executor.mjs'),
+        join(hostOutput, 'AgentLauncher.Host.Tests.dll')], hostStage, text => {
+        const result = JSON.parse(text);
+        const transfer = result.transfer;
+        if (!transfer?.passed || result.failed !== 0 || result.passed !== result.total ||
+            transfer.evidence?.bytes !== 1179653 || transfer.evidence.sha256 !== '5482f3bf328c2c5f35bb2c09e5ab9cb969b67a9da9081e584c9bd47a712d4dce')
+            throw new Error('Missing or incorrect local executor transfer evidence');
+        return result;
+    });
     run('host-version', hostSdk, [host, '--version'], hostStage, text => {
         const product = json(join(root, 'runtime/product.json'));
         if (!text.includes(product.version)) throw new Error('Host version differs from product identity');
@@ -542,16 +553,13 @@ try {
     const nativeArgs = [join(hostOutput, 'AgentLauncher.Host.Tests.dll'), '--node', process.execPath, '--scratch', scratch];
     if (values.ownership) {
         const workspace = join(stage, 'workspace-runtime');
-        const manifest = join(workspace, 'workspace-runtime.json');
-        const frozenWorkspace = frozen.filter(({ path }) => /^(?:packages\/(?:contracts|workspace-service|agent-runtime)\/(?:package\.json|src\/.+\.ts)|packages\/contracts\/schemas\/.+\.json)$/.test(path));
-        for (const { path, sha256 } of frozenWorkspace) {
-            const target = join(workspace, path);
-            mkdirSync(dirname(target), { recursive: true });
-            copyFileSync(join(root, path), target);
-            if (hash(target) !== sha256) throw new Error('Workspace runtime input changed: ' + path);
+        const frozenByPath = new Map(frozen.map(({ path, sha256 }) => [path, sha256]));
+        const workspaceFiles = listWorkspaceRuntimeFiles(root);
+        for (const path of workspaceFiles) {
+            if (frozenByPath.get(path) !== hash(join(root, path))) throw new Error('Workspace runtime input changed: ' + path);
         }
-        writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, files: frozenWorkspace }), { flag: 'wx' });
-        report.workspaceRuntimeManifestSha256 = hash(manifest);
+        const builtRuntime = buildWorkspaceRuntime({ sourceRoot: root, targetDirectory: workspace });
+        report.workspaceRuntimeManifestSha256 = builtRuntime.manifestSha256;
         nativeArgs.push('--schemas', join(workspace, 'packages/contracts/schemas'), '--workspace-runtime', workspace,
             '--workspace-fixture', join(root, 'tests/platform/host/workspace-terminal-fixture.ts'), report.workspaceRuntimeManifestSha256);
         nativeArgs.push('--legacy-worker', join(legacyFixtureOutput, 'AgentLauncher.Worker.exe'));

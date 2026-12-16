@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readSync, realpathSync, statSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, read, realpathSync, statSync, writeSync } from "node:fs";
+import { promisify } from "node:util";
 import { isAbsolute, join, relative } from "node:path";
 import { ContractError, canonicalize, validateContract } from "../../contracts/src/index.ts";
 import type { JsonValue } from "../../contracts/src/index.ts";
@@ -27,11 +28,11 @@ import type { WorkbenchBackupOptions } from "../../agent-runtime/src/workbench-b
 import { ExecutorControlHost, type ExecutorConnectionSpec } from "./executors/control.ts";
 import { ExecutorClientError, LocalExecutorTransport, SshExecutorTransport } from "./executors/client.ts";
 
-const header = Buffer.alloc(4);
+const readAsync = promisify(read);
 
-function readExactly(bytes: Buffer, allowEof = false): boolean {
+async function readExactly(bytes: Buffer, allowEof = false): Promise<boolean> {
     for (let offset = 0; offset < bytes.length;) {
-        const count = readSync(0, bytes, offset, bytes.length - offset, null);
+        const { bytesRead: count } = await readAsync(0, bytes, offset, bytes.length - offset, null);
         if (count === 0) {
             if (allowEof && offset === 0) return false;
             throw new ContractError("HostAuthorityUnavailable");
@@ -92,16 +93,18 @@ function uuidFromText(text: string): Uuid {
     return `${digest.slice(0, 8)}-${digest.slice(8, 12)}-5${digest.slice(13, 16)}-${variant}${digest.slice(17, 20)}-${digest.slice(20, 32)}` as Uuid;
 }
 
-function readFrame(limit: number, allowEof = false): JsonValue | undefined {
-    if (!readExactly(header, allowEof)) return undefined;
+async function readFrame(limit: number, allowEof = false): Promise<JsonValue | undefined> {
+    const header = Buffer.alloc(4);
+    if (!await readExactly(header, allowEof)) return undefined;
     const length = header.readUInt32LE();
     if (length === 0 || length > limit) throw new ContractError("FrameTooLarge");
     const bytes = Buffer.allocUnsafe(length);
-    readExactly(bytes);
+    await readExactly(bytes);
     return parseFrame(bytes);
 }
 
 function respond(value: unknown): void {
+    const header = Buffer.alloc(4);
     const bytes = Buffer.from(canonicalize(value));
     if (bytes.length > 1024 * 1024) throw new ContractError("FrameTooLarge");
     header.writeUInt32LE(bytes.length);
@@ -115,7 +118,7 @@ function respond(value: unknown): void {
 }
 
 try {
-    const { binding, nonce, claimId, store, sessions, rootPath } = bindWorkspaceOwner(readFrame(65_536));
+    const { binding, nonce, claimId, store, sessions, rootPath } = bindWorkspaceOwner(await readFrame(65_536));
     const ledger = workspaceRootOperationLedger(store);
     const gate = new RootAdmissionGate();
     const reservedIds = new Set<string>();
@@ -317,9 +320,7 @@ try {
     };
     try {
         respond({ protocolVersion: 1, nonce, owner: binding, claimId, pid: process.pid });
-        for (;;) {
-            const request = readFrame(1024 * 1024, true);
-            if (request === undefined) break;
+        const dispatch = async (request: JsonValue, controlId?: string) => {
             let result;
             try {
                 const name = request && typeof request === "object" && !Array.isArray(request) ? request.name : undefined;
@@ -466,11 +467,10 @@ try {
                     const operationId = validateContract("Uuid", (request as Record<string, unknown>).operationId);
                     const stopRequest: StopRootAndExitRequest = validateContract(
                         "StopRootAndExitRequest", (request as Record<string, unknown>).request);
-                    await executorControl.closeAll();
                     // The workspace owns the same store/control/gate/ledger as this process. Import it
                     // lazily: agent-runtime depends on workspace-service, so a static import would cycle.
                     workspace ??= await constructStopWorkspace();
-                    result = { result: await workspace.stopRootAndExit(stopRequest, operationId) };
+                    result = { result: await workspace.stopRootAndExit(stopRequest, operationId, () => executorControl.closeAll()) };
                 } else if (name === "root.stopChildren" || name === "root.queryChildren" ||
                     name === "root.readyWriter" || name === "root.stopWriter" || name === "root.queryWriter") {
                     if (!root) throw new ContractError("HostAuthorityUnavailable");
@@ -484,8 +484,31 @@ try {
                     ? error.code
                     : "HostAuthorityUnavailable" };
             }
-            respond(result);
+            respond(controlId ? { controlId, reply: result } : result);
+        };
+        // Keep reading the inherited pipe during a prompt. Only an authenticated
+        // executor callback can run alongside it. All other commands stay serial.
+        let prompt: Promise<void> | undefined;
+        for (;;) {
+            const frame = await readFrame(1024 * 1024, true);
+            if (frame === undefined) break;
+            if (frame && typeof frame === "object" && !Array.isArray(frame) && Object.hasOwn(frame, "controlId")) {
+                const { controlId, command } = frame;
+                if (typeof controlId !== "string" || !/^[0-9a-f]{32}$/u.test(controlId) || Object.keys(frame).length !== 2 ||
+                    !command || typeof command !== "object" || Array.isArray(command) ||
+                    (command.name !== "session.prompt" && command.name !== "executor.internal"))
+                    throw new ContractError("InvalidContract");
+                if (command.name === "executor.internal") await dispatch(command, controlId);
+                else {
+                    await prompt;
+                    prompt = dispatch(command, controlId);
+                }
+            } else {
+                await prompt;
+                await dispatch(frame);
+            }
         }
+        await prompt;
     } finally {
         await executorControl.closeAll();
         workspace?.close();

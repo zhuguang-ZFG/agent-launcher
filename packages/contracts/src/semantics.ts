@@ -306,6 +306,10 @@ const semanticChecks: { [Name in keyof ContractTypes]?: (value: ContractTypes[Na
     EgressPolicy(policy) {
         requireContract(policy.mode !== "local-only" || policy.destinations.length === 0);
     },
+    HookDefinition(definition) {
+        requireContract(unique(definition.capabilityCeiling, capability => capability));
+        requireContract(unique(definition.sourceRefs, ref => ref.id));
+    },
     BootstrapHello(hello) {
         requireContract(unique(hello.protocolMajors, value => value));
         requireContract(unique([...hello.requiredContracts, ...hello.optionalContracts], ref => ref.id + ":" + ref.apiVersion));

@@ -41,6 +41,9 @@ internal static class UserWorkspaceBootstrapChecks
 
         Check("F06 authenticated user-Host workspace bootstrap binds, refuses bad input, and drains only the owned writer", evidence =>
         {
+            CheckNestedControlsAsync().GetAwaiter().GetResult();
+            evidence["executorCallbackDuringPrompt"] = true;
+            evidence["promptDelayMs"] = 4300;
             var run = NewDirectory(parent, "user-workspace-bootstrap");
             var coordinatorPath = NewDirectory(run, "authority");
             var rootPath = NewDirectory(run, "root");
@@ -242,6 +245,51 @@ internal static class UserWorkspaceBootstrapChecks
         }
     }
 
+    private static async Task CheckNestedControlsAsync()
+    {
+        using var timeout = new CancellationTokenSource(ChildTimeout);
+        var token = timeout.Token;
+        var name = "chipdeck-test-" + Guid.NewGuid().ToString("N");
+        using var host = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var child = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        await Task.WhenAll(host.WaitForConnectionAsync(token), child.ConnectAsync(token));
+        var exchange = new WorkspaceControlExchange(host, host);
+        async Task<string> ReadId(string expected)
+        {
+            var frame = WireJson.Parse(await AuthorityPipeFrame.ReadAsync(child, token));
+            Require(frame.GetProperty("command").GetProperty("name").GetString() == expected, "Unexpected concurrent command");
+            return frame.GetProperty("controlId").GetString()!;
+        }
+        Task Respond(string controlId, int result) => AuthorityPipeFrame.WriteAsync(child,
+            AuthorityJson.Bytes(new { controlId, reply = new { result } }), token);
+        var prompt = exchange.SendAsync(new { name = "session.prompt" });
+        var promptId = await ReadId("session.prompt");
+        var queued = exchange.SendAsync(new { name = "session.list" });
+        // A model turn can outlive the four-second ordinary control deadline.
+        await Task.Delay(4300, token);
+        for (var i = 0; i < 2; i++)
+        {
+            var callback = exchange.SendAsync(new { name = "executor.internal" });
+            var callbackId = await ReadId("executor.internal");
+            Require(callbackId != promptId, "Callback reused the prompt id");
+            await Respond(callbackId, i);
+            Require((await callback).GetProperty("result").GetInt32() == i && !prompt.IsCompleted && !queued.IsCompleted,
+                "Executor callback waited on the prompt or released another command");
+        }
+        await Respond(promptId, 3);
+        Require((await prompt).GetProperty("result").GetInt32() == 3, "Prompt received a callback response");
+        var list = WireJson.Parse(await AuthorityPipeFrame.ReadAsync(child, token));
+        Require(list.GetProperty("name").GetString() == "session.list", "Exclusive command lost its original frame");
+        await AuthorityPipeFrame.WriteAsync(child, AuthorityJson.Bytes(new { result = 4 }), token);
+        Require((await queued).GetProperty("result").GetInt32() == 4, "Exclusive command received a callback response");
+        var mismatch = exchange.SendAsync(new { name = "session.prompt" });
+        _ = await ReadId("session.prompt");
+        await Respond(promptId, 3);
+        try { await mismatch; throw new InvalidOperationException("Accepted a stale reply"); }
+        catch (IOException) { }
+    }
+
     internal static int RunHostChild(string statePath)
     {
         HostStart? start = null;
@@ -361,6 +409,16 @@ internal static class UserWorkspaceBootstrapChecks
             current = WorkspaceBootstrap.BindAsync(coordinator, owner, Id(), start.NodePath, start.NodeDigest,
                 start.WorkspaceRuntime, start.ManifestDigest, jobs, create).GetAwaiter().GetResult();
             currentClaim = current.Claim;
+            // Real child must handle both correlated frames but refuse pre-attachment work.
+            foreach (var name in new[] { "session.prompt", "executor.internal" })
+            {
+                try
+                {
+                    current.ExchangeControlAsync(new { name }).GetAwaiter().GetResult();
+                    throw new InvalidOperationException("Accepted pre-attachment work");
+                }
+                catch (ContractError error) when (error.Code == "HostAuthorityUnavailable") { }
+            }
             currentProcess = Process.GetProcessById(currentClaim.Process.Identity.Pid);
             _ = currentProcess.Handle;
             // SQLite remains exclusively owned by this live writer; inspect bytes only after its exit.

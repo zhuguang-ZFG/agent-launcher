@@ -11,14 +11,15 @@ internal sealed partial class HostAuthority
     /// lock discipline via LinuxExecutorBridge. A missing, released or
     /// epoch-stale claim is a dispatch conflict, never a silent pass.
     /// </summary>
-    internal long ExecutorClaimFencingToken(string claimId)
+    internal long ExecutorClaimFencingToken(RootOwnerBinding owner, string operationId, string claimId)
     {
         lock (sync)
         {
+            RequireAdmission(RequireBoundOwner(owner));
             var claim = resourceClaims.SingleOrDefault(candidate => candidate.ClaimId == claimId)
                 ?? throw new ContractError("OperationConflict", $"executor claim {claimId} not found");
-            if (claim.State != "held")
-                throw new ContractError("OperationConflict", $"executor claim {claimId} is not held");
+            if (claim.State != "held" || !claim.BelongsTo(owner, operationId))
+                throw new ContractError("OperationConflict", "executor claim is not held by this root and operation");
             if (claim.HostAuthorityId != Descriptor.AuthorityId || claim.AuthorityEpoch != Descriptor.AuthorityEpoch)
                 throw new ContractError("OwnerEpochStale");
             return claim.FencingToken;

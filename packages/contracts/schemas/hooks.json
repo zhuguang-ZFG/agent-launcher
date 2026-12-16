@@ -1,0 +1,274 @@
+{
+  "$defs": {
+    "HookEventKind": {
+      "enum": [
+        "task.preflight",
+        "tool.before",
+        "tool.after",
+        "task.settled",
+        "task.cancelled",
+        "session.recovered",
+        "evidence.created"
+      ]
+    },
+    "HookMatcher": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "exact-event"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
+    "HookReference": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "digest"
+      ],
+      "additionalProperties": false
+    },
+    "HookDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "digest": {
+          "$ref": "#/$defs/Sha256"
+        },
+        "scope": {
+          "enum": [
+            "builtin",
+            "user",
+            "project",
+            "session"
+          ]
+        },
+        "event": {
+          "$ref": "#/$defs/HookEventKind"
+        },
+        "matcher": {
+          "$ref": "#/$defs/HookMatcher"
+        },
+        "capabilityCeiling": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$(?![\\s\\S])"
+          }
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "maxConcurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "sourceRefs": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/ImmutableReference"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "digest",
+        "scope",
+        "event",
+        "matcher",
+        "capabilityCeiling",
+        "timeoutMs",
+        "maxConcurrency",
+        "sourceRefs"
+      ],
+      "additionalProperties": false
+    },
+    "HookInvocation": {
+      "type": "object",
+      "properties": {
+        "invocationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Uuid"
+        },
+        "eventRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "hookRef": {
+          "$ref": "#/$defs/HookReference"
+        },
+        "event": {
+          "$ref": "#/$defs/HookEventKind"
+        },
+        "payloadRef": {
+          "$ref": "#/$defs/ImmutableReference"
+        },
+        "permissionEpoch": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "denied",
+            "failed",
+            "timed-out",
+            "cancelled",
+            "unknown"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "allow",
+            "deny",
+            "require-approval",
+            "defer",
+            "observe"
+          ]
+        }
+      },
+      "required": [
+        "invocationId",
+        "operationId",
+        "eventRevision",
+        "hookRef",
+        "event",
+        "payloadRef",
+        "permissionEpoch",
+        "state"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "state": {
+              "enum": [
+                "queued",
+                "running",
+                "failed",
+                "timed-out",
+                "cancelled",
+                "unknown"
+              ]
+            }
+          },
+          "not": {
+            "properties": {
+              "outcome": {}
+            },
+            "required": [
+              "outcome"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "event": {
+              "enum": [
+                "task.preflight",
+                "tool.before"
+              ]
+            },
+            "state": {
+              "const": "succeeded"
+            },
+            "outcome": {
+              "enum": [
+                "allow",
+                "require-approval",
+                "defer"
+              ]
+            }
+          },
+          "required": [
+            "outcome"
+          ]
+        },
+        {
+          "properties": {
+            "event": {
+              "enum": [
+                "task.preflight",
+                "tool.before"
+              ]
+            },
+            "state": {
+              "const": "denied"
+            },
+            "outcome": {
+              "const": "deny"
+            }
+          },
+          "required": [
+            "outcome"
+          ]
+        },
+        {
+          "properties": {
+            "event": {
+              "enum": [
+                "tool.after",
+                "task.settled",
+                "task.cancelled",
+                "session.recovered",
+                "evidence.created"
+              ]
+            },
+            "state": {
+              "const": "succeeded"
+            },
+            "outcome": {
+              "const": "observe"
+            }
+          },
+          "required": [
+            "outcome"
+          ]
+        }
+      ]
+    }
+  }
+}

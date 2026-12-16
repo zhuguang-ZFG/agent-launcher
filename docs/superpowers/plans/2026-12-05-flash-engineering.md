@@ -610,9 +610,11 @@ E12步骤6中的ELF/map静态解析可独立交付给E15：最小前置F13与E03
 
 **依赖说明:** 可检索资料衔接S07；本地工程解析/查看/导出不等待联网、embedding或S07整体完成。
 
-**必读:** 总规§6完整范围中的硬件设计、§7.2/§7.2.1–7.2.3；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.04；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其ExtractionManifest字段映射，不另起知识索引。
+**首个实施切片:** 按[E17 KiCad 拓扑实施计划](2026-12-14-e17-kicad-topology.md)先完成本机 KiCad 原生原理图/网表拓扑、来源、review/coverage 与只读功能候选。用户只有一台本地工作站；四台 VPS 是 Agent 共用的远端资源候选池，不改变本机拓扑权威，也不代表已完成产品纳管。Agent 本地安装包保持轻量，不携带 KiCad、SPICE、固件编译器/SDK 或 E19 helper。该切片不交付远端产品派发；可选 KiCad CLI/ERC 必须等待 E19 executor 身份、能力、隔离、恢复和单次数据授权门禁完成，并按能力选择单台节点，不要求全部 VPS 安装 KiCad。S07/OCR、EasyEDA/Eagle/BOM、器件 API 和 SPICE 后续分阶段接入，不作为 KiCad 本机解析前置。固件构建按嵌入式系统专项既有 `BuildPlan`/`executorRef` 合同采用 `remote-preferred` 策略；只有冻结预览显式选择已验证本机 executor 时才可本地执行，不得因 VPS 不可用而静默回退。当前 E19 产品派发门禁未闭合时远端构建保持 blocked，不由本计划另建调度器。
 
-**拟改文件:** `packages/contracts/src/hardware-context.ts`；`packages/embedded-tools/src/hardware-context/{sources,parse-worker,normalize,context,schematic-topology,review}.ts`、`parsers/{kicad,easyeda,eagle,bom,pdf-summary}.ts`；`apps/desktop/src/features/hardware-context/`；扩展`tests/platform/hardware-context/{formats,provenance,malformed}.test.ts`并新增`tests/platform/hardware-context/{schematic-routing,topology-ir,symbol-mapping,topology-provenance,review-state}.test.ts`及`fixtures/schematic/{licensed,synthetic}/`。视觉OCR引擎/坐标/Citation不在E17文件内复制，统一消费S07合同。
+**必读:** [电路深度理解专项设计](../specs/2026-12-14-circuit-understanding-design.md)；[首个 E17 实施计划](2026-12-14-e17-kicad-topology.md)；总规§6完整范围中的硬件设计、§7.2/§7.2.1–7.2.3；公共§4、§13.3、§16；UI§4、§13；验收AP08.01–AP08.04；参考kicad-happy的层级解析/缺页fixture与来源置信方法，缺fixture跳过不算通过、解析网络不当实物接线。S07提供后阅读其ExtractionManifest字段映射，不另起知识索引。
+
+**E17后续路线的候选文件:** `packages/contracts/src/hardware-context.ts`；`packages/embedded-tools/src/hardware-context/{sources,parse-worker,normalize,context,schematic-topology,review}.ts`、`parsers/{kicad,easyeda,eagle,bom,pdf-summary}.ts`；`apps/desktop/src/features/hardware-context/`；`tests/platform/hardware-context/`。首个切片的精确文件清单以[KiCad 拓扑实施计划](2026-12-14-e17-kicad-topology.md)为准；其他 EDA 格式、BOM、PDF/OCR 和 UI 后续另行拆包。视觉OCR引擎/坐标/Citation不在E17文件内复制，统一消费S07合同。
 
 扫描图OCR和坐标/页面对象通用提取归S07唯一实现；E17不得复制OCR worker、citation/坐标schema，仅消费固定S07 ExtractionManifest并实现图纸类型路由、schematic topology IR、EDA符号库/电气语义与reviewed edges。`native-parsed`、人工review、ERC、simulation、bench validation分别记状态，任何单项不能代替另一项。
 

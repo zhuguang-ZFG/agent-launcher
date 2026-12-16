@@ -64,10 +64,20 @@ test("unknown fields mark facts partial and are never guessed", () => {
 
 test("declared capability is narrow and detected by content, not extension", () => {
     assert.equal(KICAD_NETLIST_CAPABILITY.format, "kicad-netlist");
-    assert.deepEqual(KICAD_NETLIST_CAPABILITY.supportedVersions, ["D"]);
+    assert.deepEqual(KICAD_NETLIST_CAPABILITY.supportedVersions, ["D", "E"]);
     assert.deepEqual(KICAD_NETLIST_CAPABILITY.sections, ["components", "nets"]);
     assert.equal(detectKicadNetlist(readFileSync(fixturePath, "utf8")), true);
     assert.equal(detectKicadNetlist('{"components":[],"nets":[]}'), false);
+});
+
+test("KiCad 10 export E preserves U1.1 and flags the dangling U1.2 placeholder", () => {
+    const net = readFileSync(new URL("./fixtures/hardware-context/schematic/root.net", import.meta.url), "utf8");
+    const context = parseKicadNetlist(net, "root.net");
+    assert.equal(context.ok, true);
+    assert.deepEqual(context.edges.map(e => [e.ref, e.pin, e.netName, e.status]), [
+        ["U1", "1", "/CTRL", "confirmed"], ["U1", "2", "unconnected-(U1B-B-Pad2)", "partial"],
+    ]);
+    assert.ok(context.diagnostics.some(entry => entry.code === "unconnected-placeholder"));
 });
 
 test("unsupported or missing versions fail closed", () => {
