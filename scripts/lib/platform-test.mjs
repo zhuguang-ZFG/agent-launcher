@@ -72,6 +72,7 @@ const suites = new Map([
         'tests/platform/hardware-context/schematic-context.test.ts',
         'tests/platform/hardware-context/function-patterns.test.ts',
         'tests/platform/hardware-context/schematic-netlist-comparison.test.ts',
+        'tests/platform/hardware-context/easyeda-eagle.test.ts',
         'tests/platform/linux-executor/inspect.test.ts',
         'tests/platform/linux-executor/runs.test.ts',
         'tests/platform/linux-executor/e19-a1.test.ts',
@@ -451,6 +452,7 @@ async function runDevelopment() {
             ['tests/platform/hardware-context/schematic-context.test.ts', 'hardware-context-schematic-context.tap'],
             ['tests/platform/hardware-context/function-patterns.test.ts', 'hardware-context-function-patterns.tap'],
             ['tests/platform/hardware-context/schematic-netlist-comparison.test.ts', 'hardware-context-schematic-netlist-comparison.tap'],
+            ['tests/platform/hardware-context/easyeda-eagle.test.ts', 'hardware-context-easyeda-eagle.tap'],
             ['tests/platform/executors/pool.test.ts', 'executor-pool.tap'],
             ['tests/platform/executors/completion.test.ts', 'executor-completion.tap'],
         ]) {

@@ -18,6 +18,8 @@
 
 - E02/E21 追加切片（2026-12-16）：`changeset/hunks.ts` 增加行级确定性 hunk 生成/校验/按选择组合与 `buildHunkUpdateOperation`（保留 BOM/CRLF/混合换行/无末尾换行，拒绝二进制/非 UTF-8/陈旧或篡改 hunk，选中 hunk 经既有冻结/预览/应用/回滚链路落盘），7 项测试，E02 合计 26/26；`files` 增加有界 `queryImpact` 依赖/被依赖遍历（循环安全、确定性、显式截断与 unknown 边分离）和 `validateClassificationRules`（重复 id/优先级/通配/冲突校验），分类 ruleSetDigest 与 ContextPack id 改用 SHA-256，E21 合计 8/8。`npm run platform:typecheck` 退出 0，E02/E21 gate 通过（`artifacts/spec-20261216/followup-engineering-E02`、`followup-engineering-E21`）。
 
+- E17 EasyEDA/Eagle BOM 与导入边界切片（2026-12-16）：新增 `packages/embedded-tools/src/hardware-context/parsers/easyeda.ts`（有界 CSV/JSON BOM，列映射、源行/列、raw row SHA-256、缺失字段显式 unknown、重复位号/畸形/超限诊断）、`eagle.ts`（无 DTD/ENTITY/CDATA/XInclude、无网络/实体展开的 Eagle XML parts/library/deviceset/connects 解析与结构良构检查、源行/元素摘要）及 `import-boundary.ts`（UTF-8 text/CSV/JSON/XML 允许；PDF/图片明确 `needs-external-adapter`；其他二进制拒绝，不猜测）。`tests/platform/hardware-context/easyeda-eagle.test.ts` 5/5 并登记 `embedded-tools` 套件；均 `executedCommands: 0`。仅为首个 E17 切片，不关闭 E17/AP08.02 完整场景。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。
