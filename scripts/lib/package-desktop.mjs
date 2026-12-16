@@ -32,6 +32,15 @@ export function readDesktopEvidence(product, evidence) {
     assert.equal(desktop.status, 'Host 已认证 · 1 个会话');
     assert.equal(desktop.button, '刷新 Host 状态');
     assert.equal(desktop.printWindow, true);
+    assert.equal(desktop.model?.dialog, true);
+    assert.equal(desktop.model?.saved, true);
+    assert.equal(desktop.model?.closed, true);
+    assert.equal(desktop.model?.provider, 'embit');
+    assert.equal(desktop.model?.model, 'probe-model');
+    assert.equal(desktop.model?.baseUrl, 'https://api.example.com/v1');
+    assert.equal(desktop.model?.placeholder, '$EMBIT_MODEL_API_KEY');
+    assert.equal(desktop.model?.credentialFilePresent, true);
+    assert.equal(desktop.model?.secretInFiles, false);
     assert.equal(desktop.closeRequested, true);
     assert.ok(!desktop.forced && desktop.exited && desktop.exitCode === 0, 'Desktop did not close normally');
     assert.match(probe.ownerHashBefore, /^[a-f0-9]{64}$/u);

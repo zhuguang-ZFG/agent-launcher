@@ -171,6 +171,16 @@ export function runDesktopProbe({candidate, manifestSha256, sdkDirectory, eviden
         assert.equal(out.probe.desktop.button, '刷新 Host 状态');
         assert.equal(out.probe.desktop.printWindow, true);
         assert.equal(out.probe.desktop.isolatedWebview, true);
+        const model = out.probe.desktop.model;
+        assert.equal(model?.dialog, true);
+        assert.equal(model?.saved, true);
+        assert.equal(model?.closed, true);
+        assert.equal(model?.provider, 'embit');
+        assert.equal(model?.model, 'probe-model');
+        assert.equal(model?.baseUrl, 'https://api.example.com/v1');
+        assert.equal(model?.placeholder, '$EMBIT_MODEL_API_KEY');
+        assert.equal(model?.credentialFilePresent, true);
+        assert.equal(model?.secretInFiles, false);
         assert.equal(out.probe.desktop.exited, true);
         out.passed = true;
     } catch (e) {

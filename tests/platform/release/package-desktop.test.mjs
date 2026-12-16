@@ -55,7 +55,10 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
         probe: { cli: join(directory, 'runtime/AgentLauncher.Host.exe'), hostDigest, ownerHashBefore: owner, ownerHashAfter: owner,
             attachCreated: true, session: 'session', listCount: 1, state: 'idle', writerExited: true,
             desktop: { executable, dataFolder: join(work, 'webview'), isolatedWebview: true, status: 'Host 已认证 · 1 个会话',
-                button: '刷新 Host 状态', printWindow: true, closeRequested: true, exited: true, exitCode: 0 } } };
+                button: '刷新 Host 状态', printWindow: true, closeRequested: true, exited: true, exitCode: 0,
+                model: { dialog: true, saved: true, closed: true, provider: 'embit', model: 'probe-model',
+                    baseUrl: 'https://api.example.com/v1', placeholder: '$EMBIT_MODEL_API_KEY',
+                    credentialFilePresent: true, secretInFiles: false } } } };
     function read(value) {
         writeFileSync(join(root, 'report.json'), JSON.stringify(value));
         return readDesktopEvidence(product, root);
@@ -68,6 +71,9 @@ test('F12 AP12.04 rejects stale evidence, a forced close, changed owner and lost
         r => r.probe.ownerHashAfter = '4'.repeat(64),
         r => r.probe.listCount = 0,
         r => r.probe.writerExited = false,
+        r => r.probe.desktop.model = undefined,
+        r => r.probe.desktop.model.secretInFiles = true,
+        r => r.probe.desktop.model.placeholder = 'sk-plaintext',
     ]) {
         const changed = structuredClone(report);
         change(changed);
