@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   classifyFile, normalizePath, duplicateIdentity,
   extractDeclarations, buildDeclarationGraph, scanRepoDeclarations,
-  prepareContextPack,
+  prepareContextPack, queryImpact, validateClassificationRules,
 } from "../../../packages/workspace-service/src/files/index.ts";
 
 test("classification precedence: ignore vs secret", () => {
