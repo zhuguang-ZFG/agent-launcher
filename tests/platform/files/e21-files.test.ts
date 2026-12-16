@@ -61,3 +61,27 @@ test("read-only scan of repo csproj structure", () => {
   assert.ok(coreEdges.length > 0, "expected Core reference edge");
   assert.ok(g.edges.every((e: any) => e.kind === "project-reference"));
 });
+
+test("queryImpact traversal and truncation", () => {
+  const g = buildDeclarationGraph({ root: "/r", files: [
+    { path: "a.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="b.csproj" /></ItemGroup></Project>' },
+    { path: "b.csproj", content: '<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><ProjectReference Include="c.csproj" /></ItemGroup></Project>' },
+    { path: "c.csproj", content: '<Project Sdk="Microsoft.NET.Sdk" />' },
+  ]});
+  const res = queryImpact(g, "a.csproj", { direction: "dependencies", maxDepth: 2, maxNodes: 2, maxEdges: 10 });
+  assert.equal(res.direction, "dependencies");
+  assert.ok(res.visitedNodes.includes("a.csproj"));
+  assert.ok(res.truncated);
+  assert.ok(res.truncationReasons.includes("maxNodes"));
+});
+
+test("validateClassificationRules", () => {
+  const ok = validateClassificationRules([{ id: "r1", revision: 1, scope: "project", selector: { kind: "glob-v1", expression: "**/*.ts" }, priority: 5, reason: "x" }]);
+  assert.equal(ok.valid, true);
+  const bad = validateClassificationRules([
+    { id: "r1", revision: 1, scope: "project", selector: { kind: "glob-v1", expression: "**" }, priority: 1.5, reason: "x", forceIgnore: true, forceSensitive: true },
+    { id: "r1", revision: 0, scope: "project", selector: { kind: "glob-v1", expression: "**" }, priority: 5, reason: "" },
+  ]);
+  assert.equal(bad.valid, false);
+  assert.ok(bad.errors.length >= 3);
+});
