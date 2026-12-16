@@ -10,6 +10,8 @@
 
 - P15 实包与模型配置 UIA（2026-12-16）：设置既有 F03 归档/缓存后 `scripts/build-platform.ps1 -Phase product -OutputDirectory artifacts/f13-p15` 退出 0，未签名包清单 `f4e0e4ef523a77428e604da866f9d51568493c378a4bec5f06b7ad9fc2dac5ad`（2197 文件）。对 P15 运行 `tests/AgentLauncher.Host.Tests/desktop-probe/run.mjs --sdk artifacts/toolchains/dotnet-10.0.404` 退出 0：真实 WebView2/UIA 打开“模型配置”，填写 provider/baseUrl/model/apiKey 并保存，确认“配置已保存”“已保存到本机凭据库”并关闭对话框；隔离 `.embit/agent` 写入 `settings.json`、`models.json`（`apiKey` 为 `$EMBIT_MODEL_API_KEY` 占位）和 DPAPI 凭据文件，遍历全部文件无测试密钥明文；同时保持 Host 已认证状态、单会话、关窗正常退出和包前/后 2197 文件一致（证据 `artifacts/desktop-p15-20261216-2/report.json`）。分支 CI `49684647340` 对提交 `319cfdee` 10/10 success。`readDesktopEvidence` 与 `package-desktop.test.mjs` 同步校验模型保存证据。
 
+- E01/E02/E21 工程基础切片（2026-12-16，subagent 并行）：E01 `packages/workspace-service/src/projects/` 实现隔离项目导入/原子登记、字节保真快照、边界/排除、纯元数据 git 绑定、稳定 identity relink 与重开，7/7；E02 `packages/workspace-service/src/changeset/` 实现冻结 add/update/delete/rename（含 case-only）ChangeSet、预览拒绝路径、暂存+日志原子提交、注入失败回滚、partial 与中断续办、外部修改冲突保护，11+8=19/19；E21 `packages/workspace-service/src/files/` 实现确定性分类/敏感优先/路径逃逸拒绝、csproj/TS 静态声明图与本仓库只读实例、第三阶段未知/截断显式记录及有界 ContextPack，6/6。注册 `engineering-E01/E02/E21` 开发套件到 `scripts/lib/platform-test.mjs`（分别 gate 通过，tap 11/8/6）；`npm run platform:typecheck` 退出 0。切片不代表对应完整 spec 场景关闭，未过滤 pending 行；E02 rename/case-only 扩展仍为第一版。产物 `artifacts/spec-20261216/{e01,e02,e21}/gate-report.json`。
+
 ### 2026-12-15 F12 选择工程后直接提问
 
 - 8ce1d3fd 的 CI 49545185912 全部 10 项通过。P13 构建 exit 0，未签名清单 a7e0816c6c5650db215a22769f50f2401234eb371456819551f4421bae2c2af3。artifacts/desktop-phase-p13/live-1 探针漏调明细检查，修订后的 live-2/report.json exit 0，刷新前后与真实 Host 同为 1 空闲，其余七类为零，2193 文件前后一致。未做 P13 全量复跑。

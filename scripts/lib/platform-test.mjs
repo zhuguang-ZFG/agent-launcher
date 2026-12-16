@@ -23,6 +23,9 @@ const suites = new Map([
     ['contracts', []],
     ['operations', []],
     ['host-control', ['tests/platform/host/root-drain.test.ts']],
+    ['engineering-E01', ['tests/platform/projects/import-relink.test.ts']],
+    ['engineering-E02', ['tests/platform/changeset/changeset.test.ts', 'tests/platform/changeset/rename.test.ts']],
+    ['engineering-E21', ['tests/platform/files/e21-files.test.ts']],
     ['desktop', [
         'tests/platform/desktop/dependency-lock.test.ts',
         'tests/platform/desktop/runtime-pins.test.ts',
@@ -311,6 +314,25 @@ async function runDevelopment() {
             if (check.state !== 'passed') throw new Error(check.error);
         }
         report.hostControl = { state: 'passed', scope: 'internal-root-drain-barrier-and-query' };
+    }
+    for (const [suite, entries, timeout] of [
+        ['engineering-E01', [['tests/platform/projects/import-relink.test.ts', 'engineering-e01-projects.tap']], 120_000],
+        ['engineering-E02', [
+            ['tests/platform/changeset/changeset.test.ts', 'engineering-e02-changeset.tap'],
+            ['tests/platform/changeset/rename.test.ts', 'engineering-e02-rename.tap'],
+        ], 120_000],
+        ['engineering-E21', [['tests/platform/files/e21-files.test.ts', 'engineering-e21-files.tap']], 180_000],
+    ]) {
+        if (values.suite !== suite && values.suite !== 'all') continue;
+        for (const file of suites.get(suite)) {
+            if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) throw new Error(`Required ${suite} test missing: ${file}`);
+        }
+        for (const [file, tap] of entries) {
+            const check = runSourceCheck(artifactDir, { file, tap, name: `${suite} file, project and change-set core probes`, timeout });
+            report.checks.push(check);
+            if (check.state !== 'passed') throw new Error(check.error);
+        }
+        report[suite] = { state: 'passed' };
     }
     if (values.suite === 'source' || values.suite === 'all') {
     for (const file of suites.get('source')) {

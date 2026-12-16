@@ -8,6 +8,8 @@
 
 - 2026-12-16 P15 实包与模型配置 UIA 复核：提交 `319cfdee` 分支 CI `49684647340` 10/10 success。未签名 P15 清单 `f4e0e4ef523a77428e604da866f9d51568493c378a4bec5f06b7ad9fc2dac5ad`（2197 文件），实包桌面探针通过 Host 状态、单会话、关窗及新增模型配置 UIA 保存流程（无明文密钥、DPAPI 文件落盘、包摘要前后一致），证据 `artifacts/desktop-p15-20261216-2/`。仍待全量 full-product 重新门禁与下一批未实现 suite。
 
+- 2026-12-16 E01/E02/E21 首批工程基础切片：`workspace-service/src/projects`（导入/快照/relink 7/7）、`workspace-service/src/changeset`（add/update/delete/rename/case-only、回滚/续办/冲突 19/19）、`workspace-service/src/files`（分类/静态图/ContextPack 6/6）。三个开发套件已登记 `platform-test.mjs` 并分别 gate 通过，`platform:typecheck` 退出 0；仅为首个可执行切片，不关闭完整 E01/E02/E21 场景。产物 `artifacts/spec-20261216/`。
+
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
 - 2026-12-15 F12 实现冻结，独审后空白回复、超长请求和退出码 1 的未知语义已修，runner 定向 3/3、桥接 13/13。/root/phase_review 复核三项。主 Agent 构建 P14，/root/desktop_check 在原隔离范围增加 chat.mjs 系统目录选择与回环两轮；依赖新包清单后执行。上批 49545185912 CI 10/10。
