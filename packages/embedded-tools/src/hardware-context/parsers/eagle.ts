@@ -53,10 +53,21 @@ function sha256(value: string | Uint8Array): string {
     return createHash("sha256").update(value).digest("hex");
 }
 
-function lineAt(text: string, index: number): number {
-    let line = 1;
-    for (let i = 0; i < index && i < text.length; i++) if (text.charCodeAt(i) === 10) line++;
-    return line;
+function lineStartsFor(text: string): number[] {
+    const starts = [0];
+    for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) starts.push(i + 1);
+    return starts;
+}
+
+function lineNumberAt(starts: readonly number[], index: number): number {
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (starts[mid] <= index) low = mid + 1;
+        else high = mid;
+    }
+    return low;
 }
 
 function decodeEntities(value: string): string {
@@ -184,6 +195,7 @@ export function parseEagleBom(text: string, sourceMeta: BomSourceMeta = {}): Eag
         return baseResult(false, [], emptyMetadata, diagnostics, sourceDigest);
     }
     const rootAttrs = attributes(rootMatch[2] ?? "");
+    const lineStarts = lineStartsFor(clean);
 
     const libraries: string[] = [];
     const libPattern = /<library\b([^>]*?)\/?>/gu;
@@ -200,6 +212,7 @@ export function parseEagleBom(text: string, sourceMeta: BomSourceMeta = {}): Eag
         const attrs = attributes(deviceMatch[1]);
         if (!attrs.name) continue;
         const connects: EagleConnect[] = [];
+        const bodyStart = deviceMatch.index + deviceMatch[0].indexOf(deviceMatch[2]);
         const connectPattern = /<connect\b([^>]*?)\/?>/gu;
         let connectMatch: RegExpExecArray | null;
         while ((connectMatch = connectPattern.exec(deviceMatch[2])) !== null) {
@@ -209,7 +222,7 @@ export function parseEagleBom(text: string, sourceMeta: BomSourceMeta = {}): Eag
                 pin: connect.pin ?? "unknown",
                 pad: connect.pad ?? "unknown",
                 route: connect.route ?? "any",
-                line: lineAt(clean, deviceMatch.index + deviceMatch[0].indexOf(deviceMatch[2]) + connectMatch.index),
+                line: lineNumberAt(lineStarts, bodyStart + connectMatch.index),
             });
         }
         const existingDeviceSet = deviceSets.find((deviceSet) => deviceSet.name === attrs.name);
@@ -226,7 +239,7 @@ export function parseEagleBom(text: string, sourceMeta: BomSourceMeta = {}): Eag
     let partMatch: RegExpExecArray | null;
     while ((partMatch = partPattern.exec(clean)) !== null) {
         const parsed = parseAttributesErrorFree(partMatch[1]);
-        const line = lineAt(clean, partMatch.index);
+        const line = lineNumberAt(lineStarts, partMatch.index);
         if (parsed.bad) {
             diagnostics.push({ code: "EAGLE_MALFORMED_PART", severity: "error", message: "part element contains malformed attributes", row: line });
             continue;

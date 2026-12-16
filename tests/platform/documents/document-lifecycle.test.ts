@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -247,6 +247,39 @@ test("saveAs/rename refuses target conflicts and no silent overwrite", async (t)
     assert.equal(savedAs.bufferId, a.bufferId);
     assert.equal(readFileSync(dPath, "utf8"), "A3\n");
     assert.equal(existsSync(aPath), true, "original file remains untouched by saveAs");
+});
+
+test("saveAs rejects target changes between validation and commit", async (t) => {
+    const dir = tempDir("embit-doc-toctou-");
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const basePath = join(dir, "base.txt");
+    const existingPath = join(dir, "existing.txt");
+    const newPath = join(dir, "new.txt");
+    writeFileSync(basePath, "B\n", "utf8");
+    writeFileSync(existingPath, "E\n", "utf8");
+    const svc = new DocumentService();
+    const doc = svc.open({ ...IDS, rootRevision: 1, path: basePath });
+
+    await assert.rejects(
+        () => svc.saveAs({
+            snapshot: doc, targetPath: existingPath, text: "REPLACED\n",
+            expectedExistingTarget: { sha256: sha("E\n"), byteLength: Buffer.byteLength("E\n") },
+            beforeCommit: () => { writeFileSync(existingPath, "TAMPERED\n", "utf8"); },
+        }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetIdentityConflict",
+    );
+    assert.equal(readFileSync(existingPath, "utf8"), "TAMPERED\n");
+
+    await assert.rejects(
+        () => svc.saveAs({
+            snapshot: doc, targetPath: newPath, text: "REPLACED\n",
+            beforeCommit: () => { writeFileSync(newPath, "APPEARED\n", "utf8"); },
+        }),
+        (err: unknown) => err instanceof DocumentServiceError && err.code === "TargetIdentityConflict",
+    );
+    assert.equal(readFileSync(newPath, "utf8"), "APPEARED\n");
+    assert.equal(readFileSync(basePath, "utf8"), "B\n");
+    assert.deepEqual(readdirSync(dir).filter((name) => name.includes(".tmp-")), []);
 });
 
 test("atomic write failure via injected hook leaves original bytes intact", async (t) => {

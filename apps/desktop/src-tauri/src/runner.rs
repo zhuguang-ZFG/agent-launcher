@@ -210,6 +210,24 @@ pub fn run_with_timeout(
     credential: Option<&str>,
     timeout: std::time::Duration,
 ) -> Result<String, RunError> {
+    run_with_timeout_session(
+        package, project, agent_dir, session, provider, model, prompt, credential, None, timeout,
+    )
+}
+
+#[cfg(windows)]
+pub fn run_with_timeout_session(
+    package: &Path,
+    project: &Path,
+    agent_dir: &Path,
+    session: &str,
+    provider: &str,
+    model: &str,
+    prompt: &str,
+    credential: Option<&str>,
+    session_dir: Option<&Path>,
+    timeout: std::time::Duration,
+) -> Result<String, RunError> {
     let package = node_package_path(package);
     let package = package.as_path();
     let node = package.join("runtime/node.exe");
@@ -217,6 +235,7 @@ pub fn run_with_timeout(
     if !package.is_absolute()
         || !project.is_absolute()
         || !agent_dir.is_absolute()
+        || session_dir.is_some_and(|dir| !dir.is_absolute())
         || !node.is_file()
         || !entry.is_file()
         || !project.is_dir()
@@ -231,6 +250,8 @@ pub fn run_with_timeout(
     if prompt.trim().is_empty() || prompt.len() > 12_000 {
         return Err(RunError::Failed);
     }
+    let default_sessions = agent_dir.join("sessions");
+    let sessions = session_dir.unwrap_or(default_sessions.as_path());
     let mut command = std::process::Command::new(node);
     command
         .current_dir(project)
@@ -256,7 +277,8 @@ pub fn run_with_timeout(
         .env("EMBIT_CLI_RUNTIME_ROOT", package.join("runtime"))
         .env("EMBIT_CODING_AGENT_DIR", agent_dir)
         .env("CHIPDECK_CODING_AGENT_DIR", agent_dir)
-        .env("EMBIT_SESSION_DIR", agent_dir.join("sessions"))
+        .env("EMBIT_SESSION_DIR", sessions)
+        .env("EMBIT_CODING_AGENT_SESSION_DIR", sessions)
         .env("PI_SKIP_VERSION_CHECK", "1");
     if let Some(credential) = credential {
         if credential.is_empty() || credential.chars().any(char::is_control) {
@@ -285,6 +307,22 @@ pub fn run_with_timeout(
     _: &str,
     _: &str,
     _: Option<&str>,
+    _: std::time::Duration,
+) -> Result<String, RunError> {
+    Err(RunError::Unavailable)
+}
+
+#[cfg(not(windows))]
+pub fn run_with_timeout_session(
+    _: &Path,
+    _: &Path,
+    _: &Path,
+    _: &str,
+    _: &str,
+    _: &str,
+    _: &str,
+    _: Option<&str>,
+    _: Option<&Path>,
     _: std::time::Duration,
 ) -> Result<String, RunError> {
     Err(RunError::Unavailable)

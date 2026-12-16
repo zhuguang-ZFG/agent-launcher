@@ -876,10 +876,14 @@ pub fn test_connection() -> ModelConfigTestResult {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    let sessions = project.join("sessions");
+    if fs::create_dir_all(&sessions).is_err() {
+        return ModelConfigTestResult::Unavailable;
+    }
     let _cleanup = Cleanup(project.clone());
     let session = Uuid::new_v4().to_string();
     let started = Instant::now();
-    let result = runner::run_with_timeout(
+    let result = runner::run_with_timeout_session(
         package,
         &project,
         &dir,
@@ -888,6 +892,7 @@ pub fn test_connection() -> ModelConfigTestResult {
         &ready.model,
         TEST_PROMPT,
         credential.as_deref(),
+        Some(&sessions),
         TEST_TIMEOUT,
     );
     let elapsed_ms = u64::try_from(started.elapsed().as_millis())

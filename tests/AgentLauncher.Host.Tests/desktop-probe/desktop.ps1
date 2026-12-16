@@ -171,6 +171,8 @@ try {
         $modelState.model=$settings.defaultModel
         $modelState.baseUrl=$models.providers.embit.baseUrl
         $modelState.placeholder=$models.providers.embit.apiKey
+        $sessionsPath=Join-Path $agentDir 'sessions'
+        $modelState.sessionFilesInAgentDir=if(Test-Path -LiteralPath $sessionsPath){@(Get-ChildItem -LiteralPath $sessionsPath -Recurse -File -ErrorAction SilentlyContinue).Count}else{0}
         $needle=[System.Text.Encoding]::UTF8.GetBytes($modelSecret)
         $secretFound=$false
         foreach($file in Get-ChildItem -LiteralPath $agentDir -Recurse -File){

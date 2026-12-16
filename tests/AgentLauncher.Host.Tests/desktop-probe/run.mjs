@@ -314,6 +314,7 @@ export async function runDesktopProbe({candidate, manifestSha256, sdkDirectory, 
         assert.equal(model?.placeholder, '$EMBIT_MODEL_API_KEY');
         assert.equal(model?.credentialFilePresent, true);
         assert.equal(model?.secretInFiles, false);
+        assert.equal(model?.sessionFilesInAgentDir, 0);
         const connectionTest = out.probe.desktop.connectionTest ?? {};
         // Server-side observation is authoritative (no secret in evidence); keep UI-observed fields.
         connectionTest.requestCount = modelServer.state.requestCount;

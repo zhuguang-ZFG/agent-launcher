@@ -330,6 +330,7 @@ export class DocumentService {
             throw new DocumentServiceError("InvalidInput", "expectedExistingTarget requires a lowercase sha256 and byteLength");
         }
         const targetBytes = maybeReadBytes(targetPath);
+        const targetExisted = targetBytes !== null;
         const owner = this.#pathOwners.get(ownershipKey(targetPath));
         if (targetBytes !== null) {
             if (!expected) {
@@ -357,7 +358,33 @@ export class DocumentService {
         }
 
         const output = this.#computeSaveBytes(current, input.text);
-        await atomicWriteBytesAsync(targetPath, output.bytes, input.beforeCommit);
+        await atomicWriteBytesAsync(targetPath, output.bytes, async (tempPath, commitPath) => {
+            if (input.beforeCommit) await input.beforeCommit(tempPath, commitPath);
+            ensureNotSymlink(commitPath);
+            let currentBytes: Uint8Array | null;
+            try {
+                currentBytes = maybeReadBytes(commitPath);
+            } catch (error) {
+                throw new DocumentServiceError("TargetIdentityConflict", "saveAs target changed before commit", {
+                    targetPath: commitPath, cause: String(error),
+                });
+            }
+            if (targetExisted) {
+                if (currentBytes === null) {
+                    throw new DocumentServiceError("TargetIdentityConflict", "saveAs target disappeared before commit", { targetPath: commitPath });
+                }
+                const currentSha256 = sha256(currentBytes);
+                if (currentSha256 !== expected!.sha256 || currentBytes.byteLength !== expected!.byteLength) {
+                    throw new DocumentServiceError("TargetIdentityConflict", "saveAs target changed before commit", {
+                        targetPath: commitPath,
+                        expected: { sha256: expected!.sha256, byteLength: expected!.byteLength },
+                        actual: { sha256: currentSha256, byteLength: currentBytes.byteLength },
+                    });
+                }
+            } else if (currentBytes !== null) {
+                throw new DocumentServiceError("TargetIdentityConflict", "saveAs target appeared before commit", { targetPath: commitPath });
+            }
+        });
         const post = readBytes(targetPath);
         const postHash = sha256(post);
         if (postHash !== output.format.rawByteHash) {

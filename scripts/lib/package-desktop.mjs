@@ -41,6 +41,7 @@ export function readDesktopEvidence(product, evidence) {
     assert.equal(desktop.model?.placeholder, '$EMBIT_MODEL_API_KEY');
     assert.equal(desktop.model?.credentialFilePresent, true);
     assert.equal(desktop.model?.secretInFiles, false);
+    assert.equal(desktop.model?.sessionFilesInAgentDir, 0);
     assert.equal(desktop.connectionTest?.ok, true);
     assert.match(desktop.connectionTest?.text ?? '', /probe-ok/u);
     assert.equal(desktop.connectionTest?.authorizationMatched, true);
