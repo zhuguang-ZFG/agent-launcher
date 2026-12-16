@@ -35,6 +35,7 @@ function baseInput(overrides: Partial<Esp32FlashPlanInput> = {}): Esp32FlashPlan
 	return {
 		chip: "esp32s3",
 		mac: "AA:BB:CC:DD:EE:FF",
+		port: "com8",
 		flashSizeBytes: 16 * 1024 * 1024,
 		flashMode: "dio",
 		flashFreq: "80m",
@@ -53,6 +54,7 @@ test("planEsp32Flash produces deterministic plan/argv/digest and orders segments
 	assert.equal(a.kind, "esp32-flash-plan");
 	assert.equal(a.chip, "esp32s3");
 	assert.equal(a.mac, "aa:bb:cc:dd:ee:ff");
+	assert.equal(a.port, "COM8");
 	assert.equal(a.dryRun, false);
 	assert.equal(a.backupDigest, "b".repeat(64));
 	assert.deepEqual(a.segments.map((s) => s.offsetHex), ["0x0", "0x8000", "0x10000"]);
@@ -60,7 +62,7 @@ test("planEsp32Flash produces deterministic plan/argv/digest and orders segments
 
 	assert.deepEqual(a.argv.writeFlash, [
 		"--chip", "esp32s3",
-		"--port", "mac:aa:bb:cc:dd:ee:ff",
+		"--port", "COM8",
 		"write_flash",
 		"--flash_mode", "dio",
 		"--flash_freq", "80m",
@@ -71,7 +73,7 @@ test("planEsp32Flash produces deterministic plan/argv/digest and orders segments
 	]);
 	assert.deepEqual(a.argv.verifyFlash, [
 		"--chip", "esp32s3",
-		"--port", "mac:aa:bb:cc:dd:ee:ff",
+		"--port", "COM8",
 		"verify_flash",
 		"--flash_mode", "dio",
 		"--flash_freq", "80m",
@@ -80,7 +82,7 @@ test("planEsp32Flash produces deterministic plan/argv/digest and orders segments
 		"0x8000", "part.bin",
 		"0x10000", "app.bin",
 	]);
-	assert.deepEqual(a.argv.reset, ["--chip", "esp32s3", "--port", "mac:aa:bb:cc:dd:ee:ff", "reset"]);
+	assert.deepEqual(a.argv.reset, ["--chip", "esp32s3", "--port", "COM8", "reset"]);
 
 	assert.equal(a.flashPlanDigest, b.flashPlanDigest);
 	assert.deepEqual(a, b);
@@ -112,6 +114,12 @@ test("planEsp32Flash rejects bad chip / mac / backup digest / zero segments", ()
 	assert.throws(() => planEsp32Flash(baseInput({ mac: "not-a-mac" })), (err: unknown) => err instanceof Esp32FlashPlanError && err.code === "INVALID_MAC");
 	assert.throws(() => planEsp32Flash(baseInput({ backupDigest: "ZZZ" })), (err: unknown) => err instanceof Esp32FlashPlanError && err.code === "INVALID_BACKUP_DIGEST");
 	assert.throws(() => planEsp32Flash(baseInput({ segments: [] })), (err: unknown) => err instanceof Esp32FlashPlanError && err.code === "INVALID_SEGMENTS");
+	for (const port of ["", "mac:aa:bb:cc:dd:ee:ff", "COM8; rm -rf /", "COM9999", undefined as unknown as string]) {
+		assert.throws(
+			() => planEsp32Flash(baseInput({ port })),
+			(err: unknown) => err instanceof Esp32FlashPlanError && err.code === "INVALID_PORT",
+		);
+	}
 });
 
 test("planEsp32Flash rejects overlap, out-of-range, unaligned, and byte/digest mismatch", () => {
@@ -198,6 +206,7 @@ test("planRestoreFromBackup creates deterministic whole-flash restore plan at of
 	const input = {
 		chip: "esp32c3",
 		mac: "01:02:03:04:05:06",
+		port: "COM8",
 		flashSizeBytes: 4 * 1024 * 1024,
 		backupDigest: "c".repeat(64),
 		backupPathLabel: "full-backup.bin",
@@ -209,6 +218,7 @@ test("planRestoreFromBackup creates deterministic whole-flash restore plan at of
 	const a = planRestoreFromBackup(input);
 	const b = planRestoreFromBackup(input);
 	assert.equal(a.kind, "esp32-restore-plan");
+	assert.equal(a.port, "COM8");
 	assert.equal(a.offset, 0);
 	assert.equal(a.backupPathLabel, "full-backup.bin");
 	assert.deepEqual(a.argv.writeFlash.slice(-2), ["0x0", "full-backup.bin"]);

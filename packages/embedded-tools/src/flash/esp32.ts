@@ -23,6 +23,8 @@ export interface Esp32FlashSegmentInput {
 export interface Esp32FlashPlanInput {
 	chip: Esp32Chip | string;
 	mac: string;
+	/** Preflight-verified serial endpoint, e.g. COM8 or /dev/ttyUSB0 (never a MAC locator). */
+	port: string;
 	flashSizeBytes: number;
 	flashMode?: string;
 	flashFreq?: string;
@@ -47,6 +49,7 @@ export interface Esp32FlashPlan {
 	kind: "esp32-flash-plan";
 	chip: Esp32Chip;
 	mac: string;
+	port: string;
 	flashSizeBytes: number;
 	flashMode: string;
 	flashFreq: string;
@@ -95,6 +98,8 @@ export interface Esp32VerifyResult {
 export interface Esp32RestorePlanInput {
 	chip: Esp32Chip | string;
 	mac: string;
+	/** Preflight-verified serial endpoint, e.g. COM8 or /dev/ttyUSB0. */
+	port: string;
 	flashSizeBytes: number;
 	flashMode?: string;
 	flashFreq?: string;
@@ -110,6 +115,7 @@ export interface Esp32RestorePlan {
 	kind: "esp32-restore-plan";
 	chip: Esp32Chip;
 	mac: string;
+	port: string;
 	flashSizeBytes: number;
 	flashMode: string;
 	flashFreq: string;
@@ -202,6 +208,13 @@ function normalizeMac(value: unknown): string {
 		fail("INVALID_MAC", "mac must be a colon- or dash-separated hex MAC");
 	}
 	return value.toLowerCase().replace(/-/g, ":");
+}
+
+function normalizePort(value: unknown): string {
+	if (typeof value !== "string" || !/^(?:com[0-9]{1,3}|\/dev\/tty[A-Za-z0-9_.-]{1,64})$/i.test(value)) {
+		fail("INVALID_PORT", "port must be a verified serial endpoint such as COM8 or /dev/ttyUSB0");
+	}
+	return /^com/iu.test(value) ? value.toUpperCase() : value;
 }
 
 function normalizeFlashSizeBytes(value: unknown): number {
@@ -357,7 +370,7 @@ function validateSegmentBounds(
 
 function buildWriteArgv(plan: {
 	chip: Esp32Chip;
-	mac: string;
+	port: string;
 	flashMode: string;
 	flashFreq: string;
 	flashSizeLabel: string;
@@ -367,7 +380,7 @@ function buildWriteArgv(plan: {
 		"--chip",
 		plan.chip,
 		"--port",
-		`mac:${plan.mac}`,
+		plan.port,
 		"write_flash",
 		"--flash_mode",
 		plan.flashMode,
@@ -384,7 +397,7 @@ function buildWriteArgv(plan: {
 
 function buildVerifyArgv(plan: {
 	chip: Esp32Chip;
-	mac: string;
+	port: string;
 	flashMode: string;
 	flashFreq: string;
 	flashSizeLabel: string;
@@ -394,7 +407,7 @@ function buildVerifyArgv(plan: {
 		"--chip",
 		plan.chip,
 		"--port",
-		`mac:${plan.mac}`,
+		plan.port,
 		"verify_flash",
 		"--flash_mode",
 		plan.flashMode,
@@ -409,14 +422,15 @@ function buildVerifyArgv(plan: {
 	return argv;
 }
 
-function buildResetArgv(chip: Esp32Chip, mac: string): string[] {
-	return ["--chip", chip, "--port", `mac:${mac}`, "reset"];
+function buildResetArgv(chip: Esp32Chip, port: string): string[] {
+	return ["--chip", chip, "--port", port, "reset"];
 }
 
 function planDigestPayload(plan: {
 	kind: string;
 	chip: string;
 	mac: string;
+	port: string;
 	flashSizeBytes: number;
 	flashMode: string;
 	flashFreq: string;
@@ -431,6 +445,7 @@ function planDigestPayload(plan: {
 		kind: plan.kind,
 		chip: plan.chip,
 		mac: plan.mac,
+		port: plan.port,
 		flashSizeBytes: plan.flashSizeBytes,
 		flashMode: plan.flashMode,
 		flashFreq: plan.flashFreq,
@@ -457,6 +472,7 @@ export function planEsp32Flash(input: Esp32FlashPlanInput): Esp32FlashPlan {
 	if (!isObject(input)) fail("INVALID_INPUT", "input must be an object");
 	const chip = normalizeChip(input.chip);
 	const mac = normalizeMac(input.mac);
+	const port = normalizePort(input.port);
 	const flashSizeBytes = normalizeFlashSizeBytes(input.flashSizeBytes);
 	const alignment = normalizeAlignment(input.alignment);
 	const flashMode = normalizeFlashMode(input.flashMode);
@@ -482,15 +498,16 @@ export function planEsp32Flash(input: Esp32FlashPlanInput): Esp32FlashPlan {
 	validateSegmentBounds(segments, flashSizeBytes, alignment);
 
 	const argv = {
-		writeFlash: buildWriteArgv({ chip, mac, flashMode, flashFreq, flashSizeLabel, segments }),
-		verifyFlash: buildVerifyArgv({ chip, mac, flashMode, flashFreq, flashSizeLabel, segments }),
-		reset: buildResetArgv(chip, mac),
+		writeFlash: buildWriteArgv({ chip, port, flashMode, flashFreq, flashSizeLabel, segments }),
+		verifyFlash: buildVerifyArgv({ chip, port, flashMode, flashFreq, flashSizeLabel, segments }),
+		reset: buildResetArgv(chip, port),
 	};
 
 	const flashPlanDigest = stableDigest(planDigestPayload({
 		kind: "esp32-flash-plan",
 		chip,
 		mac,
+		port,
 		flashSizeBytes,
 		flashMode,
 		flashFreq,
@@ -506,6 +523,7 @@ export function planEsp32Flash(input: Esp32FlashPlanInput): Esp32FlashPlan {
 		kind: "esp32-flash-plan",
 		chip,
 		mac,
+		port,
 		flashSizeBytes,
 		flashMode,
 		flashFreq,
@@ -608,6 +626,7 @@ export function planRestoreFromBackup(input: Esp32RestorePlanInput): Esp32Restor
 	if (!isObject(input)) fail("INVALID_INPUT", "input must be an object");
 	const chip = normalizeChip(input.chip);
 	const mac = normalizeMac(input.mac);
+	const port = normalizePort(input.port);
 	const flashSizeBytes = normalizeFlashSizeBytes(input.flashSizeBytes);
 	const flashMode = normalizeFlashMode(input.flashMode);
 	const flashFreq = normalizeFlashFreq(input.flashFreq);
@@ -628,14 +647,15 @@ export function planRestoreFromBackup(input: Esp32RestorePlanInput): Esp32Restor
 		byteLength,
 	};
 	const argv = {
-		writeFlash: buildWriteArgv({ chip, mac, flashMode, flashFreq, flashSizeLabel, segments: [segment] }),
-		verifyFlash: buildVerifyArgv({ chip, mac, flashMode, flashFreq, flashSizeLabel, segments: [segment] }),
-		reset: buildResetArgv(chip, mac),
+		writeFlash: buildWriteArgv({ chip, port, flashMode, flashFreq, flashSizeLabel, segments: [segment] }),
+		verifyFlash: buildVerifyArgv({ chip, port, flashMode, flashFreq, flashSizeLabel, segments: [segment] }),
+		reset: buildResetArgv(chip, port),
 	};
 	const flashPlanDigest = stableDigest(planDigestPayload({
 		kind: "esp32-restore-plan",
 		chip,
 		mac,
+		port,
 		flashSizeBytes,
 		flashMode,
 		flashFreq,
@@ -650,6 +670,7 @@ export function planRestoreFromBackup(input: Esp32RestorePlanInput): Esp32Restor
 		kind: "esp32-restore-plan",
 		chip,
 		mac,
+		port,
 		flashSizeBytes,
 		flashMode,
 		flashFreq,

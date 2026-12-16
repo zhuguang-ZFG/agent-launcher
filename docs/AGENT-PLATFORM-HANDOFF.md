@@ -24,9 +24,9 @@
 
 - 2026-12-16 E03 ValidationEvidence 切片：新增源/环境/runner/方法/产物/原始结果绑定与准入拒绝逻辑（unknown input proof => insufficient-evidence；零测试/skip/失败/compile-only 不通过），9/9，并入 build gate 通过；`platform:typecheck` 0。仅切片，不关闭 E03/E04。
 
-- 2026-12-16 适配器解析与修复循环切片：build/adapters 增加 CMakePresets、ESP-IDF、PlatformIO、STM32CubeIDE 解析（4/4，Keil/IAR 未含）；`workspace-service/src/tasks/repair.ts` 有界修复状态机 7/7（最多 3 轮、显式批准、no-progress/stale/unknown 停止）。适配器并入 build gate，repair 登记 engineering-E07 gate 均通过；`platform:typecheck` 0。仅切片，不关闭完整 E04–E07。
+- 2026-12-16 适配器解析与修复循环切片：build/adapters 增加 CMakePresets、ESP-IDF、PlatformIO、STM32CubeIDE 解析（4/4，Keil/IAR 未含）；`workspace-service/src/tasks/repair.ts` 有界修复状态机 8/8（最多 3 轮、显式批准、no-progress 按诊断指纹+源版本重复状态、stale/unknown 停止）。适配器并入 build gate，repair 登记 engineering-E07 gate 均通过；`platform:typecheck` 0。仅切片，不关闭完整 E04–E07。
 
-- 2026-12-16 ESP32-S3 实板识别、只读备份与真实 IDF 构建：COM3/COM8 同一 ESP32-S3（MAC `30:ed:a0:b6:a5:a8`，16MB flash）；`esptool flash_id` + 16MB `read_flash` 备份（SHA-256 `35ecd6e6…`，无写入）完成。仓库 IDF 夹具经本机 ESP-IDF 5.5.2 + xtensa gcc 真构建退出 0（bootloader/partition/app/ELF 摘要与 ELF inspect 见 `artifacts/board-esp32s3-30eda0b6a5a8-20261216/real-build-evidence.json`）。实板烧录/校验/复位待用户授权后执行。VPS 只读核对：jdcloud/lima/us 有 gcc/cmake/ninja，hermes 缺 cmake/ninja；Linux/Yocto/Buildroot 走 VPS 编译器。新增注入式 ESP-IDF build adapter 8/8 与 ESP32 flash planner 9/9（build/E11 gate 通过），`platform:typecheck` 0。
+- 2026-12-16 ESP32-S3 实板识别、只读备份与真实 IDF 构建：COM3/COM8 同一 ESP32-S3（MAC `30:ed:a0:b6:a5:a8`，16MB flash）；`esptool flash_id` + 16MB `read_flash` 备份（SHA-256 `35ecd6e6…`，无写入）完成。仓库 IDF 夹具经本机 ESP-IDF 5.5.2 + xtensa gcc 真构建退出 0（bootloader/partition/app/ELF 摘要与 ELF inspect 见 `artifacts/board-esp32s3-30eda0b6a5a8-20261216/real-build-evidence.json`）。实板烧录/校验/复位待用户授权后执行。VPS 只读核对：jdcloud/lima/us 有 Linux gcc/cmake/ninja，hermes 缺 cmake/ninja；这些不是已验证的 ESP-IDF/Xtensa 编译器，且 VPS 节点身份/准入仍阻塞，不能以原始 SSH 冒充已准入产品编译服务。本轮 ESP32-S3 构建为本地 Windows-hosted ESP-IDF 5.5.2 构建。新增注入式 ESP-IDF build adapter 8/8 与 ESP32 flash planner 9/9（显式串口 port 契约、MAC 独立绑定；build/E11 gate 通过，API 已从包 index 导出），包级与根 `typecheck` 0。
 
 - 2026-12-15 F12 e9773a10，P14 未签名新包清单 cb90dbf7…，实包 UIA 开始。主 Agent 追加独占 tests/AgentLauncher.Host.Tests/desktop-probe/desktop.ps1 适配“连接状态”按钮，原状态、窗口及退出断言不变。验 P14 full-product。独审三处修订已确认。
 
