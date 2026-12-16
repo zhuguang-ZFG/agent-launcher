@@ -64,26 +64,42 @@ test("repair loop caps rounds at 3 and stops on max-rounds with changing diagnos
     assert.notEqual(result.finalFailure, null);
 });
 
-test("repair loop stops on repeated diagnostics fingerprint without a further round", () => {
-    let proposals = 0;
+test("repair loop stops on no-progress when the same failure state repeats", () => {
     let builds = 0;
     const result = runRepairLoop({
         initialFailure: initial(), currentSourceRevision: "rev-0",
-        propose: (failure) => {
-            proposals++;
-            return { patchDigest: "p1", baseSourceRevision: failure.sourceRevision, targetSourceRevision: "rev-1" };
-        },
+        propose: (failure) => ({
+            patchDigest: "noop-patch", baseSourceRevision: failure.sourceRevision, targetSourceRevision: "rev-0",
+        }),
         approve: () => true,
         build: () => {
             builds++;
-            return { sourceRevision: "rev-1", outcome: "failed", diagnostics: [A], buildDigest: "b1" };
+            return { sourceRevision: "rev-0", outcome: "failed", diagnostics: [A], buildDigest: "b1" };
         },
     });
     assert.equal(result.stopReason, "no-progress");
     assert.equal(result.rounds.length, 1);
-    assert.equal(proposals, 1);
     assert.equal(builds, 1);
-    assert.equal(result.finalFailure?.sourceRevision, "rev-1");
+    assert.equal(result.finalFailure?.sourceRevision, "rev-0");
+});
+
+test("repair loop allows distinct patches and revisions with the same diagnostic until max-rounds", () => {
+    let builds = 0;
+    const result = runRepairLoop({
+        initialFailure: initial(), currentSourceRevision: "rev-0",
+        propose: (failure, round) => ({
+            patchDigest: `patch-${round}`, baseSourceRevision: failure.sourceRevision, targetSourceRevision: `rev-${round}`,
+        }),
+        approve: () => true,
+        build: (proposal) => {
+            builds++;
+            return { sourceRevision: proposal.targetSourceRevision, outcome: "failed", diagnostics: [A], buildDigest: `b-${builds}` };
+        },
+    });
+    assert.equal(result.stopReason, "max-rounds");
+    assert.equal(result.rounds.length, 3);
+    assert.equal(builds, 3);
+    assert.equal(result.finalSourceRevision, "rev-3");
 });
 
 test("repair loop rejects stale proposal when a manual edit changes source before approval", () => {

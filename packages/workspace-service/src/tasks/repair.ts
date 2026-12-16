@@ -111,7 +111,9 @@ export function runRepairLoop(options: RepairLoopOptions): RepairLoopResult {
     let failure = cloneFailure(options.initialFailure);
     let budget = options.budgetRemaining ?? Number.POSITIVE_INFINITY;
     const seenPatches = new Set<string>();
+    const seenFailureStates = new Set<string>();
     let previousFingerprint = diagnosticFingerprint(failure);
+    seenFailureStates.add(`${previousFingerprint}@${failure.sourceRevision}`);
     if (canonicalDiagnostics(failure.diagnostics).length === 0) {
         return { stopReason: "converged", rounds, finalSourceRevision: currentRevision, finalFailure: null, originalFailure };
     }
@@ -172,9 +174,11 @@ export function runRepairLoop(options: RepairLoopOptions): RepairLoopResult {
             return { stopReason: "converged", rounds, finalSourceRevision: currentRevision, finalFailure: null, originalFailure };
         }
         const nextFingerprint = diagnosticFingerprint(nextFailure);
-        if (blocking.length === 0 || nextFingerprint === previousFingerprint) {
+        const stateKey = `${nextFingerprint}@${outcome.sourceRevision}`;
+        if (blocking.length === 0 || seenFailureStates.has(stateKey)) {
             return { stopReason: "no-progress", rounds, finalSourceRevision: currentRevision, finalFailure: nextFailure, originalFailure };
         }
+        seenFailureStates.add(stateKey);
         failure = nextFailure;
         previousFingerprint = nextFingerprint;
     }
